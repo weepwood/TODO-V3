@@ -3,6 +3,7 @@ import {openV3WebSession} from '../../src/services/v3/web-session.ts';
 import {boundAttachmentService} from '../../src/services/v3/attachment-service.ts';
 import {createV3Transport} from '../../src/services/v3/transport.ts';
 import type {Scope} from '../../src/services/v3/transport.ts';
+import {accountUiPreferences} from '../../src/platform/v3/ui-preferences.ts';
 import {V3TaskWorkspace} from '../../src/features/tasks/v3/TaskWorkspace.tsx';
 import '../../src/design-system/tokens.css';
 import '../../src/styles.css';
@@ -37,7 +38,7 @@ export async function mount(owner:string,scope:Scope,token:string){
  const node=document.getElementById('root');if(!node){await session.close();throw Error('missing root')}
  const root=createRoot(node);
  const attachments=boundAttachmentService(session.app,owner,scope,new URL(location.origin+'/v3/sync'),async()=>token);
- root.render(<V3TaskWorkspace app={session.app} attachments={attachments}/>);
+ root.render(<V3TaskWorkspace app={session.app} attachments={attachments} preferences={accountUiPreferences(owner,window.localStorage)}/>);
  return {app:session.app,async close(){root.unmount();await attachments.close();await session.close()}};
 }
 

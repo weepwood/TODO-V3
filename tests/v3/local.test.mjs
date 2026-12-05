@@ -866,3 +866,90 @@ test('rebinding freeze preserves pending requests and refuses further writes',as
   assert.equal((await repo.find(task.id)).title,'not yet synced');
  }finally{store.destroy()}
 });
+
+test('V3 goal progress matches original local calendar semantics, including optimistic edits and full bounded pages',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);
+  const completed='2026-12-01T01:00:00.000Z',started='2026-12-01T00:00:00.000Z',ended='2026-12-01T00:15:30.000Z';
+  const rows=[list,...Array.from({length:205},(_,i)=>({...task,id:id(100+i),title:'Completed '+i,createdAt:completed,status:'completed',completedAt:completed})),{...task,id:id(400),title:'Pending'},
+   {...task,id:id(401),createdAt:completed,status:'deleted',deletedAt:at,completedAt:completed},
+   {kind:'focus',id:id(402),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:started,endedAt:ended,status:'finished'},
+   {kind:'focus',id:id(403),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:started,endedAt:ended,status:'cancelled'}];
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows});
+  const version=(await repo.taskWorkspace(null)).viewVersion;
+  const dates=['2026-11-30','2026-12-01','2025-12-31'];
+  assert.deepEqual(await repo.goalProgress(dates,'America/Los_Angeles',version),{
+   '2026-11-30':{month:'2026-11',monthlyCompleted:205,yearlyCompleted:205,monthlyFocus:16,yearlyFocus:16},
+   '2026-12-01':{month:'2026-12',monthlyCompleted:0,yearlyCompleted:205,monthlyFocus:0,yearlyFocus:16},
+   '2025-12-31':{month:'2025-12',monthlyCompleted:0,yearlyCompleted:0,monthlyFocus:0,yearlyFocus:0}
+  });
+  assert.equal((await repo.goalProgress(['2026-12-01'],'UTC',version))['2026-12-01'].monthlyCompleted,205);
+  await repo.execute(op(701),{type:'task.reopen',id:id(100),baseRevision:'1'},at);
+  await assert.rejects(repo.goalProgress(dates,'UTC',version),/view-changed/);
+  const next=(await repo.taskWorkspace(null)).viewVersion;
+  assert.equal((await repo.goalProgress(['2026-12-01'],'UTC',next))['2026-12-01'].monthlyCompleted,204);
+  await assert.rejects(repo.goalProgress(['2026-02-30'],'UTC',next),/invalid goal progress query/);
+  await assert.rejects(repo.goalProgress(['2026-12-01'],'invalid/time-zone',next),/invalid query time zone/);
+  await assert.rejects(repo.goalProgress(['2026-12-01','2026-12-01'],'UTC',next),/invalid goal progress query/);
+ }finally{store.destroy()}
+});
+
+test('goal snapshot freezes complete historical period only and is immutable afterwards',async()=>{
+ const {savePeriodGoal,freezePeriodSnapshotFromProgress,periodEnd}=await import('../../src/core/period-goals.js');
+ const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+ const period='2024-02',today='2026-12-06',progress={month:'2024-02',monthlyCompleted:7,monthlyFocus:40,yearlyCompleted:10,yearlyFocus:100};
+ assert.equal(periodEnd(period),'2024-02-29');assert.equal(periodEnd('2100-02'),'2100-02-28');assert.equal(periodEnd('9998'),'9998-12-31');
+ savePeriodGoal(storage,period,{completed:10,focusMinutes:60});
+ assert.throws(()=>freezePeriodSnapshotFromProgress(storage,period,today,'2024-02-12',progress),/完整周期/);
+ const frozen=freezePeriodSnapshotFromProgress(storage,period,today,periodEnd(period),progress);
+ savePeriodGoal(storage,period,{completed:20,focusMinutes:80});
+ assert.deepEqual(freezePeriodSnapshotFromProgress(storage,period,today,periodEnd(period),{...progress,monthlyCompleted:9}),frozen);
+ assert.deepEqual(frozen[period].actual,{completed:7,focusMinutes:40});
+});
+
+test('V3 local goal preferences are account-scoped and cannot read legacy task snapshots',async()=>{
+ const {accountUiPreferences}=await import('../../src/platform/v3/ui-preferences.ts');
+ const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+ const a=accountUiPreferences(id(1),storage),b=accountUiPreferences(id(2),storage);
+ a.setItem('todo-period-goals-v1','{}');assert.equal(b.getItem('todo-period-goals-v1'),null);
+ assert.equal(values.has('todo-period-goals-v1'),false);
+ assert.throws(()=>a.getItem('todo-data-v2'),/unsupported UI preference/);
+});
+
+test('V3 review aggregates authoritative facts, preserves absolute time and prepares only safe fenced rescheduling',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);
+  const stamp=(day,hour,minute=0)=>new Date(2026,11,day,hour,minute,0).toISOString();
+  const today='2026-12-06',createdAt=stamp(1,0),completedAt=stamp(6,12);
+  const date=value=>({kind:'date',date:value}),floating=value=>({kind:'floating',dateTime:value}),absolute=timestamp=>({kind:'instant',timestamp});
+  const done={...task,id:id(500),createdAt,updatedAt:completedAt,status:'completed',completedAt,start:date(today),deadline:absolute(stamp(6,13)),points:7};
+  const pending={...task,id:id(501),createdAt,updatedAt:createdAt,start:floating(today+'T10:00'),deadline:date('2026-12-07')};
+  const exact={...task,id:id(502),createdAt,updatedAt:createdAt,start:absolute(stamp(6,14))};
+  const overdue={...task,id:id(503),createdAt,updatedAt:createdAt,start:date('2026-12-05')};
+  const habit={kind:'habit',id:id(504),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:3,unit:'pages',archived:false};
+  const rows=[list,done,pending,exact,overdue,habit,
+   {kind:'checkin',id:id(505),workspaceId:w,revision:'1',habitId:habit.id,day:today,amount:3},
+   {kind:'checkin',id:id(506),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-05',amount:2},
+   {kind:'focus',id:id(507),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:stamp(6,9),endedAt:stamp(6,9,30),status:'finished'},
+   {kind:'focus',id:id(508),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:stamp(6,8),endedAt:stamp(6,8,30),status:'cancelled'},
+   {kind:'calendar',id:id(509),workspaceId:w,revision:'1',title:'Busy',start:floating(today+'T10:10'),end:floating(today+'T10:20'),archived:false}];
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows});
+  const version=(await repo.taskWorkspace(null)).viewVersion,zone=Intl.DateTimeFormat().resolvedOptions().timeZone,period={since:today,until:today},previous={since:'2026-12-05',until:'2026-12-05'};
+  const model=await repo.reviewModel(period,previous,today,zone,version);
+  assert.deepEqual(model.visual.metrics,{completed:1,plannedMinutes:90,focusMinutes:30,habitCount:1,points:7,conflicts:1});
+  assert.equal(model.visual.insights.deadlineTotal,1);assert.equal(model.visual.insights.deadlineMet,1);
+  assert.equal(model.visual.insights.matched,1);assert.equal(model.visual.insights.actual,30);
+  assert.deepEqual(model.r.overdue.map(t=>t.id),[overdue.id]);
+  assert.deepEqual(model.commands.map(c=>c.id).sort(),[pending.id,overdue.id].sort());
+  const command=model.commands.find(c=>c.id===pending.id);
+  assert.deepEqual(command.start,floating('2026-12-07T10:00'));assert.deepEqual(command.deadline,pending.deadline);assert.equal(command.durationMinutes,30);
+  assert.equal(model.previous.metrics.habitCount,0);
+  assert.match(model.r.notes.join(' '),/当前 V3 目标数量/);
+  await repo.execute(op(702),command,stamp(6,13),'application',version);
+  await assert.rejects(repo.reviewModel(period,previous,today,zone,version),/view-changed/);
+  const next=await repo.find(pending.id);assert.deepEqual(next.start,command.start);assert.deepEqual(next.deadline,pending.deadline);
+  await assert.rejects(repo.reviewModel({since:'2026-10-01',until:today},previous,today,zone,version),/invalid review period/);
+ }finally{store.destroy()}
+});

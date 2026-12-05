@@ -1,3 +1,6 @@
+import {reviewAccumulator} from '../../core/v3/review.ts';
+import type {ReviewRange} from '../../core/v3/review.ts';
+import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity} from '../../core/v3/reminder-delivery.ts';
 import {planningMatcher,validatePlanningQuery} from '../../core/v3/planning.ts';
 import type {PlanningQuery} from '../../core/v3/planning.ts';
@@ -476,6 +479,51 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const page=rows.slice(0,limit),last=page.at(-1);
   return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows:page,examined:page.length,next:rows.length>limit&&last?{viewVersion:m.viewVersion,anchor:last.id,query}:null};
  };
+ // Each read page is independently bounded, with the same view fence.
+ // A mid-query write invalidates all accumulated results.
+ async function* reportRows(prefix:string,expectedVersion:Cursor){
+  let after:string|undefined;
+  for(;;){
+   const page=await read(async t=>{
+    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+    const keys=await t.scan(prefix,201,after),rows:EntityRow[]=[];
+    for(const [k,raw] of keys.slice(0,200)){
+     const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+     const expected=prefix==='view-active:'?lifecycleIndex(r):viewIndex(r);
+     if(!expected||!expected.startsWith(prefix)||expected!==k)throw Error('invalid report index');
+     rows.push(r);
+    }
+    return {rows,next:keys.length>200?keys[199][0]:undefined};
+   });
+   yield* page.rows;
+   if(!page.next)break;after=page.next;
+  }
+ }
+ async function checkReportVersion(version:Cursor){await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed')})}
+ async function goalProgress(dates:readonly string[],timeZone:string,expectedVersion:Cursor){
+  counter(expectedVersion,'cursor');const aggregate=goalProgressAccumulator([...dates],timeZone);
+  for await(const row of reportRows('view-active:',expectedVersion)){if(row.kind!=='task')throw Error('invalid goal task index');aggregate.task(row)}
+  for await(const row of reportRows('view-kind:focus:',expectedVersion)){if(row.kind!=='focus')throw Error('invalid goal focus index');aggregate.focus(row)}
+  await checkReportVersion(expectedVersion);
+  return aggregate.result();
+ }
+ async function reviewModel(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string,expectedVersion:Cursor){
+  counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
+  const streams=['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:','view-kind:calendar:'];
+  for(const prefix of streams)for await(const row of reportRows(prefix,expectedVersion)){
+   switch(row.kind){
+    case 'task':aggregate.task(row);break;
+    case 'focus':aggregate.focus(row);break;
+    case 'list':aggregate.list(row);break;
+    case 'habit':aggregate.habit(row);break;
+    case 'checkin':aggregate.checkin(row);break;
+    case 'calendar':aggregate.calendar(row);break;
+    default:throw Error('unexpected report entity');
+   }
+  }
+  await checkReportVersion(expectedVersion);
+  return aggregate.result(expectedVersion);
+ }
  const taskPage=(query:TaskPageQuery,limit=100,token:TaskPageToken|null=null)=>read(t=>readTaskPage(t,query,limit,token));
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
@@ -728,5 +776,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,goalProgress,reviewModel,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

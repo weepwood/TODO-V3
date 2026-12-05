@@ -1,5 +1,4 @@
 import {goalProgressAt} from './review-insights.js';
-import {shiftDay} from './domain.js';
 import {validDate} from './domain.js';
 export const PERIOD_GOAL_KEY='todo-period-goals-v1';
 export function validPeriod(key){return typeof key==='string'&&(/^\d{4}$/.test(key)&&validDate(key+'-01-01')||/^\d{4}-\d{2}$/.test(key)&&validDate(key+'-01'))}
@@ -19,12 +18,24 @@ export function savePeriodGoal(storage,key,goal){
  storage.setItem(PERIOD_GOAL_KEY,JSON.stringify(next));return next;
 }
 
+export function periodEnd(period){
+ if(!validPeriod(period))throw Error('无效目标周期');
+ if(period.length===4)return period+'-12-31';
+ const year=Number(period.slice(0,4)),month=Number(period.slice(5));
+ const leap=year%4===0&&(year%100!==0||year%400===0);
+ return period+'-'+String([31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month-1]);
+}
+export function periodComparisonDates(rows,key,until){
+ return Object.keys(rows).filter(k=>validPeriod(k)&&k.length===key.length&&k<=key).sort().slice(-12).map(period=>({period,end:period===key?until:periodEnd(period),target:rows[period]}));
+}
+export function periodActual(period,p){
+ if(!p||p.month.slice(0,4)!==period.slice(0,4)||period.length===7&&p.month!==period)throw Error('目标进展日期不匹配');
+ const actual={completed:period.length===4?p.yearlyCompleted:p.monthlyCompleted,focusMinutes:period.length===4?p.yearlyFocus:p.monthlyFocus};
+ if(!Number.isSafeInteger(actual.completed)||actual.completed<0||!Number.isSafeInteger(actual.focusMinutes)||actual.focusMinutes<0)throw Error('无效目标进展');
+ return actual;
+}
 export function periodComparison(data,rows,key,until){
- return Object.keys(rows).filter(k=>k.length===key.length&&k<=key).sort().slice(-12).map(period=>{
-  const next=period.length===4?(Number(period)+1)+'-01-01':period.endsWith('-12')?(Number(period.slice(0,4))+1)+'-01-01':period.slice(0,5)+String(Number(period.slice(5))+1).padStart(2,'0')+'-01';
-  const end=period===key?until:shiftDay(next,-1),p=goalProgressAt(data,end),target=rows[period];
-  return {period,end,target,actual:{completed:period.length===4?p.yearlyCompleted:p.monthlyCompleted,focusMinutes:period.length===4?p.yearlyFocus:p.monthlyFocus}};
- });
+ return periodComparisonDates(rows,key,until).map(r=>({...r,actual:periodActual(r.period,goalProgressAt(data,r.end))}));
 }
 
 export const PERIOD_SNAPSHOT_KEY='todo-period-snapshots-v1';
@@ -37,11 +48,16 @@ export function readPeriodSnapshots(storage){
 export function freezePeriodSnapshot(storage,data,period,today,now=new Date()){
  if(!validPeriod(period)||!validDate(today)||period>=today.slice(0,period.length))throw Error('仅可冻结已经结束的周期');
  const snapshots=readPeriodSnapshots(storage);if(snapshots[period])return snapshots;
- const goals=readPeriodGoals(storage);
- // Use the exact period end, not the capture date.
- const next=period.length===4?(Number(period)+1)+'-01-01':period.endsWith('-12')?(Number(period.slice(0,4))+1)+'-01-01':period.slice(0,5)+String(Number(period.slice(5))+1).padStart(2,'0')+'-01';
- const end=shiftDay(next,-1),target=goals[period];if(!validPeriodGoal(period,target)||!validDate(end))throw Error('该周期没有有效目标');
- const p=goalProgressAt(data,end),actual={completed:period.length===4?p.yearlyCompleted:p.monthlyCompleted,focusMinutes:period.length===4?p.yearlyFocus:p.monthlyFocus};
+ const end=periodEnd(period);
+ return freezePeriodSnapshotFromProgress(storage,period,today,end,goalProgressAt(data,end),now);
+}
+export function freezePeriodSnapshotFromProgress(storage,period,today,asOf,progress,now=new Date()){
+ if(!validPeriod(period)||!validDate(today)||period>=today.slice(0,period.length))throw Error('仅可冻结已经结束的周期');
+ const snapshots=readPeriodSnapshots(storage);if(snapshots[period])return snapshots;
+ const goals=readPeriodGoals(storage),end=periodEnd(period),target=goals[period];
+ if(!validPeriodGoal(period,target)||!validDate(end))throw Error('该周期没有有效目标');
+ if(asOf!==end)throw Error('必须使用完整周期截止日期的实际进展');
+ const actual=periodActual(period,progress);
  if(Object.keys(snapshots).length>=366)throw Error('周期快照已达上限');
  const result={...snapshots,[period]:{end,target,actual,capturedAt:now.toISOString()}};storage.setItem(PERIOD_SNAPSHOT_KEY,JSON.stringify(result));return result;
 }

@@ -1011,6 +1011,61 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(folderRows.find(r=>r.kind==='list'&&r.name==='UI Project').folderId,folderRows.find(r=>r.kind==='folder'&&r.name==='Integrated folder').id);
     console.log('V3_REACT_SHARED_SHELL_EDITOR_ATTACHMENTS_CATALOG_OK '+engine.name());
 
+    // Original goal and report workspaces, fed by real V3 facts instead of
+    // a legacy workspace snapshot. Verify local-only goal and snapshot
+    // storage, current authority counts and fenced rescheduling.
+    const reviewFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,lists=await app.listCatalog('list'),inbox=lists.find(r=>r.name==='Inbox'),id=crypto.randomUUID();
+     const now=new Date(),day=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+     now.setDate(now.getDate()+1);const tomorrow=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+     await app.execute({type:'task.create',id,listId:inbox.id,title:'Original review UI schedule',notes:'',priority:0});
+     await app.execute({type:'task.schedule',id,baseRevision:'1',start:{kind:'date',date:day},deadline:{kind:'date',date:tomorrow},durationMinutes:25});
+     return {id,day,tomorrow};
+    });
+    await syncUi();
+    await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
+    const goalPanel=page.getByRole('region',{name:'目标管理',exact:true});
+    await goalPanel.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();
+    await goalPanel.getByLabel('月度完成目标',{exact:true}).fill('42');
+    await goalPanel.getByLabel('月度完成目标',{exact:true}).press('Enter');
+    await goalPanel.getByRole('button',{name:'保存目标',exact:true}).click();
+    const goalProgress=goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true});
+    assert.equal(await goalProgress.getAttribute('max'),'42');
+    const progress=await page.evaluate(async day=>{const app=window.ui.app;const view=await app.taskWorkspace(null);return (await app.goalProgress([day],Intl.DateTimeFormat().resolvedOptions().timeZone,view.viewVersion))[day]},reviewFixture.day);
+    assert.equal(Number(await goalProgress.getAttribute('value')),Math.min(progress.monthlyCompleted,42));
+    await goalPanel.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();
+    await goalPanel.getByLabel('月度完成目标',{exact:true}).fill('73');
+    page.once('dialog',d=>d.dismiss());await page.locator('.sidebar').getByRole('button',{name:'任务回顾',exact:true}).click();
+    assert.equal(await goalPanel.getByLabel('月度完成目标',{exact:true}).inputValue(),'73');
+    await goalPanel.getByRole('button',{name:'取消',exact:true}).click();
+    await goalPanel.getByRole('button',{name:'目标查询日期',exact:true}).click();
+    await page.getByLabel('目标查询日期直接输入',{exact:true}).fill('2024-02-12');
+    await page.getByLabel('目标查询日期直接输入',{exact:true}).press('Enter');
+    const periodGoal=goalPanel.locator('.review-section').filter({hasText:'独立周期目标'});
+    await periodGoal.getByRole('button',{name:'设置本周期',exact:true}).click();
+    await periodGoal.getByLabel('周期任务目标',{exact:true}).fill('18');await periodGoal.getByLabel('周期任务目标',{exact:true}).press('Enter');
+    await periodGoal.getByRole('button',{name:'保存周期目标',exact:true}).click();
+    await periodGoal.getByText('历史目标与实际成果',{exact:true}).click();
+    await periodGoal.getByRole('button',{name:'冻结周期',exact:true}).click();
+    await periodGoal.getByText(/冻结于 /).waitFor();
+    const frozen=await page.evaluate(owner=>JSON.parse(localStorage.getItem('todo-v3-ui:'+owner+':todo-period-snapshots-v1'))['2024-02'],user(1));
+    assert.equal(frozen.end,'2024-02-29');assert.equal(frozen.target.completed,18);
+    await goalPanel.getByRole('button',{name:'查看对应日期回顾',exact:true}).click();
+    const report=page.getByRole('region',{name:'任务回顾',exact:true});
+    await report.getByRole('button',{name:'今天',exact:true}).click();
+    await report.locator('.review-task-row').filter({hasText:'Original review UI schedule'}).getByRole('button',{name:'安排明天',exact:true}).click();
+    await syncUi();
+    const rescheduled=(await remote.bootstrap()).rows.find(r=>r.id===reviewFixture.id);
+    assert.deepEqual(rescheduled.start,{kind:'date',date:reviewFixture.tomorrow});assert.deepEqual(rescheduled.deadline,{kind:'date',date:reviewFixture.tomorrow});assert.equal(rescheduled.durationMinutes,25);
+    await report.getByRole('button',{name:'保存快照',exact:true}).click();
+    await report.getByText('已保存本机快照',{exact:true}).waitFor();
+    const savedReview=await page.evaluate(owner=>JSON.parse(localStorage.getItem('todo-v3-ui:'+owner+':todo-review-snapshots-v1'))[0],user(1));
+    assert.equal(savedReview.since,reviewFixture.day);assert.match(savedReview.markdown,/冻结于/);assert.ok(savedReview.visual.insights);
+    await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
+    await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).waitFor();
+    assert.equal(await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).getAttribute('max'),'42');
+    console.log('V3_REACT_ORIGINAL_GOAL_REPORT_OK '+engine.name());
+
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
     await replacement.getByRole('button',{name:'UI Project',exact:true}).waitFor();
