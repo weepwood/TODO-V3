@@ -1,16 +1,16 @@
 /* Quiet resting rows. Invisible markers retain geometry for the selected-to-idle
    shrink animation; no unselected dots or hover markers. */
-.v2 .sidebar .nav-row[data-view-key]:not(.active)::before,
-.v2 .task-row:not(.selected)::before,
+:is(.v2,.v3-shell) .sidebar .nav-row[data-view-key]:not(.active)::before,
+:is(.v2,.v3-shell) .task-row:not(.selected)::before,
 .settings-navigation button:not(.active)::before{opacity:0}
-.v2:not(.compact-mobile) .task-row .multi-toggle,
-.v2:not(.compact-mobile) .task-row .drag-handle{opacity:0;pointer-events:none}
-.v2:not(.compact-mobile) .task-row:hover .multi-toggle,
-.v2:not(.compact-mobile) .task-row:hover .drag-handle,
-.v2:not(.compact-mobile) .task-row:focus-within .multi-toggle,
-.v2:not(.compact-mobile) .task-row:focus-within .drag-handle,
-.v2:not(.compact-mobile) .task-row[data-dragging=true] .drag-handle,
-.v2[data-selection-mode=true] .task-row .multi-toggle{opacity:1;pointer-events:auto}
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row .multi-toggle,
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle{opacity:0;pointer-events:none}
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row:hover .multi-toggle,
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row:hover .drag-handle,
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row:focus-within .multi-toggle,
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row:focus-within .drag-handle,
+:is(.v2,.v3-shell):not(.compact-mobile) .task-row[data-dragging=true] .drag-handle,
+:is(.v2,.v3-shell)[data-selection-mode=true] .task-row .multi-toggle{opacity:1;pointer-events:auto}
 .shortcut-settings{display:grid;gap:12px}
 .shortcut-group{display:grid;gap:4px}
 .shortcut-group h4{margin:10px 0 4px;font-size:12px;color:var(--muted)}

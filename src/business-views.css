@@ -72,7 +72,7 @@
 .habits-view .quick-add .smart-select-trigger{background:var(--panel);color:var(--text);border:1px solid transparent}
 .focus-card .segmented button.chosen:disabled{opacity:1;color:var(--accent-text)}
 
-@media(max-width:860px){.v2.compact-mobile .detail-navigation{top:-10px;padding:5px 0;margin:0 0 8px;gap:2px}.v2.compact-mobile .detail-navigation button{min-height:44px;padding:5px 7px}}
+@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .detail-navigation{top:-10px;padding:5px 0;margin:0 0 8px;gap:2px}:is(.v2,.v3-shell).compact-mobile .detail-navigation button{min-height:44px;padding:5px 7px}}
 
 /* Weekly scheduling is a compact selection group, not a distributed toolbar. */
 .habit-plan-weekdays{display:flex;flex-wrap:wrap;gap:var(--space-1);margin-block:var(--space-1) var(--space-2)}

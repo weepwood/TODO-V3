@@ -693,7 +693,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      await page.getByRole('button',{name:'同步',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     };
-    const selectModule=async name=>{await page.getByRole('button',{name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
+    const selectModule=async name=>{await page.locator('.sidebar').getByRole('button',{name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
     await seriesPanel.getByLabel('业务名称').fill('Completion chain UI');
     await seriesPanel.getByLabel('业务目标清单').selectOption({label:'UI Project'});
@@ -962,6 +962,54 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();assert.equal((await remote.bootstrap()).rows.filter(r=>r.kind==='task'&&r.occurrence?.seriesId===rule.id).length,2);
     console.log('V3_REACT_ADVANCED_RECURRENCE_OK '+engine.name());
 
+
+    // Shared original shell and editing components use the real V3 port.
+    await page.locator('.app.v3-shell').waitFor();
+    const side=page.getByRole('button',{name:'隐藏清单栏',exact:true});
+    await side.click();assert.equal(await page.locator('.app.v3-shell').getAttribute('data-sidebar-hidden'),'true');
+    await page.getByRole('button',{name:'显示清单栏',exact:true}).click();
+    const inspectorClose=page.getByRole('button',{name:'关闭详情',exact:true});
+    if(await inspectorClose.isVisible())await inspectorClose.click();
+    await page.locator('.sidebar').getByRole('button',{name:'Inbox',exact:true}).click();
+    await page.getByLabel('新任务名称').fill('Integrated attachment UI');
+    await page.getByRole('button',{name:'创建任务',exact:true}).click();
+    await page.getByLabel('任务标题').waitFor();
+    await page.getByRole('button',{name:'展开编辑',exact:true}).click();
+    await page.getByLabel('工作台备注源码',{exact:true}).fill('# Shared editor');
+    await page.getByRole('button',{name:'应用备注',exact:true}).click();
+    await page.getByRole('button',{name:'保存任务',exact:true}).click();
+    await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
+    const attach=page.getByRole('region',{name:'附件管理',exact:true});
+    const bytes=Buffer.from('Verified attachment bytes from the integrated editor');
+    await attach.getByLabel('选择附件文件',{exact:true}).setInputFiles({name:'fixture.bin',mimeType:'application/octet-stream',buffer:bytes});
+    await attach.getByText('清单及文件已保存本机，请同步附件上传文件。',{exact:true}).waitFor();
+    await attach.getByRole('button',{name:'同步附件 fixture.bin',exact:true}).click();
+    await attach.getByText('文件已由云端确认',{exact:true}).waitFor();
+    const integratedRows=(await remote.bootstrap()).rows;
+    const integratedTask=integratedRows.find(r=>r.kind==='task'&&r.title==='Integrated attachment UI');
+    assert.equal(integratedTask.notes,'# Shared editor');
+    const integratedFile=integratedRows.find(r=>r.kind==='attachment'&&r.taskId===integratedTask.id);
+    assert.ok(integratedFile);
+    const downloaded=await createV3AttachmentTransport(url,remoteScope,async()=>'one').download(integratedFile);
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),bytes);
+    await attach.getByRole('button',{name:'归档附件 fixture.bin',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===integratedFile.id).archived,true);
+    await attach.getByRole('button',{name:'恢复附件 fixture.bin',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===integratedFile.id).archived,false);
+    await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    await page.getByRole('button',{name:'新建分类',exact:true}).click();
+    await page.getByRole('menuitem',{name:'新建文件夹',exact:true}).click();
+    await page.getByLabel('分类名称',{exact:true}).fill('Integrated folder');
+    await page.getByRole('button',{name:'保存分类',exact:true}).click();
+    await page.locator('.sidebar').getByRole('button',{name:'Integrated folder',exact:true}).waitFor();
+    await page.getByRole('button',{name:'清单操作 UI Project',exact:true}).click();
+    await page.getByRole('menuitem',{name:'移动到文件夹',exact:true}).click();
+    await page.getByRole('combobox',{name:'所属文件夹',exact:true}).click();
+    await page.getByRole('option',{name:'Integrated folder',exact:true}).click();
+    await page.getByRole('button',{name:'保存分类',exact:true}).click();await syncUi();
+    const folderRows=(await remote.bootstrap()).rows;
+    assert.equal(folderRows.find(r=>r.kind==='list'&&r.name==='UI Project').folderId,folderRows.find(r=>r.kind==='folder'&&r.name==='Integrated folder').id);
+    console.log('V3_REACT_SHARED_SHELL_EDITOR_ATTACHMENTS_CATALOG_OK '+engine.name());
 
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
@@ -1488,7 +1536,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const authoritative=createV3Transport(new URL(url.origin+'/functions/v1/todo-v3-sync'),actualScope,async()=>fixtureToken);
     assert.ok((await authoritative.bootstrap()).rows.some(r=>r.kind==='task'&&r.title===title));
     await page.getByRole('button',{name:'设备管理',exact:true}).click();await page.getByRole('region',{name:'设备管理'}).getByText('本机',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.getByRole('region',{name:'设备管理'}).getByRole('button',{name:'关闭',exact:true}).click();
     // Use the installed worker and cached build while offline.
     await context.setOffline(true);
     await page.reload({waitUntil:'domcontentloaded'});

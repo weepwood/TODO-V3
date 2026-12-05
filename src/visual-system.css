@@ -1,12 +1,12 @@
 /* Semantic visual primitives shared by the business workspaces. */
-.v2 .sidebar .search{border-radius:9px}
+:is(.v2,.v3-shell) .sidebar .search{border-radius:9px}
 
-.v2 .toolbar .primary,.v2 .toolbar-add{border-radius:var(--radius-control);box-shadow:none}
-.v2 .task-content>.heading{border-bottom:0;margin-bottom:14px}
-.v2 .quick-add{border-radius:10px}
-.v2 .detail-group{border-bottom:0;padding-bottom:12px}
-.v2 .detail-group+.detail-group{border-top:1px solid var(--line)}
-.v2 .detail-content .detail-kicker{letter-spacing:.01em}
+:is(.v2,.v3-shell) .toolbar .primary,:is(.v2,.v3-shell) .toolbar-add{border-radius:var(--radius-control);box-shadow:none}
+:is(.v2,.v3-shell) .task-content>.heading{border-bottom:0;margin-bottom:14px}
+:is(.v2,.v3-shell) .quick-add{border-radius:10px}
+:is(.v2,.v3-shell) .detail-group{border-bottom:0;padding-bottom:12px}
+:is(.v2,.v3-shell) .detail-group+.detail-group{border-top:1px solid var(--line)}
+:is(.v2,.v3-shell) .detail-content .detail-kicker{letter-spacing:.01em}
 .board-column,.habit-row,.focus-card,.calendar-agenda,.work-budget,.planner-overview{border-radius:var(--surface-radius);box-shadow:var(--surface-shadow)}
 .board-column{border-color:transparent;background:var(--panel)}
 .board-column h3{border-bottom:0;margin-bottom:8px;padding-bottom:0}
@@ -29,8 +29,8 @@
 .note-workbench .w-md-editor-toolbar button,.visual-note-toolbar button{min-height:30px;min-width:28px}
 @media(max-width:860px){
  .planner .planner-hours{padding:10px}
- .v2.compact-mobile .task-content>.heading{margin-bottom:10px}
- .v2.compact-mobile .detail-navigation{border-bottom:1px solid var(--line)}
+ :is(.v2,.v3-shell).compact-mobile .task-content>.heading{margin-bottom:10px}
+ :is(.v2,.v3-shell).compact-mobile .detail-navigation{border-bottom:1px solid var(--line)}
  .note-mode{flex-wrap:wrap}
  .note-reading{min-height:320px;max-height:60dvh;font-size:16px;padding:18px 16px}
  .note-workbench .w-md-editor-toolbar button,.visual-note-toolbar button{min-height:40px;min-width:38px}

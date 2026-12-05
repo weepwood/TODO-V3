@@ -1,25 +1,25 @@
 /* Interaction and control refinements. Loaded after workbench.css to preserve cascade. */
-.v2{--control-radius:var(--radius-control);--control-gap:6px}
-.v2 :is(.secondary,.primary,.sort select,.bulk-bar select,.bulk-bar input,.calendar-info input,.planner-hours input){border-radius:var(--control-radius);min-height:var(--control-height)}
-.v2 .toolbar{gap:var(--control-gap);border-bottom:1px solid var(--line)}
-.v2 .heading .eyebrow{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:500}
-.v2 .heading h1{font-weight:650;letter-spacing:-.035em}
-.v2 .quick-add{border-radius:9px;transition:border-color .14s,box-shadow .14s}
-.v2 .quick-add:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent)}
-.v2 .task-shortcut-hint{display:flex;align-items:center;gap:13px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:8px 0 2px}
-.v2 .task-shortcut-hint kbd{font:inherit;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text)}
+:is(.v2,.v3-shell){--control-radius:var(--radius-control);--control-gap:6px}
+:is(.v2,.v3-shell) :is(.secondary,.primary,.sort select,.bulk-bar select,.bulk-bar input,.calendar-info input,.planner-hours input){border-radius:var(--control-radius);min-height:var(--control-height)}
+:is(.v2,.v3-shell) .toolbar{gap:var(--control-gap);border-bottom:1px solid var(--line)}
+:is(.v2,.v3-shell) .heading .eyebrow{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:500}
+:is(.v2,.v3-shell) .heading h1{font-weight:650;letter-spacing:-.035em}
+:is(.v2,.v3-shell) .quick-add{border-radius:9px;transition:border-color .14s,box-shadow .14s}
+:is(.v2,.v3-shell) .quick-add:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent)}
+:is(.v2,.v3-shell) .task-shortcut-hint{display:flex;align-items:center;gap:13px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:8px 0 2px}
+:is(.v2,.v3-shell) .task-shortcut-hint kbd{font:inherit;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text)}
 
-.v2 .task-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:5px}
-.v2 .list-caption{font-weight:600;letter-spacing:.01em}
-.v2 .nav-row.active{font-weight:600}
-.v2 .detail-header{border-bottom:1px solid var(--line);min-height:48px}
-.v2 .detail-title textarea{line-height:1.45}
-.v2 .detail-extra{border-top:1px solid var(--line)}
-.v2 .calendar-wrap{container-type:inline-size}
+:is(.v2,.v3-shell) .task-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:5px}
+:is(.v2,.v3-shell) .list-caption{font-weight:600;letter-spacing:.01em}
+:is(.v2,.v3-shell) .nav-row.active{font-weight:600}
+:is(.v2,.v3-shell) .detail-header{border-bottom:1px solid var(--line);min-height:48px}
+:is(.v2,.v3-shell) .detail-title textarea{line-height:1.45}
+:is(.v2,.v3-shell) .detail-extra{border-top:1px solid var(--line)}
+:is(.v2,.v3-shell) .calendar-wrap{container-type:inline-size}
 @container (min-width:800px){.calendar-workspace.with-agenda{grid-template-columns:minmax(0,1fr) minmax(185px,240px)}}
 @container (max-width:799px){.calendar-workspace.with-agenda{grid-template-columns:minmax(0,1fr)}.calendar-agenda{max-height:350px}}
-@media(pointer:coarse){.v2 .task-shortcut-hint{display:none}}
-@media(prefers-reduced-motion:reduce){.v2 .quick-add{transition:none}}
+@media(pointer:coarse){:is(.v2,.v3-shell) .task-shortcut-hint{display:none}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .quick-add{transition:none}}
 .work-budget{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:14px;background:var(--panel)}
 .work-budget>div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}.work-budget>div span{color:var(--muted);font-variant-numeric:tabular-nums}.work-budget progress{width:100%;height:7px;accent-color:var(--accent);border:0;appearance:none;-webkit-appearance:none;background:var(--line);border-radius:999px;overflow:hidden}.work-budget p{margin:0;overflow-wrap:anywhere}
 .backlog-filter{display:grid;gap:6px;margin:8px 0 12px}.backlog-filter>select{min-width:0;width:100%;padding:7px 9px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:7px;font-size:12px}
@@ -28,11 +28,11 @@
 .work-budget progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
 
 /* V1.1 task capture and planner continuity */
-.v2 .agenda-drag{display:grid;place-items:center;width:22px;min-height:28px;flex:none;cursor:grab;touch-action:none;color:var(--muted);border-radius:5px;font-size:18px}
-.v2 .agenda-drag:is(:hover,:focus-visible){background:var(--active);color:var(--accent-text)}
-.v2 .agenda-drag:active{cursor:grabbing}
-.v2 .dialog-actions{flex-wrap:wrap}
-@media(pointer:coarse){.v2 .agenda-drag{width:30px;min-height:36px}}
+:is(.v2,.v3-shell) .agenda-drag{display:grid;place-items:center;width:22px;min-height:28px;flex:none;cursor:grab;touch-action:none;color:var(--muted);border-radius:5px;font-size:18px}
+:is(.v2,.v3-shell) .agenda-drag:is(:hover,:focus-visible){background:var(--active);color:var(--accent-text)}
+:is(.v2,.v3-shell) .agenda-drag:active{cursor:grabbing}
+:is(.v2,.v3-shell) .dialog-actions{flex-wrap:wrap}
+@media(pointer:coarse){:is(.v2,.v3-shell) .agenda-drag{width:30px;min-height:36px}}
 
 /* Shared action and field surfaces, including Radix portals outside .app. */
 .dialog-description{font-size:12px;line-height:1.6;color:var(--muted);margin:0 0 15px}
@@ -45,8 +45,8 @@
 .capture-preview{display:grid;gap:4px;margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow-wrap:anywhere}
 .capture-preview strong{font-size:13px;font-weight:600}.capture-preview small{font-size:12px;color:var(--muted)}
 
-.v2 .detail-content .field{display:grid;grid-template-columns:minmax(76px,1fr) minmax(0,1.3fr);gap:8px;align-items:center}
-.v2 .detail-content .field>:last-child{justify-self:stretch;min-width:0;max-width:100%}
+:is(.v2,.v3-shell) .detail-content .field{display:grid;grid-template-columns:minmax(76px,1fr) minmax(0,1.3fr);gap:8px;align-items:center}
+:is(.v2,.v3-shell) .detail-content .field>:last-child{justify-self:stretch;min-width:0;max-width:100%}
 
 
 /* Bounded date and time controls. Command palette layout belongs to command-points.css. */
@@ -57,14 +57,14 @@
 /* Motion is intentionally limited to composited entry and control feedback.
    Width changes during pointer resizing must follow the pointer immediately. */
 @media(prefers-reduced-motion:no-preference){
- .v2 .detail-enter{animation:detail-reveal var(--motion-popup) var(--motion-ease)}
+ :is(.v2,.v3-shell) .detail-enter{animation:detail-reveal var(--motion-popup) var(--motion-ease)}
  @keyframes detail-reveal{from{opacity:.6;transform:translateX(8px)}to{opacity:1;transform:translateX(0)}}
- .v2 .panel-handle{transition:background-color 120ms,opacity 120ms}
- .v2 .task-row,.v2 .agenda-task{transition:background-color 120ms,box-shadow 120ms}
+ :is(.v2,.v3-shell) .panel-handle{transition:background-color 120ms,opacity 120ms}
+ :is(.v2,.v3-shell) .task-row,:is(.v2,.v3-shell) .agenda-task{transition:background-color 120ms,box-shadow 120ms}
 }
 .resizing-panels .detail-enter{animation:none}
 .resizing-panels .panel-handle{transition:none}
-@media(prefers-reduced-motion:reduce){.v2 .detail-enter,.v2 .task-row,.v2 .agenda-task,.v2 .panel-handle{animation:none;transition:none}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .detail-enter,:is(.v2,.v3-shell) .task-row,:is(.v2,.v3-shell) .agenda-task,:is(.v2,.v3-shell) .panel-handle{animation:none;transition:none}}
 
 /* Shared scheduling inputs and compact navigation. */
 .date-direct input,.agenda-time input{min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text)}
@@ -76,14 +76,14 @@
  @keyframes fade-out{to{opacity:0}}
  @keyframes dialog-out{from{opacity:1;transform:translate(-50%,-50%) scale(1)}to{opacity:0;transform:translate(-50%,-49%) scale(.985)}}
 }
-@media(prefers-reduced-motion:reduce){.v2 .task-row{transition:none!important}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .task-row{transition:none!important}}
 
 /* Alpha module summaries, empty states and interruptible detail exit. */
 .column-empty{min-height:82px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;padding:12px;border:0;color:var(--muted);font-size:12px;text-align:center}
 .column-empty small{font-size:11px}
 .habits-view .empty,.focus-view .empty{padding:30px 16px;border:1px dashed var(--line);border-radius:9px;margin-top:12px}
 .stat-note{margin:6px 0 0}
-@media(prefers-reduced-motion:no-preference){.v2 .detail-exit{animation:detail-dismiss var(--motion-exit) ease-in both;pointer-events:none}@keyframes detail-dismiss{to{opacity:0;transform:translateX(8px)}}}
+@media(prefers-reduced-motion:no-preference){:is(.v2,.v3-shell) .detail-exit{animation:detail-dismiss var(--motion-exit) ease-in both;pointer-events:none}@keyframes detail-dismiss{to{opacity:0;transform:translateX(8px)}}}
 
 /* Signed task points: color is supplementary to the explicit numeric sign. */
 .points-positive{color:#177b52}.points-negative{color:#b84450}
@@ -112,8 +112,8 @@
 
 .update-panel{display:grid;gap:9px}.update-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.update-heading h3,.update-heading p{margin:0}.update-panel progress{width:100%;accent-color:var(--accent)}.update-panel .update-release{border:1px solid var(--line);padding:12px;border-radius:8px;overflow-wrap:anywhere}.update-release p{white-space:pre-wrap;max-height:180px;overflow:auto;margin:6px 0}.update-panel>p{margin:0}.update-panel a{color:var(--accent)}
 
-:root[data-font=small] .v2 .inline-title-editor input{font-size:12px}
-:root[data-font=large] .v2 .inline-title-editor input,.v2.compact-mobile .inline-title-editor input{font-size:15px}
+:root[data-font=small] :is(.v2,.v3-shell) .inline-title-editor input{font-size:12px}
+:root[data-font=large] :is(.v2,.v3-shell) .inline-title-editor input,:is(.v2,.v3-shell).compact-mobile .inline-title-editor input{font-size:15px}
 
 /* Decorative exit shell: outside the scrolling layout, clipped to the list,
    never a second task row or a keyboard/pointer target. */
@@ -124,14 +124,14 @@
 @media(prefers-reduced-motion:reduce){.task-list-exit-layer{display:none}}
 
 /* Shared detail visuals never participate in layout or focus order. */
-.v2 .details[data-detail-motion-managed=true],.v2.compact-mobile .details[data-detail-motion-managed=true]{animation:none}
+:is(.v2,.v3-shell) .details[data-detail-motion-managed=true],:is(.v2,.v3-shell).compact-mobile .details[data-detail-motion-managed=true]{animation:none}
 .detail-shared-layer{position:fixed;inset:0;z-index:31;overflow:hidden;pointer-events:none;user-select:none}
 .detail-shared-part{position:absolute;box-sizing:border-box;transform-origin:0 0;pointer-events:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .detail-shared-part[data-shared-part=check]{display:grid;place-items:center}
 @media(prefers-reduced-motion:reduce){.detail-shared-layer{display:none}}
 
-.v2 .detail-loading-title{flex:1;min-width:0;font-size:20px;font-weight:600;line-height:1.4;letter-spacing:-.2px;white-space:pre-wrap;padding-inline:2px}
-.v2.compact-mobile .detail-loading-title{font-size:19px}
+:is(.v2,.v3-shell) .detail-loading-title{flex:1;min-width:0;font-size:20px;font-weight:600;line-height:1.4;letter-spacing:-.2px;white-space:pre-wrap;padding-inline:2px}
+:is(.v2,.v3-shell).compact-mobile .detail-loading-title{font-size:19px}
 
 /* Real-height disclosure transitions: remove clipping after settlement. */
 [data-disclosure-moving]{overflow:hidden;overflow:clip}

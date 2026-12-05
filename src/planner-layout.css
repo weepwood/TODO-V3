@@ -23,8 +23,8 @@
  .planner .work-budget{padding:10px 12px;margin-bottom:10px}
  .planner .planner-overview{margin-bottom:10px}
 }
-.v2 .timeline{position:relative}
-.v2 .planner-gesture-capacity{position:absolute;top:0;inset-inline-end:0;z-index:5;pointer-events:none;max-width:85%;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--space-2);box-shadow:0 2px 8px #0001}
+:is(.v2,.v3-shell) .timeline{position:relative}
+:is(.v2,.v3-shell) .planner-gesture-capacity{position:absolute;top:0;inset-inline-end:0;z-index:5;pointer-events:none;max-width:85%;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--space-2);box-shadow:0 2px 8px #0001}
 .weekly-hours-row{display:grid;grid-template-columns:minmax(65px,1fr) minmax(0,1.4fr) minmax(0,1.4fr);align-items:center;gap:8px}
 .weekly-hours-row>.compact-checkbox{white-space:nowrap}
 @media(max-width:520px){.weekly-hours-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.weekly-hours-row>.compact-checkbox{grid-column:1/-1}}

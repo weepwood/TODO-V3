@@ -258,7 +258,7 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 /* List identity and icon customization: list color never owns the selection marker. */
 .list-icon-symbol,.list-icon-emoji{flex:none;display:inline-flex;align-items:center;justify-content:center}
 .list-icon-emoji{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
-.v2 .nav-row>.list-icon-emoji{flex:none;overflow:visible}
+:is(.v2,.v3-shell) .nav-row>.list-icon-emoji{flex:none;overflow:visible}
 .task-list-identity{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;max-width:128px;justify-content:flex-end;color:var(--muted);font-size:11px;white-space:nowrap}
 .task-list-name{overflow:hidden;text-overflow:ellipsis;min-width:0;color:color-mix(in srgb,var(--list-color) 55%,var(--text))}
 .task-list-identity .list-icon-symbol{color:var(--list-color)}

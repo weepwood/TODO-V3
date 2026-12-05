@@ -21,6 +21,7 @@ import {GlisseContext,useGlisseRuntime} from '../../design-system/glisse-runtime
 import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from '../../components/useCompactLayout.js';
 import {Modal} from '../../ui.jsx';
+import {accountUiPreferences} from './ui-preferences.ts';
 import {V3TaskWorkspace} from '../../features/tasks/v3/TaskWorkspace.tsx';
 
 // Explicit build opt-in only. No automatic fallback to V2 or conversion of
@@ -34,7 +35,8 @@ function ordered<T>(fn:()=>Promise<T>):Promise<T>{
 function AuthenticatedHost({owner}:{owner:string}){
  const appearancePort=useMemo(()=>({getItem:(key:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');return window.localStorage.getItem('todo-account:'+owner+':'+key)},setItem:(key:string,value:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');window.localStorage.setItem('todo-account:'+owner+':'+key,value)}}),[owner]);
  const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
- const [appearanceOpen,setAppearanceOpen]=useState(false);
+ const [appearanceOpen,setAppearanceOpen]=useState(false),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
+ const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[owner]);
  // Theme is a V3-only presentation preference, not a V2 domain snapshot.
  const themeKey='todo-v3-theme:'+owner;
  const [theme,setTheme]=useState(()=>{try{return window.localStorage.getItem(themeKey)==='dark'?'dark':'light'}catch{return 'light'}});
@@ -83,9 +85,11 @@ function AuthenticatedHost({owner}:{owner:string}){
   catch(e){setError(String(e));setClosing(false)}
  };
  return <GlisseContext.Provider value={runtime}><div className="v3-account-host">{appearance.value.material==='glisse'&&<GlisseBackdrop theme={theme}/>}
-  <header className="v3-account-toolbar"><span>{preview?'V3 独立预览':'V3 数据工作空间'} · {native?'SQLite':'IndexedDB'}</span>{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<span role="status">{({idle:'自动同步已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}{sync.message?' · '+sync.message:''}</span><button className="secondary" disabled={closing||!session} onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary" disabled={closing||!session} onClick={()=>setDevices(v=>!v)}>设备管理</button><button className="secondary" disabled={closing} onClick={()=>setAppearanceOpen(true)}>外观</button><button className="secondary" disabled={closing} onClick={()=>void logout()}>退出登录</button></header>
   {error&&<section className="account-gate"><p role="alert">{error}</p><button className="primary" disabled={closing} onClick={()=>setAttempt(n=>n+1)}>重新打开</button></section>}
-  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<><div className="v3-actions v3-host-tools"><QuickCapture host={session}/><PlatformTools host={session}/></div>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}<V3TaskWorkspace app={session.app}/></>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}
+  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace app={session.app} preferences={uiPreferences} attachments={session.attachments}
+   onRailTool={tool=>tool==='command'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):setAppearanceOpen(true)}
+   headerActions={<><span className="v3-sync-label" role="status">{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}{sync.message?' · '+sync.message:''}</span><button className="secondary compact" disabled={closing} onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary compact" disabled={closing} onClick={()=>setDevices(true)}>设备管理</button><button className="secondary compact" disabled={closing} onClick={()=>setAppearanceOpen(true)}>外观</button><button className="secondary compact" disabled={closing} onClick={()=>void logout()}>退出登录</button></>}
+   hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture host={session} openSignal={captureSignal}/><PlatformTools host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}
  <Modal description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined} open={appearanceOpen} onClose={()=>setAppearanceOpen(false)} title="工作台外观"><div className="button-grid"><button className="secondary" aria-pressed={theme==='light'} onClick={()=>setTheme('light')}>浅色</button><button className="secondary" aria-pressed={theme==='dark'} onClick={()=>setTheme('dark')}>深色</button></div><AppearanceSettings appearance={appearance}/></Modal></div></GlisseContext.Provider>;
 }
 const gateQuit=async()=>()=>{};

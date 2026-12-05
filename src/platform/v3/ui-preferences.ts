@@ -1,0 +1,14 @@
+import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
+import {uuid} from '../../core/v3/contracts.ts';
+// Local UI-only state. No legacy domain snapshot keys can be read or written.
+const keys=new Set(['todo-panel-layout-v1','todo-detail-density-v1','todo-detail-order-v1','todo-v3-sidebar-v1']);
+export function accountUiPreferences(owner:string,storage:Storage):UiPreferences{
+ uuid(owner,'account');
+ const path=(key:string)=>{
+  if(!keys.has(key)&&!/^todo-note-draft-v1:[0-9a-f-]{36}$/.test(key))throw Error('unsupported UI preference');
+  if(key.startsWith('todo-note-draft-v1:'))uuid(key.slice('todo-note-draft-v1:'.length),'entity');
+  // Never collide with old task draft or other V2 domain data.
+  return 'todo-v3-ui:'+owner+':'+key;
+ };
+ return {getItem:key=>storage.getItem(path(key)),setItem:(key,value)=>storage.setItem(path(key),value),removeItem:key=>storage.removeItem(path(key))};
+}

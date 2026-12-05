@@ -3,12 +3,12 @@ import {GlisseNavigationLens} from '../design-system/GlisseNavigationLens.jsx';
 import React from 'react';
 import {ListTodo,MoreHorizontal,Command,Bell,Settings} from 'lucide-react';
 import {Menu} from '../ui.jsx';
-export function DesktopNav({modules,pinned,module,onModule,onDialog}){
+export function DesktopNav({modules,pinned,module,onModule,onDialog,tools=true}){
  const runtime=useGlisse(),Glass=runtime.library?.Glass;
  const primary=pinned.map(key=>modules.find(m=>m[0]===key)).filter(Boolean);
  const secondary=modules.filter(([key])=>!pinned.includes(key)),activeMore=secondary.some(([key])=>key===module),activeLabel=secondary.find(([key])=>key===module)?.[1];
  return <nav className="rail" aria-label="桌面主导航">{Glass&&<Glass className="todo-glass-layer" data-glisse-refraction="off" variant="regular" aria-hidden="true"/>}{Glass&&!runtime.flat&&<GlisseNavigationLens activeKey={module}/>}<div className="brand-icon"><ListTodo size={22}/></div>
  {primary.map(([key,label,Icon])=><button key={key} type="button" title={label} aria-label={label} aria-pressed={module===key} className={module===key?'active':''} onClick={()=>onModule(key)}><Icon size={20}/></button>)}
  {secondary.length>0&&<Menu trigger={<button type="button" title={activeMore?'更多工作台 · '+activeLabel:'更多工作台'} aria-label="更多工作台" aria-pressed={activeMore} className={activeMore?'active':''}><MoreHorizontal size={20}/></button>} items={secondary.map(([key,label,Icon])=>({label,icon:Icon,checked:module===key,current:module===key,run:()=>onModule(key)}))}/>}
- <div className="grow"/><button type="button" title="命令面板" aria-label="命令面板" onClick={()=>onDialog('command')}><Command size={19}/></button><button type="button" title="提醒" aria-label="提醒" onClick={()=>onDialog('notifications')}><Bell size={19}/></button><button type="button" title="设置" aria-label="设置" onClick={()=>onDialog('settings')}><Settings size={19}/></button></nav>;
+ <div className="grow"/>{tools&&<><button type="button" title="命令面板" aria-label="命令面板" onClick={()=>onDialog('command')}><Command size={19}/></button><button type="button" title="提醒" aria-label="提醒" onClick={()=>onDialog('notifications')}><Bell size={19}/></button><button type="button" title="设置" aria-label="设置" onClick={()=>onDialog('settings')}><Settings size={19}/></button></>}</nav>;
 }

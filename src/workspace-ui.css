@@ -11,27 +11,27 @@
 .datetime-date-label .date-trigger{width:100%;min-width:0}
 .datetime-date-label .date-trigger[data-state=open],.datetime-date-label .date-trigger:focus-visible{border-color:var(--accent)}
 .extra-reminder .datetime-trigger{flex:1}
-.v2 .detail-content .field .number-control{width:100%}
-.v2 .sidebar .nav-row.active{font-weight:600}
-.v2 .sidebar .nav-row{border-radius:7px}
-.v2 .task-content .heading{border-bottom-color:var(--line)}
-.v2 .task-group .list-caption{font-weight:600;letter-spacing:.01em}
-.v2 .detail-group .detail-kicker{color:var(--text);font-size:13px}
-.v2 .task-row .task-more{opacity:.6}
-.v2 .task-row:hover .task-more,.v2 .task-row:focus-within .task-more{opacity:1}
+:is(.v2,.v3-shell) .detail-content .field .number-control{width:100%}
+:is(.v2,.v3-shell) .sidebar .nav-row.active{font-weight:600}
+:is(.v2,.v3-shell) .sidebar .nav-row{border-radius:7px}
+:is(.v2,.v3-shell) .task-content .heading{border-bottom-color:var(--line)}
+:is(.v2,.v3-shell) .task-group .list-caption{font-weight:600;letter-spacing:.01em}
+:is(.v2,.v3-shell) .detail-group .detail-kicker{color:var(--text);font-size:13px}
+:is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
+:is(.v2,.v3-shell) .task-row:hover .task-more,:is(.v2,.v3-shell) .task-row:focus-within .task-more{opacity:1}
 @media(max-width:860px){
  .datetime-trigger{min-height:44px;font-size:13px}
  .datetime-date-label .date-trigger,.datetime-actions button{min-height:44px}
- .v2.compact-mobile .task-row .task-more{opacity:1}
- .v2.compact-mobile .detail-content .extra-reminder{gap:6px}
- .v2.compact-mobile .detail-content .extra-reminder>.icon-button{width:44px;height:44px;flex:none}
+ :is(.v2,.v3-shell).compact-mobile .task-row .task-more{opacity:1}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .extra-reminder{gap:6px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .extra-reminder>.icon-button{width:44px;height:44px;flex:none}
 }
-.v2 .bulk-bar[data-has-selection=true]{padding:9px 10px;gap:7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);align-items:center}
-.v2 .bulk-bar[data-has-selection=true]>.text-link{min-height:30px;padding:4px 6px;border-radius:6px;white-space:nowrap}
-.v2 .bulk-bar[data-has-selection=true]>.text-link:hover{background:var(--hover)}
-.v2 .bulk-bar .bulk-points{display:inline-flex;align-items:center;gap:4px}
-.v2 .bulk-bar .bulk-points .number-control{width:136px}
-@media(max-width:860px){.v2.compact-mobile .bulk-bar[data-has-selection=true]>.text-link{min-height:44px}.v2.compact-mobile .bulk-bar .bulk-points input{height:44px;font-size:16px}}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]{padding:9px 10px;gap:7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);align-items:center}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link{min-height:30px;padding:4px 6px;border-radius:6px;white-space:nowrap}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link:hover{background:var(--hover)}
+:is(.v2,.v3-shell) .bulk-bar .bulk-points{display:inline-flex;align-items:center;gap:4px}
+:is(.v2,.v3-shell) .bulk-bar .bulk-points .number-control{width:136px}
+@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .bulk-bar[data-has-selection=true]>.text-link{min-height:44px}:is(.v2,.v3-shell).compact-mobile .bulk-bar .bulk-points input{height:44px;font-size:16px}}
 
 .datetime-date-label .date-trigger svg:last-child{margin-left:auto}
 

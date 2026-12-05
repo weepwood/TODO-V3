@@ -7,7 +7,7 @@ const core=resolve(root,'src/core');
 const v3UI=resolve(root,'src/features/tasks/v3');
 const v3Core=resolve(core,'v3');
 const v3Services=resolve(root,'src/services/v3');
-const sharedV3UI=new Set(['src/ui.jsx','src/design-system/Controls.jsx','src/components/SidebarRow.jsx','src/components/TaskTitle.jsx','src/components/DetailSurface.jsx','src/components/useTaskListMotion.js','src/components/useCompactLayout.js','src/features/tasks/TaskRowParts.jsx'].map(p=>resolve(root,p)));
+const sharedV3UI=new Set(['src/ui.jsx','src/design-system/Controls.jsx','src/components/SidebarRow.jsx','src/components/TaskTitle.jsx','src/components/DetailSurface.jsx','src/components/useTaskListMotion.js','src/components/useCompactLayout.js','src/features/tasks/TaskRowParts.jsx','src/layouts/DesktopNav.jsx','src/layouts/mobile/MobileNav.jsx','src/layouts/WorkspaceSidebar.jsx','src/layouts/SidebarSortable.jsx','src/panel-layout.jsx','src/detail-tools.jsx','src/components/DetailSection.jsx','src/components/useDetailDensity.js','src/components/useDetailMotion.js','src/components/SmartSelect.jsx','src/components/EditableProperty.jsx','src/components/DatePicker.jsx','src/components/TimeControl.jsx','src/design-system/Disclosure.jsx'].map(p=>resolve(root,p)));
 const approvedPureServices=new Set(['src/services/cloud-core.js','src/services/sync-durability.js'].map(p=>resolve(root,p)));
 const inside=(dir,path)=>path.startsWith(dir+sep);
 function walk(node,fn){
@@ -46,7 +46,7 @@ export function inspectV3UIImports(source,file){
   if(spec?.type!=='StringLiteral'){fail(node,'nonliteral V3 UI dependency');return}
   const value=spec.value;
   if(!value.startsWith('.')){
-   if(!['react','react-dom','react-dom/client','lucide-react'].includes(value))fail(node,'unapproved V3 UI dependency: '+value);
+   if(!['react','react-dom','react-dom/client','lucide-react','@dnd-kit/core','@dnd-kit/sortable','@dnd-kit/utilities'].includes(value))fail(node,'unapproved V3 UI dependency: '+value);
    return;
   }
   const target=resolve(dirname(file),value);

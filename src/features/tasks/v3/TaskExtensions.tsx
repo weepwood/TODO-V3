@@ -6,6 +6,8 @@ import {validFieldValue,canonical} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
 import {localDay} from './BusinessWorkspace.tsx';
 import type {Run} from './TaskOrganization.tsx';
+import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
+import {AttachmentPanel} from './AttachmentPanel.tsx';
 type Extensions=Awaited<ReturnType<V3Application['taskExtensions']>>;
 type Execute=(fn:()=>Command,done?:()=>void)=>void;
 export function advanceCommand(data:Pick<Extensions,'task'|'series'>,completedOn:string,newId:()=>EntityId=newEntityId):Command{
@@ -35,10 +37,11 @@ function FieldEditor({field,row,task,disabled,execute,onDirty}:{field:FieldRow;r
   </>}
  </div>;
 }
-export function TaskExtensionsEditor({app,task,version,disabled,run,onDirty}:{app:V3Application;task:TaskRow;version:Cursor;disabled:boolean;run:Run;onDirty:(dirty:boolean)=>void}){
+export function TaskExtensionsEditor({app,task,version,disabled,run,onDirty,attachments}:{app:V3Application;task:TaskRow;version:Cursor;disabled:boolean;run:Run;onDirty:(dirty:boolean)=>void;attachments?:AttachmentPort}){
+ const [attachmentBusy,setAttachmentBusy]=useState(false);
  const [dirtyFields,setDirtyFields]=useState<EntityId[]>([]);
  const reportDirty=useCallback((id:EntityId,dirty:boolean)=>setDirtyFields(prev=>dirty?prev.includes(id)?prev:[...prev,id]:prev.includes(id)?prev.filter(x=>x!==id):prev),[]);
- useEffect(()=>{onDirty(dirtyFields.length>0);return()=>onDirty(false)},[dirtyFields.length,onDirty]);
+ useEffect(()=>{onDirty(dirtyFields.length>0||attachmentBusy);return()=>onDirty(false)},[dirtyFields.length,attachmentBusy,onDirty]);
  const [data,setResult]=useState<Extensions|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const [reminderAfter,setReminderAfter]=useState<EntityId>(),[fieldAfter,setFieldAfter]=useState<EntityId>(),[attachmentAfter,setAttachmentAfter]=useState<EntityId>();
  const [reminder,setReminder]=useState(localDay()+'T09:00'),[completedOn,setCompletedOn]=useState<string|null>(null);
@@ -57,7 +60,7 @@ export function TaskExtensionsEditor({app,task,version,disabled,run,onDirty}:{ap
   {data.series&&<div className="v3-form"><h3>重复实例</h3><small>{data.series.title} · {data.series.frequency} · 实例 {task.occurrence?.day}</small>
    {task.occurrence?.mode==='completion'&&task.status==='pending'&&<><label>完成日期<input aria-label="重复完成日期" type="date" value={completionDay} onChange={e=>setCompletedOn(e.target.value)}/></label><button className="primary" disabled={locked||!completionDay} onClick={()=>execute(()=>advanceCommand(data,completionDay))}>完成并推进重复任务</button></>}
   </div>}
-  <div className="v3-form"><h3>提醒设置</h3><small>同步提醒配置；系统通知投递尚未接入。</small>
+  <div className="v3-form"><h3>提醒设置</h3><small>同步提醒配置；本机通知需在通知设置中启用。</small>
    {data.reminders.map(r=><div className="v3-actions" key={r.id}><span>{temporalLabel(r.when)}</span><button className="secondary" disabled={locked} onClick={()=>execute(()=>({type:'reminder.edit',id:r.id,baseRevision:r.revision,when:r.when,enabled:!r.enabled}))}>{r.enabled?'停用':'启用'}提醒 {temporalLabel(r.when)}</button></div>)}
    <form className="v3-form" onSubmit={e=>{e.preventDefault();execute(()=>({type:'reminder.create',id:newEntityId(),taskId:task.id,when:{kind:'floating',dateTime:reminder}}))}}><input aria-label="新提醒时间" type="datetime-local" value={reminder} onChange={e=>setReminder(e.target.value)}/><button className="secondary" type="submit" disabled={locked||!reminder}>添加提醒</button></form>
    {data.nextReminder&&<button className="secondary" disabled={locked} onClick={()=>setReminderAfter(data.nextReminder!)}>下一页提醒</button>}{reminderAfter&&<button className="secondary" disabled={locked} onClick={()=>setReminderAfter(undefined)}>首批提醒</button>}
@@ -72,9 +75,9 @@ export function TaskExtensionsEditor({app,task,version,disabled,run,onDirty}:{ap
    </form>
    {data.nextField&&<button className="secondary" disabled={locked||dirtyFields.length>0} onClick={()=>setFieldAfter(data.nextField!)}>下一页属性</button>}{fieldAfter&&<button className="secondary" disabled={locked||dirtyFields.length>0} onClick={()=>setFieldAfter(undefined)}>首批属性</button>}
   </div>
-  <div className="v3-form"><h3>附件清单</h3><small>仅展示同步元数据，文件传输需宿主提供已授权的附件服务。</small>
-   {data.attachments.map(a=><div className="v3-actions" key={a.id}><span>{a.name} · {a.size} 字节</span><button className="secondary" disabled={locked} onClick={()=>execute(()=>({type:'attachment.archive',id:a.id,baseRevision:a.revision,archived:!a.archived}))}>{a.archived?'恢复':'归档'}附件 {a.name}</button></div>)}
-   {data.nextAttachment&&<button className="secondary" disabled={locked} onClick={()=>setAttachmentAfter(data.nextAttachment!)}>下一页附件</button>}{attachmentAfter&&<button className="secondary" disabled={locked} onClick={()=>setAttachmentAfter(undefined)}>首批附件</button>}
+  <div className="v3-form">{attachments?<AttachmentPanel port={attachments} task={task} version={data.viewVersion} rows={data.attachments} disabled={locked} archive={a=>execute(()=>({type:'attachment.archive',id:a.id,baseRevision:a.revision,archived:!a.archived}))} onDirty={setAttachmentBusy}/>:<><h3>附件清单</h3><small>当前宿主仅提供元数据。</small>
+   {data.attachments.map(a=><div className="v3-actions" key={a.id}><span>{a.name} · {a.size} 字节</span><button className="secondary" disabled={locked} onClick={()=>execute(()=>({type:'attachment.archive',id:a.id,baseRevision:a.revision,archived:!a.archived}))}>{a.archived?'恢复':'归档'}附件 {a.name}</button></div>)}</>}
+   {data.nextAttachment&&<button className="secondary" disabled={locked||attachmentBusy} onClick={()=>setAttachmentAfter(data.nextAttachment!)}>下一页附件</button>}{attachmentAfter&&<button className="secondary" disabled={locked||attachmentBusy} onClick={()=>setAttachmentAfter(undefined)}>首批附件</button>}
   </div>
  </section>;
 }

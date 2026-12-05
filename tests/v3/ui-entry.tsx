@@ -1,19 +1,44 @@
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../src/services/v3/web-session.ts';
+import {boundAttachmentService} from '../../src/services/v3/attachment-service.ts';
 import {createV3Transport} from '../../src/services/v3/transport.ts';
 import type {Scope} from '../../src/services/v3/transport.ts';
 import {V3TaskWorkspace} from '../../src/features/tasks/v3/TaskWorkspace.tsx';
-import '../../src/styles.css';
 import '../../src/design-system/tokens.css';
+import '../../src/styles.css';
+import '../../src/design-system/overlays.css';
+import '../../src/workbench.css';
+import '../../src/workbench-interactions.css';
+import '../../src/layouts/mobile/android.css';
+import '../../src/product-ui.css';
+import '../../src/refined-ui.css';
+import '../../src/polished-ui.css';
+import '../../src/controls-ui.css';
+import '../../src/workspace-ui.css';
+import '../../src/business-views.css';
+import '../../src/visual-system.css';
+import '../../src/mobile-capture.css';
+import '../../src/planner-layout.css';
+import '../../src/command-points.css';
+import '../../src/shell-design.css';
+import '../../src/selection-detail.css';
+import '../../src/business-design.css';
+import '../../src/clean-rows.css';
+import '../../src/desktop-list-interaction.css';
+import '../../src/detail-sections.css';
+import '../../src/focus-appearance.css';
 import '../../src/design-system/controls.css';
+import '../../src/design-system/glisse-theme.css';
+import '../../src/design-system/native-appearance.css';
 // Only test harness imports this entry. No production session or credentials.
 export async function mount(owner:string,scope:Scope,token:string){
  if(!['127.0.0.1','localhost'].includes(location.hostname))throw Error('isolated UI fixture required');
  const session=await openV3WebSession(owner,scope,createV3Transport(new URL(location.origin+'/v3/sync'),scope,async()=>token));
  const node=document.getElementById('root');if(!node){await session.close();throw Error('missing root')}
  const root=createRoot(node);
- root.render(<V3TaskWorkspace app={session.app}/>);
- return {app:session.app,async close(){root.unmount();await session.close()}};
+ const attachments=boundAttachmentService(session.app,owner,scope,new URL(location.origin+'/v3/sync'),async()=>token);
+ root.render(<V3TaskWorkspace app={session.app} attachments={attachments}/>);
+ return {app:session.app,async close(){root.unmount();await attachments.close();await session.close()}};
 }
 
 import {openAccountHost,webAccountBinding} from '../../src/services/v3/account-host.ts';

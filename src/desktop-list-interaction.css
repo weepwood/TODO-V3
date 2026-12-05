@@ -1,24 +1,24 @@
 /* The desktop drag activator is attached to the row, not the viewport or
    the row's content flow. Its hit area stays in the existing left gutter. */
 @media(min-width:861px){
- .v2:not(.compact-mobile) .task-row{overflow:visible}
- .v2:not(.compact-mobile) .task-row .drag-handle{
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row{overflow:visible}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle{
   position:absolute;left:-21px;top:0;bottom:0;width:21px;min-width:21px;height:auto;
   padding:0;display:flex;align-items:center;justify-content:center;cursor:grab;
   opacity:0;pointer-events:auto;z-index:2;border-radius:6px;background:transparent;box-shadow:none
  }
- .v2:not(.compact-mobile) .task-row .drag-handle:hover,
- .v2:not(.compact-mobile) .task-row .drag-handle:focus-visible,
- .v2:not(.compact-mobile) .task-row:hover .drag-handle,
- .v2:not(.compact-mobile) .task-row[data-dragging=true] .drag-handle{opacity:1;pointer-events:auto}
- .v2:not(.compact-mobile) .task-row .drag-handle:hover{background:transparent;color:var(--accent-text)}
- .v2:not(.compact-mobile) .task-row:not(:hover):not([data-dragging=true]) .drag-handle:not(:focus-visible){opacity:0}
- html[data-input-modality=pointer] .v2:not(.compact-mobile) .task-row:not(:hover):not([data-dragging=true]) .drag-handle{opacity:0}
- .v2:not(.compact-mobile) .task-row .drag-handle:active{cursor:grabbing;background:transparent}
- .v2:not(.compact-mobile) .task-row{user-select:none}
- .v2:not(.compact-mobile) .task-row input{user-select:text}
- .v2:not(.compact-mobile) .task-row.checked{background:var(--active)}
- .v2:not(.compact-mobile) .task-row.checked:not(.selected)::before{opacity:1;height:var(--marker-active);background:var(--accent)}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle:hover,
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle:focus-visible,
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row:hover .drag-handle,
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row[data-dragging=true] .drag-handle{opacity:1;pointer-events:auto}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle:hover{background:transparent;color:var(--accent-text)}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row:not(:hover):not([data-dragging=true]) .drag-handle:not(:focus-visible){opacity:0}
+ html[data-input-modality=pointer] :is(.v2,.v3-shell):not(.compact-mobile) .task-row:not(:hover):not([data-dragging=true]) .drag-handle{opacity:0}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row .drag-handle:active{cursor:grabbing;background:transparent}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row{user-select:none}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row input{user-select:text}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row.checked{background:var(--active)}
+ :is(.v2,.v3-shell):not(.compact-mobile) .task-row.checked:not(.selected)::before{opacity:1;height:var(--marker-active);background:var(--accent)}
 }
 .task-view-trigger{width:36px;height:36px;border-radius:var(--radius-control);color:var(--muted)}
 .task-view-trigger[data-state=open]{background:var(--active);color:var(--accent-text)}

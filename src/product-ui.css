@@ -16,81 +16,81 @@
 .field .smart-select-trigger{width:100%;min-width:0}
 .sort .smart-select-trigger{max-width:150px}
 .backlog-filter .smart-select-trigger{width:100%}
-.v2 .task-content{scrollbar-gutter:stable}
-.v2 .heading{padding-bottom:15px;margin-bottom:16px;border-bottom:1px solid var(--line)}
-.v2 .heading h1{font-size:27px;letter-spacing:-.035em}
-.v2 .view-toolbar{gap:8px}
-.v2 .quick-add{margin-bottom:16px;min-height:46px}
-.v2 .detail-group{padding:14px 0 12px;border-bottom:1px solid var(--line)}
-.v2 .detail-group:first-child{padding-top:4px}
-.v2 .detail-group .detail-kicker{border:0;padding:0;font-size:12px;font-weight:650;color:var(--text);margin-bottom:10px}
-.v2 .detail-content .field{margin-bottom:9px}
-.v2 .detail-content .field>:last-child{max-width:100%;min-width:0}
-.v2 .detail-content .detail-group .points-hint{padding:0 0 6px}
-.v2 .detail-title{margin-bottom:13px}
+:is(.v2,.v3-shell) .task-content{scrollbar-gutter:stable}
+:is(.v2,.v3-shell) .heading{padding-bottom:15px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+:is(.v2,.v3-shell) .heading h1{font-size:27px;letter-spacing:-.035em}
+:is(.v2,.v3-shell) .view-toolbar{gap:8px}
+:is(.v2,.v3-shell) .quick-add{margin-bottom:16px;min-height:46px}
+:is(.v2,.v3-shell) .detail-group{padding:14px 0 12px;border-bottom:1px solid var(--line)}
+:is(.v2,.v3-shell) .detail-group:first-child{padding-top:4px}
+:is(.v2,.v3-shell) .detail-group .detail-kicker{border:0;padding:0;font-size:12px;font-weight:650;color:var(--text);margin-bottom:10px}
+:is(.v2,.v3-shell) .detail-content .field{margin-bottom:9px}
+:is(.v2,.v3-shell) .detail-content .field>:last-child{max-width:100%;min-width:0}
+:is(.v2,.v3-shell) .detail-content .detail-group .points-hint{padding:0 0 6px}
+:is(.v2,.v3-shell) .detail-title{margin-bottom:13px}
 @media(prefers-reduced-motion:no-preference){
- .v2 :is(.nav-row,.rail button,.icon-button,.primary,.secondary,.tag-chip),.smart-select-trigger,.settings-navigation button{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast),transform var(--ui-fast)}
+ :is(.v2,.v3-shell) :is(.nav-row,.rail button,.icon-button,.primary,.secondary,.tag-chip),.smart-select-trigger,.settings-navigation button{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast),transform var(--ui-fast)}
  /* Sortable rows delegate transform transitions to dnd-kit; the pointer
     source must not inherit the generic transform easing. */
- .v2 .task-row{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast)}
- .v2 :is(.primary,.secondary,.rail button,.icon-button):active:not(:disabled),.smart-select-trigger:active:not(:disabled){transform:scale(.97)}
- .v2 .task-content{animation:ui-workspace-in var(--motion-popup) var(--motion-ease)}
+ :is(.v2,.v3-shell) .task-row{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast)}
+ :is(.v2,.v3-shell) :is(.primary,.secondary,.rail button,.icon-button):active:not(:disabled),.smart-select-trigger:active:not(:disabled){transform:scale(.97)}
+ :is(.v2,.v3-shell) .task-content{animation:ui-workspace-in var(--motion-popup) var(--motion-ease)}
  @keyframes ui-workspace-in{from{opacity:.82;translate:0 3px}to{opacity:1;translate:0 0}}
 }
 @media(hover:hover) and (pointer:fine){.smart-select-trigger:hover{background:var(--hover)}.settings-navigation button:hover:not(.active){background:var(--hover)}}
 @media(max-width:860px){
- .app.v2.compact-mobile{--control-height:44px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
- .v2.compact-mobile .task-content{scrollbar-gutter:auto}
- .v2.compact-mobile .heading{gap:12px;align-items:flex-start;margin-bottom:14px}
- .v2.compact-mobile .heading h1{font-size:27px}
- .v2.compact-mobile .toolbar{min-height:58px;gap:4px;padding:0 8px}
- .v2.compact-mobile .toolbar .icon-button,.v2.compact-mobile .toolbar-add{width:44px;min-width:44px;height:44px;min-height:44px;flex:none}
- .v2.compact-mobile .toolbar-add{font-size:0;gap:0;padding:0;justify-content:center}
- .v2.compact-mobile .toolbar-add svg{width:22px;height:22px}
- .v2.compact-mobile .breadcrumb{display:none}
- .v2.compact-mobile .sidebar{left:env(safe-area-inset-left,0px);width:min(320px,88vw);padding:16px 12px;bottom:calc(66px + env(safe-area-inset-bottom,0px))}
- :root[data-density] .v2.compact-mobile .nav-row,.v2.compact-mobile .nav-row{min-height:46px;height:46px;font-size:14px}
- .v2.compact-mobile .nav-wrap>.icon-button{width:44px;height:44px}
- .v2.compact-mobile .mobile-nav{border-top:1px solid var(--line)}
- .v2.compact-mobile .mobile-nav>button svg{width:22px;height:22px}
- .v2.compact-mobile .view-toolbar{width:100%;gap:10px;flex-wrap:wrap}
- .v2.compact-mobile .sort{font-size:12px;display:flex;align-items:center;gap:6px;flex:1;min-width:0}
- .v2.compact-mobile .sort .smart-select-trigger{flex:1;max-width:none}
- .v2.compact-mobile .quick-add{min-height:50px;padding:7px 9px}
- .v2.compact-mobile .quick-add input{font-size:16px}
- .v2.compact-mobile .quick-add button{min-height:44px;font-size:14px;padding:8px 10px}
+ .app:is(.v2,.v3-shell).compact-mobile{--control-height:44px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+ :is(.v2,.v3-shell).compact-mobile .task-content{scrollbar-gutter:auto}
+ :is(.v2,.v3-shell).compact-mobile .heading{gap:12px;align-items:flex-start;margin-bottom:14px}
+ :is(.v2,.v3-shell).compact-mobile .heading h1{font-size:27px}
+ :is(.v2,.v3-shell).compact-mobile .toolbar{min-height:58px;gap:4px;padding:0 8px}
+ :is(.v2,.v3-shell).compact-mobile .toolbar .icon-button,:is(.v2,.v3-shell).compact-mobile .toolbar-add{width:44px;min-width:44px;height:44px;min-height:44px;flex:none}
+ :is(.v2,.v3-shell).compact-mobile .toolbar-add{font-size:0;gap:0;padding:0;justify-content:center}
+ :is(.v2,.v3-shell).compact-mobile .toolbar-add svg{width:22px;height:22px}
+ :is(.v2,.v3-shell).compact-mobile .breadcrumb{display:none}
+ :is(.v2,.v3-shell).compact-mobile .sidebar{left:env(safe-area-inset-left,0px);width:min(320px,88vw);padding:16px 12px;bottom:calc(66px + env(safe-area-inset-bottom,0px))}
+ :root[data-density] :is(.v2,.v3-shell).compact-mobile .nav-row,:is(.v2,.v3-shell).compact-mobile .nav-row{min-height:46px;height:46px;font-size:14px}
+ :is(.v2,.v3-shell).compact-mobile .nav-wrap>.icon-button{width:44px;height:44px}
+ :is(.v2,.v3-shell).compact-mobile .mobile-nav{border-top:1px solid var(--line)}
+ :is(.v2,.v3-shell).compact-mobile .mobile-nav>button svg{width:22px;height:22px}
+ :is(.v2,.v3-shell).compact-mobile .view-toolbar{width:100%;gap:10px;flex-wrap:wrap}
+ :is(.v2,.v3-shell).compact-mobile .sort{font-size:12px;display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+ :is(.v2,.v3-shell).compact-mobile .sort .smart-select-trigger{flex:1;max-width:none}
+ :is(.v2,.v3-shell).compact-mobile .quick-add{min-height:50px;padding:7px 9px}
+ :is(.v2,.v3-shell).compact-mobile .quick-add input{font-size:16px}
+ :is(.v2,.v3-shell).compact-mobile .quick-add button{min-height:44px;font-size:14px;padding:8px 10px}
 
- .v2.compact-mobile .task-body span{font-size:15px;line-height:1.45}
- .v2.compact-mobile .task-body small{font-size:12px}
- .v2.compact-mobile .task-body{min-height:44px;justify-content:center}
- .v2.compact-mobile .task-check{width:44px;height:44px;min-width:44px;min-height:44px;position:relative;border:0;background:none!important;display:grid;place-items:center;isolation:isolate}
- .v2.compact-mobile .task-check::before{content:"";position:absolute;z-index:-1;inset:11px;border:1.5px solid var(--muted);border-radius:6px}
- .v2.compact-mobile .task-check.p1::before{border-color:#4388d8}
- .v2.compact-mobile .task-check.p2::before{border-color:#d39531}
- .v2.compact-mobile .task-check.p3::before{border-color:#d45b5b}
- .v2.compact-mobile .task-shortcut-hint{display:none}
- .v2.compact-mobile .details{top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));max-width:none}
- .v2.compact-mobile .detail-header{min-height:58px;padding:0 12px;font-size:16px}
- .v2.compact-mobile .detail-header .icon-button{width:44px;height:44px}
- .v2.compact-mobile .detail-content{padding:18px 18px 28px}
- :root[data-density] .v2.compact-mobile .detail-content .field,.v2.compact-mobile .detail-content .field{grid-template-columns:minmax(85px,1fr) minmax(0,1.5fr);min-height:48px;font-size:14px;margin-bottom:10px}
- .v2.compact-mobile .detail-content .field>:is(input,button){min-height:44px;font-size:15px}
- .v2.compact-mobile .detail-title textarea{font-size:19px}
- .v2.compact-mobile .detail-group .detail-kicker{font-size:14px}
- .v2.compact-mobile .detail-content :is(.secondary,.primary,.date-trigger){min-height:44px}
- .v2.compact-mobile .tag-chip{min-height:36px;font-size:13px}
+ :is(.v2,.v3-shell).compact-mobile .task-body span{font-size:15px;line-height:1.45}
+ :is(.v2,.v3-shell).compact-mobile .task-body small{font-size:12px}
+ :is(.v2,.v3-shell).compact-mobile .task-body{min-height:44px;justify-content:center}
+ :is(.v2,.v3-shell).compact-mobile .task-check{width:44px;height:44px;min-width:44px;min-height:44px;position:relative;border:0;background:none!important;display:grid;place-items:center;isolation:isolate}
+ :is(.v2,.v3-shell).compact-mobile .task-check::before{content:"";position:absolute;z-index:-1;inset:11px;border:1.5px solid var(--muted);border-radius:6px}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p1::before{border-color:#4388d8}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p2::before{border-color:#d39531}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p3::before{border-color:#d45b5b}
+ :is(.v2,.v3-shell).compact-mobile .task-shortcut-hint{display:none}
+ :is(.v2,.v3-shell).compact-mobile .details{top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));max-width:none}
+ :is(.v2,.v3-shell).compact-mobile .detail-header{min-height:58px;padding:0 12px;font-size:16px}
+ :is(.v2,.v3-shell).compact-mobile .detail-header .icon-button{width:44px;height:44px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content{padding:18px 18px 28px}
+ :root[data-density] :is(.v2,.v3-shell).compact-mobile .detail-content .field,:is(.v2,.v3-shell).compact-mobile .detail-content .field{grid-template-columns:minmax(85px,1fr) minmax(0,1.5fr);min-height:48px;font-size:14px;margin-bottom:10px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .field>:is(input,button){min-height:44px;font-size:15px}
+ :is(.v2,.v3-shell).compact-mobile .detail-title textarea{font-size:19px}
+ :is(.v2,.v3-shell).compact-mobile .detail-group .detail-kicker{font-size:14px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content :is(.secondary,.primary,.date-trigger){min-height:44px}
+ :is(.v2,.v3-shell).compact-mobile .tag-chip{min-height:36px;font-size:13px}
  .smart-select-trigger{min-height:44px;font-size:14px}
  .smart-select-option{min-height:46px;font-size:15px;padding:10px 12px}
 
  .dialog:not(.mobile-more-sheet){max-width:calc(100vw - 20px)}
 
 
- .v2.compact-mobile .bulk-bar .text-link{min-height:44px}
- .v2.compact-mobile .detail-content .check-add{min-height:44px}
- .v2.compact-mobile .detail-content .notes{min-height:110px}
+ :is(.v2,.v3-shell).compact-mobile .bulk-bar .text-link{min-height:44px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .check-add{min-height:44px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .notes{min-height:110px}
  .mobile-more-sheet.dialog{padding:16px 16px max(16px,env(safe-area-inset-bottom,0px))}
  @media(prefers-reduced-motion:no-preference){
-  .v2.compact-mobile .sidebar.mobile-open{animation:ui-sidebar-enter var(--ui-normal) var(--ui-ease) both}
+  :is(.v2,.v3-shell).compact-mobile .sidebar.mobile-open{animation:ui-sidebar-enter var(--ui-normal) var(--ui-ease) both}
   .settings-dialog.dialog[data-state=open]{animation:ui-mobile-enter var(--ui-normal) var(--ui-ease) both}
   .settings-dialog.dialog[data-state=closed]{animation:ui-mobile-exit var(--motion-exit) ease both}
   @keyframes ui-mobile-enter{from{opacity:.7;transform:translateX(24px)}to{opacity:1;transform:translateX(0)}}
@@ -99,5 +99,5 @@
  }
 }
 @media(prefers-reduced-motion:reduce){
- .smart-select-trigger,.smart-select-chevron,.smart-select-content,.settings-dialog,.mobile-more-sheet,.v2.compact-mobile .sidebar,.v2 .task-content{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ .smart-select-trigger,.smart-select-chevron,.smart-select-content,.settings-dialog,.mobile-more-sheet,:is(.v2,.v3-shell).compact-mobile .sidebar,:is(.v2,.v3-shell) .task-content{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }

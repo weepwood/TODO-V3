@@ -40,45 +40,45 @@
  --todo-glass-lens:color-mix(in srgb,var(--accent) 27%,#252a38);
  --todo-glass-card:color-mix(in srgb,var(--panel) 90%,transparent);--todo-glass-shadow:0 1px 2px #0003,0 8px 24px #0003;
  }}
-:root[data-material=glisse] .app.v2{position:relative;isolation:isolate;background:var(--bg)}
+:root[data-material=glisse] .app:is(.v2,.v3-shell){position:relative;isolation:isolate;background:var(--bg)}
 .todo-glisse-backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none;user-select:none}
-:root[data-material=glisse] .app.v2>.rail,
-:root[data-material=glisse] .app.v2>.sidebar,
-:root[data-material=glisse] .app.v2>.details{background:var(--todo-glass-panel);border-color:var(--todo-glass-border)}
-:root[data-material=glisse] .app.v2>.workspace{background:var(--todo-glass-content)}
-:root[data-material=glisse] .v2 .toolbar,
-:root[data-material=glisse] .v2.compact-mobile .mobile-nav{position:relative;isolation:isolate;background:var(--todo-glass-panel);border-color:var(--todo-glass-border)}
+:root[data-material=glisse] .app:is(.v2,.v3-shell)>.rail,
+:root[data-material=glisse] .app:is(.v2,.v3-shell)>.sidebar,
+:root[data-material=glisse] .app:is(.v2,.v3-shell)>.details{background:var(--todo-glass-panel);border-color:var(--todo-glass-border)}
+:root[data-material=glisse] .app:is(.v2,.v3-shell)>.workspace{background:var(--todo-glass-content)}
+:root[data-material=glisse] :is(.v2,.v3-shell) .toolbar,
+:root[data-material=glisse] :is(.v2,.v3-shell).compact-mobile .mobile-nav{position:relative;isolation:isolate;background:var(--todo-glass-panel);border-color:var(--todo-glass-border)}
 :root[data-material=glisse] .todo-glass-layer{position:absolute;inset:3px 5px;z-index:-1;pointer-events:none;border-radius:18px;--lg-glass:var(--todo-glass-panel)}
 :root[data-material=glisse] :is(.toolbar,.mobile-nav):has(>.todo-glass-layer){background:transparent}
-:root[data-material=glisse] .v2.compact-mobile .mobile-nav .todo-glass-layer{border-radius:20px}
-:root[data-material=glisse] .v2 .toolbar .todo-glass-action{border-radius:999px;box-shadow:none}
-:root[data-material=glisse] .v2 .rail button,
-:root[data-material=glisse] .v2 .sidebar .nav-row{border-radius:11px}
-:root[data-material=glisse] .v2 .quick-add{background:var(--todo-glass-panel);border-color:var(--todo-glass-border);box-shadow:var(--todo-glass-shadow);border-radius:14px}
-:root[data-material=glisse] .v2 .task-row{border-radius:9px}
-:root[data-material=glisse] .v2 .task-row.selected{background:var(--active)}
+:root[data-material=glisse] :is(.v2,.v3-shell).compact-mobile .mobile-nav .todo-glass-layer{border-radius:20px}
+:root[data-material=glisse] :is(.v2,.v3-shell) .toolbar .todo-glass-action{border-radius:999px;box-shadow:none}
+:root[data-material=glisse] :is(.v2,.v3-shell) .rail button,
+:root[data-material=glisse] :is(.v2,.v3-shell) .sidebar .nav-row{border-radius:11px}
+:root[data-material=glisse] :is(.v2,.v3-shell) .quick-add{background:var(--todo-glass-panel);border-color:var(--todo-glass-border);box-shadow:var(--todo-glass-shadow);border-radius:14px}
+:root[data-material=glisse] :is(.v2,.v3-shell) .task-row{border-radius:9px}
+:root[data-material=glisse] :is(.v2,.v3-shell) .task-row.selected{background:var(--active)}
 :root[data-material=glisse] .dialog:not([data-sheet=true]),
 :root[data-material=glisse] .dropdown{border-radius:var(--popup-radius);box-shadow:var(--shadow)}
 :root[data-material=glisse] .appearance-live-preview{background:var(--todo-glass-panel);border-radius:14px}
 
 /* Broad panes use Glisse's documented frost mode. A flat fallback avoids
    large-surface optical artifacts and leaves refraction to small controls. */
-:root[data-material=glisse] .v2 .toolbar .todo-glass-action{color:var(--accent-contrast)}
-:root[data-material=glisse] .v2 .toolbar .todo-glass-search{flex:none;--lg-glass:var(--todo-glass-panel)}
-:root[data-material=glisse] .app.v2:not(.compact-mobile)>.rail{background:transparent;border-right:0}
-:root[data-material=glisse] .app.v2:not(.compact-mobile)>.sidebar{
+:root[data-material=glisse] :is(.v2,.v3-shell) .toolbar .todo-glass-action{color:var(--accent-contrast)}
+:root[data-material=glisse] :is(.v2,.v3-shell) .toolbar .todo-glass-search{flex:none;--lg-glass:var(--todo-glass-panel)}
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>.rail{background:transparent;border-right:0}
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>.sidebar{
  margin:8px 0 8px 0;border:1px solid var(--todo-glass-border);border-radius:18px;
  box-shadow:var(--todo-glass-shadow);
 }
-:root[data-material=glisse] .app.v2:not(.compact-mobile)[data-sidebar-hidden=true]>.sidebar{margin:0;border:0}
-:root[data-material=glisse] .app.v2:not(.compact-mobile)>.workspace{
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)[data-sidebar-hidden=true]>.sidebar{margin:0;border:0}
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>.workspace{
  margin:8px 6px;border:1px solid var(--todo-glass-border);border-radius:18px;overflow:hidden;
 }
-:root[data-material=glisse] .app.v2:not(.compact-mobile)>.details{
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>.details{
  margin:8px 8px 8px 0;width:auto;border:1px solid var(--todo-glass-border);border-radius:18px;
  box-shadow:var(--todo-glass-shadow);
 }
-:root[data-material=glisse] .app.v2:not(.compact-mobile)[data-detail-visible]:not([data-detail-visible=true])>.details{margin:0;border:0}
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)[data-detail-visible]:not([data-detail-visible=true])>.details{margin:0;border:0}
 
 /* Shared primitives: preserve the host's semantic classes and form contracts. */
 :root[data-material=glisse] .todo-glass-action.lg-button{
@@ -127,7 +127,7 @@
  :root[data-material=glisse] .todo-glass-action.lg-button{min-height:var(--control-touch-height)}
 }
 
-:root[data-material=glisse] .app.v2:not(.compact-mobile)>:is(.sidebar,.workspace,.details){
+:root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>:is(.sidebar,.workspace,.details){
  border-color:var(--todo-glass-rim);
  box-shadow:inset 0 1px 0 var(--todo-glass-rim),var(--todo-glass-shadow);
 }
@@ -135,7 +135,7 @@
  box-shadow:inset 0 1px 0 var(--todo-glass-rim),inset 0 0 0 1px var(--todo-glass-edge),0 3px 10px #0000000a;
  border-radius:18px;
 }
-:root[data-material=glisse] .app.v2>.rail{position:relative;isolation:isolate}
+:root[data-material=glisse] .app:is(.v2,.v3-shell)>.rail{position:relative;isolation:isolate}
 .todo-glisse-nav-lens{
  overflow:hidden;position:absolute;left:0;top:0;z-index:0;pointer-events:none;opacity:0;
  border-radius:14px;background:linear-gradient(145deg,var(--todo-glass-rim),transparent 45%),var(--todo-glass-lens);
@@ -151,7 +151,7 @@
  box-shadow:inset 0 1px 0 var(--todo-glass-rim),0 2px 8px #18294109;
 }
 @media(prefers-reduced-motion:no-preference){
- :root[data-material=glisse] body:not(.resizing-panels) .app.v2:not(.compact-mobile){transition-timing-function:cubic-bezier(.22,.82,.25,1)}
+ :root[data-material=glisse] body:not(.resizing-panels) .app:is(.v2,.v3-shell):not(.compact-mobile){transition-timing-function:cubic-bezier(.22,.82,.25,1)}
  :root[data-material=glisse] :is(.dropdown,.smart-select-content,.date-popover,.time-picker-popover,.datetime-popover,.color-picker-popover)[data-state=open]{
   animation:glisse-pop-in var(--motion-popup) cubic-bezier(.2,.8,.25,1) both;
  }
@@ -163,10 +163,10 @@
 }
 
 /* Keep the host's icon-only compact capture button and accessible name. */
-:root[data-material=glisse] .v2.compact-mobile .toolbar .toolbar-add.todo-glass-action{
+:root[data-material=glisse] :is(.v2,.v3-shell).compact-mobile .toolbar .toolbar-add.todo-glass-action{
  font-size:0;gap:0;padding:0;justify-content:center;
 }
-:root[data-material=glisse] .v2.compact-mobile .toolbar .toolbar-add.todo-glass-action>svg{width:22px;height:22px}
+:root[data-material=glisse] :is(.v2,.v3-shell).compact-mobile .toolbar .toolbar-add.todo-glass-action>svg{width:22px;height:22px}
 
 /* One bounded optical element follows the decorative selection.
    Real Glisse bending is reserved for this small surface, never the task rows. */
@@ -201,15 +201,15 @@
  :root[data-material=glisse],:root[data-material=glisse][data-theme]{--todo-glass-panel:var(--panel);--todo-glass-content:var(--bg);--todo-glass-border:var(--line);--todo-glass-rim:var(--line);--todo-glass-edge:var(--line);--todo-glass-card:var(--panel);--todo-glass-shadow:none}
 
  :root[data-material=glisse] .todo-glisse-backdrop,:root[data-material=glisse] .todo-glass-layer{display:none}
- :root[data-material=glisse] .v2 .toolbar,:root[data-material=glisse] .v2.compact-mobile .mobile-nav,:root[data-material=glisse] :is(.toolbar,.mobile-nav):has(>.todo-glass-layer){background:var(--panel)}
+ :root[data-material=glisse] :is(.v2,.v3-shell) .toolbar,:root[data-material=glisse] :is(.v2,.v3-shell).compact-mobile .mobile-nav,:root[data-material=glisse] :is(.toolbar,.mobile-nav):has(>.todo-glass-layer){background:var(--panel)}
 
- :root[data-material=glisse] .app.v2:not(.compact-mobile)>.rail{background:var(--panel)}
+ :root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>.rail{background:var(--panel)}
 
  :root[data-material=glisse] :is(.dropdown,.smart-select-content,.date-popover:not(.date-picker-inline),.time-picker-popover,.datetime-popover,.color-picker-popover,.dialog:not([data-sheet=true])){
   background:var(--bg);border-color:var(--line);-webkit-backdrop-filter:none;backdrop-filter:none;
  }
 
- :root[data-material=glisse] .app.v2:not(.compact-mobile)>:is(.sidebar,.workspace,.details),
+ :root[data-material=glisse] .app:is(.v2,.v3-shell):not(.compact-mobile)>:is(.sidebar,.workspace,.details),
  :root[data-material=glisse] .module-content :is(.stat-card,.focus-card,.board-column,.calendar-agenda,.planner .unscheduled){box-shadow:none}
 
  :root[data-material=glisse] .dropdown[data-glisse-morph=true]{animation:none;transform:none}

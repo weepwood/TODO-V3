@@ -5,27 +5,27 @@
 .chart-empty>small{font-size:11px;line-height:1.5}
 .chart-empty.compact{min-height:56px}
 .points-chart-grid .chart-empty{min-height:110px}
-.v2 .task-row:focus-within{position:relative;z-index:1}
+:is(.v2,.v3-shell) .task-row:focus-within{position:relative;z-index:1}
 @media(max-width:860px){
- .v2.compact-mobile .workspace-title h1{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
- .v2.compact-mobile .workspace-title .muted{margin:0;font-size:13px}
- .v2.compact-mobile .heading{padding-bottom:12px;gap:10px}
+ :is(.v2,.v3-shell).compact-mobile .workspace-title h1{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ :is(.v2,.v3-shell).compact-mobile .workspace-title .muted{margin:0;font-size:13px}
+ :is(.v2,.v3-shell).compact-mobile .heading{padding-bottom:12px;gap:10px}
 
- .v2.compact-mobile .task-more{touch-action:manipulation}
- .v2.compact-mobile .bulk-bar{min-height:40px;margin-bottom:4px}
- .v2.compact-mobile .quick-add{margin-bottom:2px}
- .v2.compact-mobile .task-group{margin-top:3px}
- .v2.compact-mobile .task-content>.empty{min-height:180px}
+ :is(.v2,.v3-shell).compact-mobile .task-more{touch-action:manipulation}
+ :is(.v2,.v3-shell).compact-mobile .bulk-bar{min-height:40px;margin-bottom:4px}
+ :is(.v2,.v3-shell).compact-mobile .quick-add{margin-bottom:2px}
+ :is(.v2,.v3-shell).compact-mobile .task-group{margin-top:3px}
+ :is(.v2,.v3-shell).compact-mobile .task-content>.empty{min-height:180px}
  .date-direct input[type=text]{min-height:44px;font-size:16px}
  .chart-empty{min-height:88px}
  .points-chart-grid .chart-empty{min-height:90px}
 }
-@media(prefers-reduced-motion:reduce){.v2 .task-row{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .task-row{animation:none!important;transition:none!important}}
 
 /* Editor and time-axis polish; state/commit logic stays in existing components. */
-.v2 .detail-title{align-items:flex-start;gap:10px}
-.v2 .detail-title .task-title-editor{box-sizing:border-box;min-height:32px;max-height:180px;resize:none;overflow-wrap:anywhere;padding-block:2px}
-.v2 .detail-title .task-check{flex:none;margin-top:5px}
+:is(.v2,.v3-shell) .detail-title{align-items:flex-start;gap:10px}
+:is(.v2,.v3-shell) .detail-title .task-title-editor{box-sizing:border-box;min-height:32px;max-height:180px;resize:none;overflow-wrap:anywhere;padding-block:2px}
+:is(.v2,.v3-shell) .detail-title .task-check{flex:none;margin-top:5px}
 .timeline-now{position:absolute;inset-inline:0;height:1px;background:var(--accent);z-index:5;pointer-events:none}
 .timeline-now::before{content:"";position:absolute;left:-3px;top:-3px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .timeline-now span{position:absolute;right:0;top:-10px;padding:2px 5px;font-size:10px;font-variant-numeric:tabular-nums;border-radius:4px;background:var(--accent);color:white}

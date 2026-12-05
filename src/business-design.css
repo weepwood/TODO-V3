@@ -62,7 +62,7 @@
 .workspace-actions :is(.secondary,.smart-select-trigger):hover:not(:disabled){background:var(--hover)}
 .workspace-actions :is(button.secondary,button.primary,.smart-select-trigger,.date-control){min-height:var(--control-height);border-radius:var(--radius-control)}
 .workspace-actions .date-control{height:var(--control-height);box-sizing:border-box}
-.v2 .workspace-actions .date-control>:is(input,.date-trigger){height:100%;min-height:0;border-radius:0}
+:is(.v2,.v3-shell) .workspace-actions .date-control>:is(input,.date-trigger){height:100%;min-height:0;border-radius:0}
 .workspace-actions .date-control>.date-trigger{width:var(--control-height);min-width:var(--control-height)}
 @media(max-width:860px),(pointer:coarse){.workspace-actions .date-control{height:46px;min-height:46px}.workspace-actions .date-control>.date-trigger{width:44px;min-width:44px}}
 .module-summary{display:flex;align-items:center;gap:var(--space-4);flex-wrap:wrap;padding:var(--space-3);margin:0 0 var(--space-3);border:1px solid var(--line);border-radius:var(--radius-surface);background:var(--panel);color:var(--muted);font-size:var(--control-font)}
@@ -457,9 +457,9 @@
 
 /* V1.5 workspace composition: actual available width, not viewport alone.
    Keep calendar/timeline geometry and interactive controls in their owners. */
-.v2 .task-content{container-name:work-area;container-type:inline-size}
-.v2 .task-content>.heading{gap:var(--space-3)}
-.v2 .task-content>.heading .workspace-title{min-width:0;overflow-wrap:anywhere}
+:is(.v2,.v3-shell) .task-content{container-name:work-area;container-type:inline-size}
+:is(.v2,.v3-shell) .task-content>.heading{gap:var(--space-3)}
+:is(.v2,.v3-shell) .task-content>.heading .workspace-title{min-width:0;overflow-wrap:anywhere}
 .module-content :is(.stats,.focus-view,.habits-view,.planner,.board-grid){min-width:0}
 .module-content .stat-card{border:var(--surface-border);box-shadow:none}
 .module-content .stat-card>h3{margin-block:0 var(--space-3)}
@@ -520,25 +520,25 @@
 :is(.calendar-main,.calendar-event-popover) .workspace-event-deadline{border-style:dashed;background:color-mix(in srgb,var(--block-color) 10%,var(--bg))}
 
 /* Feature-forward surfaces: wrap dense actions before narrowing labels. */
-.v2 [aria-label="今日执行"] .record-row,.v2 [aria-label="今日专注队列"] .record-row,.v2 .queue-history .record-row{gap:var(--space-2);flex-wrap:wrap;align-items:center}
-.v2 [aria-label="今日执行"] .record-row>span,.v2 [aria-label="今日专注队列"] .record-row>span{min-width:0;overflow-wrap:anywhere}
-.v2 [aria-label="今日执行"] .workspace-actions,.v2 [aria-label="今日专注队列"] .workspace-actions{flex-wrap:wrap;gap:6px}
-.v2 .queue-history{margin-top:12px}
-.v2 .queue-history>summary{cursor:pointer;padding-block:6px}
-.v2 .planner .segment-time{overflow-wrap:anywhere}
-@media(max-width:600px){.v2 [aria-label="今日执行"] .record-row>span,.v2 [aria-label="今日专注队列"] .record-row>span{flex:1 1 100%}}
-@media(prefers-reduced-motion:reduce){.v2 .plan-segments,.v2 .queue-history{scroll-behavior:auto}}
+:is(.v2,.v3-shell) [aria-label="今日执行"] .record-row,:is(.v2,.v3-shell) [aria-label="今日专注队列"] .record-row,:is(.v2,.v3-shell) .queue-history .record-row{gap:var(--space-2);flex-wrap:wrap;align-items:center}
+:is(.v2,.v3-shell) [aria-label="今日执行"] .record-row>span,:is(.v2,.v3-shell) [aria-label="今日专注队列"] .record-row>span{min-width:0;overflow-wrap:anywhere}
+:is(.v2,.v3-shell) [aria-label="今日执行"] .workspace-actions,:is(.v2,.v3-shell) [aria-label="今日专注队列"] .workspace-actions{flex-wrap:wrap;gap:6px}
+:is(.v2,.v3-shell) .queue-history{margin-top:12px}
+:is(.v2,.v3-shell) .queue-history>summary{cursor:pointer;padding-block:6px}
+:is(.v2,.v3-shell) .planner .segment-time{overflow-wrap:anywhere}
+@media(max-width:600px){:is(.v2,.v3-shell) [aria-label="今日执行"] .record-row>span,:is(.v2,.v3-shell) [aria-label="今日专注队列"] .record-row>span{flex:1 1 100%}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .plan-segments,:is(.v2,.v3-shell) .queue-history{scroll-behavior:auto}}
 
 .preset-delete-list{display:grid;gap:var(--space-1);max-height:240px;overflow:auto}
 .preset-delete-list button{text-align:start;overflow-wrap:anywhere}
 .preset-delete-list button[aria-pressed=true]{background:var(--active);color:var(--accent-text)}
-.v2 [aria-label="今日执行"] .record-row>span,.v2 [aria-label="今日专注队列"] .record-row>span{flex:1 1 160px}
-.v2 [aria-label="今日执行"] .record-row>span .shared-check{margin-inline-end:var(--space-2)}
-.v2 .plan-segments .workspace-actions{margin:0;padding:0;gap:var(--space-1)}
+:is(.v2,.v3-shell) [aria-label="今日执行"] .record-row>span,:is(.v2,.v3-shell) [aria-label="今日专注队列"] .record-row>span{flex:1 1 160px}
+:is(.v2,.v3-shell) [aria-label="今日执行"] .record-row>span .shared-check{margin-inline-end:var(--space-2)}
+:is(.v2,.v3-shell) .plan-segments .workspace-actions{margin:0;padding:0;gap:var(--space-1)}
 
-.v2 .queue-goal{justify-content:flex-start;align-items:center;padding:0;margin-block:var(--space-2)}
-.v2 .queue-goal .number-control{width:156px;min-width:136px;flex:none}
-.v2 .queue-goal .number-value{min-width:0}
+:is(.v2,.v3-shell) .queue-goal{justify-content:flex-start;align-items:center;padding:0;margin-block:var(--space-2)}
+:is(.v2,.v3-shell) .queue-goal .number-control{width:156px;min-width:136px;flex:none}
+:is(.v2,.v3-shell) .queue-goal .number-value{min-width:0}
 
 /* Local workspace layout; shared controls retain their own appearance. */
 .workflow-snapshot-settings .field{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--space-3);align-items:center}
@@ -559,7 +559,7 @@
 .note-local-draft{flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .note-local-draft details{flex:1 1 100%}
 .attachment-image-preview{display:block;width:auto;max-width:100%;max-height:65dvh;object-fit:contain;margin:auto}
-@media(max-width:600px){.v2 .batch-capture-trigger{display:none}}
+@media(max-width:600px){:is(.v2,.v3-shell) .batch-capture-trigger{display:none}}
 .local-knowledge{margin-block:var(--space-2);font-size:var(--font-sm,13px)}
 .local-knowledge input{max-width:100%;min-width:0}
 .archive-hash{overflow-wrap:anywhere}
@@ -579,18 +579,18 @@
 @media(pointer:coarse){.dialog.professional-form-dialog :is(.dialog-actions,.workspace-actions)>button{min-height:44px}}
 
 /* Today's execution: priority information before compact actions. */
-.v2 .today-execution{padding:var(--space-3);border:var(--surface-border);border-radius:var(--surface-radius);margin-bottom:var(--space-3);background:var(--surface-subtle)}
-.v2 .today-execution-summary{display:grid;gap:var(--space-1);min-width:0;flex:1 1 180px}
+:is(.v2,.v3-shell) .today-execution{padding:var(--space-3);border:var(--surface-border);border-radius:var(--surface-radius);margin-bottom:var(--space-3);background:var(--surface-subtle)}
+:is(.v2,.v3-shell) .today-execution-summary{display:grid;gap:var(--space-1);min-width:0;flex:1 1 180px}
 .today-execution-head strong,.today-execution[data-empty=true] strong{font-size:var(--font-heading);font-weight:var(--surface-heading-weight)}
 .today-execution-meta{display:flex;gap:var(--space-2);flex-wrap:wrap;font-size:var(--font-caption);color:var(--muted)}
 .today-execution [data-risk=true]{color:var(--danger);font-weight:600}
-.v2 .today-execution-next{background:var(--bg);border:var(--surface-border);border-radius:var(--radius-control);padding:var(--space-2);margin-top:var(--space-1)}
+:is(.v2,.v3-shell) .today-execution-next{background:var(--bg);border:var(--surface-border);border-radius:var(--radius-control);padding:var(--space-2);margin-top:var(--space-1)}
 .today-execution-next>span{display:grid;gap:3px;text-align:start;justify-items:start}
 .today-execution-next>span>small{color:var(--muted);font-size:var(--font-caption);margin:0;text-align:start}
 .today-execution-next>span>strong{font-size:var(--font-body);overflow-wrap:anywhere}
 .today-execution-item>span>small{display:block;line-height:1.5}
 .today-execution-item .text-link{text-align:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
-@container work-area (max-width:460px){.v2 .today-execution-head{align-items:flex-start}.v2 .today-execution-head>button{margin-inline-start:0}.v2 .today-execution-next{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.v2 .today-execution-next>span{grid-column:1/-1}.v2 .today-execution-next>button{min-height:var(--control-height);width:100%;margin:0}}
+@container work-area (max-width:460px){:is(.v2,.v3-shell) .today-execution-head{align-items:flex-start}:is(.v2,.v3-shell) .today-execution-head>button{margin-inline-start:0}:is(.v2,.v3-shell) .today-execution-next{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}:is(.v2,.v3-shell) .today-execution-next>span{grid-column:1/-1}:is(.v2,.v3-shell) .today-execution-next>button{min-height:var(--control-height);width:100%;margin:0}}
 /* Keep true daily values in accessible names and tooltips; long ranges scroll
    instead of squeezing 90 labels into a few hundred pixels. */
 .task-completion-chart .completion-scroll{overflow-x:auto;scrollbar-width:thin;padding-bottom:var(--space-2)}
@@ -612,11 +612,11 @@
 .goal-progress-value span{font-size:var(--font-body);color:var(--muted)}
 .workflow-empty .empty{min-height:120px;padding:var(--space-4);border:0;margin:var(--space-3) 0}
 /* Daily list is the primary surface; execution recommendations are disclosed on demand. */
-.v2 .today-execution[data-expanded=false]{padding:6px 10px;background:transparent;border-color:var(--line)}
-.v2 .today-execution[data-expanded=false] .today-execution-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.v2 .today-execution[data-expanded=false] .today-execution-summary>strong{font-size:var(--font-caption);white-space:nowrap}
-.v2 .today-execution[data-expanded=false] .today-execution-meta{gap:8px}
-.v2 .today-execution[data-expanded=false] .today-execution-head{margin:0;padding:0;align-items:center;min-height:32px;gap:6px;flex-wrap:wrap}
-.v2 .today-execution[data-expanded=false] .today-execution-head>button{margin:0}
-.v2 .today-execution[data-expanded=false] .today-execution-meta>span{flex:none;white-space:nowrap;overflow-wrap:normal}
-.v2 .today-execution[data-expanded=false] .today-execution-head{border-bottom:0}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false]{padding:6px 10px;background:transparent;border-color:var(--line)}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-summary>strong{font-size:var(--font-caption);white-space:nowrap}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-meta{gap:8px}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-head{margin:0;padding:0;align-items:center;min-height:32px;gap:6px;flex-wrap:wrap}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-head>button{margin:0}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-meta>span{flex:none;white-space:nowrap;overflow-wrap:normal}
+:is(.v2,.v3-shell) .today-execution[data-expanded=false] .today-execution-head{border-bottom:0}

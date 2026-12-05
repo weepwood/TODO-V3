@@ -392,6 +392,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
  });
  const isInitialized=()=>read(async t=>{const raw=await t.get('meta');if(raw!==undefined){const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true}await requireEmpty(t);return false});
  const find=(id:EntityId)=>read(async t=>{uuid(id,'entity');const r=await get<EntityRow>(t,key('view:',id));if(r)validateRow(r,space);return r});
+ const findConfirmed=(id:EntityId)=>read(async t=>{uuid(id,'entity');const r=await get<EntityRow>(t,key('confirmed:',id));if(r)validateRow(r,space);return r});
  const list=()=>read(async t=>(await entries<EntityRow>(t,'view:')).map(([,r])=>{validateRow(r,space);return r}));
  const listTasks=(listId:EntityId,limit=100,afterId?:EntityId)=>read(async t=>{
   uuid(listId,'entity');if(afterId!==undefined)uuid(afterId,'entity');
@@ -479,10 +480,17 @@ export function createV3Repository(store:RecordStore,identity:Identity){
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
  // requested list, not the entire workspace or the legacy snapshot.
- const taskWorkspace=(query:TaskPageQuery|null,limit=50,token:TaskPageToken|null=null,catalogAfter?:EntityId)=>read(async t=>{
+ const taskWorkspace=(query:TaskPageQuery|null,limit=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId)=>read(async t=>{
   const m=await meta(t);
   const catalog=await queryIndex(t,'view-kind:list:',101,catalogAfter);
   const lists=catalog.slice(0,100).map(r=>{if(r.kind!=='list')throw Error('invalid list catalog');return r});
+  const folderPage=await queryIndex(t,'view-kind:folder:',101,folderAfter),tagPage=await queryIndex(t,'view-kind:tag:',101,tagAfter);
+  const folders=new Map(folderPage.slice(0,100).map(r=>[r.id,r]));
+  for(const id of new Set(lists.flatMap(l=>l.folderId?[l.folderId]:[]))){
+   if(folders.has(id))continue;
+   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='folder')throw Error('invalid list folder');folders.set(id,row);
+  }
+  const tags=tagPage.slice(0,100);
   const selected=query??(lists[0]?{kind:'list' as const,listId:lists[0].id}:null);
   let selectedList:ListRow|null=null;
   if(selected?.kind==='list'){
@@ -495,7 +503,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(!selected&&token)throw Error('missing task query');
   const page=selected?await readTaskPage(t,selected,limit,token):null;
   const first=await firstPending(t,identity,m);
-  return {viewVersion:m.viewVersion,cursor:m.cursor,lists,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
+  return {viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
  });
  // A single read transaction observes both streams and their fence. Each
  // stream advances by last examined identity, never by last matching row.
@@ -720,5 +728,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

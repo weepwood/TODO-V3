@@ -258,3 +258,13 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 验收：sh tests/v3/check-all.sh 在本批 UI/构建代码上通过 537 常规、58 V3 本地及容量、1 PostgreSQL/HTTP 综合（双浏览器实际入口及旧功能、设备恢复等）、39 Rust（6 既有 ignored）、TS、架构门禁、Deno cached-only、默认构建。新增 tests/v3/pages-recovery.test.mjs 单独执行通过 Chromium/WebKit：实际双静态构建，首次进入未挂载业务应用，显式选择后显示原 app.v2 与桌面导航，V3 子路径显示独立登录，独立 worker 协议及离线重载/返回原版通过，阻止父 worker 替代子路径，所有外部请求拦截；已加入统一验收脚本。编译时先修正共享 JS 组件可选 props 类型与一个测试选择器（标题 input 改为原 TaskTitle textarea），未降低业务断言。10k/50k/100k 合成编辑仍为 6 get、6 put、0 scan、0 remove。未进行真人验收或逐像素视觉比较；上述恢复是实际原组件挂载，不是声称 V3 已具有全部 UI。
 - 发布处置：取消精确 e918573 的未完成 V3 Alpha 原生打包（47563242806 最终 cancelled），保留已经公开的 Alpha.3 Web ZIP、校验值及不可变 tag；新增预览打包显式确认输入，防止把验证界面误当正式 UI。只重新部署 Web 恢复版本，不修改旧自动更新清单，不覆盖已发布资产或重打原生包。
 - 后续集成门禁：逐模块将原 DesktopNav/WorkspaceSidebar、布局偏好与拖拽、TaskRow/TaskDetail 富文本及属性编辑、复杂视图（原日历、看板、四象限、时间线）、模板/习惯/专注/ActivityWatch/统计/设置/命令面板与 V3 查询及领域命令连接。对尚无领域契约的能力先建立明确数据语义，禁止把 V2 setData、全工作空间快照或假字段直接连接到 V3。通过完整功能对照和实际原版 UI 路径的浏览器回归后，才切换默认入口及重新打包 V3。当前只能称原版 V2 UI 恢复及 V3 首批共享组件接入。
+
+## 原版 UI 深度集成与正式发布门禁（本地）
+
+- 原版主导航与侧栏容器真实复用：抽取共享 SidebarFrame、SidebarSection；V3 挂载 DesktopNav/MobileNav、SidebarSortable、PanelHandle、usePanelLayout；沿用原样式层，使用等特异性选择器 :is(.v2,.v3-shell)，不将 V3 伪装为 V2。账号级布局偏好和备注草稿采用明确的 V3 UI 命名空间，只接受白名单 key，不读写 V2 业务快照。
+- 任务列表真实使用原版行内容、菜单、行内编辑、连续动效和详情容器。行内写入使用捕获的任务版本；原 MarkdownNotes / NoteWorkbench（含可视化编辑入口）接入 V3 草稿与保存命令；详情编辑保留版本围栏。原始计划、任务状态、积分及高级属性仍使用现有 V3 协议，不假造缺失字段。
+- 目录接口在同一事务内增加独立分页的文件夹及标签查询，补取当前清单所属文件夹；支持原侧栏展开、清单/文件夹/标签创建与重命名、移动清单、标签筛选。完整清单排序对话框接入 dnd-kit 指针/键盘拖拽，仍提交已有整组原子排序命令；大清单限制保持不变。尚未完成原版颜色、图标、归档、删除及跨组拖拽等语义。
+- 附件：账号宿主提供受账号生命周期保护的 AttachmentPort；复用现有 IDB 二进制缓存及鉴权 HTTP transport。先保存经过校验的 manifest，再缓存文件；缓存失败显式提示重新选择原文件，不能把元数据确认误报为文件上传成功。上传必须见到真实 confirmed manifest，下载检验文件内容并重新校验当前附件身份，归档/恢复由 V3 命令处理；退出账号和设备重新绑定关闭附件端口。未将二进制写入 Outbox，未修改云端 schema。移动/桌面原生文件系统操作、附件预览、导出与自动清理尚未完成。
+- 实际验收：sh tests/v3/check-all.sh exit 0（117.82 秒）。537/537 常规、58/58 V3 本地及容量、1/1 PostgreSQL/HTTP 综合、39/39 Rust 已执行（6 个原有 ignored）、1/1 双浏览器 Pages 恢复隔离；TypeScript、架构检查、Deno cached-only 与默认构建通过。真实 Chromium/WebKit V3 工作台与真实隔离 PostgreSQL 新增原版侧栏折叠、扩展备注编辑保存、附件选择/本地保存/云端文件上传/另一设备下载逐字节比较、附件归档恢复、文件夹创建及清单移入断言；双引擎均通过。实际 opt-in PWA Auth fixture、同步及原有恢复测试继续通过。未进行真实 OAuth、原生真机、完整功能等价或逐像素视觉验收。
+- 发布门禁：docs/v3-ui-parity.json 以原版功能及源码入口划分 15 个验收模块；按严格的全功能等价标准，12 个仍为 partial，3 个 blocked，未将任何整体模块假标为 verified。scripts/check-v3-ui-parity.mjs 校验清单及源码入口，--release 必须拒绝所有未达标模块；V3 签名发布 workflow 新增该前置检查。实际检查正确返回非零，Pages 根路径仍为原 V2 正式 UI，V3 仅为独立预览。已上线的恢复部署成功，未改正式站点或旧发布包。
+- 未完成的主要底层缺口包括目标、自动化规则和运行记录、原版统计/ActivityWatch 接口、自定义状态与任务周期/进度、规划时间块、完整备份/导入导出等；不能仅用 CSS 复用或旧 setData 写路径宣称完整迁移。具体依赖与剩余条目见机器可读清单。当前保留本地检查点，不推送、不合并、不发布、不执行真实数据迁移。

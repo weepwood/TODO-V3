@@ -8,11 +8,16 @@ import {PanelHandle} from '../panel-layout.jsx';
 import pkg from '../../package.json';
 import './sidebar-sort.css';
 
-function SidebarSection({id,title,open,toggle,bindings,actions,empty,children}){
+export function SidebarSection({id,title,open,toggle,bindings={},actions=null,empty=false,children}){
  const contentId='sidebar-section-'+id;
  return <><div className="section-label sidebar-section-heading" data-empty-section={empty||undefined}>
   <button type="button" className="sidebar-section-toggle" {...bindings} aria-expanded={open} aria-controls={contentId} onClick={toggle} title="点击展开或收起，长按拖动排序；Alt+方向键移动"><ChevronRight className="disclosure-chevron" size={13}/><span>{title}</span></button>{actions}
  </div><Disclosure open={open} id={contentId}><div className="sidebar-section-content">{children}</div></Disclosure></>;
+}
+export function SidebarFrame({hiddenDesktop=false,sidebar=false,setSidebar,layout,children,footer}){
+ return <aside inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}><div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
+ {children}
+ <div className="sidebar-bottom">{footer}</div><PanelHandle kind="sidebar" value={layout.size.sidebar} onChange={v=>layout.change('sidebar',v)}/></aside>;
 }
 export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOpenModule,sidebarOrder,setSidebarOrder,hiddenDesktop,favorites=[],archivedIds=[],changeView,collapsed,data,deleteEntity,editEntity,history,layout,legacySmartLists,listRow,nav,saveSmart,setCollapsed,setDialog,setSidebar,setSmartEditor,setToast,sidebar,smartLists,uid,view,views,module,onOpenWorkspace}){
  const toggle=id=>setCollapsed(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);
@@ -39,7 +44,7 @@ export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOp
  add('tags','标签',rows('tags',data.tags.map(t=>({id:'tag:'+t.id,label:t.name,render:()=>nav('tag:'+t.id,t.name,Tag,t.color,undefined,[{label:'编辑标签',run:()=>editEntity('tag',t)},{label:'删除标签',run:()=>deleteEntity('tag',t),danger:true}])}))),<button className="icon-button" aria-label="新建标签" onClick={()=>editEntity('tag')}><Plus size={16}/></button>,!data.tags.length);
  add('history','历史记录',<nav className="history-nav" aria-label="历史记录">{rows('history',viewItems(history))}</nav>);
  if(['workflow','report','goals','activity'].some(showWorkspaceTool))add('tools','工作台工具',<nav aria-label="工作台工具">{rows('tools',[['workflow','自动化工作台',Workflow],['report','回顾报告',FileText],['goals','目标管理',Target],['activity','活动分析',Activity]].filter(([key])=>showWorkspaceTool(key)).map(([key,label,Icon])=>({id:key,label,render:()=> <button type="button" aria-label={'打开'+label} aria-current={module===key?'page':undefined} className={'nav-row '+(module===key?'active':'')} onClick={()=>onOpenWorkspace(key)}><Icon size={16}/><span>{label}</span></button>})))}</nav>);
- return <aside inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}><div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
+ return <SidebarFrame hiddenDesktop={hiddenDesktop} sidebar={sidebar} setSidebar={setSidebar} layout={layout} footer={<><SidebarRow label="任务模板" icon={Copy} count={data.templates.length} onClick={()=>setDialog('templates')}/><small>{uid?'云端账号空间':'本地访客空间'} · v{pkg.version}</small></>}>
  <SidebarSortable items={sections} scope="sections" order={sidebarOrder} onOrder={setSidebarOrder} section className="sidebar-sections"/>
- <div className="sidebar-bottom"><SidebarRow label="任务模板" icon={Copy} count={data.templates.length} onClick={()=>setDialog('templates')}/><small>{uid?'云端账号空间':'本地访客空间'} · v{pkg.version}</small></div><PanelHandle kind="sidebar" value={layout.size.sidebar} onChange={v=>layout.change('sidebar',v)}/></aside>;
+ </SidebarFrame>;
 }

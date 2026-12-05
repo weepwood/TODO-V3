@@ -34,6 +34,8 @@ jobs:
           tag="v$version"
           test "$(gh release view "$tag" --json isPrerelease,isDraft,targetCommitish --jq '.isPrerelease and (.isDraft|not)')" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Require complete original UI migration before publishing
+        run: node scripts/check-v3-ui-parity.mjs --release
       - run: npm ci
       - run: npm test
       - run: npm run check:contracts

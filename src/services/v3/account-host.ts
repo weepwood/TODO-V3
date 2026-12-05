@@ -5,11 +5,13 @@ import type {Scope,Transport} from './transport.ts';
 import {openV3IndexedDB} from './indexeddb.ts';
 import {openV3WebSession} from './web-session.ts';
 import type {V3Session} from './web-session.ts';
+import {boundAttachmentService} from './attachment-service.ts';
+import type {AttachmentPort} from './attachment-service.ts';
 export type StoragePort={replaceItem?(key:string,expected:string,next:string):void|Promise<void>;getItem(key:string):string|null|Promise<string|null>;setItem(key:string,value:string):void|Promise<void>};
 type Credentials={owner:string;accessToken:string};
 type OpenSession=(owner:string,scope:Scope,transport:Transport)=>Promise<V3Session>;
 type Binding={owner:string;endpoint:string;deviceId:DeviceId;scope:Scope|null};
-export type AccountHost=V3Session&{scope:Scope;devices:ReturnType<typeof createV3Transport>['devices'];revoke:ReturnType<typeof createV3Transport>['revoke'];rebind():Promise<void>};
+export type AccountHost=V3Session&{scope:Scope;attachments:AttachmentPort;devices:ReturnType<typeof createV3Transport>['devices'];revoke:ReturnType<typeof createV3Transport>['revoke'];rebind():Promise<void>};
 export class AccountChanged extends Error{}
 export function accountToken(owner:string,credentials:()=>Promise<Credentials|null>,active:()=>boolean){
  return async()=>{
@@ -52,16 +54,17 @@ export async function openAccountHost(options:{owner:string;base:URL;storage:Sto
   const transport=createV3Transport(base,scope,token,options.fetcher,options.publishableKey);
   const session=await (options.openSession??openV3WebSession)(owner,scope,transport);
   if(!current()){await session.close();throw new AccountChanged('account session changed')}
+  const attachments=boundAttachmentService(session.app,owner,scope,base,token,options.fetcher,options.publishableKey,current);
   let closing:Promise<void>|undefined;
-  const close=()=>closing??=(async()=>{active=false;try{await session.close()}finally{release()}await lock})();
+  const close=()=>closing??=(async()=>{active=false;try{await attachments.close();await session.close()}finally{release()}await lock})();
   let rebinding=false;
-  resolveReady({...session,scope,devices:transport.devices,revoke:async target=>{if(target===scope.deviceId)throw Error('请从其他设备撤销本机');await transport.revoke(target)},close,
+  resolveReady({...session,scope,attachments,devices:transport.devices,revoke:async target=>{if(target===scope.deviceId)throw Error('请从其他设备撤销本机');await transport.revoke(target)},close,
    async rebind(){
     if(rebinding||closing||!current()||!storage.replaceItem)throw Error('重新绑定不可用');
     rebinding=true;
     try{
      const info=await transport.devices(null,1);if(!info.currentRevoked)throw Error('只有已撤销设备可以重新绑定');
-     await session.app.freezeForRebind();
+     await attachments.close();await session.app.freezeForRebind();
      await session.close();
      if(!current())throw new AccountChanged('account session changed');
      const next:Binding={owner,endpoint,deviceId:uuid(crypto.randomUUID(),'device'),scope:null};

@@ -24,13 +24,13 @@
  .time-picker-grid button{min-height:40px}
  .time-picker-actions button,.color-picker-input button{min-height:44px}
  .color-picker-trigger{min-height:44px}
- .v2.compact-mobile .task-body{translate:var(--swipe-offset,0px) 0}
- .v2.compact-mobile .task-row[data-swipe-active=true] .task-more{color:var(--accent-text);background:var(--active);border-radius:8px}
- .v2.compact-mobile .detail-content .field .time-control{width:100%}
- .v2.compact-mobile .detail-content .field .time-control>input{flex:1}
- @media(prefers-reduced-motion:no-preference){.v2.compact-mobile .task-body{transition:translate var(--motion-return) var(--motion-spring)}.v2.compact-mobile .task-row[data-gesture=dragging] .task-body{transition:none}}
+ :is(.v2,.v3-shell).compact-mobile .task-body{translate:var(--swipe-offset,0px) 0}
+ :is(.v2,.v3-shell).compact-mobile .task-row[data-swipe-active=true] .task-more{color:var(--accent-text);background:var(--active);border-radius:8px}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .field .time-control{width:100%}
+ :is(.v2,.v3-shell).compact-mobile .detail-content .field .time-control>input{flex:1}
+ @media(prefers-reduced-motion:no-preference){:is(.v2,.v3-shell).compact-mobile .task-body{transition:translate var(--motion-return) var(--motion-spring)}:is(.v2,.v3-shell).compact-mobile .task-row[data-gesture=dragging] .task-body{transition:none}}
 }
-@media(prefers-reduced-motion:reduce){.v2.compact-mobile .task-body{translate:none!important}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell).compact-mobile .task-body{translate:none!important}}
 .entity-dialog .field{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center}
 .entity-dialog .field>span{white-space:nowrap}
 .entity-dialog .color-picker-trigger{justify-self:stretch}
