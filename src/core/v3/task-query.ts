@@ -1,3 +1,4 @@
+import {validateSearchText} from './command-search.ts';
 import {exact,uuid,smartViews,validateSmartFilter} from './contracts.ts';
 import type {EntityId,TaskRow,Priority} from './contracts.ts';
 import {civilDay} from './recurrence.ts';
@@ -7,11 +8,12 @@ export const taskViews=smartViews;
 export type TaskView=typeof taskViews[number];
 export type BrowseQuery={kind:'browse';view:TaskView;day:string;timeZone:string;text:string;priority:Priority|null;listId:EntityId|null;tagId:EntityId|null};
 export type SmartQuery={kind:'smart';id:EntityId;day:string;timeZone:string};
-export type TaskPageQuery={kind:'list';listId:EntityId}|{kind:'trash'}|BrowseQuery|SmartQuery;
+export type TaskPageQuery={kind:'list';listId:EntityId}|{kind:'trash'}|BrowseQuery|SmartQuery|{kind:'search';text:string};
 export const BROWSE_BUDGET=200;
 export function validateTaskQuery(q:unknown):asserts q is TaskPageQuery{
  if(exact(q,['kind','listId'])&&q.kind==='list'){uuid(q.listId,'entity');return}
  if(exact(q,['kind'])&&q.kind==='trash')return;
+ if(exact(q,['kind','text'])&&q.kind==='search'){validateSearchText(q.text);return}
  if(exact(q,['kind','id','day','timeZone'])&&q.kind==='smart'){
   uuid(q.id,'entity');if(!civilDay(q.day)||typeof q.timeZone!=='string'||q.timeZone.length>100)throw Error('invalid smart query');formatter(q.timeZone);return;
  }

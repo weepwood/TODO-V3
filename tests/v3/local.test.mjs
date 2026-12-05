@@ -953,3 +953,47 @@ test('V3 review aggregates authoritative facts, preserves absolute time and prep
   await assert.rejects(repo.reviewModel({since:'2026-10-01',until:today},previous,today,zone,version),/invalid review period/);
  }finally{store.destroy()}
 });
+
+test('V3 palette ranking searches beyond the first page and all live task states with identical full-result semantics',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),tag={kind:'tag',id:id(901),workspaceId:w,revision:'1',name:'蓝图'},other={...list,id:id(902),name:'工程 ＡＢＣ'};
+  const rows=[list,tag,other,...Array.from({length:205},(_,i)=>({...task,id:id(1000+i),title:'Common '+i,notes:'rare token'})),
+   {...task,id:id(1300),title:'Exact Alpha',listId:other.id,tagIds:[tag.id],notes:'特殊备注'},
+   {...task,id:id(1301),title:'Exact Alpha',status:'completed',completedAt:at,listId:other.id,tagIds:[tag.id],notes:'特殊备注'},
+   {...task,id:id(1302),title:'Exact Alpha',status:'deleted',deletedAt:at,listId:other.id,tagIds:[tag.id],notes:'特殊备注'}];
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows});const version=(await repo.taskWorkspace(null)).viewVersion;
+  const result=await repo.searchCommands('rare token','task',[],version);
+  assert.equal(result.examined,207);assert.equal(result.matched,205);assert.equal(result.hits.length,60);assert.ok(!Object.hasOwn(result.hits[0],'notes'));
+  const best=await repo.searchCommands('exact alpha','task',['task:'+id(1301)],version);
+  assert.deepEqual(best.hits.map(x=>x.entityId),[id(1301),id(1300)]);
+  assert.deepEqual((await repo.searchCommands('abc 蓝图 特殊备注','task',[],version)).hits.map(x=>x.entityId),[id(1300),id(1301)]);
+  assert.equal((await repo.searchCommands('exa alp','task',[],version)).matched,2);
+  assert.equal((await repo.searchCommands('打开 蓝图','list',[],version)).hits[0].kind,'tag');
+  const q={kind:'search',text:'abc 蓝图 特殊备注'},ids=[];let token=null,pages=0;
+  do{const page=await repo.taskPage(q,50,token);assert.equal(page.status,'ok');ids.push(...page.rows.map(x=>x.id));token=page.next;pages++}while(token);
+  assert.ok(pages>1);assert.deepEqual(ids,[id(1300),id(1301)]);
+  assert.equal(await repo.resolveSearchHit(id(1302),version),null);
+  const abort=new AbortController();abort.abort();await assert.rejects(repo.searchCommands('','all',[],version,abort.signal),{name:'AbortError'});
+  await repo.execute(op(901),{type:'task.edit',id:id(1300),baseRevision:'1',patch:{title:'Changed'}},at);
+  await assert.rejects(repo.resolveSearchHit(id(1300),version),/view-changed/);
+  await assert.rejects(repo.searchCommands('','task',[],version),/view-changed/);
+  await assert.rejects(repo.searchCommands('x'.repeat(201),'task',[],version),/invalid search text/);
+ }finally{store.destroy()}
+});
+
+test('V3 palette rejects mixed versions and cancelled scans between bounded pages',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...Array.from({length:205},(_,i)=>({...task,id:id(1500+i),title:'Search '+i}))]});
+  const version=(await repo.taskWorkspace(null)).viewVersion,abort=new AbortController();let reads=0,mode='abort';
+  const wrapped={transact:async(scope,access,fn)=>{
+   const result=await store.transact(scope,access,fn);
+   if(access==='readonly'&&++reads===1){if(mode==='abort')abort.abort();else await repo.execute(op(902),{type:'task.edit',id:id(1500),baseRevision:'1',patch:{title:'Changed'}},at)}
+   return result;
+  }};
+  const scan=createV3Repository(wrapped,scope);
+  await assert.rejects(scan.searchCommands('Search','task',[],version,abort.signal),{name:'AbortError'});assert.equal(reads,1);
+  mode='write';reads=0;await assert.rejects(scan.searchCommands('Search','task',[],version),/view-changed/);
+ }finally{store.destroy()}
+});

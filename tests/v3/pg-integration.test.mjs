@@ -1066,6 +1066,48 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).getAttribute('max'),'42');
     console.log('V3_REACT_ORIGINAL_GOAL_REPORT_OK '+engine.name());
 
+    // The real original palette must search all task states and open exact
+    // identities, rather than limiting results to the current task page.
+    const paletteFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,lists=await app.listCatalog('list'),inbox=lists.find(r=>r.name==='Inbox'),id=crypto.randomUUID();
+     await app.execute({type:'task.create',id,listId:inbox.id,title:'Palette completed Alpha',notes:'unique palette needle',priority:0});
+     await app.execute({type:'task.complete',id,baseRevision:'1'});
+     return id;
+    });
+    await syncUi();
+    await page.getByRole('button',{name:'全局搜索',exact:true}).click();
+    const palette=page.getByRole('dialog',{name:'命令面板',exact:true}),input=palette.getByRole('combobox',{name:'搜索命令与任务'});
+    await input.fill('unique palette needle');
+    await palette.getByRole('option').filter({hasText:'Palette completed Alpha'}).waitFor();
+    await input.press('Enter');
+    await palette.waitFor({state:'hidden'});
+    await page.getByLabel('任务标题',{exact:true}).waitFor();
+    assert.equal(await page.getByLabel('任务标题',{exact:true}).inputValue(),'Palette completed Alpha');
+    assert.equal(await page.evaluate(async id=>(await window.ui.app.find(id)).status,paletteFixture),'completed');
+    await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    await page.keyboard.press('Control+k');await input.fill('Original review UI schedule');
+    await palette.getByRole('option').filter({hasText:'Original review UI schedule'}).click();
+    await palette.waitFor({state:'hidden'});
+    await page.getByLabel('任务标题',{exact:true}).fill('Palette draft not saved');
+    await page.getByRole('button',{name:'全局搜索',exact:true}).click();await input.fill('unique palette needle');
+    await palette.getByRole('option').filter({hasText:'Palette completed Alpha'}).waitFor();
+    page.once('dialog',d=>d.dismiss());
+    await palette.getByRole('option').filter({hasText:'Palette completed Alpha'}).click();
+    await palette.getByRole('alert').filter({hasText:'现有编辑已保留'}).waitFor();
+    await input.press('Escape');await palette.waitFor({state:'hidden'});
+    assert.equal(await page.getByLabel('任务标题',{exact:true}).inputValue(),'Palette draft not saved');
+    page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    await page.keyboard.press('Control+f');await input.fill('unique palette needle');
+    await palette.getByRole('option').filter({hasText:'Palette completed Alpha'}).waitFor();
+    await palette.getByRole('button',{name:'查看全部任务结果'}).click();
+    await palette.waitFor({state:'hidden'});
+    await page.getByRole('heading',{name:'全局搜索',exact:true}).waitFor();
+    await page.locator('.task-body').filter({hasText:'Palette completed Alpha'}).waitFor();
+    await page.getByRole('button',{name:'命令面板',exact:true}).click();
+    await input.fill('打开 目标');await palette.getByRole('option').filter({hasText:'打开 目标'}).first().click();
+    await palette.waitFor({state:'hidden'});await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).waitFor();
+    console.log('V3_REACT_ORIGINAL_COMMAND_PALETTE_OK '+engine.name());
+
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
     await replacement.getByRole('button',{name:'UI Project',exact:true}).waitFor();

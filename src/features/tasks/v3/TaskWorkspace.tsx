@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
-import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,PanelLeftClose,PanelLeftOpen,Target,ChartNoAxesCombined,Menu as MenuIcon,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical} from 'lucide-react';
+import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,PanelLeftClose,PanelLeftOpen,Target,ChartNoAxesCombined,Search,Menu as MenuIcon,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical} from 'lucide-react';
 import {ActionButton,Empty,Menu,ContextMenu,InlineTitle,Modal} from '../../../ui.jsx';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
@@ -10,6 +10,8 @@ import {useTaskListMotion} from '../../../components/useTaskListMotion.js';
 import {TaskCompletionButton,TaskRowTitle} from '../TaskRowParts.jsx';
 import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
 import {TaskReview} from '../../workspaces/TaskReview.jsx';
+import {CommandPalette} from '../../../command-palette.jsx';
+import type {SearchHit,SearchScope} from '../../../core/v3/command-search.ts';
 import type {ReviewRange,ReviewModel} from '../../../core/v3/review.ts';
 import {DesktopNav} from '../../../layouts/DesktopNav.jsx';
 import {MobileNav} from '../../../layouts/mobile/MobileNav.jsx';
@@ -165,7 +167,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  </DetailSurface>;
 }
 
-type RailTool='command'|'settings'|'notifications';
+type RailTool='capture'|'settings'|'notifications';
 type SidebarPrefs={hidden:boolean;collapsed:string[];order:Record<string,string[]>};
 const defaultSidebar=():SidebarPrefs=>({hidden:false,collapsed:[],order:{}});
 function readSidebar(p:UiPreferences):SidebarPrefs{
@@ -193,7 +195,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<HistoryRows>([]),[historyAfter,setHistoryAfter]=useState<Cursor>();
  const [conflictOpen,setConflictOpen]=useState(false),[conflicts,setConflicts]=useState<Awaited<ReturnType<V3Application['conflicts']>>>([]);
  const [mobileNav,setMobileNav]=useState(false),[module,setModule]=useState<ModuleKind|null>(null),[planning,setPlanning]=useState<PlanningMode|null>(null),[smart,setSmart]=useState(false),[goals,setGoals]=useState(false),[report,setReport]=useState(false),[reportDate,setReportDate]=useState<string>();
+ const [palette,setPalette]=useState(false),[palettePresent,setPalettePresent]=useState(false);
  const [search,setSearch]=useState(''),[priority,setPriority]=useState<Priority|null>(null);
+ const paletteSource=useMemo(()=>(text:string,scope:SearchScope,recent:string[],version:string,signal:AbortSignal)=>app.searchCommands(text,scope,recent,version as Cursor,signal),[app]);
  const [checked,setChecked]=useState<EntityId[]>([]);
  const [reorder,setReorder]=useState<Awaited<ReturnType<V3Application['reorderContext']>>|null>(null);
  const [orderRows,setOrderRows]=useState<TaskRow[]>([]);
@@ -244,7 +248,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   catch(e){if(mounted.current){setError(explain(message(e)));if(message(e)==='view-changed')refresh(v=>v+1)}return false}
   finally{gate.current=false;if(mounted.current)setBusy(false)}
  };
- const choose=(q:TaskPageQuery,approved=false)=>{if(!approved&&!permitModuleExit())return;setModule(null);setPlanning(null);setSmart(false);setGoals(false);setReport(false);setChecked([]);setReorder(null);setQuery(q);setTokens([null]);setSnapshot(null);setMobileNav(false)};
+ const choose=(q:TaskPageQuery,approved=false)=>{if(!approved&&!permitModuleExit())return false;setModule(null);setPlanning(null);setSmart(false);setGoals(false);setReport(false);setChecked([]);setReorder(null);setQuery(q);setTokens([null]);setSnapshot(null);setMobileNav(false);return true};
  const open=(id:EntityId,approved=false)=>{if(id===selected||gate.current&&!approved)return;if(!approved&&!permitDiscard())return;detailMotion.prepare(currentDetail?'switch':'open',id,true);setSelected(id);setDetailUnavailable(false);setChecklistAfter(undefined);setDetail(null)};
  const addTask=(e:FormEvent)=>{e.preventDefault();const list=snapshot?.selectedList;if(!list||!snapshot||!title.trim()||!permitDiscard())return;const id=newEntityId();void run(()=>app.executeFromView({type:'task.create',id,listId:list.id,title:title.trim(),notes:'',priority:0},snapshot.viewVersion),()=>{setTitle('');setTokens([null]);open(id,true);setNotice('任务已保存到本机')})};
  const addList=(e:FormEvent)=>{e.preventDefault();if(!listName.trim()||!permitModuleExit())return;const id=newEntityId();
@@ -276,9 +280,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   {label:'移入回收站',icon:Trash2,danger:true,run:()=>updateRow(t,{type:'task.delete',id:t.id,baseRevision:t.revision})}
  ];
  const selectedRows=activePage?.rows.filter(r=>checked.includes(r.id))??[];
- const heading=snapshot?.selectedSmart?.name??(snapshot?.query?.kind==='browse'?(views.find(([v])=>v===(snapshot.query as BrowseQuery).view)?.[1]??'搜索'):snapshot?.selectedList?.name??'任务');
- const filtered=!!(query?.kind==='browse'&&(query.text||query.priority!==null||query.tagId!==null||query.listId!==null));
- const searchTasks=(e:FormEvent)=>{e.preventDefault();if(trash)return;const base=query?.kind==='browse'?query:browseQuery('all','',query?.kind==='list'?query.listId:null);choose({...base,text:search,priority})};
+ const heading=query?.kind==='search'?'全局搜索':snapshot?.selectedSmart?.name??(snapshot?.query?.kind==='browse'?(views.find(([v])=>v===(snapshot.query as BrowseQuery).view)?.[1]??'搜索'):snapshot?.selectedList?.name??'任务');
+ const filtered=query?.kind==='search'||!!(query?.kind==='browse'&&(query.text||query.priority!==null||query.tagId!==null||query.listId!==null));
+ const searchTasks=(e:FormEvent)=>{e.preventDefault();if(trash)return;if(query?.kind==='search'){choose({kind:'search',text:search});return}const base=query?.kind==='browse'?query:browseQuery('all','',query?.kind==='list'?query.listId:null);choose({...base,text:search,priority})};
  const execute=(c:Command)=>{if(!snapshot)throw Error('view-changed');return app.executeFromView(c,snapshot.viewVersion)};
  const bulk=()=>{if(!activePage||selectedRows.length!==checked.length||draftDirty.current){setError('请先保存草稿并重新选择任务');return}void run(()=>app.executeFromView(completeSelected(selectedRows),activePage.viewVersion),()=>setChecked([]))};
  const loadOrder=()=>{const l=snapshot?.selectedList;if(!l)return;void run(async()=>{const context=await app.reorderContext(l.id);if(!context.complete)throw Error('当前清单超过 100 个未删除任务，暂不支持整组重排');setReorder(context);setOrderRows(context.rows)})};
@@ -292,15 +296,44 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  useTaskListMotion(contentRef,{scope:canonical([query,tokens.at(-1)??null]),order:canonical(rowIds),enabled:!!activePage&&!module&&!planning&&!smart,layoutKey:compact?'compact':'desktop',visibleIds:rowIds});
  const trash=snapshot?.query?.kind==='trash';
  const navigate=(key:string,date?:string)=>{
-  if(busy)return;
-  if(key==='tasks'){choose(query??browseQuery('all'));return}
-  if(draftDirty.current){setError('请先保存或放弃详情草稿');return}
-  if(!permitModuleExit())return;
+  if(busy)return false;
+  if(key==='tasks')return choose(query??browseQuery('all'));
+  if(draftDirty.current){setError('请先保存或放弃详情草稿');return false}
+  if(!permitModuleExit())return false;
   setPlanning(key.startsWith('planning:')?key.slice(9) as PlanningMode:null);
-  setModule(key.startsWith('module:')?key.slice(7) as ModuleKind:null);setSmart(key==='smart');setGoals(key==='goals');setReport(key==='report');if(key==='report')setReportDate(date);if(key==='goals'||key==='report')setTokens([null]);setMobileNav(false);setChecked([]);setReorder(null);
+  setModule(key.startsWith('module:')?key.slice(7) as ModuleKind:null);setSmart(key==='smart');setGoals(key==='goals');setReport(key==='report');if(key==='report')setReportDate(date);if(key==='goals'||key==='report')setTokens([null]);setMobileNav(false);setChecked([]);setReorder(null);return true;
  };
  const railModules=[['tasks','任务',ListTodo],['planning:month','日历',CalendarDays],['planning:board','看板',Kanban],['planning:matrix','四象限',Grid2X2],['planning:timeline','项目时间线',ChartNoAxesGantt],['planning:day','每日规划',Clock],['module:focus','专注',Timer],['module:habit','习惯',CheckCircle2],['goals','目标',Target],['report','回顾',ChartNoAxesCombined]];
- const navArgs={modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:RailTool)=>onRailTool?.(key),tools:!!onRailTool};
+ const showPalette=()=>{if(!gate.current){setPalettePresent(true);setPalette(true)}};
+ const searchAll=(text:string)=>{
+  if(gate.current||!permitModuleExit())return false;
+  setSearch(text);setPriority(null);return choose({kind:'search',text},true);
+ };
+ const selectPaletteHit=async(hit:SearchHit,fence:string)=>{
+  if(gate.current||!permitModuleExit()||hit.kind==='task'&&hit.entityId!==selected&&!permitDiscard())return false;
+  const row=await app.resolveSearchHit(hit.entityId,fence as Cursor);
+  if(!mounted.current||gate.current)return false;
+  if(!row||row.kind!==hit.kind)throw Error('搜索结果已变化，请重新搜索');
+  setSearch('');setPriority(null);
+  if(row.kind==='task'){
+   choose(row.status==='completed'?browseQuery('completed'):{kind:'list',listId:row.listId},true);
+   open(row.id,true);
+  }else if(row.kind==='list')choose({kind:'list',listId:row.id},true);
+  else if(row.kind==='tag')choose({...browseQuery('all'),tagId:row.id},true);
+  else if(row.kind==='smart-list'){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone},true)}
+  return true;
+ };
+ const commands=[...railModules.map(([key,label])=>({id:'module:'+key,name:'打开 '+label,run:()=>navigate(String(key))})),...views.map(([view,label])=>({id:'view:'+view,name:'打开 '+label,run:()=>choose(browseQuery(view))})),{id:'view:trash',name:'打开 回收站',run:()=>choose({kind:'trash'})},{id:'history',name:'打开 操作历史',run:()=>{setHistoryOpen(true);setHistoryAfter(undefined);return true}},{id:'conflicts',name:'打开 冲突记录',run:()=>{setConflictOpen(true);return true}},...(onRailTool?[{id:'capture',name:'快捷录入',run:()=>{onRailTool('capture');return true}},{id:'settings',name:'打开 设置',run:()=>{onRailTool('settings');return true}}]:[])];
+ useEffect(()=>{
+  const handler=(e:KeyboardEvent)=>{
+   if(e.defaultPrevented||e.isComposing||e.repeat||e.altKey||e.shiftKey||!(e.ctrlKey||e.metaKey)||document.querySelector(':is([role="dialog"],[data-anchored-popup][data-state=open]):not([data-state=closed]):not([aria-hidden=true]):not([inert])'))return;
+   const key=e.key.toLowerCase();
+   if(key==='k'||key==='f'){if(gate.current)return;e.preventDefault();showPalette()}
+   else if(key==='n'&&onRailTool&&!gate.current){e.preventDefault();onRailTool('capture')}
+  };
+  window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
+ },[onRailTool]);
+ const navArgs={modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
  const section=(id:string,title:string,children:ReactNode)=>({id,label:title,render:(bindings:Record<string,unknown>)=><SidebarSection id={id} title={title} open={!sidebarPrefs.collapsed.includes(id)} toggle={()=>toggleSection(id)} bindings={bindings}>{children}</SidebarSection>});
  const filters=views.map(([v,name])=>({id:'view:'+v,label:name,render:()=> <SidebarRow viewKey={v} label={name} icon={viewIcons[v]} active={query?.kind==='browse'&&query.view===v&&!filtered&&!planning&&!smart&&!module&&!goals&&!report} pressed={query?.kind==='browse'&&query.view===v&&!filtered&&!planning&&!smart&&!module&&!goals&&!report} disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(browseQuery(v))}}/>}));
  const listItems=(lists:ListRow[])=>(lists).map(l=>({id:'list:'+l.id,label:l.name,render:()=> <SidebarRow viewKey={l.id} label={l.name} icon={l.name==='Inbox'?Inbox:List} active={snapshot?.selectedList?.id===l.id&&!planning&&!smart&&!module&&!goals&&!report} pressed={snapshot?.selectedList?.id===l.id&&!planning&&!smart&&!module&&!goals&&!report} disabled={busy} items={[{label:'重命名清单',run:()=>openCatalog('list','rename',l)},{label:'移动到文件夹',run:()=>openCatalog('list','move',l)}]} actionLabel={'清单操作 '+l.name} onClick={()=>{setSearch('');setPriority(null);choose({kind:'list',listId:l.id})}}/>}));
@@ -325,7 +358,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    <SidebarSortable items={sections} scope="sections" order={sidebarPrefs.order} onOrder={orderSection} section className="sidebar-sections" label="工作空间导航"/>
   </SidebarFrame>
   <main className="workspace">
-   <header className="toolbar"><button className="icon-button mobile-menu" aria-label="打开清单" onClick={()=>setMobileNav(v=>!v)}><MenuIcon size={19}/></button>{!compact&&<button type="button" className="icon-button sidebar-toggle" aria-label={sidebarPrefs.hidden?"显示清单栏":"隐藏清单栏"} aria-expanded={!sidebarPrefs.hidden} onClick={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))}>{sidebarPrefs.hidden?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>}<span className="breadcrumb"><span>任务</span><BreadcrumbArrow size={14}/><strong>{report?'任务回顾':goals?'目标管理':planning?planningNames[planning]:smart?'智能清单':module?moduleNames[module]:trash?'回收站':heading}</strong></span><span className="grow"/>{headerActions}<Button compact disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={14}/>同步</Button></header>
+   <header className="toolbar"><button className="icon-button mobile-menu" aria-label="打开清单" onClick={()=>setMobileNav(v=>!v)}><MenuIcon size={19}/></button>{!compact&&<button type="button" className="icon-button sidebar-toggle" aria-label={sidebarPrefs.hidden?"显示清单栏":"隐藏清单栏"} aria-expanded={!sidebarPrefs.hidden} onClick={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))}>{sidebarPrefs.hidden?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>}<span className="breadcrumb"><span>任务</span><BreadcrumbArrow size={14}/><strong>{report?'任务回顾':goals?'目标管理':planning?planningNames[planning]:smart?'智能清单':module?moduleNames[module]:trash?'回收站':heading}</strong></span><span className="grow"/><button type="button" className="icon-button" aria-label="全局搜索" title="全局搜索" disabled={busy} onClick={showPalette}><Search size={18}/></button>{headerActions}<Button compact disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={14}/>同步</Button></header>
    <div className="task-content" ref={contentRef}>{hostTools}
     {detailUnavailable&&<div role="alert" className="v3-notice">所选任务已不可用（可能已永久删除）。详情仅供核对未提交草稿，禁止继续写入。</div>}
     {readError&&<div role="alert" className="v3-notice">读取失败：{explain(readError)}<Button disabled={busy} onClick={()=>{setTokens([null]);setChecklistAfter(undefined);refresh(v=>v+1)}}>重新读取</Button></div>}
@@ -341,7 +374,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     <div className="heading"><div className="workspace-title"><h1>{trash?'回收站':heading}</h1></div></div>
     {snapshot?.selectedList&&<form className="quick-add" onSubmit={addTask}><Plus size={18}/><input aria-label="新任务名称" placeholder="添加任务" maxLength={1000} disabled={busy||!!readError} value={title} onChange={e=>setTitle(e.target.value)}/><button type="submit" disabled={busy||reading||!!readError||!title.trim()}>创建任务</button></form>}
     {snapshot?.selectedSmart?.archived&&<p role="status">此智能清单已归档。</p>}
-    {!trash&&query?.kind!=='smart'&&<form className="v3-actions" onSubmit={searchTasks}><SearchField inputRef={undefined} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder="标题或备注"/><select aria-label="优先级筛选" value={priority??''} onChange={e=>setPriority(e.target.value===''?null:priorityFromInput(e.target.value))}><option value="">所有优先级</option>{['无','低','中','高'].map((n,i)=><option key={i} value={i}>{n}</option>)}</select><Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>}
+    {!trash&&query?.kind!=='smart'&&<form className="v3-actions" onSubmit={searchTasks}><SearchField inputRef={undefined} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder={query?.kind==="search"?"标题、备注、标签或清单":"标题或备注"}/>{query?.kind!=='search'&&<select aria-label="优先级筛选" value={priority??''} onChange={e=>setPriority(e.target.value===''?null:priorityFromInput(e.target.value))}><option value="">所有优先级</option>{['无','低','中','高'].map((n,i)=><option key={i} value={i}>{n}</option>)}</select>}<Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>}
     {snapshot?.selectedList&&<div className="v3-actions"><Button disabled={busy||reading} onClick={loadOrder}>清单排序</Button></div>}
     {reorder&&<section className="v3-form" aria-label="清单排序"><h3>完整清单排序</h3><DndContext sensors={reorderSensors} collisionDetection={closestCenter} onDragEnd={({active,over})=>{if(!over||busy||draftDirty.current)return;setOrderRows(rows=>{const from=rows.findIndex(r=>r.id===active.id),to=rows.findIndex(r=>r.id===over.id);return from<0||to<0||from===to?rows:arrayMove(rows,from,to)})}}><SortableContext items={orderRows.map(r=>r.id)} strategy={verticalListSortingStrategy}>{orderRows.map((r,i)=><OrderRow key={r.id} row={r} index={i} count={orderRows.length} disabled={busy} move={changeOrder}/>)}</SortableContext></DndContext><div className="v3-actions"><Button variant="primary" disabled={busy||orderRows.length===0} onClick={submitOrder}>保存排序</Button><Button disabled={busy} onClick={()=>setReorder(null)}>取消排序</Button></div></section>}
     {!trash&&activePage&&<div className="v3-actions"><Button disabled={busy||reading} onClick={()=>setChecked(activePage.rows.filter(r=>r.status==='pending'&&r.occurrence?.mode!=='completion').map(r=>r.id))}>选择本页待办</Button><Button disabled={busy||checked.length===0} onClick={()=>setChecked([])}>清除选择</Button><Button disabled={busy||reading||checked.length===0} onClick={bulk}>批量完成（{checked.length}）</Button></div>}
@@ -353,13 +386,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
      {inlineId===t.id?<InlineTitle caret={null} value={t.title} onCommit={(title:string)=>{if(inlineBase?.revision!==t.revision){setError('任务版本已变化，请重新打开标题编辑。');setInlineId(null);return}if(title.trim()&&title!==t.title)updateRow(t,{type:'task.edit',id:t.id,baseRevision:inlineBase.revision,patch:{title:title.trim()}});else setInlineId(null)}} onClose={()=>setInlineId(null)}/>:<button type="button" className="task-body" data-task-id={t.id} aria-pressed={selected===t.id} onDoubleClick={()=>{if(t.status==='pending'&&!busy&&!reading&&!(selected===t.id&&draftDirty.current))setInlineId(t.id)}} onClick={()=>{if(selected!==t.id)open(t.id)}}><span><TaskRowTitle title={t.title} editable={t.status==='pending'}/></span></button>}<div className="task-row-meta">{t.start&&<span className="task-date">{temporalLabel(t.start)}</span>}{t.points!==0&&<span className="task-points">{t.points} 分</span>}</div><Menu items={rowItems(t)} trigger={<button className="icon-button task-more" aria-label={'任务操作 '+t.title} disabled={busy||reading}><MoreHorizontal size={18}/></button>} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined} className="task-action-menu"/>
      {t.status==='deleted'?<Button compact disabled={busy} onClick={()=>void run(()=>execute({type:'task.restore',id:t.id,baseRevision:t.revision}))}>恢复</Button>:<button className="icon-button" disabled={busy||reading||!!readError} aria-label={'移入回收站 '+t.title} onClick={()=>{if(selected===t.id&&draftDirty.current){setError('请先保存或放弃详情中的草稿');return}void run(()=>execute({type:'task.delete',id:t.id,baseRevision:t.revision}))}}><Trash2 size={15}/></button>}
     </div></ContextMenu>)}</div>}
-    {activePage&&<div className="v3-actions"><Button disabled={busy||reading||tokens.length===1} onClick={()=>setTokens(t=>t.slice(0,-1))}><ChevronLeft size={14}/>上一页</Button><small>第 {tokens.length} 页{(query?.kind==='browse'||query?.kind==='smart')?' · 检查 '+activePage.examined+' 条':''}</small><Button disabled={busy||reading||!activePage.next} onClick={()=>setTokens(t=>[...t,activePage.next!])}>下一页<ChevronRight size={14}/></Button></div>}
+    {activePage&&<div className="v3-actions"><Button disabled={busy||reading||tokens.length===1} onClick={()=>setTokens(t=>t.slice(0,-1))}><ChevronLeft size={14}/>上一页</Button><small>第 {tokens.length} 页{(query?.kind==='browse'||query?.kind==='smart'||query?.kind==='search')?' · 检查 '+activePage.examined+' 条':''}</small><Button disabled={busy||reading||!activePage.next} onClick={()=>setTokens(t=>[...t,activePage.next!])}>下一页<ChevronRight size={14}/></Button></div>}
     </>}
     {historyOpen&&<section className="v3-form" aria-label="操作历史"><h2>操作历史</h2>{history.map(h=><div className="v3-history-row" key={h.sequence}><span>{h.operation.command.type} · {h.outcome==='confirmed'?'已确认':'冲突'}</span><small>{h.at}</small>{h.outcome==='confirmed'&&h.beforeEdit&&<Button compact disabled={busy} onClick={()=>void run(()=>app.undoEdit(h.sequence))}><Undo2 size={14}/>撤销编辑</Button>}</div>)}<div className="v3-actions"><Button disabled={busy||historyAfter===undefined} onClick={()=>setHistoryAfter(undefined)}>首页</Button><Button disabled={busy||history.length<50} onClick={()=>setHistoryAfter(history.at(-1)?.sequence)}>下一页历史</Button></div></section>}
     {conflictOpen&&<section className="v3-form" aria-label="冲突记录"><h2>冲突记录</h2>{conflicts.length===0&&<p className="muted">暂无已归档冲突</p>}{conflicts.map(c=><details key={c.operation.operationId}><summary>{c.operation.command.type} · {explain(c.receipt?.reason??c.blocked??'队列保留')}</summary><pre>{JSON.stringify(c.operation.command,null,2)}</pre><pre>{JSON.stringify(c.predicted,null,2)}</pre></details>)}</section>}
    </div>
    <footer aria-label="同步状态">{snapshot?'游标 '+snapshot.cursor+' · 待同步 '+snapshot.pendingCount+' 项':'尚未读取'}{snapshot?.rejection?' · 有冲突':''}{busy?' · 正在处理':''}</footer>
   </main>
+  {palettePresent&&<CommandPalette open={palette} onClose={()=>setPalette(false)} onExited={()=>setPalettePresent(false)} entries={commands} storage={preferences} onSearchAll={searchAll} initialQuery={query?.kind==='search'?query.text:""} searchSource={paletteSource} searchVersion={reading||readError?undefined:snapshot?.viewVersion} onSelectHit={selectPaletteHit}/>}
   {catalogDialog&&<EditCatalog dialog={catalogDialog} folders={folders} busy={busy||reading} stale={snapshot?.viewVersion!==catalogDialog.version} onSave={saveCatalog} onClose={()=>setCatalogDialog(null)}/>}
   {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onClose={()=>{detailMotion.prepare("close",currentDetail.task.id,false);setSelected(null);setDetailUnavailable(false);setDetail(null)}} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
  </div>;

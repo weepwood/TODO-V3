@@ -1,3 +1,5 @@
+import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
+import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
@@ -444,6 +446,21 @@ export function createV3Repository(store:RecordStore,identity:Identity){
  const lifecyclePage=(prefix:string,limit:number,afterId?:EntityId)=>read(t=>readLifecyclePage(t,prefix,limit,afterId));
  const listActiveTasks=(listId:EntityId,limit=100,afterId?:EntityId)=>{uuid(listId,'entity');return lifecyclePage('view-active:'+listId+':',limit,afterId)};
  const listTrash=(limit=100,afterId?:EntityId)=>lifecyclePage('view-trash:',limit,afterId);
+ // Resolve labels from the same read transaction. Cache only within a
+ // bounded page; never retain notes or build a second workspace snapshot.
+ function searchLabels(t:RecordTransaction){
+  const cache=new Map<string,string>();
+  return async(id:EntityId,kind:'list'|'tag')=>{
+   const labelKey=kind+':'+id;if(cache.has(labelKey))return cache.get(labelKey)!;
+   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+   if(row.kind!==kind)throw Error('invalid search label');
+   if(cache.size<4096)cache.set(labelKey,row.name);
+   return row.name;
+  };
+ }
+ async function searchTask(t:RecordTransaction,row:TaskRow,tokens:readonly string[],labels=searchLabels(t)){
+  return taskSearchHit(row,await labels(row.listId,'list'),tokens.length?await Promise.all(row.tagIds.map(id=>labels(id,'tag'))):[],tokens);
+ }
  // A page belongs to a particular local view, not merely the server cursor.
  // Any intervening optimistic edit, pull, discard or bootstrap invalidates it.
  const readTaskPage=async(t:RecordTransaction,query:TaskPageQuery,limit:number,token:TaskPageToken|null)=>{
@@ -451,6 +468,20 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   validateTaskQuery(query);
   if(!Number.isSafeInteger(limit)||limit<1||limit>499)throw Error('invalid task page size');
   if(token!==null){if(!exact(token,['viewVersion','anchor','query'])||canonical(token.query)!==canonical(query))throw Error('invalid page token');counter(token.viewVersion,'cursor');uuid(token.anchor,'entity');if(token.viewVersion!==m.viewVersion)return {status:'restart' as const,viewVersion:m.viewVersion}}
+  if(query.kind==='search'){
+   const prefix='view-active:',tokens=commandTokens(query.text),labels=searchLabels(t);
+   let after:string|undefined;
+   if(token){const row=await get<EntityRow>(t,key('view:',token.anchor));after=row?lifecycleIndex(row)??undefined:undefined;if(!after?.startsWith(prefix))throw Error('invalid search anchor')}
+   const candidates=await t.scan(prefix,BROWSE_BUDGET+1,after),rows:TaskRow[]=[];
+   let examined=0,anchor:EntityId|null=null;
+   for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
+    const id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+    if(row.kind!=='task'||lifecycleIndex(row)!==k)throw Error('invalid search index');
+    examined++;anchor=id;if(await searchTask(t,row,tokens,labels))rows.push(row);
+    if(rows.length>=limit)break;
+   }
+   return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next:examined<candidates.length&&anchor?{viewVersion:m.viewVersion,anchor,query}:null};
+  }
   if(query.kind==='browse'||query.kind==='smart'){
    let resolved:import('../../core/v3/task-query.ts').BrowseQuery;
    if(query.kind==='smart'){
@@ -523,6 +554,47 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   await checkReportVersion(expectedVersion);
   return aggregate.result(expectedVersion);
+ }
+ // Complete ranked palette search with bounded memory (top 60 only).
+ // Cancellation is checked between reads and within each page. No partial
+ // results are returned if the view changes or the request is cancelled.
+ async function searchCommands(text:string,scope:SearchScope,recent:readonly string[],expectedVersion:Cursor,signal?:AbortSignal):Promise<SearchResult>{
+  validateSearchText(text);validateSearchScope(scope);counter(expectedVersion,'cursor');
+  if(!Array.isArray(recent)||recent.length>12||recent.some(id=>typeof id!=='string'||id.length>256)||new Set(recent).size!==recent.length)throw Error('invalid search recency');
+  const tokens=commandTokens(text),compare=searchRank([...recent]),hits:SearchHit[]=[];
+  let matched=0,examined=0;
+  const prefixes=scope==='command'?[]:scope==='task'?['view-active:']:scope==='list'?['view-kind:list:','view-kind:tag:','view-kind:smart-list:']:['view-kind:list:','view-kind:tag:','view-kind:smart-list:','view-active:'];
+  for(const prefix of prefixes){
+   let after:string|undefined;
+   for(;;){
+    signal?.throwIfAborted();
+    const page=await read(async t=>{
+     if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+     const keys=await t.scan(prefix,101,after),labels=searchLabels(t),found:SearchHit[]=[];
+     for(const [k,raw] of keys.slice(0,100)){
+      signal?.throwIfAborted();
+      const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(raw),'entity')));validateRow(row,space);
+      if((prefix==='view-active:'?lifecycleIndex(row):viewIndex(row))!==k)throw Error('invalid palette index');
+      const hit=row.kind==='task'?await searchTask(t,row,tokens,labels):catalogSearchHit(row,tokens);
+      if(hit)found.push(hit);
+     }
+     return {found,examined:Math.min(keys.length,100),next:keys.length>100?keys[99][0]:undefined};
+    });
+    examined+=page.examined;matched+=page.found.length;
+    hits.push(...page.found);hits.sort(compare);hits.splice(SEARCH_LIMIT);
+    if(!page.next)break;after=page.next;
+   }
+  }
+  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
+  return {viewVersion:expectedVersion,hits,matched,examined};
+ }
+ async function resolveSearchHit(id:EntityId,expectedVersion:Cursor){
+  uuid(id,'entity');counter(expectedVersion,'cursor');
+  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   const row=await get<EntityRow>(t,key('view:',id));if(!row)return null;validateRow(row,space);
+   if(row.kind==='task'&&row.status!=='deleted'||row.kind==='list'||row.kind==='tag'||row.kind==='smart-list'&&!row.archived)return row;
+   return null;
+  });
  }
  const taskPage=(query:TaskPageQuery,limit=100,token:TaskPageToken|null=null)=>read(t=>readTaskPage(t,query,limit,token));
 
@@ -776,5 +848,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,goalProgress,reviewModel,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
