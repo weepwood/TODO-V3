@@ -1,3 +1,4 @@
+import {TaskPlanEditor} from './TaskPlanEditor.tsx';
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import {statusOptions,effectiveStatus} from '../../../core/v3/task-status.ts';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
@@ -84,7 +85,7 @@ const moduleIcons={series:Repeat,habit:CheckCircle2,focus:Timer,reward:Gift,rede
 
 const views:readonly [TaskView,string][]=[['today','今天'],['upcoming','最近七天'],['all','所有任务'],['overdue','已过期'],['recurring','重复任务'],['someday','随时'],['completed','已完成']];
 const localDay=()=>{const now=new Date();return String(now.getFullYear()).padStart(4,'0')+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0')};
-const reasons:Record<string,string>={'field-conflict':'其他设备修改了相同字段','revision-conflict':'任务版本已变化','predecessor-conflict':'前置操作存在冲突','dependency-blocked':'前置任务未完成','lifecycle-conflict':'任务状态已变化','batch participant locked':'任务正在等待批量操作确认','list-membership-conflict':'清单成员已变化','view-changed':'本地数据已变化，请重新读取后操作','relationship-cycle':'任务关系不能形成循环'};
+const reasons:Record<string,string>={'plan-locked':'计划已锁定，请先解锁','field-conflict':'其他设备修改了相同字段','revision-conflict':'任务版本已变化','predecessor-conflict':'前置操作存在冲突','dependency-blocked':'前置任务未完成','lifecycle-conflict':'任务状态已变化','batch participant locked':'任务正在等待批量操作确认','list-membership-conflict':'清单成员已变化','view-changed':'本地数据已变化，请重新读取后操作','relationship-cycle':'任务关系不能形成循环'};
 const explain=(s:string)=>reasons[s]??s;
 
 function TemporalInput({label,value,onChange,disabled}:{label:string;value:TemporalValue|null;onChange:(v:TemporalValue|null)=>void;disabled:boolean}){
@@ -105,7 +106,8 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  const [awaitView,setAwaitView]=useState<Cursor|null>(null);
  const waiting=awaitView!==null&&BigInt(detail.viewVersion)<=BigInt(awaitView);
  const stale=!waiting&&taskEditFingerprint(task)!==taskEditFingerprint(base);
- const unsaved=dirty||!!item.trim()||extensionsDirty||notesExpanded;
+ const [planEdit,setPlanEdit]=useState<{task:TaskRow;version:Cursor}|null>(null);
+ const unsaved=dirty||!!item.trim()||extensionsDirty||notesExpanded||!!planEdit;
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
  const reset=(row:TaskRow)=>{setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
  useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
@@ -150,11 +152,15 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
    </form>
    <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('timing')}}>
     <h3>计划与截止</h3>
-    <TemporalInput label="开始" value={timing.start} disabled={blocked} onChange={start=>setTiming(t=>({...t,start}))}/>
+    <TemporalInput label="开始" value={timing.start} disabled={blocked||!!task.plan?.locked} onChange={start=>setTiming(t=>({...t,start}))}/>
     <TemporalInput label="截止" value={timing.deadline} disabled={blocked} onChange={deadline=>setTiming(t=>({...t,deadline}))}/>
     <label>预计时长（分钟）<input aria-label="预计时长" type="number" min={1} max={10080} value={timing.durationMinutes} disabled={blocked} onChange={e=>setTiming(t=>({...t,durationMinutes:Number(e.target.value)}))}/></label>
     <Button type="submit" disabled={blocked||canonical(timing)===canonical(taskTiming(base))}>保存计划</Button>
    </form>
+   <div className="v3-form"><h3>规划时间块</h3><small>{task.plan?.locked?'已锁定 · ':''}主时间块 {task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段</small>
+    <Button disabled={blocked||unsaved||task.status!=='pending'} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button>
+   </div>
+   {planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}
    <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
    <div className="v3-form">
     <h3>任务进度</h3>

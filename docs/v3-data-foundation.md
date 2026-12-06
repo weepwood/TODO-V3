@@ -322,3 +322,10 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 待部署 task-status-upgrade.sql 在 task-progress-upgrade.sql 后执行，新增 lists.status_config、tasks.pending_stage、tasks.custom_stage_id，更新私有序列化及 push，私有校验函数撤销 PUBLIC 执行，仅授予既有后端角色；未扩大表权限、RLS 或公开端点。隔离已部署基线加四个升级与全新安装相关函数逐字一致。旧 V3 客户端严格校验新增字段，正式发布需协同 SQL、Edge Function、客户端版本；未操作真实 Supabase。官方 RLS 文档可读取，changelog.md 未能获取，未进行真实云端 advisor 验收。
 - 新增2项本地专项：稳定状态身份与全部生命周期回退、成员遗漏及故障回滚、拒绝非法权威配置帧、默认值/重命名/跨清单移动、非法配置。实际 Chromium/WebKit 原版配置弹窗与详情状态选择、权威同步、删除状态及回退均通过；PostgreSQL 校验成员遗漏、单帧迁移与幂等重试。首次集成测试变量重名导致未启动，修正局部作用域；原版 V2 QA 首次因缺少隔离参数未启用功能，补齐合成环境后通过，重新恢复标准构建。
 - 回归分步完成：537/537常规、73/73 V3本地及容量、1/1 PostgreSQL/HTTP综合（五设备cursor90/40行、双浏览器）、39/39 Rust已执行（6项既有ignored）、1/1 Pages恢复隔离、1/1原版V2状态及看板QA专项；TypeScript、架构、Deno cached-only、标准Web构建通过。既有大资源块警告保留。未进行真实 OAuth、原生真机或云端验收。0/15完整、15部分接入；不推送、不合并、不发布。
+
+## V3 规划时间块与锁定
+
+- TaskRow.plan 可选，独立主占用分钟、最多30个稳定ID补充段、锁定标志；task.plan 精确版本CAS，锁定后只能单独解锁，禁止 task.patch/task.schedule 改动开始时间，预计时长与截止仍可编辑。后继重复实例不复制旧计划。
+- 原版 TimeBlocks 接入每日规划，复用指针与键盘机制，携带视图和实体版本围栏。详情编辑独立占用和补充段；跨日查询与日历/时间线标记支持补充段。当前仅唯一可解析的本地浮动时间参与编辑轴；其他时间类型及超过1440分钟主块仍保留日期标记。不从分页数据计算全局容量。回顾使用实际占用；规则与回顾跳过锁定任务改期。
+- task-plan-upgrade.sql 是待授权的私有schema升级；隔离安装与新旧函数定义一致。未部署真实云端，旧客户端严格行契约不应混用。
+- 上一轮 check-all 日志已完整结束：537/537常规、75/75 V3本地与容量、1/1 PostgreSQL/HTTP（含V3_PLAN_LOCK_OK及Chromium/WebKit原版时间块键盘操作、编辑和锁定）、39/39 Rust已执行（6项既有ignored）、双浏览器Pages恢复隔离1/1，TS、架构、Deno cached-only、Web构建通过。此前测试变量重名已修正。未实测原生真机、真实OAuth或云端；指针拖动V3专项尚未实测。15模块部分接入，正式入口不变。

@@ -3,7 +3,7 @@ import {projectedCapacity} from './core/planner-interaction.js';
 import {eventColor} from './core/workspace-visual.js';
 import React,{useMemo,useState,useRef,useEffect} from 'react';
 import {layoutTimeline,snapTimelineMinute,minuteClock,resizeTimelineDuration,resizeContinuation,timelineMove} from './core/timeline-layout.js';
-export default function TimeBlocks({segments,start,end,date,tasks,busy=tasks,patch,changeBlock,select,conflicts,lists,hourHeight=56,onDateChange,today,workStart="09:00",workEnd="18:00"}){
+export default function TimeBlocks({segments,start,end,date,tasks,busy=tasks,patch,changeBlock,select,conflicts,lists,hourHeight=56,onDateChange,today,workStart="09:00",workEnd="18:00",snapshotFence=/** @type {((id:string)=>string)|undefined} */(undefined),capacityPreview=true}){
  const from=start*60,to=end*60,height=(end-start)*hourHeight;
  const readMinute=()=>{const now=new Date();return now.getHours()*60+now.getMinutes()};
  const [minute,setMinute]=useState(readMinute);
@@ -13,11 +13,11 @@ export default function TimeBlocks({segments,start,end,date,tasks,busy=tasks,pat
  const [target,setTarget]=useState(null),[movePreview,setMovePreview]=useState(null),[resize,setResize]=useState(null);const body=useRef(null),drag=useRef(null),move=useRef(null),nativeDrag=useRef(null);
  const taskMap=useMemo(()=>new Map(expandPlanBlocks(tasks).map(t=>[t.id,t])),[tasks]);
  const blocks=useMemo(()=>layoutTimeline(segments.map(t=>resize?.id===t.id?{...t,endTime:minuteClock(Math.min(1440,t.time.split(':').reduce((a,b)=>a*60+Number(b),0)+resize.duration-(t.carryIn?blockMinutes(t)-t.segmentMinutes:0))),carryOut:t.time.split(':').reduce((a,b)=>a*60+Number(b),0)+resize.duration-(t.carryIn?blockMinutes(t)-t.segmentMinutes:0)>1440}:t),from,to),[segments,from,to,resize]);
- const snapshot=t=>t?planBlockSnapshot(owners.get(t.ownerId||t.id),t.segmentId||null):null;
+ const snapshot=t=>{const value=t?planBlockSnapshot(owners.get(t.ownerId||t.id),t.segmentId||null):null;return value&&snapshotFence?{...value,fence:snapshotFence(value.id)}:value};
  function commit(t,fields,expected=snapshot(t)){if(!expected)return;if(changeBlock)changeBlock(expected,fields);else if(!t.ownerId)patch(t.id,fields)}
  useEffect(()=>{drag.current=null;move.current=null;nativeDrag.current=null;setTarget(null);setMovePreview(null);setResize(null)},[date]);
  const previewSource=move.current&&taskMap.get(move.current.id);
- const projected=useMemo(()=>{if(movePreview&&previewSource)return projectedCapacity(busy,previewSource.id,movePreview.date,movePreview.time,blockMinutes(previewSource),workStart,workEnd);if(resize&&drag.current)return projectedCapacity(busy,resize.id,drag.current.date,drag.current.time,resize.duration,workStart,workEnd);return null},[busy,movePreview,previewSource,resize,workStart,workEnd]);
+ const projected=useMemo(()=>{if(!capacityPreview)return null;if(movePreview&&previewSource)return projectedCapacity(busy,previewSource.id,movePreview.date,movePreview.time,blockMinutes(previewSource),workStart,workEnd);if(resize&&drag.current)return projectedCapacity(busy,resize.id,drag.current.date,drag.current.time,resize.duration,workStart,workEnd);return null},[busy,movePreview,previewSource,resize,workStart,workEnd,capacityPreview]);
  const previewConflict=!!(movePreview&&projected?.overlaps.length),resizeConflict=!!(resize&&projected?.overlaps.length);
  const at=e=>{const rect=body.current.getBoundingClientRect();return snapTimelineMinute(e.clientY-rect.top,rect.height,from,to)};
  function drop(e){e.preventDefault();const id=e.dataTransfer.getData('text/todo'),minute=at(e),expected=nativeDrag.current;nativeDrag.current=null;setTarget(null);if(minute===null||!taskMap.has(id))return;commit(taskMap.get(id),{date,time:minuteClock(minute)},expected?.renderId===id?expected.snapshot:snapshot(taskMap.get(id)))}

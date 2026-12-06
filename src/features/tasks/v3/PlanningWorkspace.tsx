@@ -1,8 +1,11 @@
+import TimeBlocks from '../../../time-blocks.jsx';
+import {blockProjection,blockCommand} from '../../../core/v3/plan-blocks.ts';
+import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
 import {useEffect,useMemo,useState} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {PlanningToken} from '../../../services/v3/repository.ts';
 import type {PlanningMode,PlanningQuery} from '../../../core/v3/planning.ts';
-import {calendarSpan,dayProjector,matrixGroup,planningDays,taskSpan,shiftDay} from '../../../core/v3/planning.ts';
+import {calendarSpan,dayProjector,matrixGroup,planningDays,taskSpan,shiftDay,planSegments,blockSpan} from '../../../core/v3/planning.ts';
 import type {CalendarRow,Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
 import {browseQuery} from './TaskOrganization.tsx';
@@ -46,11 +49,12 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
    const [y,m]=anchor.split('-').map(Number),next=new Date(Date.UTC(y,m-1+n,1));jump(next.toISOString().slice(0,10));
   }else jump(shiftDay(anchor,n*(mode==='week'?7:mode==='timeline'?14:1)));
  };
- const taskButton=(t:TaskRow,extra='')=><button className="v3-plan-task" type="button" key={t.id+extra} disabled={locked} onClick={()=>onOpen(t.id)}><span className={'v3-plan-dot p'+t.priority}/><span>{t.status==='completed'?'✓ ':''}{t.title}{extra}</span></button>;
+ const taskButton=(t:TaskRow,extra='',key=extra)=><button className="v3-plan-task" type="button" key={t.id+key} disabled={locked} onClick={()=>onOpen(t.id)}><span className={'v3-plan-dot p'+t.priority}/><span>{t.status==='completed'?'✓ ':''}{t.title}{extra}</span></button>;
  const eventButton=(r:CalendarRow)=><button className="v3-plan-event" type="button" key={r.id} disabled={locked} onClick={()=>{if(permitEvent())setEditEvent(r)}}>{r.title}</button>;
  const action=(t:TaskRow)=>void run(()=>{if(!data)throw Error('view-changed');return app.executeFromView({type:t.status==='completed'?'task.reopen':'task.complete',id:t.id,baseRevision:t.revision},data.viewVersion)});
  const card=(t:TaskRow)=><div className="v3-plan-card" key={t.id}>{taskButton(t)}<small>{temporalLabel(t.start)} · 截止 {temporalLabel(t.deadline)}</small><button className="secondary" disabled={locked||t.occurrence?.mode==='completion'} onClick={()=>action(t)}>{t.status==='completed'?'取消完成':'完成'} {t.title}</button></div>;
  const staleEvent=editEvent!==null&&(!data?.events.some(r=>r.id===editEvent.id&&r.revision===editEvent.revision)||data.viewVersion!==version);
+ const blocks=useMemo(()=>data&&mode==='day'?blockProjection(data.tasks,anchor,timeZone):null,[data,mode,anchor,timeZone]);
  const groups=mode==='board'?[['pending','待办'],['completed','已完成']]:[['important-urgent','重要且紧急'],['important-later','重要不紧急'],['other-urgent','紧急不重要'],['other-later','不紧急不重要']];
  const first=days[0],last=days.at(-1)!;
  return <section className="v3-planning" aria-label={planningNames[mode]}>
@@ -62,13 +66,20 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}
   {data&&<>
+   {blocks&&<section aria-label="每日时间块">
+    <p className="muted small">本批浮动时间块（跨日延续按本地时间显示）；仅用于操作当前批次，不计算完整容量。绝对时间、指定时区及无法唯一解析的时间保留原日期标记。</p>
+    {blocks.omitted>0&&<p role="status">有 {blocks.omitted} 个时间块未投影至可编辑时间轴。</p>}
+    <TimeBlocks segments={blocks.segments} start={0} end={24} date={anchor} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} today={browseQuery().day} onDateChange={undefined}/>
+   </section>}
    {mode==='board'||mode==='matrix'?<div className="v3-plan-groups">{groups.map(([key,name])=><section key={key}><h3>{name}</h3>{data.tasks.filter(t=>(mode==='board'?t.status:matrixGroup(t,anchor,day))===key).map(card)}</section>)}</div>:mode==='timeline'?<div className="v3-timeline">
     <div className="v3-timeline-scale">{days.map(d=><span key={d}>{d.slice(8)}</span>)}</div>
-    {data.tasks.map(t=>{const {start,deadline,span}=taskSpan(t,day);const points=span?days.map((d,i)=>d>=span.from&&d<=span.to?i:-1).filter(i=>i>=0):days.map((d,i)=>d===start||d===deadline?i:-1).filter(i=>i>=0);return <div key={t.id} className="v3-timeline-row">{taskButton(t)}<div className="v3-timeline-track">{points.map(i=><span className="v3-timeline-cell" key={i} style={{gridColumn:i+1}}/>)}</div><small>{start??'未安排开始'} → {deadline??'未设截止'}</small></div>})}
+    {data.tasks.map(t=>{const {start,deadline,span}=taskSpan(t,day);const points=span?days.map((d,i)=>d>=span.from&&d<=span.to?i:-1).filter(i=>i>=0):days.map((d,i)=>d===start||d===deadline?i:-1).filter(i=>i>=0);const segments=t.status==='pending'?planSegments(t,timeZone):[];const main=t.status==='pending'&&t.start&&t.start.kind!=='date'?blockSpan(t.start,t.plan?.minutes??t.durationMinutes,timeZone):null;const occupied=days.map((d,i)=>segments.some(s=>d>=s.from&&d<=s.to)||main&&d>=main.from&&d<=main.to?i:-1).filter(i=>i>=0);return <div key={t.id} className="v3-timeline-row">{taskButton(t)}<div className="v3-timeline-track">{[...new Set([...points,...occupied])].map(i=><span className="v3-timeline-cell" key={i} style={{gridColumn:i+1}}/>)}</div><small>{start??'未安排开始'} → {deadline??'未设截止'}</small></div>})}
     {data.events.map(r=>{const s=calendarSpan(r,day);return <div className="v3-timeline-row" key={r.id}>{eventButton(r)}<div className="v3-timeline-track">{days.map((d,i)=>d>=s.from&&d<=s.to?<span key={d} className="v3-timeline-cell event" style={{gridColumn:i+1}}/>:null)}</div></div>})}
    </div>:<div className={'v3-calendar-grid '+(mode==='day'?'single':'')} role="group" aria-label="日期网格">
     {days.map(d=><section className={'v3-day '+(mode==='month'&&d.slice(0,7)!==anchor.slice(0,7)?'outside':'')} key={d} aria-label={d}><strong>{d}</strong>
      {data.tasks.flatMap(t=>{const s=taskSpan(t,day);return s.start===d&&s.deadline===d?[taskButton(t,' · 开始/截止')]:[...(s.start===d?[taskButton(t,' · 开始')]:[]),...(s.deadline===d?[taskButton(t,' · 截止')]:[]),...(s.span&&d>s.span.from&&d<s.span.to?[taskButton(t,' · 计划区间')]:[])]})}
+     {data.tasks.filter(t=>t.status==='pending'&&t.start&&t.start.kind!=='date'&&(()=>{const s=blockSpan(t.start,t.plan?.minutes??t.durationMinutes,timeZone);return d>s.from&&d<=s.to})()).map(t=>taskButton(t,' · 主时间块延续'))}
+     {data.tasks.flatMap(t=>t.status==='pending'?planSegments(t,timeZone).filter(s=>d>=s.from&&d<=s.to).map(s=>taskButton(t,' · 补充段 '+s.dateTime+' ('+s.minutes+' 分钟)',s.id)):[])}
      {data.events.filter(r=>{const s=calendarSpan(r,day);return d>=s.from&&d<=s.to}).map(eventButton)}
     </section>)}
    </div>}

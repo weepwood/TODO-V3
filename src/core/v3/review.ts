@@ -43,14 +43,18 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
    tasks.push({id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:null,completedAt:row.completedAt,date,duration:row.durationMinutes,points:row.points});
    if(row.status==='pending'&&row.start&&row.start.kind!=='date'){
     const at=timedInstant(row.start);
-    if(at===null)unresolved++;else ranges.push({id:row.id,start:at,end:at+row.durationMinutes*60000});
+    if(at===null)unresolved++;else ranges.push({id:row.id,start:at,end:at+(row.plan?.minutes??row.durationMinutes)*60000});
+   }
+   if(row.status==='pending')for(const segment of row.plan?.segments??[]){
+    take(100);const at=timedInstant({kind:'floating',dateTime:segment.dateTime});
+    if(at===null)unresolved++;else ranges.push({id:row.id,start:at,end:at+segment.minutes*60000});
    }
    if(row.status==='completed'&&row.completedAt&&row.deadline){
     const doneDay=day({kind:'instant',timestamp:row.completedAt})!;
     if(row.deadline.kind==='date')deadlines.set(row.id,doneDay<=row.deadline.date);
     else{const deadline=timedInstant(row.deadline);if(deadline===null)unresolved++;else deadlines.set(row.id,Date.parse(row.completedAt)<=deadline)}
    }
-   if(row.status==='pending'&&!row.occurrence&&row.start&&(row.start.kind==='date'||row.start.kind==='floating')&&date<=today&&civilDay(tomorrow)){
+   if(row.status==='pending'&&!row.plan?.locked&&!row.occurrence&&row.start&&(row.start.kind==='date'||row.start.kind==='floating')&&date<=today&&civilDay(tomorrow)){
     const start=row.start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+row.start.dateTime.slice(10)};
     if(start.kind==='date'||timedInstant(start)!==null)commands.push({type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes});
    }

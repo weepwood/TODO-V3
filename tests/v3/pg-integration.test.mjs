@@ -1209,6 +1209,41 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.match(await page.getByRole('combobox',{name:'状态',exact:true}).innerText(),/进行中/);
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     console.log('V3_REACT_ORIGINAL_CUSTOM_STATUS_OK '+engine.name());
+    {
+    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).click();
+    await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
+    const planDialog=page.getByRole('dialog',{name:'规划时间块',exact:true});
+    await planDialog.getByLabel('主时间块长度',{exact:true}).fill('75');
+    await planDialog.getByRole('button',{name:'添加补充时间段',exact:true}).click();
+    await planDialog.getByLabel('补充时间 1',{exact:true}).fill('2026-12-06T10:00');
+    await planDialog.getByLabel('补充时长 1',{exact:true}).fill('45');
+    await planDialog.getByRole('button',{name:'保存时间块',exact:true}).click();
+    await planDialog.waitFor({state:'hidden'});
+    await syncUi();
+    let blockRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);assert.equal(blockRow.plan.minutes,75);assert.equal(blockRow.plan.segments[0].minutes,45);assert.equal(blockRow.durationMinutes,30);
+    await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    const daily=await selectModule('每日规划');
+    await daily.getByLabel('规划日期').fill('2026-12-06');
+    await daily.getByLabel('规划清单').selectOption(statusFixture.listId);
+    const timeline=daily.getByRole('region',{name:'每日时间块',exact:true});
+    const resize=timeline.getByRole('button',{name:'调整时长 V3 custom status fixture · 补充段 10:00',exact:true});
+    await resize.waitFor();await resize.press('ArrowDown');
+    await syncUi();
+    blockRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);assert.equal(blockRow.plan.segments[0].minutes,60);assert.equal(blockRow.plan.minutes,75);
+    await timeline.getByRole('button',{name:'移动时间 V3 custom status fixture · 补充段 10:00',exact:true}).press('ArrowDown');
+    await syncUi();
+    blockRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);assert.equal(blockRow.plan.segments[0].dateTime,'2026-12-06T10:15');
+    await timeline.getByRole('button',{name:'V3 custom status fixture 10:15–11:15',exact:true}).click();
+    await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
+    await planDialog.getByLabel('锁定计划',{exact:true}).check();
+    await planDialog.getByRole('button',{name:'保存时间块',exact:true}).click();await planDialog.waitFor({state:'hidden'});
+    await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId).plan.locked,true);
+    assert.equal(await timeline.getByRole('button',{name:'移动时间 V3 custom status fixture · 补充段 10:15',exact:true}).count(),0);
+    await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    console.log('V3_REACT_ORIGINAL_TIME_BLOCKS_OK '+engine.name());
+    }
+
 
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
@@ -1578,6 +1613,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const reverted=frame.changes.find(r=>r.id===task);assert.equal(reverted.customStage,undefined);assert.equal(reverted.stage,'doing');assert.equal(reverted.revision,'11');assert.equal(reverted.status,'pending');
     assert.deepEqual(await t.push(migration),migrated);
     console.log('V3_CUSTOM_STATUS_MIGRATION_OK');
+    const plan={minutes:75,segments:[{id:id(13024),dateTime:'2026-12-06T23:30',minutes:90}],locked:true};
+    const planned=await t.push(request(13024,{type:'task.plan',id:task,baseRevision:'11',plan}));assert.equal(planned.entityRevision,'12');
+    const stalePlan=await remote.push(request(13025,{type:'task.patch',id:task,baseRevision:'12',patch:{start:{kind:'date',date:'2026-12-07'},title:'Must not change'}},b));assert.equal(stalePlan.reason,'plan-locked');assert.equal(stalePlan.cursor,planned.cursor);
+    const lockedEdit=await t.push(request(13026,{type:'task.plan',id:task,baseRevision:'12',plan:{...plan,locked:false,minutes:80}}));assert.equal(lockedEdit.reason,'plan-locked');
+    const estimate=await t.push(request(13027,{type:'task.patch',id:task,baseRevision:'12',patch:{durationMinutes:120}}));assert.equal(estimate.entityRevision,'13');
+    let planRow=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(planRow.durationMinutes,120);assert.deepEqual(planRow.plan,plan);assert.equal(planRow.title,'Composite');
+    const unlock=await t.push(request(13028,{type:'task.plan',id:task,baseRevision:'13',plan:{...plan,locked:false}}));assert.equal(unlock.entityRevision,'14');
+    const clearPlan=await t.push(request(13029,{type:'task.plan',id:task,baseRevision:'14',plan:null}));assert.equal(clearPlan.entityRevision,'15');
+    planRow=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(planRow.plan,undefined);assert.equal(planRow.durationMinutes,120);
+    console.log('V3_PLAN_LOCK_OK');
+
     }
     console.log('V3_MANUAL_PROGRESS_OK');
     console.log('V3_STRICT_TASK_PATCH_OK');

@@ -2,7 +2,7 @@ import {civilDay,validRule} from './recurrence.ts';
 import type {FixedRule} from './recurrence.ts';
 import {exact,isRecord,instant} from './primitives.ts';
 export {exact,isRecord,instant} from './primitives.ts';
-import {nullableTemporal,validateTemporal,validateCalendarRange} from './temporal.ts';
+import {nullableTemporal,validateTemporal,validateCalendarRange,civilDateTime} from './temporal.ts';
 import type {TemporalValue} from './temporal.ts';
 // Stable V3 wire contract. No dependency on the legacy workspace or a platform.
 declare const brand:unique symbol;
@@ -43,11 +43,22 @@ export type TaskStatus='pending'|'completed'|'deleted';
 export type TaskFields={title:string;notes:string;priority:Priority};
 export type TaskOrganization={listId:EntityId;sectionId:EntityId|null;parentId:EntityId|null;tagIds:EntityId[];dependsOn:EntityId[];sortKey:string};
 export type TaskTiming={start:TemporalValue|null;deadline:TemporalValue|null;durationMinutes:number};
+export type PlanSegment={id:EntityId;dateTime:string;minutes:number};
+export type TaskPlan={minutes:number|null;segments:PlanSegment[];locked:boolean};
+export const planMinutes=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=1440;
+export function validateTaskPlan(v:unknown):asserts v is TaskPlan{
+ if(!exact(v,['minutes','segments','locked'])||v.minutes!==null&&!planMinutes(v.minutes)||typeof v.locked!=='boolean'||v.locked&&v.minutes===null||!Array.isArray(v.segments)||v.segments.length>30)throw Error('invalid task plan');
+ const ids=new Set<EntityId>();
+ for(const r of v.segments){
+  if(!exact(r,['id','dateTime','minutes'])||!civilDateTime(r.dateTime)||!planMinutes(r.minutes))throw Error('invalid plan segment');
+  const id=uuid(r.id,'entity');if(ids.has(id))throw Error('duplicate plan segment');ids.add(id);
+ }
+}
 export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number;manualProgress:number|null}>;
 export const emptyTiming:TaskTiming={start:null,deadline:null,durationMinutes:30};
 const timing=(v:Record<string,unknown>)=>{nullableTemporal(v.start);nullableTemporal(v.deadline);if(!Number.isInteger(v.durationMinutes)||Number(v.durationMinutes)<1||Number(v.durationMinutes)>10080)throw Error('invalid duration')};
 export type Occurrence={seriesId:EntityId;day:string;ruleRevision:Revision;mode:'fixed'|'completion';previousId:EntityId|null;completedOn:string|null};
-export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;stage?:'doing';customStage?:CustomStage;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
+export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;plan?:TaskPlan;stage?:'doing';customStage?:CustomStage;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
 type BaseRow={id:EntityId;workspaceId:WorkspaceId;revision:Revision};
 export type ListRow=BaseRow&{kind:'list';name:string;folderId:EntityId|null;statusConfig?:StatusConfig};
 export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string}|{kind:'section';listId:EntityId;name:string});
@@ -156,6 +167,7 @@ export type LeafCommand=
  |{type:'section.create';id:EntityId;listId:EntityId;name:string}
  |{type:'catalog.rename';id:EntityId;baseRevision:Revision;name:string}
  |{type:'list.statusConfig';id:EntityId;baseRevision:Revision;config:StatusConfig;members:BatchMember[]}
+ |{type:'task.plan';id:EntityId;baseRevision:Revision;plan:TaskPlan|null}
  |{type:'task.stage';id:EntityId;baseRevision:Revision;listRevision:Revision;value:string}
  |{type:'list.organize';id:EntityId;baseRevision:Revision;folderId:EntityId|null}
  |({type:'task.organize';id:EntityId;baseRevision:Revision}&TaskOrganization)
@@ -213,6 +225,9 @@ export function validateCommand(value:unknown):asserts value is Command{
   counter(c.baseRevision,'revision');validateStatusConfig(c.config);const seen=new Set([c.id]);
   for(const m of c.members){if(!exact(m,['id','baseRevision']))throw Error('invalid status member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate status member');seen.add(m.id)}return;
  }
+ case 'task.plan':
+  if(!exact(c,['type','id','baseRevision','plan']))throw Error('invalid plan command');
+  counter(c.baseRevision,'revision');if(c.plan!==null)validateTaskPlan(c.plan);return;
  case 'task.stage':
   if(!exact(c,['type','id','baseRevision','listRevision','value'])||!['todo','doing'].includes(String(c.value))&&!customStatusId(c.value)||typeof c.value!=='string')throw Error('invalid task stage');
   counter(c.baseRevision,'revision');counter(c.listRevision,'revision');return;
@@ -385,7 +400,8 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','text','done','sortKey'])||!validText(v.text,1000,true)||typeof v.done!=='boolean'||!validRank(v.sortKey))throw Error('invalid checklist row');
   uuid(v.taskId,'entity');return;
  }
- if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'plan')?['plan']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(Object.hasOwn(v,'plan'))validateTaskPlan(v.plan);
  if(Object.hasOwn(v,'stage')&&v.stage!=='doing')throw Error('invalid pending stage');
  if(Object.hasOwn(v,'customStage')&&(!exact(v.customStage,['listId','id'])||v.customStage.listId!==v.listId||!customStatusId(v.customStage.id)))throw Error('invalid custom binding');
 

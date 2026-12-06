@@ -79,6 +79,15 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   }
   return accepted(...rows);
  }
+ case 'task.plan':{
+  if(row?.kind!=='task')return rejected('task-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  if(row.status!=='pending')return conflict('lifecycle-conflict');
+  if(row.plan?.locked&&(c.plan===null||canonical({...row.plan,locked:false})!==canonical({...c.plan,locked:false})))return conflict('plan-locked');
+  if(canonical(row.plan??null)===canonical(c.plan))return accepted();
+  const n=next(row);if(c.plan===null)delete n.plan;else n.plan=c.plan;
+  return accepted(n);
+ }
  case 'task.stage':{
   if(row?.kind!=='task')return rejected('task-not-found');
   if(row.status!=='pending'||row.revision!==c.baseRevision)return conflict('revision-conflict');
@@ -169,6 +178,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  const n=next(row);
  switch(c.type){
  case 'task.patch':{
+  if(row.plan?.locked&&c.patch.start!==undefined&&canonical(c.patch.start)!==canonical(row.start))return conflict('plan-locked');
   const {manualProgress,...fields}=c.patch;
   if(manualProgress!==undefined&&row.status!=='pending')return conflict('lifecycle-conflict');
   if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress))return accepted();
@@ -180,6 +190,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   if(Object.entries(c.patch).every(([k,v])=>row[k as keyof typeof row]===v))return accepted();
   Object.assign(n,c.patch);break;
  case 'task.schedule':{
+  if(row.plan?.locked&&canonical(c.start)!==canonical(row.start))return conflict('plan-locked');
   const fields={start:c.start,deadline:c.deadline,durationMinutes:c.durationMinutes};
   if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v)))return accepted();
   Object.assign(n,fields);break;

@@ -13,7 +13,7 @@ export const workflowTriggers=['daily','time','manual'] as const;
 export const WORKFLOW_RUN_LIMIT=30;
 export const WORKFLOW_FACT_LIMIT=100000;
 type Label={id:EntityId;name:string};
-type TaskFact=Pick<TaskRow,'id'|'title'|'listId'|'tagIds'|'dependsOn'|'revision'|'priority'|'start'|'deadline'|'durationMinutes'|'status'|'occurrence'>;
+type TaskFact=Pick<TaskRow,'id'|'title'|'listId'|'tagIds'|'dependsOn'|'revision'|'priority'|'start'|'deadline'|'durationMinutes'|'status'|'occurrence'>&{planLocked:boolean};
 type PriorityChange={kind:'priority';id:EntityId;title:string;baseRevision:Revision;before:Priority;after:Priority};
 type ScheduleChange={kind:'schedule';id:EntityId;title:string;baseRevision:Revision;before:TaskTiming;after:TaskTiming};
 type CombinedChange={kind:'combined';id:EntityId;title:string;baseRevision:Revision;before:TaskTiming&{priority:Priority};after:TaskTiming&{priority:Priority}};
@@ -64,7 +64,7 @@ export function workflowAccumulator(rules:WorkflowRule[],today:string,timeZone:s
   }
  }
  return {
-  task(row:TaskRow){take(180+row.title.length*4+(row.tagIds.length+row.dependsOn.length)*40);const {id,title,listId,tagIds,dependsOn,revision,priority,start,deadline,durationMinutes,status,occurrence}=row;tasks.set(id,{id,title,listId,tagIds,dependsOn,revision,priority,start,deadline,durationMinutes,status,occurrence})},
+  task(row:TaskRow){take(180+row.title.length*4+(row.tagIds.length+row.dependsOn.length)*40);const {id,title,listId,tagIds,dependsOn,revision,priority,start,deadline,durationMinutes,status,occurrence}=row;tasks.set(id,{id,title,listId,tagIds,dependsOn,revision,priority,start,deadline,durationMinutes,status,occurrence,planLocked:!!row.plan?.locked})},
   list(id:EntityId){take(40);lists.add(id)},tag(id:EntityId){take(40);tags.add(id)},
   result(viewVersion:Cursor):WorkflowPreview{
    const rows:WorkflowPreviewRow[]=[],changes:WorkflowChange[]=[],issues:RuleDiagnostic[]=[];
@@ -84,6 +84,7 @@ export function workflowAccumulator(rules:WorkflowRule[],today:string,timeZone:s
       if(priority!==undefined){if(priority!==next)issue(r,t,'与优先规则 '+priorityOwner+' 冲突');continue}
       priority=next;priorityOwner=r.name;if(t.priority!==next)used.push(r.name);continue;
      }
+     if(t.planLocked){issue(r,t,'计划已锁定，跳过改期');continue}
      if(r.action==='closeout'&&(t.start===null||(day(t.start)??'9999-12-31')>today))continue;
      // Do not silently clear or reinterpret exact instants / named zones.
      // Preserve floating clock labels, but require unique local wall time.

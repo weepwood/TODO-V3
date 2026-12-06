@@ -101,7 +101,8 @@ CREATE TABLE todo_v3.tasks(
  CHECK((status='pending' AND completed_at IS NULL AND deleted_at IS NULL) OR (status='completed' AND completed_at IS NOT NULL AND deleted_at IS NULL) OR (status='deleted' AND deleted_at IS NOT NULL)),
  manual_progress integer CHECK(manual_progress BETWEEN 0 AND 100),
  pending_stage text NOT NULL DEFAULT 'todo' CHECK(pending_stage IN('todo','doing')),
- custom_stage_id text CHECK(custom_stage_id ~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+ custom_stage_id text CHECK(custom_stage_id ~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+ plan jsonb CHECK(plan IS NULL OR jsonb_typeof(plan)='object')
 );
 CREATE UNIQUE INDEX fixed_occurrence_identity ON todo_v3.tasks(workspace_id,series_id,occurrence_day) WHERE occurrence_mode='fixed';
 CREATE UNIQUE INDEX completion_initial_identity ON todo_v3.tasks(workspace_id,series_id) WHERE occurrence_mode='completion' AND previous_id IS NULL;
@@ -380,7 +381,7 @@ $$;
 CREATE FUNCTION todo_v3.task_json(r todo_v3.tasks) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT jsonb_build_object('kind','task','id',r.id,'workspaceId',r.workspace_id,'listId',r.list_id,'sectionId',r.section_id,'parentId',r.parent_id,'sortKey',r.sort_key,'start',r.start_value,'deadline',r.deadline_value,'durationMinutes',r.duration_minutes,'points',r.points,'occurrence',CASE WHEN r.series_id IS NULL THEN NULL ELSE jsonb_build_object('seriesId',r.series_id,'day',r.occurrence_day,'ruleRevision',r.rule_revision::text,'mode',r.occurrence_mode,'previousId',r.previous_id,'completedOn',r.occurrence_completed_on) END,
  'tagIds',coalesce((SELECT jsonb_agg(tag_id ORDER BY tag_id) FROM todo_v3.task_tags WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),
- 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END || CASE WHEN r.pending_stage='doing' THEN jsonb_build_object('stage','doing') ELSE '{}'::jsonb END || CASE WHEN r.custom_stage_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customStage',jsonb_build_object('listId',r.list_id,'id',r.custom_stage_id)) END
+ 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END || CASE WHEN r.pending_stage='doing' THEN jsonb_build_object('stage','doing') ELSE '{}'::jsonb END || CASE WHEN r.custom_stage_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customStage',jsonb_build_object('listId',r.list_id,'id',r.custom_stage_id)) END || CASE WHEN r.plan IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('plan',r.plan) END
 $$;
 CREATE FUNCTION todo_v3.authorize(actor uuid,w uuid,d uuid,g bigint,writing boolean) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
@@ -837,6 +838,20 @@ BEGIN
  END LOOP;
  RETURN v->'defaultId'='null'::jsonb OR (jsonb_typeof(v->'defaultId')='string' AND EXISTS(SELECT 1 FROM jsonb_array_elements(v->'rows') x WHERE x->>'id'=v->>'defaultId' AND x->>'stage'='todo'));
 END $$;
+CREATE FUNCTION todo_v3.valid_task_plan(v jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
+DECLARE item jsonb; ids uuid[]:='{}'; k uuid;
+BEGIN
+ IF NOT coalesce(todo_v3.exact(v,ARRAY['minutes','segments','locked']),false) OR jsonb_typeof(v->'locked') IS DISTINCT FROM 'boolean' OR jsonb_typeof(v->'segments') IS DISTINCT FROM 'array' THEN RETURN false;END IF;
+ IF jsonb_array_length(v->'segments')>30 THEN RETURN false;END IF;
+ IF v->'minutes'='null'::jsonb THEN IF v->'locked'='true'::jsonb THEN RETURN false;END IF;
+ ELSE PERFORM todo_v3.wire_int(v->'minutes',1,1440);END IF;
+ FOR item IN SELECT value FROM jsonb_array_elements(v->'segments') LOOP
+  IF NOT coalesce(todo_v3.exact(item,ARRAY['id','dateTime','minutes']),false) OR NOT coalesce(todo_v3.valid_temporal(jsonb_build_object('kind','floating','dateTime',item->'dateTime')),false) THEN RETURN false;END IF;
+  k:=todo_v3.wire_id(item->'id');IF k=ANY(ids) THEN RETURN false;END IF;ids:=array_append(ids,k);
+  PERFORM todo_v3.wire_int(item->'minutes',1,1440);
+ END LOOP;
+ RETURN true;
+END $$;
 CREATE FUNCTION todo_v3.push(actor uuid,op jsonb,internal_member boolean DEFAULT false) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE w uuid;d uuid;o uuid;g bigint;h bigint;now_at timestamptz; c jsonb; typ text;target uuid; parent_list uuid; p jsonb; r todo_v3.tasks%ROWTYPE; l todo_v3.lists%ROWTYPE; prior todo_v3.receipts%ROWTYPE; status text:='accepted'; reason text; change jsonb; result jsonb; br bigint; entity_revision bigint; dep jsonb; dep_row todo_v3.receipts%ROWTYPE; life jsonb; catalog_kind text; catalog jsonb; ck todo_v3.checklist_items%ROWTYPE; rem todo_v3.reminders%ROWTYPE; sec uuid; par uuid; tag_ids uuid[]; dependency_ids uuid[]; folder uuid; batch_ids uuid[]; batch jsonb; member jsonb; member_id uuid; member_rev bigint; undo_patch jsonb; undo_row todo_v3.receipts%ROWTYPE; tx_member jsonb; tx_result jsonb; tx_changes jsonb; tx_ids uuid[]; tx_id uuid; config jsonb; affected uuid[]; stage_value text; custom_value text; status_option jsonb;
 BEGIN
@@ -947,6 +962,18 @@ BEGIN
     END LOOP;
     IF jsonb_array_length(tx_changes)>0 THEN change:=tx_changes;END IF;
    END IF;
+  END IF;
+ ELSIF typ='task.plan' THEN
+  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','plan']) OR (c->'plan'<>'null'::jsonb AND NOT coalesce(todo_v3.valid_task_plan(c->'plan'),false)) THEN RAISE EXCEPTION 'invalid task plan' USING ERRCODE='22023';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');p:=nullif(c->'plan','null'::jsonb);
+  SELECT * INTO r FROM todo_v3.tasks WHERE workspace_id=w AND id=target;
+  IF NOT FOUND THEN status:='rejected';reason:='task-not-found';
+  ELSIF r.revision<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSIF r.status<>'pending' THEN status:='conflict';reason:='lifecycle-conflict';
+  ELSIF r.plan->'locked'='true'::jsonb AND (p IS NULL OR (r.plan-'locked') IS DISTINCT FROM (p-'locked')) THEN status:='conflict';reason:='plan-locked';
+  ELSIF r.plan IS DISTINCT FROM p THEN
+   UPDATE todo_v3.tasks SET plan=p,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
+   change:=todo_v3.task_json(r);
   END IF;
  ELSIF typ='task.stage' THEN
   IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','listRevision','value']) OR jsonb_typeof(c->'value') IS DISTINCT FROM 'string' OR (c->>'value' NOT IN('todo','doing') AND c->>'value' !~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN RAISE EXCEPTION 'invalid task stage' USING ERRCODE='22023';END IF;
@@ -1140,6 +1167,7 @@ BEGIN
   ELSIF typ='task.edit' AND r.revision>br AND r.lifecycle_rev>br THEN status:='conflict';reason:='lifecycle-conflict';
   ELSIF typ='task.edit' AND r.revision>br AND ((p?'title' AND r.title_rev>br) OR (p?'notes' AND r.notes_rev>br) OR (p?'priority' AND r.priority_rev>br)) THEN status:='conflict';reason:='field-conflict';
   ELSIF (typ IN('task.patch','task.edit','task.undoEdit','task.organize','task.schedule') AND r.status='deleted') OR (typ='task.complete' AND r.status='deleted') OR (typ='task.restore' AND r.status<>'deleted') OR (typ='task.reopen' AND r.status='deleted') THEN status:='conflict';reason:='lifecycle-conflict';
+  ELSIF r.plan->'locked'='true'::jsonb AND ((typ='task.patch' AND p?'start' AND p->'start' IS DISTINCT FROM r.start_value) OR (typ='task.schedule' AND c->'start' IS DISTINCT FROM r.start_value)) THEN status:='conflict';reason:='plan-locked';
   ELSIF typ='task.patch' AND p?'manualProgress' AND r.status<>'pending' THEN status:='conflict';reason:='lifecycle-conflict';
   ELSE
    now_at:=greatest(now_at,r.updated_at);

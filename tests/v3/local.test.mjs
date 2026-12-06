@@ -1221,3 +1221,50 @@ test('V3 custom status default, rename, cross-list move and invalid values prese
  const moved=await repo.find(task.id);assert.equal(moved.customStage,undefined);assert.equal(effectiveStatus(moved,list2).id,'todo');assert.equal(moved.status,'pending');
  for(const invalid of [{rows:[{...custom,name:'已完成'}],defaultId:null},{rows:[custom,custom],defaultId:null},{rows:[{...custom,stage:'doing'}],defaultId:custom.id}])assert.throws(()=>validateCommand({type:'list.statusConfig',id:list.id,baseRevision:'3',config:invalid,members:[]}));
 }));
+
+test('V3 plan length is independent of estimate; lock protects scheduling, segments and explicit unlock',()=>use(async(repo,store)=>{
+ const plan={minutes:75,segments:[{id:id(2600),dateTime:'2026-12-06T23:30',minutes:90}],locked:true};
+ const command={type:'task.plan',id:task.id,baseRevision:'1',plan};
+ for(const bad of [{...plan,minutes:null},{...plan,minutes:1441},{...plan,segments:[...plan.segments,...plan.segments]},{...plan,segments:[{...plan.segments[0],dateTime:'2026-02-30T09:00'}]}])assert.throws(()=>validateCommand({...command,plan:bad}));
+ store.failNext();await assert.rejects(repo.execute(op(2600),command,at),/injected/);assert.deepEqual(await repo.find(task.id),task);
+ const lock=await repo.execute(op(2600),command,at),locked=await repo.find(task.id);
+ assert.equal(locked.durationMinutes,30);assert.deepEqual(locked.plan,plan);assert.equal(locked.revision,'2');
+ await repo.receiveReceipt(ack(lock,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[locked]});
+ await assert.rejects(repo.execute(op(2601),{type:'task.patch',id:task.id,baseRevision:'2',patch:{start:{kind:'date',date:'2026-12-06'},title:'Should not change'}},at),/plan-locked/);
+ await assert.rejects(repo.execute(op(2601),{type:'task.schedule',id:task.id,baseRevision:'2',start:{kind:'date',date:'2026-12-06'},deadline:null,durationMinutes:30},at),/plan-locked/);
+ await assert.rejects(repo.execute(op(2601),{...command,baseRevision:'2',plan:{...plan,locked:false,minutes:60}},at),/plan-locked/);
+ await assert.rejects(repo.execute(op(2601),{...command,baseRevision:'2',plan:null},at),/plan-locked/);
+ const changed=await repo.execute(op(2601),{type:'task.patch',id:task.id,baseRevision:'2',patch:{durationMinutes:120,deadline:{kind:'date',date:'2026-12-08'}}},at),row=await repo.find(task.id);
+ assert.deepEqual(row.plan,plan);assert.equal(row.durationMinutes,120);assert.equal(row.title,task.title);
+ await repo.receiveReceipt(ack(changed,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[row]});
+ const unlock=await repo.execute(op(2602),{...command,baseRevision:'3',plan:{...plan,locked:false}},at),unlocked=await repo.find(task.id);
+ await repo.receiveReceipt(ack(unlock,'3','4'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[unlocked]});
+ const clear=await repo.execute(op(2603),{...command,baseRevision:'4',plan:null},at),cleared=await repo.find(task.id);
+ assert.equal(cleared.plan,undefined);assert.equal(cleared.durationMinutes,120);
+ await repo.receiveReceipt(ack(clear,'4','5'));await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[cleared]});
+ assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 supplemental time blocks are queried across midnight and keyboard/gesture commits are revision fenced',()=>use(async repo=>{
+ const {blockProjection,blockCommand}=await import('../../src/core/v3/plan-blocks.ts');
+ const {planBlockSnapshot}=await import('../../src/core/plan-block.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const plan={minutes:45,segments:[{id:id(2610),dateTime:'2026-12-06T23:30',minutes:90}],locked:false};
+ const r={...task,revision:'2',start:{kind:'floating',dateTime:'2026-12-04T23:45'},plan};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[r]});
+ const query={mode:'day',day:'2026-12-07',timeZone:zone,listId:null},page=await repo.planningPage(query);
+ assert.equal(page.tasks[0].id,task.id);
+ const projection=blockProjection(page.tasks,query.day,zone);
+ assert.equal(projection.segments.length,1);assert.equal(projection.segments[0].ownerId,task.id);assert.equal(projection.segments[0].carryIn,true);assert.equal(projection.segments[0].endTime,'01:00');
+ const expected={...planBlockSnapshot(projection.tasks[0],plan.segments[0].id),fence:page.viewVersion+':2'};
+ assert.throws(()=>blockCommand(r,expected,{planMinutes:105},'999'),/规划已变化/);
+ const command=blockCommand(r,expected,{planMinutes:105},page.viewVersion);
+ assert.equal(command.type,'task.plan');assert.equal(command.plan.segments[0].minutes,105);assert.equal(command.plan.minutes,45);
+ const primary={...planBlockSnapshot(projection.tasks[0]),fence:page.viewVersion+':2'};
+ const resize=blockCommand(r,primary,{planMinutes:60},page.viewVersion);
+ assert.equal(resize.plan.minutes,60);assert.deepEqual(resize.plan.segments,plan.segments);
+ assert.equal(blockCommand(r,primary,{date:'2026-12-05',time:'09:00'},page.viewVersion).patch.start.dateTime,'2026-12-05T09:00');
+ assert.throws(()=>blockCommand({...r,plan:{...plan,locked:true}},expected,{planMinutes:105},page.viewVersion),/已锁定/);
+ const carry=await repo.planningPage({...query,day:'2026-12-05'});assert.equal(carry.tasks[0].id,task.id);
+ const other=await repo.planningPage({...query,day:'2026-12-09'});assert.equal(other.tasks.length,0);
+}));
