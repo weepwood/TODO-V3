@@ -129,7 +129,9 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   if(c.type==='section.create'||c.type==='task.create'){
    if(get(c.listId)?.kind!=='list')return rejected('list-not-found');
    if(c.type==='section.create')return accepted({...base,kind:'section',listId:c.listId,name:c.name});
-   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...emptyTiming,points:0,occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+   const parent=c.parent?get(c.parent.id):undefined;
+   if(c.parent&&(parent?.kind!=='task'||parent.status!=='pending'||parent.listId!==c.listId||parent.revision!==c.parent.revision))return conflict('parent-conflict');
+   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
   }
   return rejected('unsupported command');
  }
@@ -179,10 +181,11 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  switch(c.type){
  case 'task.patch':{
   if(row.plan?.locked&&c.patch.start!==undefined&&canonical(c.patch.start)!==canonical(row.start))return conflict('plan-locked');
-  const {manualProgress,...fields}=c.patch;
-  if(manualProgress!==undefined&&row.status!=='pending')return conflict('lifecycle-conflict');
-  if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress))return accepted();
+  const {manualProgress,taskPeriod,...fields}=c.patch;
+  if((manualProgress!==undefined||taskPeriod!==undefined)&&row.status!=='pending')return conflict('lifecycle-conflict');
+  if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress)&&(taskPeriod===undefined||canonical(row.taskPeriod??null)===canonical(taskPeriod)))return accepted();
   Object.assign(n,fields);
+  if(taskPeriod===null)delete n.taskPeriod;else if(taskPeriod!==undefined)n.taskPeriod=structuredClone(taskPeriod);
   if(manualProgress===null)delete n.manualProgress;else if(manualProgress!==undefined)n.manualProgress=manualProgress;
   break;
  }

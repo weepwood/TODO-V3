@@ -17,16 +17,16 @@ import {newEntityId} from './task-intents.ts';
 const Children=ChildTasks as unknown as ComponentType<Record<string,unknown>>,Timeline=ActivityTimeline as unknown as ComponentType<Record<string,unknown>>,Row=ChecklistRow as unknown as ComponentType<Record<string,unknown>>,Text=EditableText as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
 type ChildPage=Extract<Awaited<ReturnType<V3Application['taskChildrenPage']>>,{status:'ok'}>;
 type ActivityPage=Extract<Awaited<ReturnType<V3Application['taskActivityPage']>>,{status:'ok'}>;
-export function ChildSection({app,task,version,onOpen}:{app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void}){
+export function ChildSection({app,task,version,onOpen,disabled,run}:{app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void;disabled:boolean;run:Run}){
  const [anchor,setAnchor]=useState<{version:Cursor;id:EntityId}|null>(null),[data,setPageResult]=useState<ChildPage|null>(null),[error,setError]=useState('');
  const after=anchor?.version===version?anchor.id:undefined;
  useEffect(()=>{let live=true;setPageResult(null);setError('');app.taskChildrenPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('任务数据已更新，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after]);
  const current=data?.viewVersion===version?data:null;
  return <>{error?<p role="alert">{error}</p>:!current?<p role="status">正在读取子任务…</p>:<>
- {current.children.length?<Children task={task} children={current.children} select={onOpen} locked/>:<p className="muted small">本批无直接子任务</p>}
+ <Children task={task} children={current.children} select={onOpen} locked={disabled||task.status!=='pending'} asyncCreate addChild={(title:string)=>run(()=>app.executeFromView({type:'task.create',id:newEntityId(),listId:task.listId,title,notes:'',priority:0,parent:{id:task.id,revision:task.revision}},version))}/>
  <p className="muted small">本批匹配 {current.children.length} 项 · 已检查 {current.examined} 项任务。{current.next?'还有其他任务待检查。':'当前扫描已到末尾。'}仅显示未删除的直接子任务。</p>
  <div className="v3-actions">{after&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor(null)}}>回到首批</button>}{current.next&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor({version,id:current.next!})}}>继续查找子任务</button>}</div></>}
- <p className="muted small">可在其他任务的组织关系中指定此任务为父任务；原子新建子任务尚未接入。</p></>;
+ <p className="muted small">新建子任务将继承父任务的清单及分组；父任务版本变化时拒绝创建。</p></>;
 }
 const names:Record<string,string>={'task.create':'创建任务','task.edit':'修改任务','task.patch':'修改任务属性','task.undoEdit':'撤销任务编辑','task.organize':'调整任务关系','task.schedule':'调整计划','task.plan':'调整时间块','task.stage':'变更状态','task.points':'调整积分','task.complete':'完成任务','task.completeBatch':'批量完成','task.reopen':'取消完成','task.delete':'移入回收站','task.restore':'恢复任务','checklist.create':'添加检查项','reminder.create':'添加提醒','list.reorder':'调整清单顺序','series.advance':'推进重复实例','list.statusConfig':'迁移状态'};
 function entry(id:string,at:string,label:string,detail:string,kind='neutral'){const date=new Date(at);return {id,day:[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-'),time:date.toTimeString().slice(0,5),dateTime:date.toISOString(),label,detail,kind,order:date.getTime()}}

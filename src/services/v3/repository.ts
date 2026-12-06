@@ -180,6 +180,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='attachment.create')await load(c.taskId);
  if(c.type==='attachment.archive'){const r=found.get(c.id);if(r?.kind==='attachment')await load(r.taskId)}
  if(c.type==='task.create'||c.type==='section.create'||c.type==='series.create'||c.type==='series.edit')await load(c.listId);
+ if(c.type==='task.create'&&c.parent)await load(c.parent.id);
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  if(c.type==='focus.start'&&c.taskId)await load(c.taskId);
@@ -1150,7 +1151,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   for(const [k,raw] of page){
    if(!/^history:[0-9]{19}$/.test(k))throw Error('invalid history sequence');
    const h=readHistory(raw),c=h.operation.command,commands=c.type==='transaction.apply'?c.commands:[c];
-   const types=commands.filter(c=>c.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type);
+   const types=commands.filter(c=>c.id===id||c.type==='task.create'&&c.parent?.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type);
    if(types.length)items.push({sequence:counter(BigInt(k.slice(8)).toString(),'cursor'),at:h.at,outcome:h.outcome,types:[...new Set(types)]});
   }
   return {status:'ok' as const,viewVersion:m.viewVersion,items,examined:page.length,next:entries.length>100?counter(BigInt(page.at(-1)![0].slice(8)).toString(),'cursor'):null};

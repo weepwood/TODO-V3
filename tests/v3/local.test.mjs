@@ -1619,3 +1619,27 @@ test('V3 task activity reports only evidenced local confirmed operation and reje
  assert.equal(result.items.length,1);assert.deepEqual(result.items[0].types,['task.edit']);assert.equal(result.items[0].outcome,'confirmed');assert.equal(result.items[0].at,at);
  assert.equal((await repo.taskActivityPage(task.id,pending.viewVersion)).status,'restart');
 }));
+
+test('execution period is independent of schedule and deadline, supports CAS and explicit clear',()=>use(async repo=>{
+ const {validExecutionPeriod}=await import('../../src/core/v3/contracts.ts');
+ assert.equal(validExecutionPeriod({start:'2024-02-29',end:'2024-03-01'}),true);
+ for(const bad of [{start:'2025-02-29',end:'2025-03-01'},{start:'2026-01-02',end:'2026-01-01'},{start:'2026-01-01',end:'2040-01-01'},{start:'2026-01-01',end:'2026-01-01',extra:true}])assert.equal(validExecutionPeriod(bad),false);
+ const period={start:'2026-12-06',end:'2026-12-08'};
+ await repo.execute(op(8800),{type:'task.patch',id:task.id,baseRevision:'1',patch:{taskPeriod:period}},at);
+ let r=await repo.find(task.id);assert.deepEqual(r.taskPeriod,period);assert.equal(r.start,null);assert.equal(r.deadline,null);assert.equal(r.durationMinutes,30);
+ await repo.execute(op(8801),{type:'task.schedule',id:task.id,baseRevision:'2',start:{kind:'date',date:'2026-12-09'},deadline:{kind:'date',date:'2026-12-10'},durationMinutes:45},at);
+ assert.deepEqual((await repo.find(task.id)).taskPeriod,period);
+ await repo.execute(op(8802),{type:'task.patch',id:task.id,baseRevision:'3',patch:{taskPeriod:null}},at);
+ r=await repo.find(task.id);assert.equal(Object.hasOwn(r,'taskPeriod'),false);assert.equal(r.start.date,'2026-12-09');assert.equal(r.deadline.date,'2026-12-10');
+}));
+test('atomic child creation inherits parent list and section, stale or missing parent never creates orphan',()=>use(async repo=>{
+ const section={kind:'section',id:id(8900),workspaceId:w,revision:'1',listId:list.id,name:'Phase'},parent={...task,revision:'2',sectionId:section.id};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,section,parent]});
+ const child={type:'task.create',id:id(8901),listId:list.id,title:'Child',notes:'',priority:0,parent:{id:task.id,revision:'2'}};
+ await repo.execute(op(8900),child,at);
+ const r=await repo.find(child.id);assert.equal(r.parentId,task.id);assert.equal(r.sectionId,section.id);assert.equal(r.listId,list.id);assert.equal(r.revision,'1');
+ assert.equal((await repo.syncState()).pendingCount,1);
+ await assert.rejects(repo.execute(op(8901),{...child,id:id(8902),parent:{id:task.id,revision:'1'}},at),/parent-conflict/);
+ assert.equal(await repo.find(id(8902)),undefined);
+ assert.throws(()=>validateCommand({...child,parent:{id:child.id,revision:'1'}}),/parent/);
+}));

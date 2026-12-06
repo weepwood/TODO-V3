@@ -1,3 +1,5 @@
+import {TaskPeriod} from '../TaskPeriod.jsx';
+import {dayProjector} from '../../../core/v3/planning.ts';
 import {ChildSection,ActivitySection,ChecklistSection} from './DetailSupplement.tsx';
 import {StatisticsWorkspace} from './StatisticsWorkspace.tsx';
 import {TimelineWorkspace} from './TimelineWorkspace.tsx';
@@ -196,7 +198,8 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     <label>预计时长（分钟）<input aria-label="预计时长" type="number" min={1} max={10080} value={timing.durationMinutes} disabled={blocked} onChange={e=>setTiming(t=>({...t,durationMinutes:Number(e.target.value)}))}/></label>
     <Button type="submit" disabled={blocked||canonical(timing)===canonical(taskTiming(base))}>保存计划</Button>
    </form>
-   <div className="v3-form"><h3>规划时间块</h3><small>{task.plan?.locked?'已锁定 · ':''}主时间块 {task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段</small>
+   <div className="v3-form"><h3>任务周期</h3>{task.status==='pending'&&!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}
+    <h3>规划时间块</h3><small>{task.plan?.locked?'已锁定 · ':''}主时间块 {task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段</small>
     <Button disabled={blocked||unsaved||task.status!=='pending'} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button>
    </div>
    {planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}
@@ -221,7 +224,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     section('checklist','检查清单',ListChecks,<><ChecklistSection app={app} task={task} rows={detail.checklist} version={detail.viewVersion} complete={detail.checklistSummary?.total===detail.checklist.length&&!detail.nextChecklist} orderReady={detail.checklistOrderReady} disabled={blocked||dirty} run={run} item={item} onItem={setItem} onCreated={()=>setItem('')}/>
     {detail.nextChecklist&&<Button disabled={busy} onClick={()=>onChecklistPage(detail.nextChecklist!)}>下一页检查项</Button>}
     <Button disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button></>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
-    section('children','子任务',ListTree,<ChildSection app={app} task={task} version={detail.viewVersion} onOpen={onOpen}/>),
+    section('children','子任务',ListTree,<ChildSection app={app} task={task} version={detail.viewVersion} onOpen={onOpen} disabled={blocked||unsaved} run={run}/> ),
     section('relations','关联任务',Link2,<>   <Button disabled={busy} onClick={()=>setOrganizationOpen(v=>!v)} aria-expanded={organizationOpen}>组织关系</Button>
    {organizationOpen&&<TaskOrganizationEditor app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} onFilterTag={onFilterTag}/>}
 </>,task.dependsOn.length+' 项前置任务'),
