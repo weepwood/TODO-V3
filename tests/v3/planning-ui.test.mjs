@@ -5,6 +5,12 @@ import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../',import.meta.url));
+async function waitForState(page,predicate,arg){
+ const until=Date.now()+10000;
+ do{if(await page.evaluate(predicate,arg))return;await new Promise(resolve=>setTimeout(resolve,50))}while(Date.now()<until);
+ throw Error('Timed out waiting for persisted browser state: '+predicate.toString());
+}
+
 const fixture=`
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from './src/services/v3/web-session.ts';
@@ -18,12 +24,13 @@ const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',secti
 const locked={...task,id:id(3),title:'Locked fixture',dependsOn:[task.id],plan:{minutes:30,segments:[],locked:true}};
 const future={...task,id:id(4),title:'Future fixture',start:{kind:'date',date:'2027-03-12'},manualProgress:25};
 const checklist=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(1000+i),workspaceId:w,revision:'1',taskId:future.id,text:'Window check '+String(i).padStart(3,'0'),done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
+const moveList={...list,id:id(900),name:'Move destination'},moveSection={kind:'section',id:id(901),workspaceId:w,revision:'1',listId:moveList.id,name:'Destination group'};
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,moveList,moveSection,...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
 })().catch(e=>window.fixtureError=String(e));
@@ -47,10 +54,10 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await event.scrollIntoViewIfNeeded();await target.scrollIntoViewIfNeeded();
    const from=await event.boundingBox(),to=await target.boundingBox();assert.ok(from&&to);
    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await page.mouse.move(to.x+to.width/2,to.y+Math.min(36,to.height/2),{steps:18});await page.mouse.up();
-   try{await page.waitForFunction(async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-07',taskId)}catch(e){console.error('DRAG_DIAGNOSTIC',engine.name(),await page.evaluate(async id=>({row:await window.fixture.app.find(id),alerts:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent),events:[...document.querySelectorAll('[data-planning-event]')].map(e=>[e.dataset.planningEvent,e.className]),target:[...document.querySelectorAll('[data-date="2026-12-07"]')].map(e=>[e.tagName,e.className,e.getBoundingClientRect().toJSON()])}),taskId));throw e}
+   try{await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-07',taskId)}catch(e){console.error('DRAG_DIAGNOSTIC',engine.name(),await page.evaluate(async id=>({row:await window.fixture.app.find(id),alerts:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent),events:[...document.querySelectorAll('[data-planning-event]')].map(e=>[e.dataset.planningEvent,e.className]),target:[...document.querySelectorAll('[data-date="2026-12-07"]')].map(e=>[e.tagName,e.className,e.getBoundingClientRect().toJSON()])}),taskId));throw e}
    await page.locator('.sidebar').getByRole('button',{name:'四象限',exact:true}).click();const matrix=page.getByRole('region',{name:'四象限',exact:true});await matrix.getByLabel('规划日期').fill('2026-12-07');
    const card=matrix.locator('[data-board-task="'+taskId+'"]');await card.waitFor();await card.getByRole('combobox',{name:'象限 Calendar drag fixture',exact:true}).click();await page.getByRole('option',{name:'重要不紧急',exact:true}).click();
-   await page.waitForFunction(async id=>{const row=await window.fixture.app.find(id);return row.priority===2&&row.start?.date==='2026-12-08'},taskId);
+   await waitForState(page,async id=>{const row=await window.fixture.app.find(id);return row.priority===2&&row.start?.date==='2026-12-08'},taskId);
    const actual=await page.evaluate(id=>window.fixture.app.find(id),taskId);assert.deepEqual(actual.deadline,{kind:'date',date:'2026-12-09'});
    assert.equal(await matrix.getByRole('combobox',{name:'象限 Locked fixture',exact:true}).isDisabled(),true);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,2);
@@ -95,7 +102,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const dialog=page.getByRole('dialog',{name:'调整任务周期',exact:true}),start=dialog.getByRole('textbox',{name:'时间线周期开始'}),end=dialog.getByRole('textbox',{name:'时间线周期结束'});
    await start.fill('2026-12-08');await end.fill('2026-12-12');
    await dialog.getByRole('button',{name:'保存周期',exact:true}).click();
-   await page.waitForFunction(async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-12',taskId);
+   await waitForState(page,async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-12',taskId);
    await dialog.waitFor({state:'hidden'});
    const before=await page.evaluate(id=>window.fixture.app.find(id),taskId);
    const editMode=async()=>{const toggle=timeline.getByRole('button',{name:'编辑周期',exact:true});if(await toggle.count())await toggle.click();await editor.waitFor()};
@@ -118,7 +125,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await drag(timeline.getByRole('button',{name:'调整结束日期 Calendar drag fixture',exact:true}),2);
    assert.equal(await start.inputValue(),'2026-12-08');assert.equal(await end.inputValue(),'2026-12-14');
    await dialog.getByRole('button',{name:'保存周期',exact:true}).click();
-   await page.waitForFunction(async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-14',taskId);
+   await waitForState(page,async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-14',taskId);
    const saved=await page.evaluate(id=>window.fixture.app.find(id),taskId);
    assert.deepEqual(saved.start,before.start);assert.deepEqual(saved.deadline,before.deadline);assert.equal(saved.durationMinutes,before.durationMinutes);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,4);
@@ -137,19 +144,88 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await checks.getByRole('button',{name:'下一页检查项',exact:true}).click();
    await checks.getByRole('textbox',{name:'编辑检查项 Window check 100',exact:true}).waitFor();
    await checks.getByRole('button',{name:'上移检查项 Window check 100',exact:true}).click();
-   await page.waitForFunction(async()=>{const rows=await window.fixture.app.listChildren(window.fixture.futureId,'checklist',500);return rows[99].text==='Window check 100'&&rows[100].text==='Window check 099'});
+   await waitForState(page,async()=>{const rows=await window.fixture.app.listChildren(window.fixture.futureId,'checklist',500);return rows[99].text==='Window check 100'&&rows[100].text==='Window check 099'});
    await checks.getByRole('textbox',{name:'编辑检查项 Window check 100',exact:true}).waitFor();
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,5);
    const ordered=await page.evaluate(()=>window.fixture.app.listChildren(window.fixture.futureId,'checklist',500));
    assert.equal(ordered.length,125);assert.equal(ordered[98].revision,'1');assert.equal(ordered[101].revision,'1');assert.equal(ordered[99].done,true);assert.equal(ordered[100].done,false);
    console.log('V3_CHECKLIST_CROSS_PAGE_UI_OK '+engine.name());
+   await page.getByRole('button',{name:'保存模板',exact:true}).click();
+   await page.getByText('模板最多支持40个检查项，不能保存不完整的检查清单',{exact:true}).waitFor();
+   assert.equal((await page.evaluate(()=>window.fixture.app.listCatalog('template'))).length,0);
+   await page.locator('.task-body').filter({hasText:'Calendar drag fixture'}).click();
+   await page.getByRole('button',{name:'保存模板',exact:true}).click();
+   await waitForState(page,async()=>{const rows=await window.fixture.app.listCatalog('template');return rows.length===1&&rows[0].title==='Calendar drag fixture'});
+   await page.getByRole('button',{name:'任务操作 Locked fixture',exact:true}).click();
+   await page.getByText('保存为模板',{exact:true}).click();
+   await waitForState(page,async()=>{const rows=await window.fixture.app.listCatalog('template');return rows.length===2&&rows.some(r=>r.title==='Locked fixture')});
+   console.log('V3_TASK_TEMPLATE_UI_OK '+engine.name());
+   await page.getByRole('button',{name:'任务操作 Calendar drag fixture',exact:true}).click();
+   await page.getByRole('menuitem',{name:'选择日期',exact:true}).click();
+   const dateDialog=page.getByRole('dialog',{name:'选择日期'});
+   await dateDialog.getByRole('button',{name:'明天',exact:true}).click();
+   await dateDialog.getByLabel('计划时间',{exact:true}).fill('14:30');
+   await dateDialog.getByRole('button',{name:'确定',exact:true}).click();
+   await waitForState(page,async()=>{const r=await window.fixture.app.find(window.fixture.taskId);return r.start?.kind==='floating'&&r.start.dateTime.endsWith('T14:30')});
+   const scheduled=await page.evaluate(()=>window.fixture.app.find(window.fixture.taskId));assert.deepEqual(scheduled.deadline,{kind:'date',date:'2026-12-09'});
+   await page.getByRole('button',{name:'选择本页待办',exact:true}).click();
+   await page.getByRole('combobox',{name:'批量优先级',exact:true}).click();
+   await page.getByRole('option',{name:'高优先级',exact:true}).click();
+   await page.getByRole('button',{name:'应用批量优先级',exact:true}).click();
+   await page.getByText('批量操作要求输入任务已同步确认，请先同步后重试',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(async()=>{const a=window.fixture.app;return (await a.find(window.fixture.lockedId)).priority}),0);
+   console.log('V3_TASK_DATE_AND_BATCH_REJECTION_UI_OK '+engine.name());
+   await page.getByRole('button',{name:'任务操作 Calendar drag fixture',exact:true}).click();
+   await page.getByText('移动到清单',{exact:true}).click();
+   const moveDialog=page.getByRole('dialog',{name:'移动任务'});
+   await moveDialog.getByRole('combobox',{name:'目标清单',exact:true}).click();
+   await page.getByRole('option',{name:'Move destination',exact:true}).click();
+   await moveDialog.getByRole('combobox',{name:'目标分组',exact:true}).click();
+   await page.getByRole('option',{name:'Destination group',exact:true}).click();
+   await moveDialog.getByRole('button',{name:'移动',exact:true}).click();
+   await waitForState(page,async()=>{const r=await window.fixture.app.find(window.fixture.taskId);return r.listId.endsWith('000000000900')&&r.sectionId?.endsWith('000000000901')});
+   const moved=await page.evaluate(()=>window.fixture.app.find(window.fixture.taskId));assert.deepEqual(moved.start,scheduled.start);assert.deepEqual(moved.deadline,scheduled.deadline);
+   console.log('V3_TASK_MOVE_UI_OK '+engine.name());
+   // New isolated account storage: every task is still confirmed.
+   const bulkPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});bulkPage.setDefaultTimeout(10000);
+   try{
+    await bulkPage.goto('http://127.0.0.1:'+server.address().port);
+    await bulkPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await bulkPage.evaluate(()=>window.fixtureError),undefined);
+    await bulkPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await bulkPage.getByRole('button',{name:'选择本页待办',exact:true}).click();
+    await bulkPage.getByRole('combobox',{name:'批量优先级',exact:true}).click();
+    await bulkPage.getByRole('option',{name:'高优先级',exact:true}).click();
+    await bulkPage.getByRole('button',{name:'应用批量优先级',exact:true}).click();
+    await waitForState(bulkPage,async()=>{const a=window.fixture.app;return (await a.find(window.fixture.taskId)).priority===3&&(await a.find(window.fixture.futureId)).priority===3&&(await a.find(window.fixture.lockedId)).priority===3});
+    assert.equal((await bulkPage.evaluate(()=>window.fixture.app.syncState())).pendingCount,1);
+    console.log('V3_TASK_BULK_ATOMIC_UI_OK '+engine.name());
+    await bulkPage.locator('.sidebar').getByRole('button',{name:'所有任务',exact:true}).click();
+    await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await bulkPage.getByLabel('搜索任务',{exact:true}).fill('Locked');
+    await bulkPage.getByLabel('优先级筛选',{exact:true}).selectOption('3');
+    await bulkPage.getByRole('button',{name:'搜索',exact:true}).click();
+    await bulkPage.getByRole('button',{name:'保存当前筛选为智能清单',exact:true}).click();
+    const saveDialog=bulkPage.getByRole('dialog',{name:'保存智能清单'});
+    await saveDialog.getByLabel('保存筛选名称').fill('Locked high priority');
+    await saveDialog.getByRole('button',{name:'保存智能清单',exact:true}).click();
+    await waitForState(bulkPage,async()=>{const rows=await window.fixture.app.listCatalog('smart-list');return rows.some(r=>r.name==='Locked high priority'&&r.filter.text==='Locked'&&r.filter.priority===3)});
+    await bulkPage.locator('.sidebar').getByRole('button',{name:'Locked high priority',exact:true}).click();
+    await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    assert.equal(await bulkPage.locator('.task-body').count(),1);
+    console.log('V3_SAVE_FILTER_UI_OK '+engine.name());
+   }finally{await bulkPage.close()}
+
+
+
+
    // Separate origin storage context with a confirmed cycle due shortly after
    // mount. The host timer must advance even before the focus panel is opened.
    const cyclePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});cyclePage.setDefaultTimeout(10000);
    try{
     await cyclePage.goto('http://127.0.0.1:'+server.address().port+'/?cycle=1');
     await cyclePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await cyclePage.evaluate(()=>window.fixtureError),undefined);
-    await cyclePage.waitForFunction(async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),page=await a.modulePage('focus','2026-12-05');return old.status==='finished'&&page.running?.cycle?.phase==='break'});
+    await waitForState(cyclePage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),page=await a.modulePage('focus','2026-12-05');return old.status==='finished'&&page.running?.cycle?.phase==='break'});
     await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const focusPanel=cyclePage.getByRole('region',{name:'专注',exact:true});await focusPanel.getByText('休息中',{exact:true}).waitFor();
     const state=await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return {pending:(await a.syncState()).pendingCount,running:p.running,old:await a.find(window.fixture.cycleId)}});

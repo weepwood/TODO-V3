@@ -2070,3 +2070,35 @@ test('focus time index upgrades format four atomically and pages newest first ac
  const first=await repo.modulePage('focus','2026-12-05'),second=await repo.modulePage('focus','2026-12-05',first.next);
  assert.equal(first.rows.length,50);assert.equal(second.rows.length,3);assert.equal(second.next,null);assert.deepEqual([...first.rows,...second.rows].map(r=>r.id),rows.reverse().map(r=>r.id));
 }));
+
+test('save task as template copies only supported source facts and fences stale or incomplete snapshots',()=>use(async(repo,store)=>{
+ const {saveTaskTemplate,templateFromTask}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const offline={bootstrap(){throw Error('offline')},push(){throw Error('offline')},pull(){throw Error('offline')},ack(){throw Error('offline')}};
+ const app=await openV3Application(store,scope,offline,()=>at);
+ await app.execute({type:'checklist.create',id:id(70),taskId:task.id,text:'second',sortKey:'2000000000000000'},op(70));
+ await app.execute({type:'checklist.create',id:id(71),taskId:task.id,text:'first',sortKey:'1000000000000000'},op(71));
+ const detail=await app.taskDetail(task.id);
+ assert.throws(()=>templateFromTask(task,detail.checklist,41,id(72)),/不完整/);
+ assert.throws(()=>templateFromTask({...task,status:'completed'},[],0,id(72)),/待办/);
+ await saveTaskTemplate(app,detail.task,detail.viewVersion,id(72));
+ const saved=await app.find(id(72));
+ assert.equal(saved.kind,'template');assert.equal(saved.title,task.title);assert.equal(saved.durationMinutes,task.durationMinutes);
+ assert.deepEqual(saved.content,{tagIds:[],checklist:['first','second']});
+ assert.equal(Object.hasOwn(saved,'status'),false);assert.deepEqual(await app.find(task.id),task);
+ await assert.rejects(saveTaskTemplate(app,detail.task,detail.viewVersion,id(73)),/view-changed/);
+ assert.equal(await app.find(id(73)),undefined);
+}));
+
+test('bulk priority uses a single bounded transaction and preserves unselected task attributes',()=>use(async(repo,store)=>{
+ const {bulkPriority}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const second={...task,id:id(80),title:'Second',priority:1};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,task,second]});
+ const command=bulkPriority([task,second],3);assert.equal(command.type,'transaction.apply');
+ assert.throws(()=>bulkPriority([task,task],3),/不同待办/);
+ assert.equal(bulkPriority([{...task,priority:3}],3),null);
+ store.failNext();await assert.rejects(repo.execute(op(80),command,at),/injected/);
+ assert.equal((await repo.find(task.id)).priority,0);assert.equal((await repo.find(second.id)).priority,1);
+ await repo.execute(op(80),command,at);
+ assert.equal((await repo.find(task.id)).priority,3);assert.equal((await repo.find(second.id)).priority,3);
+ assert.equal((await repo.find(second.id)).title,'Second');assert.equal((await repo.status()).pending.length,1);
+}));

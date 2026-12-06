@@ -46,6 +46,14 @@ const db={
  async pull(actor,s,cursor,limit){return gateway(actor,'pull',{...s,cursor,limit})}
 };
 const ident=(n,space=w)=>({workspaceId:space,deviceId:dev(n),generation:'1'});
+// A previously rendered footer may still say zero before React observes a new
+// local commit. Poll the authority, not that stale presentation snapshot.
+async function waitForAuthority(transport,predicate){
+ const until=Date.now()+15000;
+ do{const image=await transport.bootstrap();if(predicate(image.rows))return image.rows;await new Promise(resolve=>setTimeout(resolve,100))}while(Date.now()<until);
+ throw Error('Authoritative rows did not reach the expected committed state');
+}
+
 test('real PostgreSQL, HTTP transport and five persistent SQLite devices converge',async()=>{
  sql("INSERT INTO todo_v3.workspaces(id) VALUES("+q(w)+"),("+q(other)+"); INSERT INTO todo_v3.members VALUES("+q(w)+","+q(user(1))+",'owner'),("+q(other)+","+q(user(2))+",'owner'),("+q(w)+","+q(user(3))+",'reader'); INSERT INTO todo_v3.devices(workspace_id,device_id,user_id) VALUES "+[1,2,3,4,5,8,9].map(n=>'('+[w,dev(n),user(1)].map(q).join(',')+')').join(',')+',('+[other,dev(6),user(2)].map(q).join(',')+'),('+[w,dev(7),user(3)].map(q).join(',')+')');
  // Restrictive policy must block this bucket even if prior policies allow
@@ -2318,8 +2326,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await restorePanel.getByRole('checkbox',{name:'确认仅覆盖所选属性',exact:true}).check();
     await submit.click();
     await settings.getByText('所选属性已作为单个事务保存到本机；远端仍需同步确认。请重新比较查看结果。',{exact:true}).waitFor();
+    const restored=(await waitForAuthority(authoritative,rows=>rows.some(r=>r.id===selectedTask.id&&r.notes==='Archive restored note'))).find(r=>r.id===selectedTask.id);
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
-    const restored=(await authoritative.bootstrap()).rows.find(r=>r.id===selectedTask.id);
     assert.equal(restored.notes,'Archive restored note');assert.equal(restored.title,title);assert.equal(restored.priority,selectedTask.priority);
     assert.deepEqual(restored.start,selectedTask.start);assert.equal(restored.points,selectedTask.points);
     console.log('V3_ARCHIVE_SELECTIVE_RESTORE_OK '+engine.name());
@@ -2340,9 +2348,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await importButton.isDisabled(),true);
     await importPanel.getByRole('checkbox',{name:'确认创建所选新任务',exact:true}).check();await importButton.click();
     await settings.getByText('所选 2 个任务已作为新记录保存到本机；远端仍需同步确认。请重新比较查看结果。',{exact:true}).waitFor();
-    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
-    const importedRows=(await authoritative.bootstrap()).rows;
     const expectedIds=await Promise.all([copy1,copy2].map(r=>archiveImportId(actualScope.workspaceId,sourceWorkspace,r.id)));
+    const importedRows=await waitForAuthority(authoritative,rows=>expectedIds.every(id=>rows.some(r=>r.id===id)));
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
     for(const [i,source] of [copy1,copy2].entries()){
      const row=importedRows.find(r=>r.id===expectedIds[i]);assert.ok(row);assert.equal(row.title,source.title);assert.equal(row.notes,source.notes);assert.equal(row.priority,source.priority);assert.equal(row.listId,targetList.id);assert.equal(row.parentId,null);assert.equal(row.start,null);assert.equal(row.points,0);assert.equal(row.durationMinutes,30);
     }

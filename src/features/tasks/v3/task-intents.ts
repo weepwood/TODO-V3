@@ -1,5 +1,5 @@
-import {canonical,uuid,validateCommand} from '../../../core/v3/contracts.ts';
-import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow} from '../../../core/v3/contracts.ts';
+import {canonical,uuid,validateCommand,transactionCommand,validPriority} from '../../../core/v3/contracts.ts';
+import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow,Cursor,ChecklistRow,TransactionMember} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
 export function newEntityId(){return uuid(crypto.randomUUID(),'entity')}
 export function editTask(base:TaskRow,draft:TaskFields):Command|null{
@@ -67,4 +67,26 @@ export function patchTask(base:TaskRow,fields:TaskFields,timing:TaskTiming,point
  if(!Object.keys(patch).length)return null;
  const command:Command={type:'task.patch',id:base.id,baseRevision:base.revision,patch};
  validateCommand(command);return command;
+}
+
+// Save the complete, version-fenced source snapshot; never truncate checklist content.
+export function templateFromTask(task:TaskRow,checklist:readonly ChecklistRow[],total:number|null,id:EntityId):Command{
+ if(task.status!=='pending')throw Error('仅待办任务可以保存为模板');
+ if(total===null||total!==checklist.length||total>40)throw Error('模板最多支持40个检查项，不能保存不完整的检查清单');
+ if(checklist.some(r=>r.taskId!==task.id)||new Set(checklist.map(r=>r.id)).size!==checklist.length)throw Error('检查清单不一致');
+ const command:Command={type:'template.create',id,name:[...task.title.trim()].slice(0,200).join(''),listId:task.listId,...taskFields(task),durationMinutes:task.durationMinutes,points:task.points,content:{tagIds:[...task.tagIds],checklist:checklist.map(r=>r.text)}};
+ validateCommand(command);return command;
+}
+type TemplateSource=Pick<import('../../../services/v3/web-session.ts').V3Application,'taskDetail'|'executeFromView'>;
+export async function saveTaskTemplate(app:TemplateSource,task:TaskRow,version:Cursor,id:EntityId){
+ const detail=await app.taskDetail(task.id);
+ if(!detail||detail.viewVersion!==version||taskEditFingerprint(detail.task)!==taskEditFingerprint(task))throw Error('view-changed');
+ const command=templateFromTask(detail.task,detail.checklist,detail.checklistSummary?.total??null,id);
+ return app.executeFromView(command,version);
+}
+
+export function bulkPriority(rows:readonly TaskRow[],priority:Priority):Command|null{
+ if(!validPriority(priority)||!rows.length||rows.length>50||rows.some(r=>r.status!=='pending')||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('批量优先级仅支持50项以内的不同待办任务');
+ const commands:TransactionMember[]=rows.filter(r=>r.priority!==priority).map(r=>({type:'task.edit',id:r.id,baseRevision:r.revision,patch:{priority}}));
+ return commands.length===0?null:commands.length===1?commands[0]:transactionCommand(commands);
 }
