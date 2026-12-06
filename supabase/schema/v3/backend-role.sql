@@ -56,4 +56,6 @@ REVOKE EXECUTE ON FUNCTION todo_v3.valid_task_plan(jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION todo_v3.valid_status_config(jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer) TO todo_v3_backend;
+REVOKE EXECUTE ON FUNCTION todo_v3.template_expand(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.template_expand(text,text,text,text) TO todo_v3_backend;
 COMMIT;

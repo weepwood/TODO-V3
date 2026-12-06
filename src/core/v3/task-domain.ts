@@ -9,8 +9,8 @@ import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
 const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
-export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
-export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow';
+export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
+export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow';
 /** Check references and both relation kinds together, including deleted rows.
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
@@ -18,7 +18,7 @@ export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.typ
 export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<EntityId>()):string|null{
  const kind=(id:EntityId,k:EntityRow['kind'])=>{const r=lookup(id);return r?.kind===k&&r.workspaceId===row.workspaceId};
  if(row.kind==='smart-list')return row.filter.listId&&!kind(row.filter.listId,'list')?'list-not-found':row.filter.tagId&&!kind(row.filter.tagId,'tag')?'tag-not-found':null;
- if(row.kind==='template'||row.kind==='field')return !kind(row.listId,'list')?'list-not-found':null;
+ if(row.kind==='template'||row.kind==='field')return !kind(row.listId,'list')?'list-not-found':row.kind==='template'&&row.content?.tagIds.some(id=>!kind(id,'tag'))?'tag-not-found':null;
  if(row.kind==='attachment')return !kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind==='field-value'){const f=lookup(row.fieldId);return !kind(row.taskId,'task')||f?.kind!=='field'||f.workspaceId!==row.workspaceId||!validFieldValue(f,row.value)?'invalid-field-reference':null}
  if(row.kind==='series')return !kind(row.listId,'list')?'list-not-found':null;
@@ -140,8 +140,9 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
    if(get(c.listId)?.kind!=='list')return rejected('list-not-found');
    if(c.type==='section.create')return accepted({...base,kind:'section',listId:c.listId,name:c.name});
    const parent=c.parent?get(c.parent.id):undefined;
+   if(c.initial?.sectionId){const section=get(c.initial.sectionId);if(section?.kind!=='section'||section.listId!==c.listId)return rejected('section-not-found')}
    if(c.parent&&(parent?.kind!=='task'||parent.status!=='pending'||parent.listId!==c.listId||parent.revision!==c.parent.revision))return conflict('parent-conflict');
-   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,...(c.initial?{durationMinutes:c.initial.durationMinutes,points:c.initial.points,start:c.initial.startDate?{kind:'date' as const,date:c.initial.startDate}:null}:{}),occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,...(c.initial?{durationMinutes:c.initial.durationMinutes,points:c.initial.points,start:c.initial.startDate?{kind:'date' as const,date:c.initial.startDate}:null,...(c.initial.sectionId!==undefined?{sectionId:c.initial.sectionId}:{})}:{}),occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
   }
   return rejected('unsupported command');
  }

@@ -213,7 +213,8 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
  for(const id of commandTargets(c))await load(id);
  if(c.type==='template.create'||c.type==='template.edit'||c.type==='field.create')await load(c.listId);
- if(c.type==='template.instantiate'){const r=await load(c.templateId);if(r?.kind==='template')await load(r.listId)}
+ if(c.type==='template.create'||c.type==='template.edit'){const row=found.get(c.id),content=c.content===undefined&&row?.kind==='template'?row.content:c.content;for(const id of content?.tagIds??[])await load(id)}
+ if(c.type==='template.instantiate'){const r=await load(c.templateId);if(r?.kind==='template'){await load(c.instance?.listId??r.listId);for(const id of r.content?.tagIds??[])await load(id)}}
  if(c.type==='field-value.create'){await load(c.fieldId);await load(c.taskId)}
  if(c.type==='field-value.edit'){const r=found.get(c.id);if(r?.kind==='field-value'){await load(r.fieldId);await load(r.taskId)}}
  if(c.type==='smart-list.create'||c.type==='smart-list.edit'){if(c.filter.listId)await load(c.filter.listId);if(c.filter.tagId)await load(c.filter.tagId)}
@@ -221,6 +222,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='attachment.archive'){const r=found.get(c.id);if(r?.kind==='attachment')await load(r.taskId)}
  if(c.type==='task.create'||c.type==='section.create'||c.type==='series.create'||c.type==='series.edit')await load(c.listId);
  if(c.type==='task.create'&&c.parent)await load(c.parent.id);
+ if(c.type==='task.create'&&c.initial?.sectionId)await load(c.initial.sectionId);
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  if(c.type==='focus.start'&&c.taskId)await load(c.taskId);
@@ -457,7 +459,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
     }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
     if(old)checkImmutable(old,row);
     const context=new Map<EntityId,EntityRow>(rows);
-    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='section'||r.kind==='series'||r.kind==='template'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId]:r.kind==='focus'?(r.taskId?[r.taskId]:[]):r.kind==='redemption'?[r.rewardId]:[];
+    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId]:r.kind==='focus'?(r.taskId?[r.taskId]:[]):r.kind==='redemption'?[r.rewardId]:[];
     const queue=refs(row),seen=new Set<EntityId>([row.id]);
     for(let i=0;i<queue.length;i++){
      const id=queue[i];if(seen.has(id))continue;seen.add(id);
@@ -542,6 +544,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  };
+ const catalogVersion=()=>read(async t=>(await meta(t)).viewVersion);
  const listCatalog=(kind:'list'|'folder'|'tag'|'section'|'habit'|'focus'|'series'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',limit=100,afterId?:EntityId)=>read(t=>{
   if(!['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(kind))throw Error('invalid catalog kind');
   return queryIndex(t,'view-kind:'+kind+':',limit,afterId);
@@ -1205,6 +1208,10 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t),rows=await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
   const lists=await queryIndex(t,'view-kind:list:',101);
+  const templateTags=kind==='template'?await queryIndex(t,'view-kind:tag:',101):[];
+  if(kind==='template')for(const id of new Set(page.flatMap(r=>r.kind==='template'?r.content?.tagIds??[]:[]))){
+   if(templateTags.some(r=>r.id===id))continue;const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='tag')throw Error('invalid template tag');templateTags.push(row);
+  }
   const checkins:CheckinRow[]=[],habitWeek:CheckinRow[]=[];
   if(kind==='habit')for(const h of page){
    if(h.kind!=='habit')throw Error('invalid habit index');
@@ -1223,7 +1230,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(kind==='focus')for(const id of new Set([...page,...(running?[running]:[])].flatMap(r=>r.kind==='focus'&&r.taskId?[r.taskId]:[]))){
    const row=await get<EntityRow>(t,key('view:',id));if(row?.kind==='task'){validateRow(row,space);focusTasks.push(row)}
   }
-  return {viewVersion:m.viewVersion,kind,day,rows:page,next:rows.length>50?page.at(-1)!.id:null,lists:lists.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),listsTruncated:lists.length>100,checkins,habitWeek,focusTasks,running,deviceId:device,balance:await wallet(t)};
+  return {viewVersion:m.viewVersion,kind,day,rows:page,next:rows.length>50?page.at(-1)!.id:null,lists:lists.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),listsTruncated:lists.length>100,templateTags:templateTags.filter((r):r is CatalogRow=>r.kind==='tag'),checkins,habitWeek,focusTasks,running,deviceId:device,balance:await wallet(t)};
  });
  const taskExtensions=(id:EntityId,reminderAfter?:EntityId,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);if(task.kind!=='task')throw Error('invalid task detail');
@@ -1384,5 +1391,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -3,7 +3,6 @@ import {DayPicker} from 'react-day-picker';
 import {zhCN} from 'react-day-picker/locale';
 import {ChevronLeft,ChevronRight,LocateFixed} from 'lucide-react';
 import {dayKey,validDate} from '../core/domain.js';
-import 'react-day-picker/style.css';
 export const asCalendarDate=key=>validDate(key)?new Date(key+'T12:00:00'):undefined;
 export function CalendarNavigation({month,onMonthChange,value,onSelect,required=false,today=dayKey()}){
  const [mode,setMode]=useState('days'),year=month.getFullYear(),index=month.getMonth(),months=mode==='months';

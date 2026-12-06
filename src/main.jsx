@@ -1,3 +1,4 @@
+import 'react-day-picker/style.css';
 import {saveOrganizationEntity} from './core/organization.ts';
 import {nativeTransitionActive,subscribeNativeTransition} from './services/native-transition.js';
 import {useDialogPresence} from './design-system/useDialogPresence.js';

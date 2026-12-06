@@ -5,6 +5,7 @@ import {civilDay} from './recurrence.ts';
 import {shiftDay,civilWeekday} from '../civil-date.ts';
 import type {TemporalValue} from './temporal.ts';
 export {shiftDay} from '../civil-date.ts';
+export {uniqueWallInstant} from '../wall-time.ts';
 export type PlanningMode='month'|'week'|'day'|'timeline'|'board'|'matrix';
 export type PlanningQuery={mode:PlanningMode;day:string;timeZone:string;listId:EntityId|null};
 export const planningModes=['month','week','day','timeline','board','matrix'] as const;

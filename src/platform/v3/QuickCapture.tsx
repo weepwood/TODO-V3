@@ -1,4 +1,4 @@
-import {captureDefaultFields} from '../../features/tasks/v3/task-defaults.ts';
+import {captureTaskCommand} from '../../features/tasks/v3/task-defaults.ts';
 import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
 import type {Command} from '../../core/v3/contracts.ts';
 import {dayKey} from '../../core/civil-date.ts';
@@ -13,7 +13,7 @@ export function QuickCapture({host,openSignal=0,preferences}:{host:AccountHost;o
  const [opened,setOpened]=useState(false),[title,setTitle]=useState(''),[list,setList]=useState<EntityId|null>(null),[lists,setLists]=useState<Awaited<ReturnType<typeof host.app.listCatalog>>>([]),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{if(openSignal>0)setOpened(true)},[openSignal]);
  const busyRef=useRef(false),request=useRef<ReturnType<typeof makeRequest>|null>(null);
- function makeRequest(target:EntityId,content:string){const command:Command={type:'task.create',id:uuid(crypto.randomUUID(),'entity'),listId:target,title:content,notes:'',...captureDefaultFields(preferences,target,dayKey())};return {id:uuid(crypto.randomUUID(),'operation'),command}}
+ function makeRequest(target:EntityId,content:string){const command:Command=captureTaskCommand(preferences,target,dayKey(),uuid(crypto.randomUUID(),'entity'),content,()=>uuid(crypto.randomUUID(),'entity'));return {id:uuid(crypto.randomUUID(),'operation'),command}}
  useEffect(()=>{if(!desktopNative)return;let active=true,unlisten:(()=>void)|undefined;void listen('todo-quick-add',()=>{if(active)setOpened(true)}).then(fn=>{if(active)unlisten=fn;else fn()});return()=>{active=false;unlisten?.()}},[]);
  useEffect(()=>{if(!opened)return;let active=true;host.app.listCatalog('list',100).then(rows=>{if(active){setLists(rows);setList(old=>old&&rows.some(r=>r.id===old)?old:rows[0]?.id??null)}}).catch(e=>{if(active)setError(String(e))});return()=>{active=false}},[host,opened]);
  const submit=async()=>{if(busyRef.current||!list||!title.trim())return;busyRef.current=true;setBusy(true);setError('');

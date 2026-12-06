@@ -29,20 +29,33 @@ export function extensionDecision(c:Command,space:WorkspaceId,get:Lookup,at:stri
  case 'template.create':case 'template.edit':{
   const {name,listId,title,notes,priority,durationMinutes,points}=c;
   if(get(listId)?.kind!=='list')return reject('list-not-found');
-  const fields={name,listId,title,notes,priority,durationMinutes,points};
+  const content=c.content===undefined&&row?.kind==='template'?row.content:c.content;
+  if(content?.tagIds.some(id=>get(id)?.kind!=='tag'))return reject('tag-not-found');
+  const fields={name,listId,title,notes,priority,durationMinutes,points,...(content?{content:{tagIds:[...content.tagIds].sort(),checklist:[...content.checklist]}}:{})};
   if(c.type==='template.create')return row?conflict('identity-reserved'):ok({...base,kind:'template',...fields,...periodFields(c.periodDays),archived:false});
   if(row?.kind!=='template')return reject('template-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
-  const {periodDays:priorPeriod,...previous}=row;return changed(row,{...previous,...fields,...periodFields(c.periodDays,priorPeriod),archived:c.archived});
+  const {periodDays:priorPeriod,content:_priorContent,...previous}=row;return changed(row,{...previous,...fields,...periodFields(c.periodDays,priorPeriod),archived:c.archived});
  }
  case 'template.instantiate':{
   if(row)return conflict('identity-reserved');
   const t=get(c.templateId);if(t?.kind!=='template'||t.archived)return reject('template-not-active');
   if(t.revision!==c.templateRevision)return conflict('template-revision-conflict');
-  if(get(t.listId)?.kind!=='list')return reject('list-not-found');
+  const instance=c.instance,list=get(instance?.listId??t.listId);
+  if(list?.kind!=='list')return reject('list-not-found');
   const period=inheritedPeriod(t.periodDays,c.anchorDay);if(period===undefined)return reject(c.anchorDay===undefined?'period-anchor-required':'period-out-of-range');
-  const task:TaskRow={...base,kind:'task',...(period?{taskPeriod:period}:{}),...emptyOrganization(t.listId),...emptyTiming,title:t.title,notes:t.notes,priority:t.priority,durationMinutes:t.durationMinutes,points:t.points,occurrence:null,status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
-  return ok(task);
+  const checklist=t.content?.checklist??[],children=c.checklistIds??[];
+  if(children.length!==checklist.length)return reject('template-checklist-mismatch');
+  if(children.some(id=>get(id)))return conflict('identity-reserved');
+  if(t.content?.tagIds.some(id=>get(id)?.kind!=='tag'))return reject('tag-not-found');
+  const day=instance?.start?(instance.start.kind==='date'?instance.start.date:instance.start.dateTime.slice(0,10)):'';
+  const source=[instance?.title??t.title,t.notes,...checklist];
+  const replace=(value:string)=>instance?value.replace(/\{\{(项目|日期|清单)\}\}/g,(_m,key:string)=>key==='项目'?instance.project:key==='日期'?day:list.name):value;
+  if(instance&&source.some(v=>v.includes('{{项目}}')&&!instance.project.trim()||v.includes('{{日期}}')&&!day))return reject('template-variable-required');
+  const title=replace(source[0]),notes=replace(source[1]),texts=checklist.map(replace);
+  if(!title.trim()||title.length>1000||notes.length>100000||texts.some(v=>!v.trim()||v.length>1000))return reject('template-expanded-content-invalid');
+  const task:TaskRow={...base,kind:'task',...(period?{taskPeriod:period}:{}),...emptyOrganization(list.id),tagIds:[...(t.content?.tagIds??[])].sort(),...emptyTiming,start:instance?.start??null,title,notes,priority:instance?.priority??t.priority,durationMinutes:instance?.durationMinutes??t.durationMinutes,points:t.points,occurrence:null,status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
+  return ok(task,...children.map((id,i)=>({...base,id,kind:'checklist' as const,taskId:task.id,text:texts[i],done:false,sortKey:(i+1).toString(16).padStart(4,'0')+'000000000000'})));
  }
  case 'field.create':
   if(row)return conflict('identity-reserved');

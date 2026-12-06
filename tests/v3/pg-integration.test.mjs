@@ -385,6 +385,21 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.deepEqual((await repos[0].find(id(503))).taskPeriod,{start:'2026-12-30',end:'2027-01-02'});
   assert.equal((await repos[0].find(id(503))).start,null);
   assert.equal((await direct(505,{type:'template.instantiate',id:id(599),templateId:template,templateRevision:'1'})).reason,'template-revision-conflict');
+  const rich=id(14000),richTag=id(14001),richTask=id(14002),richChild=id(14003),richChild2=id(14004);
+  await stage(14000,{type:'tag.create',id:richTag,name:'Rich tag'});
+  await stage(14001,{type:'template.create',id:rich,...templateFields,title:'Plan {{项目}}',notes:'{{清单}} / {{日期}}',content:{tagIds:[richTag],checklist:['Prepare {{项目}}','Review {{日期}}']}});
+  const richCommand={type:'template.instantiate',id:richTask,templateId:rich,templateRevision:'1',anchorDay:'2026-12-31',instance:{listId:id(1),title:'Plan {{项目}}',start:{kind:'date',date:'2026-12-30'},durationMinutes:90,priority:3,project:'Alpha {{日期}}'},checklistIds:[richChild,richChild2]};
+  assert.equal((await direct(14002,{...richCommand,checklistIds:[richChild]})).reason,'template-checklist-mismatch');
+  assert.equal((await direct(14003,{...richCommand,instance:{...richCommand.instance,project:''}})).reason,'template-variable-required');
+  await stage(14004,richCommand);
+  const richRow=await repos[0].find(richTask);
+  assert.equal(richRow.title,'Plan Alpha {{日期}}');assert.deepEqual(richRow.tagIds,[richTag]);assert.deepEqual(richRow.taskPeriod,{start:'2026-12-31',end:'2027-01-03'});
+  assert.equal((await repos[0].find(richChild)).text,'Prepare Alpha {{日期}}');assert.equal((await repos[0].find(richChild2)).text,'Review 2026-12-30');
+  const captureSection=id(14100),captureTask=id(14101),captureReminder=id(14102);
+  await stage(14100,{type:'section.create',id:captureSection,listId:id(1),name:'Default group'});
+  await stage(14101,{type:'transaction.apply',id:captureTask,commands:[{type:'task.create',id:captureTask,listId:id(1),title:'Capture default group',notes:'',priority:3,initial:{durationMinutes:90,points:8,startDate:'2026-12-30',sectionId:captureSection}},{type:'reminder.create',id:captureReminder,taskId:captureTask,when:{kind:'instant',timestamp:'2026-12-30T12:00:00.000Z'}}]});
+  assert.equal((await repos[0].find(captureTask)).sectionId,captureSection);assert.equal((await repos[0].find(captureReminder)).taskId,captureTask);
+  console.log('V3_RICH_TEMPLATE_CAPTURE_OK');
   // Stable option identities and order, including supplementary Unicode.
   await stage(506,{type:'field.create',id:field,listId:id(1),name:'Category',fieldType:'multi',options:['😀','中','A']});
   for(let i=1;i<5;i++)await engines[i].sync();
@@ -839,6 +854,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const periodTemplateRows=(await remote.bootstrap()).rows;
     assert.equal(periodTemplateRows.find(r=>r.kind==='template'&&r.name==='Template UI').periodDays,4);
     assert.equal(periodTemplateRows.find(r=>r.kind==='task'&&r.title==='Task from template UI').notes,'Edited template note');
+    await templatePanel.getByRole('button',{name:'编辑模板周期 Template UI',exact:true}).click();
+    await templatePanel.getByRole('article').filter({hasText:'Template UI'}).getByLabel('模板检查项',{exact:true}).fill('Prepare {{项目}}\nReview {{日期}}');
+    await templatePanel.getByRole('button',{name:'保存模板周期',exact:true}).click();
+    await templatePanel.getByRole('button',{name:'配置实例 Template UI',exact:true}).click();
+    const createTemplateDialog=page.getByRole('dialog',{name:'从模板创建任务',exact:true});
+    await createTemplateDialog.getByLabel('模板任务标题',{exact:true}).fill('Configured {{项目}}');
+    await createTemplateDialog.getByLabel('模板项目变量',{exact:true}).fill('Alpha');
+    await createTemplateDialog.getByRole('button',{name:'今天',exact:true}).click();
+    await createTemplateDialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    await createTemplateDialog.waitFor({state:'hidden'});await syncUi();
+    const configuredRows=(await remote.bootstrap()).rows,configuredTask=configuredRows.find(r=>r.kind==='task'&&r.title==='Configured Alpha');
+    assert.ok(configuredTask);assert.equal(configuredRows.filter(r=>r.kind==='checklist'&&r.taskId===configuredTask.id).length,2);
+    console.log('V3_RICH_TEMPLATE_UI_OK '+engine.name());
+
     assert.deepEqual(periodTemplateRows.find(r=>r.kind==='task'&&r.title==='Task from template UI').taskPeriod,{start:'2026-12-30',end:'2027-01-02'});
     console.log('V3_TEMPLATE_PERIOD_UI_OK '+engine.name());
     await page.getByRole('button',{name:'UI Project',exact:true}).click();

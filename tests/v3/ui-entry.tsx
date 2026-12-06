@@ -1,3 +1,4 @@
+import 'react-day-picker/style.css';
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../src/services/v3/web-session.ts';
 import {boundAttachmentService} from '../../src/services/v3/attachment-service.ts';

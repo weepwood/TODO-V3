@@ -1998,3 +1998,36 @@ test('per-list capture defaults are isolated, normalized, atomically created and
  saveCaptureDefaults(a,list.id,null);assert.deepEqual(captureDefaultFields(a,list.id,'2026-12-05'),{priority:0});
  assert.throws(()=>validateCommand({type:'task.create',id:id(13901),listId:list.id,title:'Invalid',notes:'',priority:0,initial:{durationMinutes:0,points:8,startDate:null}}),/invalid initial task attributes/);
 }));
+
+test('template content is revision fenced and atomically inherits tags, checklist and variable overrides',()=>use(async(repo,store)=>{
+ const template=id(14000),tag=id(14001),instance=id(14002),child1=id(14003),child2=id(14004);
+ await repo.execute(op(14000),{type:'tag.create',id:tag,name:'Project'},at);
+ const fields={name:'Launch',listId:list.id,title:'Start {{项目}}',notes:'Notes {{清单}} / {{日期}}',priority:1,durationMinutes:60,points:8,periodDays:3,content:{tagIds:[tag],checklist:['Prepare {{项目}}','Review {{日期}}']}};
+ await repo.execute(op(14001),{type:'template.create',id:template,...fields},at);
+ const c={type:'template.instantiate',id:instance,templateId:template,templateRevision:'1',anchorDay:'2026-12-31',instance:{listId:list.id,title:'Run {{项目}}',start:{kind:'date',date:'2026-12-30'},durationMinutes:90,priority:3,project:'Alpha {{日期}}'},checklistIds:[child1,child2]};
+ await assert.rejects(repo.execute(op(14002),{...c,checklistIds:[child1]},at),/template-checklist-mismatch/);
+ await assert.rejects(repo.execute(op(14002),{...c,instance:{...c.instance,project:''}},at),/template-variable-required/);
+ await assert.rejects(repo.execute(op(14002),{...c,checklistIds:[child1,task.id]},at),/identity-reserved/);
+ store.failNext();await assert.rejects(repo.execute(op(14002),c,at),/injected/);
+ assert.equal(await repo.find(instance),undefined);assert.equal(await repo.find(child1),undefined);
+ await repo.execute(op(14002),c,at);
+ const row=await repo.find(instance);assert.equal(row.title,'Run Alpha {{日期}}');assert.deepEqual(row.tagIds,[tag]);assert.deepEqual(row.taskPeriod,{start:'2026-12-31',end:'2027-01-02'});assert.equal(row.priority,3);assert.equal(row.durationMinutes,90);assert.deepEqual(row.start,c.instance.start);
+ assert.equal((await repo.find(child1)).text,'Prepare Alpha {{日期}}');assert.equal((await repo.find(child2)).text,'Review 2026-12-30');assert.equal((await repo.find(child1)).done,false);
+ assert.deepEqual((await repo.find(template)).content,fields.content);
+ await repo.execute(op(14003),{type:'template.edit',id:template,baseRevision:'1',...fields,content:null,archived:false},at);assert.equal((await repo.find(template)).content,undefined);
+ assert.deepEqual((await repo.find(instance)).tagIds,[tag]);
+}));
+test('capture defaults create group and future reminder in one transaction, skip expired reminders and reject wrong group',()=>use(async repo=>{
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const {saveCaptureDefaults,captureTaskCommand}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const storage=memoryPreferences(),section=id(14100),tid=id(14101),rid=id(14102);
+ await repo.execute(op(14100),{type:'section.create',id:section,listId:list.id,name:'Group'},at);
+ saveCaptureDefaults(storage,list.id,{priority:3,duration:90,points:8,date:'tomorrow',sectionId:section,reminderTime:'12:30'});
+ const c=captureTaskCommand(storage,list.id,'2026-12-05',tid,'With reminder',()=>rid,Date.parse('2026-12-05T00:00:00.000Z'));
+ assert.equal(c.type,'transaction.apply');await repo.execute(op(14101),c,at);
+ const taskRow=await repo.find(tid),rem=await repo.find(rid);assert.equal(taskRow.sectionId,section);assert.equal(rem.taskId,tid);assert.equal(rem.when.kind,'instant');assert.equal(taskRow.points,8);
+ assert.equal(captureTaskCommand(storage,list.id,'2026-12-05',id(14103),'Expired',()=>id(14104),Date.parse('2026-12-08T00:00:00.000Z')).type,'task.create');
+ saveCaptureDefaults(storage,list.id,{date:'tomorrow',sectionId:task.id,reminderTime:'12:30'});
+ const bad=captureTaskCommand(storage,list.id,'2026-12-05',id(14105),'Wrong group',()=>id(14106),Date.parse('2026-12-05T00:00:00.000Z'));
+ await assert.rejects(repo.execute(op(14105),bad,at),/section-not-found/);assert.equal(await repo.find(id(14105)),undefined);assert.equal(await repo.find(id(14106)),undefined);
+}));

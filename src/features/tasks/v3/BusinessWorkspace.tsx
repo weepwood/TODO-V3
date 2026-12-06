@@ -5,6 +5,7 @@ import {FocusCard,FocusHistory,HabitCard,HabitDayButton,HabitQuantityProgress} f
 import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
 import {HabitMonthGrid} from '../../../components/HabitMonthGrid.jsx';
 import {useFocusClock} from '../../../components/useFocusClock.js';
+import {TemplateCreate} from '../../../components/TemplateCreate.jsx';
 import {Modal} from '../../../ui.jsx';
 import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
 import {shiftDay} from '../../../core/v3/planning.ts';
@@ -12,7 +13,7 @@ import {civilDay} from '../../../core/v3/recurrence.ts';
 import {groupFocusRecords} from '../../../core/workspace-visual.js';
 import type {ReactNode} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,TemplateRow} from '../../../core/v3/contracts.ts';
+import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,TemplateRow,TemplateContent,CatalogRow,TemplateInstance} from '../../../core/v3/contracts.ts';
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
 import {canonical,validPeriodDays,focusActiveMs,focusTargetValid} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
@@ -41,9 +42,15 @@ function ListPicker({lists,value,set}:{lists:ListRow[];value:string;set:(v:strin
 const periodInputValid=(v:string)=>v===''||/^\d+$/.test(v)&&validPeriodDays(Number(v));
 const periodInputValue=(v:string)=>v===''?null:int(v,1,3660);
 function PeriodLength({value,onChange,disabled,label='执行周期天数'}:{value:string;onChange:(v:string)=>void;disabled:boolean;label?:string}){return <><label>{label}（可空）<input type="number" min={1} max={3660} step={1} aria-label={label} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}/></label><small>以实例日期或指定基准日为起点，含首尾日期；留空表示无执行周期。</small></>}
+const OriginalTemplateCreate=TemplateCreate as unknown as ComponentType<Record<string,unknown>>;
+const contentFrom=(tags:EntityId[],text:string):TemplateContent=>({tagIds:tags,checklist:text.split('\n').map(v=>v.trim()).filter(Boolean)});
+const emptyContent=(c:TemplateContent)=>!c.tagIds.length&&!c.checklist.length;
+function TemplateContentFields({tags,selected,onTags,text,onText,disabled}:{tags:CatalogRow[];selected:EntityId[];onTags:(v:EntityId[])=>void;text:string;onText:(v:string)=>void;disabled:boolean}){
+ return <><fieldset disabled={disabled}><legend>模板标签（当前目录批次及已选标签）</legend>{tags.map(t=><label key={t.id}><input type="checkbox" checked={selected.includes(t.id)} disabled={!selected.includes(t.id)&&selected.length>=100} onChange={e=>onTags(e.target.checked?[...selected,t.id]:selected.filter(id=>id!==t.id))}/>{t.name}</label>)}</fieldset><label>检查项（每行一项，最多40项）<textarea aria-label="模板检查项" maxLength={40040} value={text} disabled={disabled} onChange={e=>onText(e.target.value)}/></label><small>实例复制未勾选检查项；支持项目、日期、清单变量。</small></>;
+}
 function CreateForm({kind,data,day,disabled,execute}:{kind:BusinessKind;data:Page;day:string;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void}){
  const [name,setName]=useState(''),[title,setTitle]=useState(''),[listId,setListId]=useState(''),[frequency,setFrequency]=useState<FixedFrequency>('daily'),[interval,setIntervalValue]=useState('1'),[start,setStart]=useState(day),[end,setEnd]=useState(''),[mode,setMode]=useState<'binary'|'quantity'>('binary'),[amount,setAmount]=useState('1'),[unit,setUnit]=useState(''),[notes,setNotes]=useState(''),[priority,setPriority]=useState<Priority>(0),[minutes,setMinutes]=useState('30'),[points,setPoints]=useState('0');
- const [periodDays,setPeriodDays]=useState('');
+ const [periodDays,setPeriodDays]=useState(''),[templateTags,setTemplateTags]=useState<EntityId[]>([]),[templateChecks,setTemplateChecks]=useState('');
  const [options,setOptions]=useState(()=>defaultRecurrenceOptions(Intl.DateTimeFormat().resolvedOptions().timeZone));
  if(kind==='focus'||kind==='redemption')return null;
  const needsList=kind==='series'||kind==='template';
@@ -55,9 +62,9 @@ function CreateForm({kind,data,day,disabled,execute}:{kind:BusinessKind;data:Pag
    case 'habit':return {type:'habit.create',id,name:clean,mode,target:mode==='binary'?1:int(amount,1,1000000000),unit:mode==='binary'?'':unit.trim()};
    case 'reward':return {type:'reward.create',id,name:clean,cost:int(amount,1,99999)};
    case 'calendar':return {type:'calendar.create',id,title:clean,start:{kind:'date',date:start},end:{kind:'date',date:end}};
-   case 'template':return {type:'template.create',id,name:clean,listId:list!.id,title:title.trim(),notes,priority,durationMinutes:int(minutes,1,10080),points:int(points,-99999,99999),periodDays:periodInputValue(periodDays)};
+   case 'template':return {type:'template.create',id,name:clean,listId:list!.id,title:title.trim(),notes,priority,durationMinutes:int(minutes,1,10080),points:int(points,-99999,99999),periodDays:periodInputValue(periodDays),...(!emptyContent(contentFrom(templateTags,templateChecks))?{content:contentFrom(templateTags,templateChecks)}:{})};
   }
- },()=>{setName('');setTitle('');setNotes('');setPeriodDays('')});
+ },()=>{setName('');setTitle('');setNotes('');setPeriodDays('');setTemplateTags([]);setTemplateChecks('')});
  return <Form label={'创建'+moduleNames[kind]} disabled={disabled||!name.trim()||needsList&&(!listId||!periodInputValid(periodDays))||kind==='template'&&!title.trim()||kind==='calendar'&&!end||kind==='series'&&!validRule({frequency,interval:Number(interval),startsOn:start,endsOn:end||null,options})} submit={submit}>
   <label>名称<input aria-label="业务名称" maxLength={kind==='reward'?100:200} value={name} onChange={e=>setName(e.target.value)}/></label>
   {needsList&&<><ListPicker lists={data.lists} value={listId} set={setListId}/>{data.listsTruncated&&<small>创建表单暂显示前 100 个清单。</small>}<label>备注<textarea aria-label="业务备注" value={notes} onChange={e=>setNotes(e.target.value)}/></label><label>优先级<select aria-label="业务优先级" value={priority} onChange={e=>setPriority(priorityFromInput(e.target.value))}>{[0,1,2,3].map(n=><option key={n} value={n}>{n}</option>)}</select></label></>}
@@ -68,7 +75,7 @@ function CreateForm({kind,data,day,disabled,execute}:{kind:BusinessKind;data:Pag
   {kind==='habit'&&<label>模式<select aria-label="习惯模式" value={mode} onChange={e=>setMode(e.target.value as 'binary'|'quantity')}><option value="binary">打卡</option><option value="quantity">数量</option></select></label>}
   {(kind==='reward'||kind==='habit'&&mode==='quantity')&&<label>{kind==='reward'?'积分成本':'目标数量'}<input aria-label="业务数量" type="number" min="1" value={amount} onChange={e=>setAmount(e.target.value)}/></label>}
   {kind==='habit'&&mode==='quantity'&&<label>单位<input aria-label="习惯单位" maxLength={32} value={unit} onChange={e=>setUnit(e.target.value)}/></label>}
-  {kind==='template'&&<><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><label>分钟<input aria-label="模板时长" type="number" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label><label>积分<input aria-label="模板积分" type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label></>}
+  {kind==='template'&&<><TemplateContentFields tags={data.templateTags} selected={templateTags} onTags={setTemplateTags} text={templateChecks} onText={setTemplateChecks} disabled={disabled}/><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><label>分钟<input aria-label="模板时长" type="number" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label><label>积分<input aria-label="模板积分" type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label></>}
  </Form>;
 }
 type Execute=(fn:()=>Command,done?:()=>void)=>void;
@@ -142,16 +149,20 @@ function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:str
   </form>}
  </>
 }
-function TemplateActions({row,day,lists,disabled,execute,onDirty}:{row:TemplateRow;day:string;lists:ListRow[];disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
- const [anchor,setAnchor]=useState(day),[base,setBase]=useState<TemplateRow|null>(null),[length,setLength]=useState(''),[draft,setDraft]=useState<TemplateRow>(row);
+function TemplateActions({row,day,lists,tags,disabled,execute,onDirty}:{row:TemplateRow;day:string;lists:ListRow[];tags:CatalogRow[];disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
+ const [anchor,setAnchor]=useState(day),[base,setBase]=useState<TemplateRow|null>(null),[length,setLength]=useState(''),[draft,setDraft]=useState<TemplateRow>(row),[editTags,setEditTags]=useState<EntityId[]>([]),[editChecks,setEditChecks]=useState(''),[instanceBase,setInstanceBase]=useState<TemplateRow|null>(null);
  const stale=!!base&&canonical(base)!==canonical(row),period=inheritedPeriod(row.periodDays,anchor);
- const valid=periodInputValid(length)&&!!draft.name.trim()&&!!draft.title.trim()&&draft.notes.length<=100000&&Number.isInteger(draft.durationMinutes)&&draft.durationMinutes>=1&&draft.durationMinutes<=10080&&Number.isInteger(draft.points)&&Math.abs(draft.points)<=99999;
+ const valid=contentFrom(editTags,editChecks).checklist.length<=40&&contentFrom(editTags,editChecks).checklist.every(v=>v.length<=1000)&&periodInputValid(length)&&!!draft.name.trim()&&!!draft.title.trim()&&draft.notes.length<=100000&&Number.isInteger(draft.durationMinutes)&&draft.durationMinutes>=1&&draft.durationMinutes<=10080&&Number.isInteger(draft.points)&&Math.abs(draft.points)<=99999;
  const listOptions=lists.some(l=>l.id===row.listId)?lists:[{id:row.listId,name:'原清单（未在当前目录批次）'},...lists];
- useEffect(()=>{onDirty(row.id,base!==null);return()=>onDirty(row.id,false)},[row.id,base,onDirty]);
+ useEffect(()=>{onDirty(row.id,base!==null||instanceBase!==null);return()=>onDirty(row.id,false)},[row.id,base,instanceBase,onDirty]);
+ const instantiate=(r:TemplateRow,instance?:TemplateInstance):Command=>({type:'template.instantiate',id:newEntityId(),templateId:r.id,templateRevision:r.revision,...(r.periodDays!==undefined?{anchorDay:anchor}:{}),...(instance?{instance}:{}),...(r.content?.checklist.length?{checklistIds:r.content.checklist.map(()=>newEntityId())}:{})});
+ const needsVariables=[row.title,row.notes,...(row.content?.checklist??[])].some(v=>/\{\{(项目|日期|清单)\}\}/.test(v));
  return <><small>{row.title} · {row.durationMinutes} 分钟 · {row.points} 积分</small><small>{row.periodDays?'执行周期 '+row.periodDays+' 天':'未配置执行周期'}</small>
  {row.periodDays!==undefined&&<><label>模板周期基准日<input type="date" aria-label={'模板周期基准日 '+row.name} value={anchor} disabled={disabled} onChange={e=>setAnchor(e.target.value)}/></label><small>{period?period.start+' 至 '+period.end:'请选择有效周期基准日'}</small></>}
- <button className="secondary" disabled={disabled||row.archived||!!base||period===undefined} onClick={()=>execute(()=>({type:'template.instantiate',id:newEntityId(),templateId:row.id,templateRevision:row.revision,...(row.periodDays!==undefined?{anchorDay:anchor}:{})}))}>从模板创建 {row.name}</button>
- {!base?<button className="secondary" disabled={disabled} onClick={()=>{setBase(row);setDraft(row);setLength(String(row.periodDays??''))}}>编辑模板周期 {row.name}</button>:<Form label="保存模板周期" disabled={disabled||stale||!valid} submit={()=>{if(!base||stale||!valid)return;execute(()=>({type:'template.edit',id:base.id,baseRevision:base.revision,name:draft.name.trim(),listId:draft.listId,title:draft.title.trim(),notes:draft.notes,priority:draft.priority,durationMinutes:draft.durationMinutes,points:draft.points,archived:base.archived,periodDays:periodInputValue(length)}),()=>setBase(null))}}>
+ <button className="secondary" disabled={disabled||row.archived||!!base||period===undefined} onClick={()=>needsVariables?setInstanceBase(row):execute(()=>instantiate(row))}>从模板创建 {row.name}</button>
+ <button className="secondary" disabled={disabled||row.archived||!!base||period===undefined} onClick={()=>setInstanceBase(row)}>配置实例 {row.name}</button>
+ {instanceBase&&<OriginalTemplateCreate template={{task:{title:instanceBase.title,listId:instanceBase.listId,notes:instanceBase.notes,duration:instanceBase.durationMinutes,priority:instanceBase.priority,checklist:(instanceBase.content?.checklist??[]).map(text=>({text})),tags:instanceBase.content?.tagIds??[]}}} data={{lists:listOptions,tags}} today={day} defaultDate="" blocked={disabled||canonical(instanceBase)!==canonical(row)} onClose={()=>setInstanceBase(null)} submitFields={(fields:{title:string;listId:EntityId;date:string;duration:number;priority:Priority;project:string;time:string})=>execute(()=>instantiate(instanceBase,{listId:fields.listId,title:fields.title,start:fields.date?fields.time?{kind:'floating',dateTime:fields.date+'T'+fields.time}:{kind:'date',date:fields.date}:null,durationMinutes:fields.duration,priority:fields.priority,project:fields.project.trim()}),()=>setInstanceBase(null))} extra={canonical(instanceBase)!==canonical(row)?<p role="alert">模板已变化，请取消并重新打开。</p>:null}/>}
+ {!base?<button className="secondary" disabled={disabled} onClick={()=>{setBase(row);setDraft(row);setLength(String(row.periodDays??''));setEditTags(row.content?.tagIds??[]);setEditChecks((row.content?.checklist??[]).join('\n'))}}>编辑模板周期 {row.name}</button>:<Form label="保存模板周期" disabled={disabled||stale||!valid} submit={()=>{if(!base||stale||!valid)return;execute(()=>({type:'template.edit',id:base.id,baseRevision:base.revision,name:draft.name.trim(),listId:draft.listId,title:draft.title.trim(),notes:draft.notes,priority:draft.priority,durationMinutes:draft.durationMinutes,points:draft.points,archived:base.archived,periodDays:periodInputValue(length),content:emptyContent(contentFrom(editTags,editChecks))?null:contentFrom(editTags,editChecks)}),()=>setBase(null))}}>
  {stale&&<p role="alert">模板已变化，请取消后重新编辑。</p>}<label>模板名称<input aria-label="编辑模板名称" maxLength={200} value={draft.name} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,name:e.target.value}))}/></label>
  <label>任务标题<input aria-label="编辑模板任务标题" maxLength={1000} value={draft.title} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,title:e.target.value}))}/></label>
  <label>目标清单<SharedSelect aria-label="编辑模板目标清单" disabled={disabled||stale} value={draft.listId} onValueChange={(v:EntityId)=>setDraft(d=>({...d,listId:v}))}>{listOptions.map(l=><SharedOption key={l.id} value={l.id}>{l.name}</SharedOption>)}</SharedSelect></label>
@@ -159,7 +170,7 @@ function TemplateActions({row,day,lists,disabled,execute,onDirty}:{row:TemplateR
  <label>优先级<SharedSelect aria-label="编辑模板优先级" value={String(draft.priority)} disabled={disabled||stale} onValueChange={(v:string)=>setDraft(d=>({...d,priority:priorityFromInput(v)}))}>{[0,1,2,3].map(n=><SharedOption key={n} value={String(n)}>{['无','低','中','高'][n]}</SharedOption>)}</SharedSelect></label>
  <label>预计时长（分钟）<input aria-label="编辑模板预计时长" type="number" min={1} max={10080} value={Number.isNaN(draft.durationMinutes)?'':draft.durationMinutes} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,durationMinutes:e.target.valueAsNumber}))}/></label>
  <label>积分<input aria-label="编辑模板积分" type="number" min={-99999} max={99999} value={Number.isNaN(draft.points)?'':draft.points} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,points:e.target.valueAsNumber}))}/></label>
- <PeriodLength label="编辑模板执行周期天数" value={length} onChange={setLength} disabled={disabled||stale}/><button type="button" className="secondary" onClick={()=>setBase(null)}>取消模板编辑</button></Form>}
+ <TemplateContentFields tags={tags} selected={editTags} onTags={setEditTags} text={editChecks} onText={setEditChecks} disabled={disabled||stale}/><PeriodLength label="编辑模板执行周期天数" value={length} onChange={setLength} disabled={disabled||stale}/><button type="button" className="secondary" onClick={()=>setBase(null)}>取消模板编辑</button></Form>}
  </>;
 }
 function HabitActions({row,checkin,day,disabled,execute,onDirty}:{row:HabitRow;checkin:CheckinRow|undefined;day:string;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
@@ -231,7 +242,7 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty}:{ap
      {row.kind==='reward'&&<><small>{row.cost} 积分</small><button className="secondary" disabled={disabled||row.archived||data.balance<row.cost} onClick={()=>execute(()=>({type:'reward.redeem',id:newEntityId(),rewardId:row.id,rewardRevision:row.revision}))}>兑换 {row.name}</button></>}
      {row.kind==='redemption'&&<><small>{row.cost} 积分 · {row.refundedAt?'已退款':'已兑换'}</small><button className="secondary" disabled={disabled||row.refundedAt!==null} onClick={()=>execute(()=>({type:'reward.refund',id:row.id,baseRevision:row.revision}))}>退回积分 {row.name}</button></>}
      {row.kind==='calendar'&&<small>{temporalLabel(row.start)} → {temporalLabel(row.end)}</small>}
-     {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
+     {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} tags={data.templateTags} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
      {archive&&'archived' in row&&<button className="secondary" disabled={disabled||seriesDrafts.includes(row.id)} onClick={()=>execute(()=>archive)}>{row.archived?'恢复':'归档'} {name}</button>}
     </article>
    })}
