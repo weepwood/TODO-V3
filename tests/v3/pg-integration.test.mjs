@@ -2185,6 +2185,39 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(restored.notes,'Archive restored note');assert.equal(restored.title,title);assert.equal(restored.priority,selectedTask.priority);
     assert.deepEqual(restored.start,selectedTask.start);assert.equal(restored.points,selectedTask.points);
     console.log('V3_ARCHIVE_SELECTIVE_RESTORE_OK '+engine.name());
+    const {archiveImportId}=await import('../../src/core/v3/content-archive.ts');
+    const targetList=archive.image.rows.find(r=>r.kind==='list'&&r.id===selectedTask.listId);
+    const sourceWorkspace=id(engine.name()==='webkit'?13202:13200),sourceList={...targetList,workspaceId:sourceWorkspace,name:'External archive list',folderId:null};
+    const copy1={...selectedTask,workspaceId:sourceWorkspace,title:'Imported task A '+engine.name(),notes:'Imported source note',priority:3,start:{kind:'date',date:'2026-12-07'},durationMinutes:90,points:20};
+    const copy2={...copy1,id:id(13201),title:'Imported task B '+engine.name(),parentId:copy1.id};
+    const importText=await createContentArchive({...archive.image,workspaceId:sourceWorkspace,rows:[sourceList,copy1,copy2]},archive.createdAt);
+    await input.setInputFiles({name:'copy.json',mimeType:'application/json',buffer:Buffer.from(importText)});
+    const importPanel=settings.getByRole('region',{name:'导入为新任务',exact:true});
+    const importButton=importPanel.getByRole('button',{name:'导入所选任务',exact:true});
+    const pick1=importPanel.getByRole('checkbox',{name:'导入任务 '+copy1.title,exact:true}),pick2=importPanel.getByRole('checkbox',{name:'导入任务 '+copy2.title,exact:true});
+    await pick1.waitFor();assert.equal(await pick1.isChecked(),false);assert.equal(await importButton.isDisabled(),true);
+    await pick1.check();await pick2.check();assert.equal(await importButton.isDisabled(),true);
+    await importPanel.getByRole('combobox',{name:'导入目标清单',exact:true}).click();
+    await page.getByRole('option',{name:targetList.name+' · '+targetList.id.slice(-8),exact:true}).click();
+    assert.equal(await importButton.isDisabled(),true);
+    await importPanel.getByRole('checkbox',{name:'确认创建所选新任务',exact:true}).check();await importButton.click();
+    await settings.getByText('所选 2 个任务已作为新记录保存到本机；远端仍需同步确认。请重新比较查看结果。',{exact:true}).waitFor();
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
+    const importedRows=(await authoritative.bootstrap()).rows;
+    const expectedIds=await Promise.all([copy1,copy2].map(r=>archiveImportId(actualScope.workspaceId,sourceWorkspace,r.id)));
+    for(const [i,source] of [copy1,copy2].entries()){
+     const row=importedRows.find(r=>r.id===expectedIds[i]);assert.ok(row);assert.equal(row.title,source.title);assert.equal(row.notes,source.notes);assert.equal(row.priority,source.priority);assert.equal(row.listId,targetList.id);assert.equal(row.parentId,null);assert.equal(row.start,null);assert.equal(row.points,0);assert.equal(row.durationMinutes,30);
+    }
+    assert.deepEqual(importedRows.find(r=>r.id===selectedTask.id),restored);
+    const extraId=id(engine.name()==='webkit'?13204:13203),extra={type:'task.create',id:extraId,listId:targetList.id,title:'Must roll back',notes:'',priority:0};
+    const duplicate={type:'task.create',id:expectedIds[0],listId:targetList.id,title:copy1.title,notes:copy1.notes,priority:copy1.priority};
+    const race=await authoritative.push({protocolVersion:1,...actualScope,operationId:op(engine.name()==='webkit'?13204:13203),predecessor:null,command:{type:'transaction.apply',id:extraId,commands:[extra,duplicate]}});
+    assert.equal(race.reason,'identity-reserved');assert.ok(!(await authoritative.bootstrap()).rows.some(r=>r.id===extraId));
+
+    await settings.getByRole('button',{name:'重新比较',exact:true}).click();
+    await importPanel.getByText('可导入 0 个 · 已存在或身份占用 2 个 · 不支持 0 个 · 已选 0/50',{exact:true}).waitFor();
+    console.log('V3_ARCHIVE_IMPORT_TASKS_OK '+engine.name());
+
     const damaged=JSON.stringify({...archive,sha256:'0'.repeat(64)});
     await input.setInputFiles({name:'tampered.json',mimeType:'application/json',buffer:Buffer.from(damaged)});
     await settings.getByText('归档 SHA-256 校验失败',{exact:true}).waitFor();

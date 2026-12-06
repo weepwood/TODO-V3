@@ -1,5 +1,5 @@
 import {canonical,counter,exact,instant,uuid,validateRow,validateCommand,transactionCommand,TRANSACTION_LIMIT} from './contracts.ts';
-import type {Cursor,WorkspaceId,EntityRow,EntityId,TaskFields,TaskRow,Command,TransactionMember} from './contracts.ts';
+import type {Cursor,WorkspaceId,EntityRow,EntityId,TaskFields,TaskRow,ListRow,Command,TransactionMember} from './contracts.ts';
 import {businessKey} from './life-domain.ts';
 import {relationshipError} from './task-domain.ts';
 export const ARCHIVE_LIMIT=24*1024*1024,ARCHIVE_ROWS=100000;
@@ -86,6 +86,67 @@ export function archiveRestoreCommand(space:WorkspaceId,current:ReadonlyMap<Enti
    if(key==='title')patch.title=old.title;else if(key==='notes')patch.notes=old.notes;else patch.priority=old.priority;
   }
   commands.push({type:'task.patch',id:now.id,baseRevision:now.revision,patch});
+ }
+ if(commands.length===1){validateCommand(commands[0]);return commands[0]}
+ return transactionCommand(commands);
+}
+
+export const IMPORT_PREVIEW_LIMIT=10000;
+export type ImportCandidate={sourceId:EntityId;targetId:EntityId;title:string;notes:string;priority:TaskRow['priority'];sourceList:string};
+export type ImportMapping={sourceId:EntityId;targetId:EntityId};
+const importable=(r:EntityRow|undefined):r is TaskRow=>r?.kind==='task'&&r.status==='pending'&&r.occurrence===null;
+const reservedSource=(space:WorkspaceId,source:WorkspaceId,row:EntityRow|undefined)=>space===source&&row!==undefined&&row.kind!=='task-tombstone';
+// Stable namespace-specific UUIDv8, 122 hash bits. Reopening or changing the
+// archive / destination list cannot generate a second identity for this source.
+export async function archiveImportId(space:WorkspaceId,source:WorkspaceId,id:EntityId):Promise<EntityId>{
+ uuid(space,'workspace');uuid(source,'workspace');uuid(id,'entity');
+ const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(canonical(['todo-v3/archive-task-copy/v1',space,source,id])))).slice(0,16);
+ hash[6]=(hash[6]&15)|128;hash[8]=(hash[8]&63)|128;
+ const h=Array.from(hash,x=>x.toString(16).padStart(2,'0')).join('');
+ const result=uuid(h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20),'entity');
+ if(result===id)throw Error('导入身份与来源冲突');
+ return result;
+}
+export async function archiveImportCandidates(current:ContentImage,incoming:ContentImage,signal?:AbortSignal){
+ const rows=new Map(current.rows.map(r=>[r.id,r])),sourceLists=new Map(incoming.rows.filter((r):r is ListRow=>r.kind==='list').map(r=>[r.id,r.name]));
+ const eligible:TaskRow[]=[],candidates:ImportCandidate[]=[];let excluded=0,reserved=0;
+ for(const r of incoming.rows){
+  if(r.kind!=='task')continue;
+  if(!importable(r)){excluded++;continue}
+  if(reservedSource(current.workspaceId,incoming.workspaceId,rows.get(r.id))){reserved++;continue}
+  eligible.push(r);
+  if(eligible.length>IMPORT_PREVIEW_LIMIT)throw Error('可导入任务超过10000项预览预算，请使用较小归档');
+ }
+ for(let i=0;i<eligible.length;i+=128){
+  signal?.throwIfAborted();
+  const batch=await Promise.all(eligible.slice(i,i+128).map(async r=>({sourceId:r.id,targetId:await archiveImportId(current.workspaceId,incoming.workspaceId,r.id),...fieldsOf(r),sourceList:sourceLists.get(r.listId)??r.listId})));
+  signal?.throwIfAborted();
+  for(const row of batch)if(rows.has(row.targetId))reserved++;else candidates.push(row);
+ }
+ const lists=current.rows.filter((r):r is ListRow=>r.kind==='list').map(r=>({id:r.id,name:r.name})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+ return {candidates,excluded,reserved,lists};
+}
+export function validateImportSelection(selection:unknown):asserts selection is EntityId[]{
+ if(!Array.isArray(selection)||selection.length<1||selection.length>TRANSACTION_LIMIT)throw Error('请选择1至50个导入任务');
+ const ids=new Set<string>();for(const id of selection){uuid(id,'entity');if(ids.has(id))throw Error('重复导入任务');ids.add(id)}
+}
+export async function archiveImportMappings(space:WorkspaceId,incoming:ContentImage,selection:EntityId[]):Promise<ImportMapping[]>{
+ validateImportSelection(selection);
+ return Promise.all(selection.map(async sourceId=>({sourceId,targetId:await archiveImportId(space,incoming.workspaceId,sourceId)})));
+}
+export function archiveImportCommand(space:WorkspaceId,current:ReadonlyMap<EntityId,EntityRow>,incoming:ContentImage,target:EntityId,mappings:ImportMapping[]):Command{
+ uuid(target,'entity');const list=current.get(target);
+ if(list?.kind!=='list'||list.workspaceId!==space)throw Error('目标清单已不可用');
+ validateImportSelection(mappings.map(m=>m.sourceId));
+ const archived=new Map(incoming.rows.map(r=>[r.id,r])),seen=new Set<string>(),commands:TransactionMember[]=[];
+ for(const m of mappings){
+  const old=archived.get(m.sourceId);uuid(m.targetId,'entity');
+  if(!importable(old))throw Error('归档任务不支持导入');
+  validateRow(old,incoming.workspaceId);
+  if(reservedSource(space,incoming.workspaceId,current.get(m.sourceId)))throw Error('当前工作空间已存在来源任务');
+  if(m.sourceId===m.targetId||seen.has(m.targetId)||current.has(m.targetId))throw Error('导入身份已占用或已导入，拒绝重复创建');
+  seen.add(m.targetId);
+  commands.push({type:'task.create',id:m.targetId,listId:target,...fieldsOf(old)});
  }
  if(commands.length===1){validateCommand(commands[0]);return commands[0]}
  return transactionCommand(commands);

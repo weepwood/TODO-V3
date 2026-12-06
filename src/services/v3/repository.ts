@@ -1,5 +1,5 @@
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
-import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection} from '../../core/v3/content-archive.ts';
+import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
 import {statisticsAccumulator} from '../../core/v3/statistics.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
@@ -673,6 +673,21 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   return aggregate.result(expectedVersion);
  }
  const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:(await t.scan('conflict:',1)).length!==0}});
+ async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){
+  const ids=structuredClone(selection);validateImportSelection(ids);uuid(target,'entity');
+  // WebCrypto must run outside the IndexedDB write transaction.
+  const mappings=await archiveImportMappings(space,incoming,ids);
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
+   if(m.pendingCount!==0||(await t.scan('conflict:',1)).length)throw Error('请先同步并处理冲突，再导入归档任务');
+   const rows=new Map<EntityId,EntityRow>();
+   for(const id of new Set([target,...mappings.flatMap(m=>[m.sourceId,m.targetId])])){
+    const row=await get<EntityRow>(t,key('view:',id));if(row){validateRow(row,space);rows.set(id,row)}
+   }
+   const command=archiveImportCommand(space,rows,incoming,target,mappings);
+   return stage(t,operationId,command,at,'application',expected);
+  });
+ }
  async function restoreArchiveFields(incoming:ContentImage,selection:RestoreSelection[],expected:Cursor,operationId:OperationId,at:string){
   validateRestoreSelection(selection);
   return write(async t=>{
@@ -1327,5 +1342,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

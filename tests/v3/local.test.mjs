@@ -1783,3 +1783,67 @@ test('archive selection excludes deleted, completed, repeating and different ide
  const old={...current,rows:large},now=new Map(large.map(r=>[r.id,{...r,notes:''}]));
  assert.throws(()=>archiveRestoreCommand(w,now,old,large.map(r=>({id:r.id,fields:['notes']}))),/transaction budget/);
 });
+
+test('archive import creates deterministic fresh identities in one transaction, preserves existing rows and prevents repeat copies',()=>use(async repo=>{
+ const {archiveImportCandidates,archiveImportId}=await import('../../src/core/v3/content-archive.ts');
+ const source=id(12900),oldList={...list,workspaceId:source,name:'Source list'};
+ const sourceTask={...task,workspaceId:source,title:'Imported A',notes:'Archived note',priority:3,start:{kind:'date',date:'2026-12-07'},durationMinutes:90,points:20};
+ const sourceTask2={...sourceTask,id:id(12901),title:'Imported B',parentId:sourceTask.id};
+ const incoming={workspaceId:source,cursor:'1',viewVersion:'1',pendingCount:0,rows:[oldList,sourceTask,sourceTask2]};
+ const current=await repo.contentImage(),preview=await archiveImportCandidates(current,incoming);
+ assert.equal(preview.candidates.length,2);assert.equal(preview.reserved,0);
+ const selection=[sourceTask.id,sourceTask2.id],a=await archiveImportId(w,source,sourceTask.id),b=await archiveImportId(w,source,sourceTask2.id);
+ assert.notEqual(a,sourceTask.id);assert.notEqual(a,b);assert.notEqual(a,await archiveImportId(id(12902),source,sourceTask.id));
+ assert.equal(preview.candidates[0].targetId,a);
+ await assert.rejects(repo.importArchiveTasks(incoming,selection,id(12903),current.viewVersion,op(12900),at),/目标清单/);
+ await assert.rejects(repo.importArchiveTasks(incoming,[sourceTask.id,id(12904)],list.id,current.viewVersion,op(12900),at),/不支持导入/);
+ assert.deepEqual(await repo.contentImage(),current);
+ const request=await repo.importArchiveTasks(incoming,selection,list.id,current.viewVersion,op(12900),at);
+ assert.equal(request.command.type,'transaction.apply');assert.equal(request.command.commands.length,2);
+ const first=await repo.find(a),second=await repo.find(b);assert.equal(first.title,sourceTask.title);assert.equal(first.notes,sourceTask.notes);assert.equal(first.priority,3);
+ for(const r of [first,second]){assert.equal(r.workspaceId,w);assert.equal(r.listId,list.id);assert.equal(r.parentId,null);assert.equal(r.start,null);assert.equal(r.deadline,null);assert.equal(r.points,0);assert.equal(r.durationMinutes,30);assert.equal(r.revision,'1');assert.equal(r.occurrence,null)}
+ assert.deepEqual(await repo.find(task.id),task);assert.equal((await repo.syncState()).pendingCount,1);
+ await assert.rejects(repo.importArchiveTasks(incoming,selection,list.id,current.viewVersion,op(12901),at),/view-changed/);
+ const pending=await repo.contentImage();await assert.rejects(repo.importArchiveTasks(incoming,selection,list.id,pending.viewVersion,op(12901),at),/先同步/);
+ await repo.receiveReceipt(ack(request,'1','1'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[first,second]});
+ const next=await repo.contentImage(),changedArchive={...incoming,rows:incoming.rows.map(r=>r.kind==='task'?{...r,title:r.title+' revised'}:r)};
+ const again=await archiveImportCandidates(next,changedArchive);assert.equal(again.candidates.length,0);assert.equal(again.reserved,2);
+ await assert.rejects(repo.importArchiveTasks(changedArchive,selection,list.id,next.viewVersion,op(12902),at),/拒绝重复/);
+ assert.deepEqual(await repo.contentImage(),next);
+}));
+test('archive same-space import permits absent and retired sources but not active or reserved copies',()=>use(async repo=>{
+ const {archiveImportCandidates,archiveImportId,validateImportSelection}=await import('../../src/core/v3/content-archive.ts');
+ const retired={kind:'task-tombstone',id:id(13000),workspaceId:w,revision:'3'},missing={...task,id:id(13001),title:'Missing'};
+ const oldRetired={...task,id:retired.id,title:'Retired source'};
+ const oldMissing={...missing},blocked={...task,id:id(13002),status:'completed',completedAt:at};
+ const reservedId=await archiveImportId(w,w,oldMissing.id);
+ const retiredCopy={kind:'task-tombstone',id:reservedId,workspaceId:w,revision:'3'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,retired,retiredCopy]});
+ const current=await repo.contentImage(),incoming={...current,rows:[list,task,oldRetired,oldMissing,blocked]};
+ const preview=await archiveImportCandidates(current,incoming);
+ assert.deepEqual(preview.candidates.map(r=>r.sourceId),[retired.id]);assert.equal(preview.excluded,1);assert.equal(preview.reserved,2);
+ await assert.rejects(repo.importArchiveTasks(incoming,[task.id],list.id,current.viewVersion,op(13000),at),/已存在来源/);
+ await assert.rejects(repo.importArchiveTasks(incoming,[oldMissing.id],list.id,current.viewVersion,op(13000),at),/拒绝重复/);
+ await assert.rejects(repo.importArchiveTasks(incoming,[blocked.id],list.id,current.viewVersion,op(13000),at),/不支持导入/);
+ for(const selection of [[],[task.id,task.id],Array.from({length:51},(_,i)=>id(13100+i))])assert.throws(()=>validateImportSelection(selection),/导入任务/);
+ const request=await repo.importArchiveTasks(incoming,[oldRetired.id],list.id,current.viewVersion,op(13000),at);
+ assert.equal(request.command.type,'task.create');assert.notEqual(request.command.id,retired.id);assert.deepEqual(await repo.find(retired.id),retired);
+ assert.equal((await repo.find(request.command.id)).title,'Retired source');
+}));
+
+test('application archive import revalidates checksum, transaction capacity and atomic rollback',()=>use(async(repo,store)=>{
+ const {createContentArchive,inspectContentArchive,archiveImportId}=await import('../../src/core/v3/content-archive.ts');
+ const offline={bootstrap(){throw Error('offline')},push(){throw Error('offline')},pull(){throw Error('offline')},ack(){throw Error('offline')}};
+ const app=await openV3Application(store,scope,offline,()=>at);
+ const current=await repo.contentImage(),source=id(13300),sourceList={...list,workspaceId:source};
+ const tasks=Array.from({length:5},(_,i)=>({...task,id:id(13301+i),workspaceId:source,title:'Source '+i,notes:'x'.repeat(100000)}));
+ const archive=await inspectContentArchive(await createContentArchive({...current,workspaceId:source,rows:[sourceList,...tasks]},at));
+ const selection=tasks.map(r=>r.id),target=list.id;
+ await assert.rejects(app.importArchiveTasks({...archive,sha256:'0'.repeat(64)},selection.slice(0,1),target,current.viewVersion,op(13300)),/SHA-256/);
+ await assert.rejects(app.importArchiveTasks(archive,selection,target,current.viewVersion,op(13301)),/transaction budget/);
+ assert.deepEqual(await repo.contentImage(),current);
+ store.failNext();
+ await assert.rejects(app.importArchiveTasks(archive,selection.slice(0,2),target,current.viewVersion,op(13302)),/injected/);
+ assert.deepEqual(await repo.contentImage(),current);assert.equal(await repo.find(await archiveImportId(w,source,tasks[0].id)),undefined);
+ await app.dispose();
+}));
