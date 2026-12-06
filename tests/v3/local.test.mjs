@@ -471,7 +471,7 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   assert.equal((await repo.modulePage('habit','2026-12-05',first.next)).rows[0].id,habits[50].id);
   const focus=await repo.modulePage('focus','2026-12-05');
   assert.equal(focus.running.id,sessions[50].id);assert.ok(!focus.rows.some(r=>r.id===focus.running.id));
-  assert.ok(scans.every(([prefix,limit])=>prefix.startsWith('view-kind:')&&limit<=101));
+  assert.ok(scans.every(([prefix,limit])=>(prefix.startsWith('view-kind:')&&limit<=101)||(prefix==='view-focus:'&&limit<=51)));
   const month=await repo.habitMonth(habits[0].id,'2026-12',first.viewVersion);assert.equal(month.status,'ok');assert.equal(month.month,'2026-12');assert.deepEqual(month.records,[checkin]);
   assert.deepEqual((await repo.habitMonth(habits[0].id,'2026-11',first.viewVersion)).records,[]);
   assert.equal((await repo.habitMonth(habits[0].id,'2026-12','999')).status,'restart');
@@ -1858,10 +1858,10 @@ test('local epoch upgrade preserves exact outbox, identities and cursor, refuses
  store.failNext();await assert.rejects(openV3Application(store,scope,offline,()=>at),/injected/);assert.deepEqual(await snapshot(),prior);
  const app=await openV3Application(store,scope,offline,()=>at);
  const upgraded=await snapshot(),nextMeta=JSON.parse(upgraded.find(([k])=>k==='meta')[1]);
- assert.deepEqual(nextMeta,{...priorMeta,format:4});assert.deepEqual(upgraded.filter(([k])=>k!=='meta'),prior.filter(([k])=>k!=='meta'));
+ assert.deepEqual(nextMeta,{...priorMeta,format:5});assert.deepEqual(upgraded.filter(([k])=>k!=='meta'),prior.filter(([k])=>k!=='meta'));
  assert.equal((await app.find(task.id)).title,'Offline legacy intent');assert.deepEqual(await repo.nextPush(),request);
  await app.dispose();
- await store.transact(key,'readwrite',tx=>tx.put('meta',canonical({...nextMeta,format:5})));
+ await store.transact(key,'readwrite',tx=>tx.put('meta',canonical({...nextMeta,format:6})));
  const future=await snapshot();await assert.rejects(openV3Application(store,scope,offline,()=>at),/unsupported V3 local format/);assert.deepEqual(await snapshot(),future);
 }));
 test('epoch2 client never falls back to legacy routes and retains unsent operations on upgrade refusal',()=>use(async(repo)=>{
@@ -2030,4 +2030,43 @@ test('capture defaults create group and future reminder in one transaction, skip
  saveCaptureDefaults(storage,list.id,{date:'tomorrow',sectionId:task.id,reminderTime:'12:30'});
  const bad=captureTaskCommand(storage,list.id,'2026-12-05',id(14105),'Wrong group',()=>id(14106),Date.parse('2026-12-05T00:00:00.000Z'));
  await assert.rejects(repo.execute(op(14105),bad,at),/section-not-found/);assert.equal(await repo.find(id(14105)),undefined);assert.equal(await repo.find(id(14106)),undefined);
+}));
+
+test('continuous cycle uses confirmed phases, exact elapsed time, long breaks and atomic transitions',()=>use(async(repo,store)=>{
+ const cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:3};
+ const time=seconds=>new Date(Date.parse(at)+seconds*1000).toISOString();
+ const cursor=()=>repo.status().then(s=>s.cursor);
+ const confirm=async(request,changes)=>{const from=await cursor(),to=String(Number(from)+1);await repo.receiveReceipt(ack(request,to,changes[0].revision));await repo.receiveCommit({workspaceId:w,from,to,changes})};
+ let current=id(14200),request=await repo.execute(op(14200),{type:'focus.start',id:current,taskId:task.id,startedAt:at,targetMinutes:1,cycle:cfg},at);
+ assert.equal(await repo.focusCycleCandidate(Date.parse(time(60)),id(14201)),null);
+ await confirm(request,[await repo.find(current)]);
+ assert.equal((await repo.focusClockState()).due,Date.parse(time(60)));
+ assert.equal(await repo.focusCycleCandidate(Date.parse(time(59)),id(14201)),null);
+ assert.equal(await repo.focusCycleCandidate(Date.parse(time(121)),id(14201)),null);
+ const first=await repo.focusCycleCandidate(Date.parse(time(70)),id(14201));
+ await assert.rejects(repo.execute(op(14201),{...first.command,nextId:null},time(70)),/focus-cycle-next-conflict/);
+ store.failNext();await assert.rejects(repo.execute(op(14201),first.command,time(70)),/injected/);
+ assert.equal((await repo.find(current)).status,'running');assert.equal(await repo.find(id(14201)),undefined);
+ for(const [i,seconds,phase,round,target] of [[1,70,'break',1,1],[2,130,'focus',2,1],[3,190,'break',2,2],[4,310,'focus',3,1],[5,370,null,null,null]]){
+  const next=id(14200+i),candidate=await repo.focusCycleCandidate(Date.parse(time(seconds)),next);assert.ok(candidate);
+  assert.equal(candidate.command.nextId,phase?next:null);
+  request=await repo.execute(op(14200+i),candidate.command,time(seconds));
+  const finished=await repo.find(current);assert.equal(finished.status,'finished');assert.equal(finished.endedAt,i===1?time(60):time(seconds));
+  const changes=[finished];if(phase){const successor=await repo.find(next);assert.equal(successor.cycle.phase,phase);assert.equal(successor.cycle.round,round);assert.equal(successor.targetMinutes,target);assert.equal(successor.startedAt,time(seconds));changes.push(successor)}
+  await confirm(request,changes);current=next;
+ }
+ assert.equal(await repo.focusClockState(),null);
+ const history=await repo.modulePage('focus','2026-12-05');assert.equal(history.rows.length,5);assert.equal(history.rows.filter(r=>r.cycle.phase==='focus').length,3);
+ assert.deepEqual(history.rows.map(r=>r.id),[4,3,2,1,0].map(i=>id(14200+i)));
+}));
+
+test('focus time index upgrades format four atomically and pages newest first across epoch',()=>use(async(repo,store)=>{
+ const rows=Array.from({length:53},(_,i)=>{const startedAt=new Date(Date.UTC(i===0?1900:i===1?1960:2026,0,i+1)).toISOString();return {kind:'focus',id:id(14300+52-i),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt,endedAt:new Date(Date.parse(startedAt)+60000).toISOString(),status:'finished'}});
+ await repo.bootstrap({...initial,cursor:'1',rows:[...initial.rows,...rows]});
+ const key=canonical([w,d,'1']);await store.transact(key,'readwrite',async tx=>{for(const [k] of await tx.scan('view-focus:'))await tx.remove(k);const m=JSON.parse(await tx.get('meta'));await tx.put('meta',canonical({...m,format:4}))});
+ const snapshot=()=>store.transact(key,'readonly',tx=>tx.scan('')),prior=await snapshot();
+ store.failNext();await assert.rejects(repo.openLocalFormat(),/injected/);assert.deepEqual(await snapshot(),prior);
+ assert.equal(await repo.openLocalFormat(),true);const upgraded=await snapshot();assert.deepEqual(upgraded.filter(([k])=>k!=='meta'&&!k.startsWith('view-focus:')),prior.filter(([k])=>k!=='meta'));
+ const first=await repo.modulePage('focus','2026-12-05'),second=await repo.modulePage('focus','2026-12-05',first.next);
+ assert.equal(first.rows.length,50);assert.equal(second.rows.length,3);assert.equal(second.next,null);assert.deepEqual([...first.rows,...second.rows].map(r=>r.id),rows.reverse().map(r=>r.id));
 }));

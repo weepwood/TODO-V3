@@ -72,8 +72,25 @@ export type ChecklistRow=BaseRow&{kind:'checklist';taskId:EntityId;text:string;d
 export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalValue;enabled:boolean};
 export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean};
 export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
+export type FocusCycleConfig={focusMinutes:number;shortBreakMinutes:number;longBreakMinutes:number;longEvery:number;rounds:number};
+export type FocusCycle=FocusCycleConfig&{phase:'focus'|'break';round:number};
+const cycleKeys=['focusMinutes','shortBreakMinutes','longBreakMinutes','longEvery','rounds'] as const;
+const bounded=(v:unknown,lo:number,hi:number):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=lo&&v<=hi;
+export function validFocusCycleConfig(v:unknown):v is FocusCycleConfig{
+ return exact(v,cycleKeys)&&bounded(v.focusMinutes,1,180)&&bounded(v.shortBreakMinutes,1,60)&&bounded(v.longBreakMinutes,1,180)&&bounded(v.longEvery,2,10)&&bounded(v.rounds,1,20);
+}
+export function cycleTarget(c:FocusCycle){return c.phase==='focus'?c.focusMinutes:c.round%c.longEvery===0?c.longBreakMinutes:c.shortBreakMinutes}
+export function nextFocusCycle(c:FocusCycle):FocusCycle|null{
+ if(c.phase==='focus')return c.round<c.rounds?{...c,phase:'break'}:null;
+ return c.round<c.rounds?{...c,phase:'focus',round:c.round+1}:null;
+}
+function validFocusCycle(v:unknown,target:unknown):v is FocusCycle{
+ if(!exact(v,[...cycleKeys,'phase','round']))return false;
+ const {phase,round,...config}=v;
+ return validFocusCycleConfig(config)&&bounded(round,1,config.rounds)&&(phase==='focus'||phase==='break'&&round<config.rounds)&&target===cycleTarget({...config,phase,round});
+}
 export type FocusClock={pausedAt:string|null;pausedMs:number;changedAt:string};
-export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled';clock?:FocusClock;targetMinutes?:number};
+export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled';clock?:FocusClock;targetMinutes?:number;cycle?:FocusCycle};
 export type SeriesRow=BaseRow&FixedRule&TaskFields&{kind:'series';listId:EntityId;archived:boolean;periodDays?:number};
 export type RewardRow=BaseRow&{kind:'reward';name:string;cost:number;archived:boolean};
 export type RedemptionRow=BaseRow&{kind:'redemption';rewardId:EntityId;name:string;cost:number;createdAt:string;refundedAt:string|null};
@@ -182,7 +199,8 @@ export type LeafCommand=
  |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number;habitRevision?:Revision}
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
  |{type:'habit.increment';id:EntityId;baseRevision:Revision;delta:number}
- |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number}
+ |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number;cycle?:FocusCycleConfig}
+ |{type:'focus.advance';id:EntityId;baseRevision:Revision;at:string;nextId:EntityId|null}
  |{type:'focus.pause'|'focus.resume';id:EntityId;baseRevision:Revision;at:string}
  |{type:'focus.finish'|'focus.cancel';id:EntityId;baseRevision:Revision;endedAt:string}
  |{type:'focus.takeover';id:EntityId;baseRevision:Revision}
@@ -218,7 +236,7 @@ export type LeafCommand=
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
  |{type:'task.complete'|'task.delete'|'task.restore'|'task.reopen';id:EntityId;baseRevision:Revision};
-export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'}>;
+export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'focus.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'}>;
 export type TransactionCommand={type:'transaction.apply';id:EntityId;commands:TransactionMember[]};
 export type Command=LeafCommand|TransactionCommand;
 export const TRANSACTION_LIMIT=50,TRANSACTION_BYTES=384*1024;
@@ -249,7 +267,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','commands'])||!Array.isArray(c.commands)||c.commands.length<2||c.commands.length>TRANSACTION_LIMIT)throw Error('invalid transaction');
   const seen=new Set<string>();
   for(const member of c.commands){
-   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append','checklist.reorderWindow'].includes(String(member.type)))throw Error('unsupported transaction member');
+   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow'].includes(String(member.type)))throw Error('unsupported transaction member');
    validateCommand(member);if(member.type==='template.instantiate'&&member.checklistIds)throw Error('unsupported transaction member');if(seen.has(member.id))throw Error('duplicate transaction target');seen.add(member.id);
   }
   if(c.commands[0].id!==c.id||new TextEncoder().encode(canonical(c)).length>TRANSACTION_BYTES)throw Error('invalid transaction budget or anchor');
@@ -313,7 +331,9 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'habit.correct':
   if(!exact(c,['type','id','baseRevision','amount'])||!quantityValue(c.amount))throw Error('invalid correction');counter(c.baseRevision,'revision');return;
  case 'focus.start':
-  if(!exact(c,['type','id','taskId','startedAt',...(Object.hasOwn(c,'targetMinutes')?['targetMinutes']:[])])||Object.hasOwn(c,'targetMinutes')&&!focusTargetValid(c.targetMinutes)||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);return;
+  if(!exact(c,['type','id','taskId','startedAt',...(Object.hasOwn(c,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(c,'cycle')?['cycle']:[])])||Object.hasOwn(c,'targetMinutes')&&!focusTargetValid(c.targetMinutes)||Object.hasOwn(c,'cycle')&&(!validFocusCycleConfig(c.cycle)||c.targetMinutes!==c.cycle.focusMinutes)||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);return;
+ case 'focus.advance':
+  if(!exact(c,['type','id','baseRevision','at','nextId'])||!instant(c.at)||!civilDay(c.at.slice(0,10))||c.id===c.nextId)throw Error('invalid focus advance');counter(c.baseRevision,'revision');nullableId(c.nextId);return;
  case 'focus.pause':case 'focus.resume':
   if(!exact(c,['type','id','baseRevision','at'])||!instant(c.at)||!civilDay(c.at.slice(0,10)))throw Error('invalid focus transition');counter(c.baseRevision,'revision');return;
  case 'focus.finish':case 'focus.cancel':
@@ -392,7 +412,7 @@ export function validateCommand(value:unknown):asserts value is Command{
 export function validateOperation(v:unknown):asserts v is Operation{
  if(!exact(v,['protocolVersion','workspaceId','deviceId','generation','operationId','predecessor','command'])||v.protocolVersion!==PROTOCOL)throw Error('unsupported operation');
  uuid(v.workspaceId,'workspace');uuid(v.deviceId,'device');uuid(v.operationId,'operation');counter(v.generation,'revision');validateCommand(v.command);
- if(v.predecessor!==null){if(v.command.type==='template.instantiate'&&v.command.checklistIds||v.command.type==='transaction.apply'||v.command.type==='task.completeBatch'||v.command.type==='series.advance'||v.command.type==='list.reorder'||v.command.type==='list.statusConfig'||v.command.type==='task.undoEdit'||v.command.type==='checklist.reorderWindow')throw Error('batch requires confirmed inputs');if(!exact(v.predecessor,['operationId','entityRevision'])||v.predecessor.operationId===v.operationId)throw Error('invalid predecessor');uuid(v.predecessor.operationId,'operation');counter(v.predecessor.entityRevision,'revision');if(!('baseRevision' in v.command)||v.command.baseRevision!==v.predecessor.entityRevision)throw Error('predecessor revision mismatch')}
+ if(v.predecessor!==null){if(v.command.type==='template.instantiate'&&v.command.checklistIds||v.command.type==='transaction.apply'||v.command.type==='task.completeBatch'||v.command.type==='series.advance'||v.command.type==='focus.advance'||v.command.type==='list.reorder'||v.command.type==='list.statusConfig'||v.command.type==='task.undoEdit'||v.command.type==='checklist.reorderWindow')throw Error('batch requires confirmed inputs');if(!exact(v.predecessor,['operationId','entityRevision'])||v.predecessor.operationId===v.operationId)throw Error('invalid predecessor');uuid(v.predecessor.operationId,'operation');counter(v.predecessor.entityRevision,'revision');if(!('baseRevision' in v.command)||v.command.baseRevision!==v.predecessor.entityRevision)throw Error('predecessor revision mismatch')}
 }
 export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
  if(!isRecord(v)||v.workspaceId!==space)throw Error('row scope mismatch');
@@ -425,7 +445,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;
  }
  if(v.kind==='focus'){
-  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
+  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(v,'cycle')?['cycle']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||Object.hasOwn(v,'cycle')&&!validFocusCycle(v.cycle,v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
   nullableId(v.taskId);uuid(v.ownerDeviceId,'device');
   if(v.status==='running'?v.endedAt!==null:!instant(v.endedAt)||!civilDay(v.endedAt.slice(0,10))||v.endedAt<v.startedAt )throw Error('invalid focus duration');
   if(Object.hasOwn(v,'clock')&&!validFocusClock(v.clock,v.startedAt,v.endedAt,v.status))throw Error('invalid focus clock');

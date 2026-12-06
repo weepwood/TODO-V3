@@ -1,3 +1,4 @@
+import {useFocusCycle} from './useFocusCycle.ts';
 import {captureTaskCommand} from './task-defaults.ts';
 import {TaskPeriod} from '../TaskPeriod.jsx';
 import {dayProjector} from '../../../core/v3/planning.ts';
@@ -255,6 +256,7 @@ function readSidebar(p:UiPreferences):SidebarPrefs{
 }
 export function V3TaskWorkspace({app,preferences:providedPreferences,headerActions,hostTools,onRailTool,attachments,shortcuts=rowShortcuts}:{app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onRailTool?:(tool:RailTool)=>void;attachments?:AttachmentPort;shortcuts?:ReturnType<typeof shortcutDefaults>}){
  const preferences=useMemo(()=>providedPreferences??memoryPreferences(),[providedPreferences]);
+ useFocusCycle(app);
  const [sidebarPrefs,setSidebarPrefs]=useState(()=>readSidebar(preferences));
  useEffect(()=>{try{preferences.setItem('todo-v3-sidebar-v1',JSON.stringify(sidebarPrefs))}catch{}},[sidebarPrefs,preferences]);
  const changeCollapsed=(update:(c:string[])=>string[])=>setSidebarPrefs(v=>({...v,collapsed:update(v.collapsed)}));
@@ -492,7 +494,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {notice&&<p role="status" className="v3-notice">{notice}</p>}
     {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy} onClick={()=>{if(window.confirm('将当前待同步队列全部移入冲突记录？原始操作和预测内容将保留。'))void run(()=>app.discardRejected(),()=>setConflictOpen(true))}}>保留冲突并恢复权威数据</Button></div>}
     {module==='stats'&&snapshot&&<StatisticsWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} busy={busy||reading||!!readError} onOpen={open} navigate={navigate}/>}
-    {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
+    {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} preferences={preferences} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
     {planning==='timeline'&&snapshot&&<TimelineWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} lists={snapshot.lists} busy={busy||reading||!!readError} onOpen={open} preferences={preferences} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)}/>}
     {planning&&planning!=='timeline'&&snapshot&&<PlanningWorkspace key={planning} app={app} mode={planning} preferences={preferences} version={snapshot.viewVersion} lists={snapshot.lists} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onOpen={open} onDirty={onModuleDirty}/>}
     {smart&&snapshot&&<SmartLists app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onChoose={row=>{const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}/>}

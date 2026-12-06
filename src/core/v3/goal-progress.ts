@@ -19,7 +19,7 @@ export function goalProgressAccumulator(dates:readonly string[],timeZone:string)
  };
  return {
   task(row:TaskRow){if(row.status==='completed'&&row.completedAt!==null)add(row.completedAt,1,0)},
-  focus(row:FocusRow){if(row.status==='finished'&&row.endedAt!==null)add(row.startedAt,0,focusActiveMs(row))},
+  focus(row:FocusRow){if(row.cycle?.phase==='break')return;if(row.status==='finished'&&row.endedAt!==null)add(row.startedAt,0,focusActiveMs(row))},
   result():GoalProgressMap{return Object.fromEntries(buckets.map(b=>[b.until,{month:b.month,monthlyCompleted:b.monthlyCompleted,yearlyCompleted:b.yearlyCompleted,monthlyFocus:Math.round(b.monthlyMilliseconds/60000),yearlyFocus:Math.round(b.yearlyMilliseconds/60000)}]))}
  };
 }

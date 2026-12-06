@@ -1,3 +1,4 @@
+import {focusActiveMs,nextFocusCycle} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
@@ -29,7 +30,7 @@ import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operati
 import {businessKey,requestedBusinessKey,walletContribution} from '../../core/v3/life-domain.ts';
 import {decide,relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
-type Meta={format:4;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
+type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
 type Prediction=Pick<EntityRow,'id'|'kind'|'revision'>;
@@ -47,6 +48,9 @@ const catalogIndex=(row:EntityRow)=>['list','folder','tag','section','habit','fo
 const lifecycleIndex=(row:EntityRow)=>row.kind==='task'?(row.status==='deleted'?'view-trash:'+row.deletedAt+':'+row.id:'view-active:'+row.listId+':'+row.sortKey+':'+row.id):null;
 const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.options?.automatic?'view-auto-series:'+r.id:null;
 const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);
+// Inverse UTC milliseconds gives newest-first ordering with stable UUID ties.
+const focusTimeIndex=(row:EntityRow)=>row.kind==='focus'?'view-focus:'+String(999999999999999-Date.parse(row.startedAt)).padStart(16,'0')+':'+row.id:null;
+
 function checkImmutable(old:EntityRow,row:EntityRow){
  if(retiredKind(row.kind)===old.kind&&old.kind!=='task'){
   if(BigInt(row.revision)<=BigInt(old.revision)||old.kind==='attachment'&&!old.archived&&BigInt(row.revision)<BigInt(old.revision)+2n)throw Error('invalid child retirement');
@@ -70,7 +74,7 @@ function checkImmutable(old:EntityRow,row:EntityRow){
  if(old.kind==='attachment'&&row.kind==='attachment'&&(old.taskId!==row.taskId||old.name!==row.name||old.size!==row.size||old.sha256!==row.sha256))throw Error('immutable attachment changed');
  if(old.kind==='checkin'&&row.kind==='checkin'&&(old.habitId!==row.habitId||old.day!==row.day||old.targetAtRecord!==row.targetAtRecord||old.targetRevision!==row.targetRevision))throw Error('immutable checkin changed');
  if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
- if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
+ if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
  if(old.kind==='redemption'&&row.kind==='redemption'&&(old.rewardId!==row.rewardId||old.name!==row.name||old.cost!==row.cost||old.createdAt!==row.createdAt||old.refundedAt!==null&&old.refundedAt!==row.refundedAt))throw Error('immutable redemption changed');
 }
 async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
@@ -88,6 +92,7 @@ async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:Enti
 async function writeView(t:RecordTransaction,row:EntityRow){
  const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
  const priorAuto=old?autoSeriesIndex(old):null,auto=autoSeriesIndex(row);
+ const priorFocus=old?focusTimeIndex(old):null,focus=focusTimeIndex(row);if(priorFocus&&priorFocus!==focus)await t.remove(priorFocus);if(focus&&priorFocus!==focus)await put(t,focus,row.id);
  if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
@@ -100,17 +105,17 @@ async function removeView(t:RecordTransaction,id:EntityId){
  const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
  if(!old)return;
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
- if(index)await t.remove(index);
+ if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);
  const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
  await t.remove(key('view:',id));
 }
-function validateMeta(m:unknown,format:3|4):asserts m is Omit<Meta,'format'>&{format:3|4}{
+function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
  if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==format)throw Error('unsupported V3 local format; preserve existing records');
  counter(m.cursor,'cursor');counter(m.sequence,'cursor');counter(m.viewVersion,'cursor');
  if(typeof m.pendingCount!=='number'||!Number.isSafeInteger(m.pendingCount)||m.pendingCount<0||BigInt(m.pendingCount)>BigInt(m.sequence as string))throw Error('invalid outbox count');
 }
 const meta=async(t:RecordTransaction):Promise<Meta>=>{
- const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');validateMeta(m,4);return m;
+ const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');validateMeta(m,5);return m;
 };
 const entries=async<T>(t:RecordTransaction,prefix:string)=> (await t.scan(prefix)).map(([k,v])=>[k,JSON.parse(v) as T] as const);
 function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
@@ -141,7 +146,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-active:','view-trash:','view-business:','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -226,6 +231,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  if(c.type==='focus.start'&&c.taskId)await load(c.taskId);
+ if(c.type==='focus.advance'){const row=found.get(c.id);if(row?.kind==='focus'&&row.taskId)await load(row.taskId)}
  if(c.type==='series.materialize'){const r=await load(c.seriesId);if(r?.kind==='series')await load(r.listId)}
  if(c.type==='series.advance'){const task=found.get(c.id);if(task?.kind==='task'&&task.occurrence){const r=await load(task.occurrence.seriesId);if(r?.kind==='series')await load(r.listId);for(const id of task.dependsOn)await load(id)}}
  if(c.type==='reward.redeem')await load(c.rewardId);
@@ -366,11 +372,11 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    }
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-active:','view-trash:','view-business:','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    const priorTasks=new Set(prior.filter(([,r])=>r.kind==='task').map(([,r])=>r.id));
    for(const r of rows.values()){if(r.kind==='task-tombstone'&&priorTasks.has(r.id))await observeTaskChange(t,undefined,r,cursor);await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   const m:Meta={format:4,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
+   const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
   });
  }
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
@@ -496,20 +502,53 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id));m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
+ const focusClockState=()=>read(async t=>{
+  const id=await get<EntityId>(t,'view-business:focus:running');
+  if(!id)return null;
+  const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+  if(row.kind!=='focus'||row.status!=='running')throw Error('invalid focus index');
+  if(!row.cycle||!row.targetMinutes||row.ownerDeviceId!==device||row.clock?.pausedAt)return null;
+  const due=Date.parse(row.startedAt)+(row.clock?.pausedMs??0)+row.targetMinutes*60000;
+  if(due<Date.parse(row.clock?.changedAt??row.startedAt))return null;
+  return {id:row.id,revision:row.revision,due};
+ });
+ const focusCycleCandidate=(now:number,nextId:EntityId)=>read(async t=>{
+  if(!Number.isSafeInteger(now)||!Number.isFinite(new Date(now).getTime()))throw Error('invalid focus clock');
+  uuid(nextId,'entity');const m=await meta(t),id=await get<EntityId>(t,'view-business:focus:running');
+  if(!id)return null;
+  const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+  if(row.kind!=='focus'||row.status!=='running')throw Error('invalid focus index');
+  if(!row.cycle||!row.targetMinutes||row.ownerDeviceId!==device||row.clock?.pausedAt)return null;
+  const confirmed=await get<EntityRow>(t,key('confirmed:',id));
+  if(!confirmed||canonical(confirmed)!==canonical(row)||await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)return null;
+  const elapsed=focusActiveMs(row,now),target=row.targetMinutes*60000;
+  if(elapsed<target||elapsed>target+60000)return null;
+  const bound=row.taskId?await get<EntityRow>(t,key('view:',row.taskId)):null;
+  if(row.taskId&&(await t.get(key('tail:',row.taskId))!==undefined||await t.get(key('batch-lock:',row.taskId))!==undefined))return null;
+  const next=row.taskId&&(bound?.kind!=='task'||bound.status!=='pending')?null:nextFocusCycle(row.cycle);
+  const command:Command={type:'focus.advance',id,baseRevision:row.revision,at:new Date(now).toISOString(),nextId:next?nextId:null};
+  return {viewVersion:m.viewVersion,command};
+ });
  const hasAutomaticSeries=()=>read(async t=>{
   const [entry]=await t.scan('view-auto-series:',1);if(!entry)return false;
   const [k,raw]=entry,id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
   if(autoSeriesIndex(row)!==k)throw Error('invalid automatic series index');return true;
  });
- // The account/session lease is held by the host. Upgrade only the metadata
- // fence: existing outbox envelopes, receipts, entity IDs and indexes are
- // immutable. Future/unknown formats fail closed, never initialize over them.
+ // The account/session lease is held by the host. Upgrade metadata and the
+ // additive focus time index without rewriting entities, operation envelopes
+ // or receipts. Unknown future formats fail closed.
  const openLocalFormat=()=>write(async t=>{
   const raw=await t.get('meta');if(raw===undefined){await requireEmpty(t);return false}
   const old:unknown=JSON.parse(raw);
-  if(exact(old,['format','cursor','sequence','viewVersion','pendingCount'])&&old.format===3){
-   validateMeta(old,3);const upgraded:Meta={...old,format:4};
+  if(exact(old,['format','cursor','sequence','viewVersion','pendingCount'])&&(old.format===3||old.format===4)){
+   validateMeta(old,old.format);const upgraded:Meta={...old,format:5};
    await wallet(t);await checkedPending(t,identity,upgraded);
+   if((await t.scan('view-focus:',1)).length)throw Error('unexpected prior focus index');
+   let after:string|undefined;
+   for(;;){const page=await t.scan('view-kind:focus:',201,after);
+    for(const [k,raw] of page.slice(0,200)){const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='focus'||viewIndex(r)!==k)throw Error('invalid focus index');await put(t,focusTimeIndex(r)!,id)}
+    if(page.length<=200)break;after=page[199][0];
+   }
    await put(t,'meta',upgraded);return true;
   }
   const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true;
@@ -1206,7 +1245,15 @@ export function createV3Repository(store:RecordStore,identity:Identity){
  });
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
-  const m=await meta(t),rows=await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
+  const m=await meta(t);
+  const focusPage=async()=>{
+   let anchor:string|undefined;
+   if(after){const row=await get<EntityRow>(t,key('view:',after));validateRow(row,space);if(row.kind!=='focus')throw Error('invalid focus page anchor');anchor=focusTimeIndex(row)!}
+   const result:FocusRow[]=[];
+   for(const [k,raw] of await t.scan('view-focus:',51,anchor)){const id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='focus'||focusTimeIndex(row)!==k)throw Error('invalid focus time index');result.push(row)}
+   return result;
+  };
+  const rows=kind==='focus'?await focusPage():await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
   const lists=await queryIndex(t,'view-kind:list:',101);
   const templateTags=kind==='template'?await queryIndex(t,'view-kind:tag:',101):[];
   if(kind==='template')for(const id of new Set(page.flatMap(r=>r.kind==='template'?r.content?.tagIds??[]:[]))){
@@ -1391,5 +1438,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

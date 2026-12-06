@@ -1,3 +1,4 @@
+import {FocusCyclePreferences} from '../../features/tasks/v3/FocusCyclePreferences.tsx';
 import {CaptureDefaultsPanel} from './CaptureDefaultsPanel.tsx';
 import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
 import type {ComponentType,ReactNode} from 'react';
@@ -18,6 +19,7 @@ export function V3WorkspaceSettings({open,initialSection,onClose,app,appearance,
  <Section id="appearance" title="外观与布局"><Theme theme={theme} onChange={onTheme}/><AppearanceSettings appearance={appearance}/></Section>
  <Section id="shortcuts" title="快捷键"><Shortcuts bindings={shortcuts} onChange={onShortcuts} enabled={SHORTCUTS.map(x=>x[0]).filter(id=>id!=='undo'&&id!=='redo')}/><p className="muted small">通用撤销与重做暂未迁移；保留默认系统组合，不提供无效操作。</p></Section>
  <Section id="tasks" title="任务默认属性"><Group title="新建任务"><CaptureDefaultsPanel app={app} storage={preferences}/></Group></Section>
+ <Section id="focus" title="专注设置"><Group title="计时周期"><FocusCyclePreferences storage={preferences}/></Group></Section>
  <Section id="data" title="本地数据"><Group title="数据归档与检查"><ContentArchivePanel app={app}/></Group></Section>
  <Section id="notifications" title="提醒与平台"><Group title="本机平台功能">{platform}</Group></Section>
  </Layout>}

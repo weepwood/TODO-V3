@@ -318,6 +318,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await repos[1].execute(op(13705),{type:'focus.finish',id:pauseTimer,baseRevision:'4',endedAt},iso);await engines[1].sync();await engines[0].sync();
   const pausedRecord=await repos[0].find(pauseTimer);assert.equal(pausedRecord.targetMinutes,15);assert.equal(pausedRecord.clock.pausedMs,600000);assert.equal(pausedRecord.status,'finished');
   console.log('V3_FOCUS_CLOCK_OK');
+  const cycleConfig={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:3};
+  const cycleTime=seconds=>new Date(Date.parse(iso)+seconds*1000).toISOString();
+  await stage(14200,{type:'focus.start',id:id(14200),taskId:null,startedAt:iso,targetMinutes:1,cycle:cycleConfig});
+  assert.equal((await direct(14209,{type:'focus.advance',id:id(14200),baseRevision:'1',at:cycleTime(59),nextId:id(14201)})).reason,'focus-transition-window');
+  for(const [i,seconds,phase,round,target] of [[1,70,'break',1,1],[2,130,'focus',2,1],[3,190,'break',2,2],[4,310,'focus',3,1],[5,370,null,null,null]]){
+   const prior=id(14200+i-1),next=id(14200+i),before=(await repos[0].status()).cursor;
+   await stage(14200+i,{type:'focus.advance',id:prior,baseRevision:'1',at:cycleTime(seconds),nextId:phase?next:null});
+   const frame=await transports[0].pull(before,1);assert.equal(frame.commits[0].changes.length,phase?2:1);
+   const finished=await repos[0].find(prior);assert.equal(finished.status,'finished');assert.equal(finished.endedAt,i===1?cycleTime(60):cycleTime(seconds));
+   if(phase){const successor=await repos[0].find(next);assert.equal(successor.cycle.phase,phase);assert.equal(successor.cycle.round,round);assert.equal(successor.targetMinutes,target)}
+  }
+  await engines[1].sync();assert.equal((await repos[1].find(id(14204))).status,'finished');
+  console.log('V3_FOCUS_CYCLE_OK');
+
 
   await stage(326,{type:'focus.start',id:id(326),taskId:null,startedAt:iso});
   await stage(327,{type:'focus.cancel',id:id(326),baseRevision:'1',endedAt:iso});

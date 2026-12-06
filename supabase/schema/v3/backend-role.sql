@@ -58,4 +58,6 @@ REVOKE EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,intege
 GRANT EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer) TO todo_v3_backend;
 REVOKE EXECUTE ON FUNCTION todo_v3.template_expand(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.template_expand(text,text,text,text) TO todo_v3_backend;
+REVOKE EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus_cycle_target(jsonb),todo_v3.valid_focus_cycle(jsonb,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus_cycle_target(jsonb),todo_v3.valid_focus_cycle(jsonb,integer) TO todo_v3_backend;
 COMMIT;

@@ -18,10 +18,13 @@ const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',secti
 const locked={...task,id:id(3),title:'Locked fixture',dependsOn:[task.id],plan:{minutes:30,segments:[],locked:true}};
 const future={...task,id:id(4),title:'Future fixture',start:{kind:'date',date:'2027-03-12'},manualProgress:25};
 const checklist=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(1000+i),workspaceId:w,revision:'1',taskId:future.id,text:'Window check '+String(i).padStart(3,'0'),done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
+const cycleFixture=new URLSearchParams(location.search).has('cycle');
+const cycleStart=new Date(Date.now()-59000).toISOString();
+const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,...checklist]}),push:offline,pull:offline,ack:offline});
- window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id};
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
+ window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
@@ -140,6 +143,21 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const ordered=await page.evaluate(()=>window.fixture.app.listChildren(window.fixture.futureId,'checklist',500));
    assert.equal(ordered.length,125);assert.equal(ordered[98].revision,'1');assert.equal(ordered[101].revision,'1');assert.equal(ordered[99].done,true);assert.equal(ordered[100].done,false);
    console.log('V3_CHECKLIST_CROSS_PAGE_UI_OK '+engine.name());
+   // Separate origin storage context with a confirmed cycle due shortly after
+   // mount. The host timer must advance even before the focus panel is opened.
+   const cyclePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});cyclePage.setDefaultTimeout(10000);
+   try{
+    await cyclePage.goto('http://127.0.0.1:'+server.address().port+'/?cycle=1');
+    await cyclePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await cyclePage.evaluate(()=>window.fixtureError),undefined);
+    await cyclePage.waitForFunction(async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),page=await a.modulePage('focus','2026-12-05');return old.status==='finished'&&page.running?.cycle?.phase==='break'});
+    await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const focusPanel=cyclePage.getByRole('region',{name:'专注',exact:true});await focusPanel.getByText('休息中',{exact:true}).waitFor();
+    const state=await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return {pending:(await a.syncState()).pendingCount,running:p.running,old:await a.find(window.fixture.cycleId)}});
+    assert.equal(state.pending,1);assert.equal(state.running.cycle.round,1);assert.equal(state.running.targetMinutes,1);assert.equal(Date.parse(state.old.endedAt)-Date.parse(state.old.startedAt),60000);
+    assert.equal(await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return a.advanceDueFocus(Date.parse(p.running.startedAt)+60000)}),false);
+    console.log('V3_FOCUS_CYCLE_HOST_UI_OK '+engine.name());
+   }finally{await cyclePage.close()}
+
 
 
 

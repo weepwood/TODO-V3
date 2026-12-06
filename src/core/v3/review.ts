@@ -60,7 +60,7 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
     if(start.kind==='date'||timedInstant(start)!==null)commands.push({type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes});
    }
   },
-  focus(row:FocusRow){if(row.status==='finished'&&row.endedAt){take(150);sessions.push({id:row.id,taskId:row.taskId,startedAt:row.startedAt,seconds:focusActiveMs(row)/1000,mode:row.targetMinutes?'focus':'stopwatch'})}},
+  focus(row:FocusRow){if(row.cycle?.phase==='break')return;if(row.status==='finished'&&row.endedAt){take(150);sessions.push({id:row.id,taskId:row.taskId,startedAt:row.startedAt,seconds:focusActiveMs(row)/1000,mode:row.targetMinutes?'focus':'stopwatch'})}},
   list(row:ListRow){take(row.name.length*4+80);lists.push({id:row.id,name:row.name})},
   habit(row:HabitRow){take(row.name.length*4+80);habits.set(row.id,{id:row.id,name:row.name,days:[],target:row.target})},
   checkin(row:CheckinRow){take(20);const h=habits.get(row.habitId);if(!h)throw Error('checkin without habit');if(row.amount>=(row.targetAtRecord??h.target))h.days.push(row.day)},

@@ -4,7 +4,7 @@ export const upgradeSteps=[
  'device-management-upgrade.sql','task-patch-upgrade.sql','task-progress-upgrade.sql',
  'task-status-upgrade.sql','task-plan-upgrade.sql','task-plan-start-upgrade.sql',
  'task-period-child-upgrade.sql','checklist-lifecycle-upgrade.sql','checklist-window-upgrade.sql',
- 'period-inheritance-upgrade.sql','focus-clock-upgrade.sql','template-capture-upgrade.sql','sync-epoch2-gateway.sql'
+ 'period-inheritance-upgrade.sql','focus-clock-upgrade.sql','template-capture-upgrade.sql','focus-cycle-upgrade.sql','sync-epoch2-gateway.sql'
 ];
 function body(file){
  const text=readFileSync(new URL(file,root),'utf8').replace(/\r\n/g,'\n').trim();

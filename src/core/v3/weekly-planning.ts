@@ -77,7 +77,7 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
    for(const s of r.plan?.segments??[]){take(100);const a=timed({kind:'floating',dateTime:s.dateTime});add(r.id,a,a===null?null:a+s.minutes*60000)}
   },
   calendar(r:CalendarRow){take();if(!r.archived&&r.start.kind!=='date')add(r.id,timed(r.start),timed(r.end))},
-  focus(r:FocusRow){take();if(r.status==='running'&&r.taskId)running.add(r.taskId);if(smart&&r.status==='finished'&&r.taskId&&r.endedAt){const seconds=focusActiveMs(r)/1000;focusSeconds.set(r.taskId,(focusSeconds.get(r.taskId)??0)+Math.max(0,seconds))}},
+  focus(r:FocusRow){if(r.cycle?.phase==='break')return;take();if(r.status==='running'&&r.taskId)running.add(r.taskId);if(smart&&r.status==='finished'&&r.taskId&&r.endedAt){const seconds=focusActiveMs(r)/1000;focusSeconds.set(r.taskId,(focusSeconds.get(r.taskId)??0)+Math.max(0,seconds))}},
   smartResult(viewVersion:Cursor,pending:number):SmartModel{
    if(!smart)throw Error('missing smart query');
    const blocked=unresolved?'存在无法唯一解析的定时时间，不生成排程':boundaries.some(b=>b.enabled&&(b.lo===null||b.hi===null||b.hi<=b.lo))?'工作时段存在不明确的当地时间':pending?'请先同步所有待确认操作':null;

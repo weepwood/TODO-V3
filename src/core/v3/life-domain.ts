@@ -1,5 +1,5 @@
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {occursOn,nextCompletionDay} from './recurrence.ts';
@@ -50,8 +50,23 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
  case 'focus.start':{
   if(row)return conflict('identity-reserved');
   if(duplicate())return conflict('timer-already-running');
-  if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted')return reject('task-not-active')}
-  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{})});
+  if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted'||c.cycle&&t.status!=='pending')return reject('task-not-active')}
+  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{}),...(c.cycle?{cycle:{...c.cycle,phase:'focus' as const,round:1}}:{})});
+ }
+ case 'focus.advance':{
+  if(row?.kind!=='focus'||!row.cycle||!row.targetMinutes)return reject('focus-cycle-required');
+  if(row.revision!==c.baseRevision||row.status!=='running')return conflict('timer-conflict');
+  if(row.ownerDeviceId!==device)return conflict('timer-owner-conflict');
+  if(row.clock?.pausedAt)return conflict('timer-phase-conflict');
+  const elapsed=focusActiveMs(row,Date.parse(c.at)),target=row.targetMinutes*60000;
+  const boundary=Date.parse(row.startedAt)+(row.clock?.pausedMs??0)+target;
+  if(elapsed<target||elapsed>target+60000||Date.parse(c.at)<boundary||boundary<Date.parse(row.clock?.changedAt??row.startedAt))return reject('focus-transition-window');
+  const stamp=new Date(boundary).toISOString();if(stamp.length!==24)return reject('invalid-focus-duration');
+  const task=row.taskId?get(row.taskId):null,next=row.taskId&&(task?.kind!=='task'||task.status!=='pending')?null:nextFocusCycle(row.cycle);
+  if(!!next!==!!c.nextId)return conflict('focus-cycle-next-conflict');
+  if(c.nextId&&get(c.nextId))return conflict('identity-reserved');
+  const finished:FocusRow={...row,status:'finished',endedAt:stamp,...(row.clock?{clock:{...row.clock,pausedAt:null,changedAt:stamp}}:{}),revision:version(row)};
+  return next&&c.nextId?ok(finished,{...base,id:c.nextId,kind:'focus',taskId:row.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next),cycle:next}):ok(finished);
  }
  case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.cancel':case 'focus.takeover':{
   if(row?.kind!=='focus')return reject('focus-not-found');
