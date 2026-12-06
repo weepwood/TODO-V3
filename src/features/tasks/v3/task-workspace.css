@@ -39,3 +39,5 @@
 .v3-shell .v3-host-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.v3-shell .v3-host-tools:empty{display:none}.v3-shell .v3-host-tools>form,.v3-shell .v3-host-tools>section{flex-basis:100%}
 
 .v3-attachment-row{min-width:0;flex-wrap:wrap}.v3-attachment-name{display:flex;flex:1;min-width:90px;flex-direction:column;gap:2px}.v3-attachment-name strong{font-weight:500;overflow-wrap:anywhere}
+
+.v3-appearance-fields{border:0;padding:0;margin:0;min-width:0;display:grid;gap:12px}

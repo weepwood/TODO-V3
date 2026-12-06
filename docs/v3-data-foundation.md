@@ -556,3 +556,12 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 原版 TaskListGroups/TaskRow 拖拽：完整未筛选清单、首批最多50项、手动排序、分组模式且无折叠/置顶干扰时，可拖至空分组或另一待办指定位置；同组也支持调整，原有不分组整清单排序保留。目标组待办使用确定性 rank，逐成员严格 revision，单次 task.organize 或 transaction.apply，保留任务身份/依赖/计划/提醒等属性；本机视图版本及布局指纹防止过期手势提交。未引入新协议；尚无服务端全组成员集合围栏，因此跨设备同时新增组成员的插入顺序不保证完全等价，待后续专门处理。
 - SQLite 真实事务故障回滚、非法目标及部分目录拒绝、跨组后计划/依赖不变、空组移动通过；Chromium/WebKit 实际鼠标拖入空组、拖至另一组任务前、新建与重命名通过。未完成分组删除、跨页拖拽及跨组键盘/触摸专项验收。15模块仍partial。
 - 全量验收：2026-12-07 \`sh tests/v3/check-all.sh\` 退出0；538常规、125本地/容量、1独立双浏览器、1五设备PostgreSQL综合（含新增跨分组拖拽一致性）、39 Rust、1 Pages恢复，合计705通过、6既有忽略、0失败；TS、架构、Deno、生产构建通过。既有构建告警保留，未进行真实云端或真机验收。
+
+## 清单外观及同步契约（2026-12-07）
+
+- 复用原版 ListIconPicker、ColorControl 与 SidebarRow/ListIdentity；新建清单可选外观、现有清单菜单“清单外观”、恢复默认值。外观进入真实 ListRow，非本机 UI 偏好。支持六位小写十六进制颜色、18种线性图标、24种预设 Emoji、空图标；任意自定义 Emoji 暂不支持，V2 的自定义入口保持原状。
+- list.create 可选 appearance，新增严格 revision 的 list.appearance 命令（null 删除外观元数据）；旧记录保留原形状，颜色与图标成对存在，无变化不增加 revision，保留名称、文件夹、状态配置及任务。通过已有 executeFromView/outbox/同步提交，不直接写存储。
+- PostgreSQL core 与待发布 fenced epoch2 的最终 focus-cycle-upgrade 组件同步追加可空 appearance 列、校验函数、list_json 与 push 分支，未修改已部署历史迁移；函数权限显式限定。旧字段不回填，legacy probe 原样保留，只有完成维护围栏后才能上线，旧严格解析客户端不兼容带外观的新行。
+- SQLite 测试覆盖回滚、版本冲突、非法颜色/图标、旧记录、清除及创建；真实 IndexedDB Chromium/WebKit 已通过外观保存、刷新恢复和重置。新装及升级 SQL 函数一致性验证通过。首次 PostgreSQL 综合测试因测试变量重名而未开始执行，已用独立作用域修复，未放宽数据断言。
+- 15模块仍partial；自定义Emoji、文件夹/标签颜色、分组删除、组织工作台及真机/生产环境未完成或未验收。分组删除需要保留历史引用并原子处理归属，不采用无围栏物理删除。
+- 全量验收：2026-12-07 `sh tests/v3/check-all.sh` 退出0；538常规、126本地/容量、1独立双浏览器、1五设备PostgreSQL（含清单外观同步、重置、严格版本冲突）、39 Rust、1 Pages恢复，合计706通过、6既有忽略、0失败；TS、架构、Deno、生产构建通过。既有构建告警保留，未进行真实云端或真机验收。

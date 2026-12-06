@@ -324,6 +324,23 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
     }finally{await groupPage.close()}
    }
+   const stylePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});stylePage.setDefaultTimeout(10000);
+   try{
+    await stylePage.goto('http://127.0.0.1:'+server.address().port);
+    await stylePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await stylePage.evaluate(()=>window.fixtureError),undefined);
+    const openStyle=async()=>{await stylePage.getByRole('button',{name:'清单操作 Planning fixture',exact:true}).click();await stylePage.getByRole('menuitem',{name:'清单外观',exact:true}).click();return stylePage.getByRole('dialog',{name:'清单外观'})};
+    const dialog=await openStyle();
+    await dialog.getByRole('button',{name:'阅读',exact:true}).click();
+    await dialog.getByRole('button',{name:'颜色',exact:true}).click();
+    await stylePage.getByRole('button',{name:'#4d9a79',exact:true}).click();
+    await dialog.getByRole('button',{name:'保存分类',exact:true}).click();
+    await waitForState(stylePage,async()=>{const r=(await window.fixture.app.listCatalog('list')).find(r=>r.name==='Planning fixture');return r.color==='#4d9a79'&&r.icon==='icon:book'});
+    await stylePage.reload();await stylePage.waitForFunction(()=>window.fixture||window.fixtureError);
+    const again=await openStyle();assert.equal(await again.getByRole('button',{name:'阅读',exact:true}).getAttribute('aria-pressed'),'true');
+    await again.getByRole('button',{name:'恢复默认外观',exact:true}).click();await again.getByRole('button',{name:'保存分类',exact:true}).click();
+    await waitForState(stylePage,async()=>{const r=(await window.fixture.app.listCatalog('list')).find(r=>r.name==='Planning fixture');return !Object.hasOwn(r,'color')&&!Object.hasOwn(r,'icon')&&r.revision==='3'});
+    console.log('V3_LIST_APPEARANCE_UI_OK '+engine.name());
+   }finally{await stylePage.close()}
    // Separate origin storage context with a confirmed cycle due shortly after
    // mount. The host timer must advance even before the focus panel is opened.
    const cyclePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});cyclePage.setDefaultTimeout(10000);

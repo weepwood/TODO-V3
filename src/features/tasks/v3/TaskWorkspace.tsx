@@ -1,3 +1,7 @@
+import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
+import {ColorControl} from '../../../components/ColorControl.jsx';
+import {validListAppearance} from '../../../core/v3/contracts.ts';
+import type {ListAppearance} from '../../../core/v3/contracts.ts';
 import {DatePicker} from '../../../components/DatePicker.jsx';
 import {TimeControl} from '../../../components/TimeControl.jsx';
 import {useFocusCycle} from './useFocusCycle.ts';
@@ -75,17 +79,23 @@ import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
 import {newEntityId,editTask,patchTask,organizeTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList,saveTaskTemplate,bulkPriority,duplicateTaskFromView} from './task-intents.ts';
 import './task-workspace.css';
 
-type CatalogDialog={kind:'list'|'folder'|'tag'|'section';listId?:EntityId;mode:'create'|'rename'|'move';row?:ListRow|CatalogRow;version:Cursor};
+type CatalogDialog={kind:'list'|'folder'|'tag'|'section';listId?:EntityId;mode:'create'|'rename'|'move'|'appearance';row?:ListRow|CatalogRow;version:Cursor};
 const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
-function EditCatalog({dialog,folders,busy,stale,onSave,onClose}:{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null)=>void;onClose:()=>void}){
+function EditCatalog({dialog,folders,busy,stale,onSave,onClose}:{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null,appearance?:ListAppearance|null)=>void;onClose:()=>void}){
  const [name,setName]=useState(dialog.row?.name??''),[folder,setFolder]=useState<EntityId|null>(dialog.row?.kind==='list'?dialog.row.folderId:null);
  const label={list:'清单',folder:'文件夹',tag:'标签',section:'分组'}[dialog.kind];
- const dirty=dialog.mode==='move'?dialog.row?.kind==='list'&&folder!==dialog.row.folderId:name!==(dialog.row?.name??'');
+ const baseAppearance=dialog.row?.kind==='list'&&dialog.row.color!==undefined?{color:dialog.row.color,icon:dialog.row.icon??''}:null;
+ const [appearance,setAppearance]=useState<ListAppearance|null>(baseAppearance);
+ const editAppearance=dialog.kind==='list'&&(dialog.mode==='create'||dialog.mode==='appearance');
+ const setColor=(color:string)=>setAppearance(v=>({color,icon:v?.icon??''}));
+ const setIcon=(icon:string)=>setAppearance(v=>({color:v?.color??'#778396',icon}));
+ const dirty=dialog.mode==='appearance'?canonical(appearance)!==canonical(baseAppearance):dialog.mode==='move'?dialog.row?.kind==='list'&&folder!==dialog.row.folderId:name!==(dialog.row?.name??'');
  const close=()=>{if(!busy&&(!dirty||window.confirm('放弃未保存的分类编辑？')))onClose()};
- return <Modal open onClose={close} title={(dialog.mode==='create'?'新建':dialog.mode==='move'?'移动':'重命名')+label} className="entity-dialog" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form onSubmit={e=>{e.preventDefault();if(name.trim()&&!busy&&!stale&&dirty)onSave(name.trim(),folder)}}>
+ return <Modal open onClose={close} title={dialog.mode==='appearance'?'清单外观':(dialog.mode==='create'?'新建':dialog.mode==='move'?'移动':'重命名')+label} className="entity-dialog" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form onSubmit={e=>{e.preventDefault();if(name.trim()&&!busy&&!stale&&dirty&&(!appearance||validListAppearance(appearance)))onSave(name.trim(),folder,editAppearance?appearance:undefined)}}>
   {stale&&<p role="alert">工作空间已变化，请关闭后重新打开此编辑。</p>}
-  {dialog.mode==='move'?<label className="field"><span>文件夹</span><SharedSelect aria-label="所属文件夹" value={folder??''} disabled={busy||stale} onValueChange={v=>setFolder(v?folders.find(f=>f.id===v)?.id??null:null)}><Option value="">无</Option>{folder&&!folders.some(f=>f.id===folder)&&<Option value={folder}>当前文件夹</Option>}{folders.map(f=><Option key={f.id} value={f.id}>{f.name}</Option>)}</SharedSelect></label>:<label className="field"><span>名称</span><input className="dialog-input" aria-label="分类名称" autoFocus value={name} maxLength={200} disabled={busy||stale} onChange={e=>setName(e.target.value)} required/></label>}
+  {dialog.mode==='move'?<label className="field"><span>文件夹</span><SharedSelect aria-label="所属文件夹" value={folder??''} disabled={busy||stale} onValueChange={v=>setFolder(v?folders.find(f=>f.id===v)?.id??null:null)}><Option value="">无</Option>{folder&&!folders.some(f=>f.id===folder)&&<Option value={folder}>当前文件夹</Option>}{folders.map(f=><Option key={f.id} value={f.id}>{f.name}</Option>)}</SharedSelect></label>:dialog.mode==='appearance'?<p className="muted small">{name}</p>:<label className="field"><span>名称</span><input className="dialog-input" aria-label="分类名称" autoFocus value={name} maxLength={200} disabled={busy||stale} onChange={e=>setName(e.target.value)} required/></label>}
+  {editAppearance&&<fieldset disabled={busy||stale} className="v3-appearance-fields"><div className="entity-list-icon"><span className="muted">清单图标</span><ListIconPicker value={appearance?.icon??''} onChange={setIcon} color={appearance?.color??'#778396'} listId={dialog.row?.id} allowCustom={false}/></div><label className="field"><span>颜色</span><ColorControl value={appearance?.color??'#778396'} onChange={setColor}/></label><Button type="button" disabled={!appearance||busy||stale} onClick={()=>setAppearance(null)}>恢复默认外观</Button><p className="muted small">颜色与内置图标随清单同步。自定义 Emoji 暂不支持。</p></fieldset>}
   <div className="dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy||stale||!name.trim()||!dirty}>保存分类</button></div>
  </form></Modal>;
 }
@@ -373,13 +383,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   const taskId=newEntityId();
   void run(()=>initialTitle&&version?app.executeTransaction([{type:'list.create',id,name},{type:'task.create',id:taskId,listId:id,title:initialTitle,notes:'',priority:0}],version):app.execute({type:'list.create',id,name}),()=>{setListName('');setFirstTask('');choose({kind:'list',listId:id},true);if(initialTitle)open(taskId,true)})};
  const openCatalog=(kind:CatalogDialog['kind'],mode:CatalogDialog['mode'],row?:CatalogDialog['row'])=>{if(snapshot&&!busy&&!reading)setCatalogDialog({kind,mode,row,version:snapshot.viewVersion})};
- const saveCatalog=(name:string,folder:EntityId|null)=>{
+ const saveCatalog=(name:string,folder:EntityId|null,appearance?:ListAppearance|null)=>{
   if(!catalogDialog||!snapshot||reading||catalogDialog.kind==='section'&&draftDirty.current)return;const {kind,row,mode,version,listId}=catalogDialog;
   void run(async()=>{
-   if(mode==='move'&&row?.kind==='list')await app.executeFromView({type:'list.organize',id:row.id,baseRevision:row.revision,folderId:folder},version);
+   if(mode==='appearance'&&row?.kind==='list')await app.executeFromView({type:'list.appearance',id:row.id,baseRevision:row.revision,appearance:appearance??null},version);
+   else if(mode==='move'&&row?.kind==='list')await app.executeFromView({type:'list.organize',id:row.id,baseRevision:row.revision,folderId:folder},version);
    else if(mode==='rename'&&row)await app.executeFromView({type:'catalog.rename',id:row.id,baseRevision:row.revision,name},version);
    else if(mode==='create'&&kind==='section'&&listId)await app.executeFromView({type:'section.create',id:newEntityId(),listId,name},version);
-   else if(mode==='create'&&kind!=='section')await app.executeFromView({type:kind==='list'?'list.create':kind==='folder'?'folder.create':'tag.create',id:newEntityId(),name},version);
+   else if(mode==='create'&&kind!=='section')await app.executeFromView(kind==='list'?{type:'list.create',id:newEntityId(),name,...(appearance?{appearance}:{})}:{type:kind==='folder'?'folder.create':'tag.create',id:newEntityId(),name},version);
    else throw Error('invalid catalog action');
   },()=>setCatalogDialog(null));
  };
@@ -532,7 +543,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  };
  const toggleFavorite=(id:string)=>{if(busy||sidebarPrefs.archived.includes(id))return;setSidebarPrefs(v=>({...v,favorites:v.favorites.includes(id)?v.favorites.filter(x=>x!==id):[...v.favorites,id].slice(-300)}))};
  const toggleArchive=(id:EntityId)=>{if(busy)return;const archived=sidebarPrefs.archived.includes(id);if(!archived&&activeTasks&&snapshot?.selectedList?.id===id&&!choose(browseQuery('all')))return;setSidebarPrefs(v=>({...v,archived:archived?v.archived.filter(x=>x!==id):[...v.archived,id].slice(-300)}))};
- const listRow=(l:ListRow)=>nav(l.id,l.name,List,undefined,l,[{label:sidebarPrefs.favorites.includes(l.id)?'取消收藏':'收藏清单',run:()=>toggleFavorite(l.id),disabled:busy||sidebarPrefs.archived.includes(l.id)},{label:sidebarPrefs.archived.includes(l.id)?'恢复清单导航':'本机归档清单',run:()=>toggleArchive(l.id),disabled:busy},{label:'重命名清单',run:()=>openCatalog('list','rename',l)},{label:'移动到文件夹',run:()=>openCatalog('list','move',l)}],'清单操作 '+l.name);
+ const listRow=(l:ListRow)=>nav(l.id,l.name,List,undefined,l,[{label:sidebarPrefs.favorites.includes(l.id)?'取消收藏':'收藏清单',run:()=>toggleFavorite(l.id),disabled:busy||sidebarPrefs.archived.includes(l.id)},{label:sidebarPrefs.archived.includes(l.id)?'恢复清单导航':'本机归档清单',run:()=>toggleArchive(l.id),disabled:busy},{label:'重命名清单',run:()=>openCatalog('list','rename',l)},{label:'清单外观',run:()=>openCatalog('list','appearance',l)},{label:'移动到文件夹',run:()=>openCatalog('list','move',l)}],'清单操作 '+l.name);
  const smartItems=(snapshot?.sidebarSmart??[]).filter(r=>!r.archived).map(r=>({id:'smart:'+r.id,label:r.name,render:()=>nav('smart:'+r.id,r.name,Filter)}));
  const listFooter=<><div className="v3-actions">{catalogAnchors.length>1&&<Button disabled={busy} onClick={()=>setCatalogAnchors(a=>a.slice(0,-1))}>上页清单</Button>}{snapshot?.nextList&&<Button disabled={busy} onClick={()=>setCatalogAnchors(a=>[...a,snapshot.nextList!])}>下页清单</Button>}{folderAnchors.length>1&&<Button compact onClick={()=>setFolderAnchors(a=>a.slice(0,-1))}>上页文件夹</Button>}{snapshot?.nextFolder&&<Button compact onClick={()=>setFolderAnchors(a=>[...a,snapshot.nextFolder!])}>下页文件夹</Button>}</div>
     <form className="list-form" onSubmit={addList}><input aria-label="新清单名称" value={listName} maxLength={200} disabled={busy} placeholder="新清单" onChange={e=>setListName(e.target.value)}/><input aria-label="清单首个任务（可选）" value={firstTask} maxLength={1000} disabled={busy} placeholder="首个任务（可选）" onChange={e=>setFirstTask(e.target.value)}/><button className="icon-button" type="submit" aria-label="创建清单" disabled={busy||!listName.trim()||!!firstTask.trim()&&(!snapshot||reading)}><Plus size={17}/></button></form></>;

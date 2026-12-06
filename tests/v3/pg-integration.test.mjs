@@ -469,6 +469,27 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const regrouped=await currentBulk();assert.ok(regrouped.every(r=>r.sectionId===bulkSection));assert.ok(regrouped[0].sortKey<regrouped[1].sortKey);assert.deepEqual(regrouped[1].plan,block);
   for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(bulkA),regrouped[0]);assert.deepEqual(await repos[i].find(bulkB),regrouped[1])}
   console.log('V3_SECTION_DRAG_FIVE_DEVICE_OK');
+  {
+  const {LIST_SYMBOLS,LIST_EMOJIS}=await import('../../src/core/list-appearance.ts');
+  const {validListAppearance}=await import('../../src/core/v3/contracts.ts');
+  for(const icon of ['',...LIST_SYMBOLS.map(x=>'icon:'+x),...LIST_EMOJIS.map(x=>'emoji:'+x),'icon:nope','emoji:😀😀']){
+   const value={color:'#4d9a79',icon};
+   assert.equal(sql("SELECT todo_v3.valid_list_appearance("+q(JSON.stringify(value))+"::jsonb)")==='t',validListAppearance(value));
+  }
+  const styleList=id(15300),appearance={color:'#4d9a79',icon:'icon:leaf'};
+  await stage(15300,{type:'list.create',id:styleList,name:'Styled list fixture',appearance});
+  const style=await repos[0].find(styleList);assert.deepEqual({color:style.color,icon:style.icon},appearance);
+  const modify={type:'list.appearance',id:styleList,baseRevision:'1',appearance:{color:'#6784da',icon:'emoji:📚'}};
+  await stage(15301,modify);
+  const styled=await repos[0].find(styleList);assert.equal(styled.icon,'emoji:📚');assert.equal(styled.color,'#6784da');assert.equal(styled.revision,'2');
+  assert.equal((await direct(15302,modify)).status,'conflict');
+  for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(styleList),styled)}
+  await stage(15303,{type:'list.appearance',id:styleList,baseRevision:'2',appearance:null});
+  const reset=await repos[0].find(styleList);assert.equal(Object.hasOwn(reset,'color'),false);assert.equal(Object.hasOwn(reset,'icon'),false);assert.equal(reset.name,style.name);
+  for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(styleList),reset)}
+  console.log('V3_LIST_APPEARANCE_FIVE_DEVICE_OK');
+  }
+
 
 
 

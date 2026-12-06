@@ -2218,3 +2218,24 @@ test('section drag preserves identity and relations, supports empty destinations
  assert.equal(empty.type,'task.organize');await repo.execute(op(15202),empty,at);
  const moved=await repo.find(peer.id);assert.equal(moved.sectionId,b.id);assert.deepEqual(moved.plan,peer.plan);assert.deepEqual(await repo.find(done.id),done);
 }));
+
+test('list appearance is revision fenced, palette validated, resettable and persisted with original task data',()=>use(async(repo,store)=>{
+ const {validListAppearance,validateRow}=await import('../../src/core/v3/contracts.ts');
+ const {LIST_SYMBOLS,LIST_EMOJIS}=await import('../../src/core/list-appearance.ts');
+ for(const icon of ['',...LIST_SYMBOLS.map(x=>'icon:'+x),...LIST_EMOJIS.map(x=>'emoji:'+x)])assert.equal(validListAppearance({color:'#6784da',icon}),true);
+ for(const bad of [{color:'#ABCDEF',icon:''},{color:'#abcdef\n',icon:''},{color:'red',icon:''},{color:'#abcdef',icon:'icon:invalid'},{color:'#abcdef',icon:'emoji:😀😀'},{color:'#abcdef',icon:'',extra:true}])assert.equal(validListAppearance(bad),false);
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,task]});
+ const appearance={color:'#4d9a79',icon:'icon:leaf'},command={type:'list.appearance',id:list.id,baseRevision:'1',appearance};
+ store.failNext();await assert.rejects(repo.execute(op(15301),command,at),/injected/);
+ assert.deepEqual(await repo.find(list.id),list);
+ const request=await repo.execute(op(15301),command,at);const changed=await repo.find(list.id);
+ assert.deepEqual(changed,{...list,...appearance,revision:'2'});assert.deepEqual(await repo.find(task.id),task);
+ await repo.receiveReceipt(ack(request,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[changed]});
+ await assert.rejects(repo.execute(op(15302),command,at),/revision-conflict/);
+ const reset=await repo.execute(op(15303),{...command,baseRevision:'2',appearance:null},at);
+ assert.deepEqual(await repo.find(list.id),{...list,revision:'3'});
+ await repo.receiveReceipt(ack(reset,'3','3'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...list,revision:'3'}]});
+ await repo.execute(op(15304),{type:'list.create',id:id(15304),name:'New styled list',appearance},at);
+ assert.equal((await repo.find(id(15304))).icon,'icon:leaf');
+ assert.throws(()=>validateRow({...list,color:'#abcdef'},w),/invalid catalog row|invalid list appearance/);
+}));

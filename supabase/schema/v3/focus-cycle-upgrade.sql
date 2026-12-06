@@ -8,6 +8,13 @@ DO $$ BEGIN
 END $$;
 
 
+CREATE FUNCTION todo_v3.valid_list_appearance(v jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path='' AS $$
+ SELECT coalesce(todo_v3.exact(v,ARRAY['color','icon']) AND jsonb_typeof(v->'color')='string' AND char_length(v->>'color')=7 AND v->>'color' ~ '^#[0-9a-f]{6}$' AND jsonb_typeof(v->'icon')='string' AND v->>'icon' IN('','icon:inbox','icon:layers','icon:briefcase','icon:home','icon:book','icon:game','icon:star','icon:heart','icon:calendar','icon:code','icon:coffee','icon:shopping','icon:music','icon:travel','icon:fitness','icon:leaf','icon:target','icon:folder','emoji:📥','emoji:💼','emoji:🏠','emoji:📚','emoji:🎮','emoji:⭐','emoji:❤️','emoji:📅','emoji:💻','emoji:☕','emoji:🛒','emoji:🎵','emoji:✈️','emoji:🏃','emoji:🌿','emoji:🎯','emoji:📁','emoji:💡','emoji:🎨','emoji:💰','emoji:🧘','emoji:📝','emoji:🍀','emoji:🐱'),false)
+$$;
+ALTER TABLE todo_v3.lists ADD COLUMN appearance jsonb CHECK(appearance IS NULL OR todo_v3.valid_list_appearance(appearance));
+CREATE OR REPLACE FUNCTION todo_v3.list_json(r todo_v3.lists) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
+ SELECT jsonb_build_object('kind','list','id',r.id,'workspaceId',r.workspace_id,'revision',r.revision::text,'name',r.name,'folderId',r.folder_id)||CASE WHEN r.status_config IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('statusConfig',r.status_config) END||coalesce(r.appearance,'{}'::jsonb)
+$$;
 ALTER TABLE todo_v3.focus_sessions ADD COLUMN cycle jsonb;
 CREATE FUNCTION todo_v3.valid_focus_cycle_config(c jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
 BEGIN
@@ -314,9 +321,9 @@ BEGIN
   life:=todo_v3.life_apply(w,d,c,now_at);
   status:=life->>'status';reason:=life->>'reason';entity_revision:=(life->>'revision')::bigint;change:=nullif(life->'change','null'::jsonb);
  ELSIF typ='list.create' THEN
-  IF NOT todo_v3.exact(c,ARRAY['type','id','name']) OR jsonb_typeof(c->'name') IS DISTINCT FROM 'string' OR char_length(c->>'name') NOT BETWEEN 1 AND 200 OR c->>'name' !~ '[^[:space:]]' THEN RAISE EXCEPTION 'invalid list'; END IF;
+  IF NOT todo_v3.exact(c,ARRAY['type','id','name']||CASE WHEN c?'appearance' THEN ARRAY['appearance'] ELSE '{}'::text[] END) OR jsonb_typeof(c->'name') IS DISTINCT FROM 'string' OR char_length(c->>'name') NOT BETWEEN 1 AND 200 OR c->>'name' !~ '[^[:space:]]' OR c?'appearance' AND NOT todo_v3.valid_list_appearance(c->'appearance') THEN RAISE EXCEPTION 'invalid list'; END IF;
   IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=target) THEN status:='conflict';reason:='identity-reserved';
-  ELSE INSERT INTO todo_v3.entity_ids VALUES(w,target,'list'); INSERT INTO todo_v3.lists(workspace_id,id,name) VALUES(w,target,c->>'name') RETURNING * INTO l;change:=todo_v3.list_json(l);END IF;
+  ELSE INSERT INTO todo_v3.entity_ids VALUES(w,target,'list'); INSERT INTO todo_v3.lists(workspace_id,id,name,appearance) VALUES(w,target,c->>'name',c->'appearance') RETURNING * INTO l;change:=todo_v3.list_json(l);END IF;
  ELSIF typ IN('folder.create','tag.create','section.create') THEN
   IF NOT coalesce(todo_v3.exact(c,CASE WHEN typ='section.create' THEN ARRAY['type','id','name','listId'] ELSE ARRAY['type','id','name'] END),false) OR jsonb_typeof(c->'name') IS DISTINCT FROM 'string' OR char_length(c->>'name') NOT BETWEEN 1 AND 200 OR c->>'name' !~ '[^[:space:]]' THEN RAISE EXCEPTION 'invalid catalog';END IF;
   IF typ='section.create' THEN
@@ -393,6 +400,19 @@ BEGIN
      UPDATE todo_v3.tasks SET pending_stage=stage_value,custom_stage_id=custom_value,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
      change:=todo_v3.task_json(r);
     END IF;
+   END IF;
+  END IF;
+ ELSIF typ='list.appearance' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision','appearance']),false) OR c->'appearance' IS DISTINCT FROM 'null'::jsonb AND NOT todo_v3.valid_list_appearance(c->'appearance') THEN RAISE EXCEPTION 'invalid list appearance';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');
+  SELECT * INTO l FROM todo_v3.lists WHERE workspace_id=w AND id=target;
+  IF NOT FOUND THEN status:='rejected';reason:=CASE WHEN EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=target) THEN 'list-not-found' ELSE 'entity-not-found' END;
+  ELSIF l.revision<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSE
+   entity_revision:=br;
+   IF l.appearance IS DISTINCT FROM nullif(c->'appearance','null'::jsonb) THEN
+    UPDATE todo_v3.lists SET appearance=nullif(c->'appearance','null'::jsonb),revision=revision+1 WHERE workspace_id=w AND id=target RETURNING * INTO l;
+    change:=todo_v3.list_json(l);entity_revision:=l.revision;
    END IF;
   END IF;
  ELSIF typ IN('catalog.rename','list.organize') THEN
@@ -719,6 +739,8 @@ BEGIN
  INSERT INTO todo_v3.receipts VALUES(w,o,d,g,op,result,undo_patch);
  RETURN result;
 END $$;
+REVOKE EXECUTE ON FUNCTION todo_v3.valid_list_appearance(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.valid_list_appearance(jsonb) TO todo_v3_backend;
 REVOKE EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus_cycle_target(jsonb),todo_v3.valid_focus_cycle(jsonb,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus_cycle_target(jsonb),todo_v3.valid_focus_cycle(jsonb,integer) TO todo_v3_backend;
 COMMIT;
