@@ -431,6 +431,32 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const badCopy={...copyCreate,id:id(14113),initial:{...copyCreate.initial,startDate:'2026-12-30'}};
   assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify({protocolVersion:1,...ident(1),operationId:op(14113),predecessor:null,command:badCopy}))+'::jsonb)',true),/invalid initial start/);
   console.log('V3_RICH_CREATE_ATOMIC_OK');
+  // Use the actual UI command planner and verify strict revision and field
+  // preservation on the authoritative store, not just the optimistic view.
+  const {bulkPropertyPlan}=await import('../../src/features/tasks/v3/task-intents.ts');
+  const bulkList=id(15100),bulkSection=id(15101),bulkA=id(15102),bulkB=id(15103);
+  await stage(15100,{type:'list.create',id:bulkList,name:'Bulk property fixture'});
+  await stage(15101,{type:'section.create',id:bulkSection,listId:bulkList,name:'Bulk destination'});
+  await stage(15102,{type:'task.create',id:bulkA,listId:id(1),title:'Bulk A',notes:'Keep A',priority:1});
+  await stage(15103,{type:'task.create',id:bulkB,listId:id(1),title:'Bulk B',notes:'Keep B',priority:3,initial:{durationMinutes:30,points:9,startDate:null,start:{kind:'floating',dateTime:'2026-12-30T10:00'},tagIds:[richTag]}});
+  const block={minutes:45,segments:[],locked:true};
+  await stage(15104,{type:'task.plan',id:bulkB,baseRevision:'1',plan:block});
+  const currentBulk=()=>Promise.all([bulkA,bulkB].map(id=>repos[0].find(id)));
+  const bulkLists=await Promise.all([id(1),bulkList].map(id=>repos[0].find(id))),bulkSections=[await repos[0].find(bulkSection)];
+  const originalBulk=await currentBulk(),durationPlan=bulkPropertyPlan(originalBulk,{duration:90},bulkLists,bulkSections);
+  await stage(15105,durationPlan.command);
+  const updatedBulk=await currentBulk();assert.ok(updatedBulk.every(r=>r.durationMinutes===90));assert.deepEqual(updatedBulk[1].plan,block);assert.deepEqual(updatedBulk[1].start,originalBulk[1].start);
+  // Stale strict batch has no partial commit even with a valid first member.
+  const stale={...durationPlan.command,commands:[{...durationPlan.command.commands[0],baseRevision:updatedBulk[0].revision,patch:{durationMinutes:100}},{...durationPlan.command.commands[1],patch:{durationMinutes:100}}]};
+  const staleReceipt=await direct(15106,stale);assert.equal(staleReceipt.status,'conflict');
+  await engines[0].sync();assert.deepEqual(await currentBulk(),updatedBulk);
+  await stage(15107,bulkPropertyPlan(updatedBulk,{deadline:'2027-01-15'},bulkLists,bulkSections).command);
+  await stage(15108,bulkPropertyPlan(await currentBulk(),{listId:bulkList,sectionId:bulkSection},bulkLists,bulkSections).command);
+  const movedBulk=await currentBulk();assert.ok(movedBulk.every(r=>r.listId===bulkList&&r.sectionId===bulkSection&&r.deadline.date==='2027-01-15'));
+  assert.deepEqual(movedBulk[1].plan,block);assert.deepEqual(movedBulk[1].tagIds,[richTag]);assert.equal(movedBulk[1].points,9);assert.equal(movedBulk[1].notes,'Keep B');
+  for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(bulkB),movedBulk[1])}
+  console.log('V3_BULK_PROPERTY_FIVE_DEVICE_OK');
+
 
   // Stable option identities and order, including supplementary Unicode.
   await stage(506,{type:'field.create',id:field,listId:id(1),name:'Category',fieldType:'multi',options:['😀','中','A']});

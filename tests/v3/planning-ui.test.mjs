@@ -232,6 +232,71 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
 
 
 
+   // Separate confirmed snapshots for each transaction: a pending atomic batch
+   // deliberately locks its participants until the server confirms it.
+   for(const kind of ['duration','deadline','organization']){
+    const propPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});propPage.setDefaultTimeout(10000);
+    try{
+     await propPage.goto('http://127.0.0.1:'+server.address().port);
+     await propPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await propPage.evaluate(()=>window.fixtureError),undefined);
+     await propPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+     await propPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+     await propPage.getByRole('button',{name:'选择本页待办',exact:true}).click();
+     await propPage.getByRole('button',{name:'批量属性编辑',exact:true}).click();
+     const modal=propPage.getByRole('dialog',{name:'批量属性编辑'});
+     if(kind==='duration'){
+      await modal.getByLabel('批量预计时长',{exact:true}).fill('90');
+      await modal.getByLabel('批量预计时长',{exact:true}).press('Enter');
+     }else{
+      await modal.getByRole('combobox',{name:'批量属性',exact:true}).click();
+      await propPage.getByRole('option',{name:kind==='deadline'?'截止日期':'清单与分组',exact:true}).click();
+      if(kind==='deadline'){
+       await modal.getByRole('button',{name:'批量截止日期',exact:true}).click();
+       await propPage.getByLabel('批量截止日期直接输入',{exact:true}).fill('2027-01-15');
+       await propPage.getByLabel('批量截止日期直接输入',{exact:true}).press('Enter');
+      }else{
+       await modal.getByRole('combobox',{name:'批量组织清单',exact:true}).click();
+       await propPage.getByRole('option',{name:'Move destination',exact:true}).click();
+       await modal.getByRole('combobox',{name:'批量组织分组',exact:true}).click();
+       await propPage.getByRole('option',{name:'Destination group',exact:true}).click();
+      }
+     }
+     await modal.getByRole('button',{name:'预览修改',exact:true}).click();
+     assert.equal(await modal.getByLabel('批量修改预览').locator('.record-row').count(),3);
+     if(kind==='duration')await modal.getByText(/保留锁定的时间块/).waitFor();
+     await modal.getByRole('button',{name:'确认修改',exact:true}).click();
+     await waitForState(propPage,async kind=>{const a=window.fixture.app,rows=await Promise.all([window.fixture.taskId,window.fixture.lockedId,window.fixture.futureId].map(id=>a.find(id)));return rows.every(r=>kind==='duration'?r.durationMinutes===90:kind==='deadline'?r.deadline?.kind==='date'&&r.deadline.date==='2027-01-15':r.listId.endsWith('000000000900')&&r.sectionId?.endsWith('000000000901'))},kind);
+     const state=await propPage.evaluate(async()=>({locked:await window.fixture.app.find(window.fixture.lockedId),pending:(await window.fixture.app.syncState()).pendingCount}));
+     assert.equal(state.pending,1);assert.deepEqual(state.locked.plan,{minutes:30,segments:[],locked:true});assert.deepEqual(state.locked.start,{kind:'date',date:'2026-12-06'});
+     console.log('V3_BULK_PROPERTY_UI_OK '+kind+' '+engine.name());
+    }finally{await propPage.close()}
+   }
+   const presetPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});presetPage.setDefaultTimeout(10000);
+   try{
+    const menu=()=>presetPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();
+    await presetPage.goto('http://127.0.0.1:'+server.address().port);
+    await presetPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await presetPage.evaluate(()=>window.fixtureError),undefined);
+    await presetPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await presetPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await menu();await presetPage.getByRole('menuitem',{name:'布局预设',exact:true}).click();
+    await presetPage.getByRole('menuitem',{name:'保存当前布局',exact:true}).click();
+    await presetPage.getByLabel('预设名称',{exact:true}).fill('My saved layout');
+    await presetPage.getByRole('button',{name:'保存预设',exact:true}).click();
+    await presetPage.reload();
+    await presetPage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await presetPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await presetPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await menu();await presetPage.getByRole('menuitem',{name:'布局预设',exact:true}).click();
+    await presetPage.getByRole('menuitem',{name:'My saved layout',exact:true}).click();
+    await menu();await presetPage.getByRole('menuitem',{name:'布局预设',exact:true}).click();
+    await presetPage.getByRole('menuitem',{name:'删除预设',exact:true}).click();
+    await presetPage.getByRole('button',{name:'My saved layout',exact:true}).click();
+    await presetPage.getByRole('button',{name:'确认删除',exact:true}).click();
+    await menu();await presetPage.getByRole('menuitem',{name:'布局预设',exact:true}).click();
+    assert.equal(await presetPage.getByRole('menuitem',{name:'My saved layout',exact:true}).count(),0);
+    assert.equal((await presetPage.evaluate(()=>window.fixture.app.syncState())).pendingCount,0);
+    console.log('V3_LAYOUT_PRESETS_UI_OK '+engine.name());
+   }finally{await presetPage.close()}
    // Separate origin storage context with a confirmed cycle due shortly after
    // mount. The host timer must advance even before the focus panel is opened.
    const cyclePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});cyclePage.setDefaultTimeout(10000);

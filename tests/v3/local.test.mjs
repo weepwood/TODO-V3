@@ -2138,3 +2138,59 @@ test('parsed batch capture honors explicit metadata and defaults with one bounde
  assert.deepEqual((await repo.find(id(100))).start,{kind:'floating',dateTime:'2026-12-06T09:30'});assert.equal((await repo.find(id(102))).durationMinutes,45);
  assert.equal((await repo.find(id(101))).taskId,id(100));assert.equal((await repo.status()).pending.length,1);
 }));
+
+test('bulk property plans preserve locked occupancy and exact untouched fields and rollback atomically',()=>use(async(repo,store)=>{
+ const {bulkPropertyPlan}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const dest={...list,id:id(15100),name:'Destination'},section={kind:'section',id:id(15101),workspaceId:w,revision:'1',listId:dest.id,name:'Group'};
+ const locked={...task,id:id(15102),title:'Locked',start:{kind:'floating',dateTime:'2026-12-10T09:00'},deadline:{kind:'instant',timestamp:'2026-12-11T10:00:00.000Z'},plan:{minutes:45,segments:[],locked:true},dependsOn:[task.id],points:4};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,task,dest,section,locked]});
+ const tasks=[task,locked],lists=[list,dest],sections=[section];
+ const duration=bulkPropertyPlan(tasks,{duration:90},lists,sections);
+ assert.equal(duration.command.type,'transaction.apply');assert.equal(duration.rows.length,2);assert.ok(duration.rows[1].warning.includes('锁定'));
+ assert.equal(bulkPropertyPlan(tasks,{duration:30},lists,sections).command,null);
+ assert.throws(()=>bulkPropertyPlan(tasks,{duration:0},lists,sections),/1440/);
+ assert.throws(()=>bulkPropertyPlan(tasks,{listId:list.id,sectionId:section.id},lists,sections),/不存在/);
+ assert.throws(()=>bulkPropertyPlan(tasks,{deadline:'2026-02-30'},lists,sections));
+ assert.throws(()=>bulkPropertyPlan([task,task],{duration:90},lists,sections),/不同待办/);
+ const deadline=bulkPropertyPlan(tasks,{deadline:'2026-12-31'},lists,sections);assert.ok(deadline.rows[1].warning.includes('精确'));
+ const clear=bulkPropertyPlan(tasks,{deadline:''},lists,sections);assert.equal(clear.command.patch.deadline,null);
+ const moved=bulkPropertyPlan(tasks,{listId:dest.id,sectionId:section.id},lists,sections);
+ assert.equal(moved.command.commands[1].dependsOn[0],task.id);
+ store.failNext();await assert.rejects(repo.execute(op(15100),duration.command,at),/injected/);
+ assert.deepEqual(await repo.find(task.id),task);assert.deepEqual(await repo.find(locked.id),locked);
+ const r=await repo.execute(op(15101),duration.command,at);
+ const next=await repo.find(locked.id);assert.deepEqual(next.plan,locked.plan);assert.deepEqual(next.start,locked.start);assert.deepEqual(next.deadline,locked.deadline);assert.equal(next.durationMinutes,90);assert.equal(next.points,4);
+ await assert.rejects(repo.execute(op(15102),moved.command,at),/batch participant locked/);
+ assert.equal((await repo.status()).pending.length,1);
+ const changes=await Promise.all(tasks.map(t=>repo.find(t.id)));await repo.receiveReceipt(ack(r,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes});
+ const current=await Promise.all(tasks.map(t=>repo.find(t.id)));
+ const due=bulkPropertyPlan(current,{deadline:'2026-12-31'},lists,sections);
+ const rr=await repo.execute(op(15103),due.command,at);
+ const dueRows=await Promise.all(tasks.map(t=>repo.find(t.id)));assert.deepEqual(dueRows[1].deadline,{kind:'date',date:'2026-12-31'});assert.deepEqual(dueRows[1].plan,locked.plan);
+ await repo.receiveReceipt(ack(rr,'3','3'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:dueRows});
+ const move=bulkPropertyPlan(dueRows,{listId:dest.id,sectionId:section.id},lists,sections);
+ await repo.execute(op(15104),move.command,at);
+ const final=await repo.find(locked.id);assert.equal(final.listId,dest.id);assert.equal(final.sectionId,section.id);assert.deepEqual(final.dependsOn,[task.id]);assert.deepEqual(final.plan,locked.plan);assert.equal(final.durationMinutes,90);
+}));
+
+test('named list layouts are local, normalized, bounded and explicitly replace or remove names',async()=>{
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const {defaultListLayout,readListPresets,saveListPreset,LIST_PRESETS_KEY}=await import('../../src/features/tasks/v3/list-layout.ts');
+ const store=memoryPreferences(),layout=defaultListLayout();
+ const {accountUiPreferences}=await import('../../src/platform/v3/ui-preferences.ts');
+ const first=accountUiPreferences(w,store),second=accountUiPreferences(d,store);
+ first.setItem(LIST_PRESETS_KEY,JSON.stringify(saveListPreset([],'Private',layout)));
+ assert.equal(readListPresets(first)[0].name,'Private');assert.deepEqual(readListPresets(second),[]);
+ assert.throws(()=>first.setItem('todo-data','forbidden'),/unsupported/);
+
+ let presets=saveListPreset([],'  Focus  ',{...layout,sort:'priority',order:'desc'});
+ presets=saveListPreset(presets,'Focus',{...layout,sort:'title'});
+ assert.equal(presets.length,1);assert.equal(presets[0].layout.sort,'title');
+ store.setItem(LIST_PRESETS_KEY,JSON.stringify([...presets,{name:'Focus',layout:{sort:'bad',fields:['tags','unknown']}},{name:'',layout:{}},{name:'broken'}]));
+ assert.deepEqual(readListPresets(store),[{name:'Focus',layout:{...layout,fields:['tags']}}]);
+ const full=Array.from({length:30},(_,i)=>({name:'P'+i,layout}));
+ assert.throws(()=>saveListPreset(full,'Extra',layout),/30/);
+ assert.equal(saveListPreset(full,'P1',layout).length,30);
+ assert.throws(()=>saveListPreset([],' ',layout),/60/);
+ store.setItem(LIST_PRESETS_KEY,JSON.stringify([]));assert.deepEqual(readListPresets(store),[]);
+});

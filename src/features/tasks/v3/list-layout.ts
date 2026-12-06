@@ -52,3 +52,23 @@ export function layoutRows(rows:readonly TaskRow[],lists:readonly ListRow[],sect
  if(group==='date')active.sort((a,b)=>a.id==='date:none'?1:b.id==='date:none'?-1:a.id.localeCompare(b.id));
  return [...active,...history];
 }
+
+export const LIST_PRESETS_KEY='todo-v3-list-presets-v1';
+export type ListPreset={name:string;layout:ListLayout};
+export function readListPresets(storage:UiPreferences):ListPreset[]{
+ try{
+  const input:unknown=JSON.parse(storage.getItem(LIST_PRESETS_KEY)??'[]');
+  if(!Array.isArray(input))return [];
+  const byName=new Map<string,ListPreset>();
+  for(const item of input.slice(0,300)){
+   if(!item||typeof item.name!=='string'||!item.name.trim()||item.name.trim().length>60||!item.layout||typeof item.layout!=='object'||Array.isArray(item.layout))continue;
+   const name=item.name.trim();byName.set(name,{name,layout:normalizeListLayout(item.layout)});
+  }
+  return [...byName.values()].slice(0,30);
+ }catch{return []}
+}
+export function saveListPreset(presets:readonly ListPreset[],name:string,layout:ListLayout):ListPreset[]{
+ name=name.trim();if(!name||name.length>60)throw Error('布局预设名称须为1至60字符');
+ if(!presets.some(p=>p.name===name)&&presets.length>=30)throw Error('最多保存30个布局预设');
+ return [...presets.filter(p=>p.name!==name),{name,layout:normalizeListLayout(layout)}];
+}

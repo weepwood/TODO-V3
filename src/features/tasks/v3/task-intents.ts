@@ -1,5 +1,5 @@
 import {canonical,uuid,validateCommand,transactionCommand,validPriority} from '../../../core/v3/contracts.ts';
-import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow,Cursor,ChecklistRow,TransactionMember} from '../../../core/v3/contracts.ts';
+import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow,Cursor,ChecklistRow,TransactionMember,CatalogRow} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
 export function newEntityId(){return uuid(crypto.randomUUID(),'entity')}
 export function editTask(base:TaskRow,draft:TaskFields):Command|null{
@@ -102,4 +102,36 @@ export async function duplicateTaskFromView(app:TemplateSource,task:TaskRow,vers
  const detail=await app.taskDetail(task.id);
  if(!detail||detail.viewVersion!==version||taskEditFingerprint(detail.task)!==taskEditFingerprint(task))throw Error('view-changed');
  return app.executeFromView(duplicateTaskCommand(detail.task,detail.checklist,detail.checklistSummary?.total??null,id,newId),version);
+}
+
+export type BulkPropertyFields={duration:number}|{deadline:string}|{listId:EntityId;sectionId:EntityId|null};
+export function bulkPropertyPlan(tasks:readonly TaskRow[],fields:BulkPropertyFields,lists:readonly ListRow[],sections:readonly CatalogRow[]){
+ if(!tasks.length||tasks.length>50||tasks.some(t=>t.status!=='pending')||new Set(tasks.map(t=>t.id)).size!==tasks.length)throw Error('批量属性仅支持50项以内的不同待办任务');
+ const commands:TransactionMember[]=[],rows:{id:EntityId;title:string;beforeLabel:string;afterLabel:string;warning?:string}[]=[];
+ const place=(listId:EntityId,sectionId:EntityId|null)=>(lists.find(l=>l.id===listId)?.name??'原清单')+' / '+(sectionId?sections.find(s=>s.id===sectionId)?.name??'原分组':'未分组');
+ if('listId' in fields&&(!lists.some(l=>l.id===fields.listId)||fields.sectionId!==null&&!sections.some(s=>s.kind==='section'&&s.id===fields.sectionId&&s.listId===fields.listId)))throw Error('目标清单或分组不存在');
+ if('duration' in fields&&(!Number.isInteger(fields.duration)||fields.duration<1||fields.duration>1440))throw Error('预计时长须为1至1440分钟');
+ for(const t of tasks){
+  let command:TransactionMember,beforeLabel:string,afterLabel:string,warning:string|undefined;
+  if('duration' in fields){
+   if(t.durationMinutes===fields.duration)continue;
+   command={type:'task.patch',id:t.id,baseRevision:t.revision,patch:{durationMinutes:fields.duration}};
+   beforeLabel=t.durationMinutes+' 分钟';afterLabel=fields.duration+' 分钟';
+   if(t.plan?.locked)warning='保留锁定的时间块及占位时长';
+  }else if('deadline' in fields){
+   const deadline=fields.deadline?{kind:'date' as const,date:fields.deadline}:null;
+   if(canonical(deadline)===canonical(t.deadline))continue;
+   command={type:'task.patch',id:t.id,baseRevision:t.revision,patch:{deadline}};
+   beforeLabel=temporalLabel(t.deadline);afterLabel=temporalLabel(deadline);
+   if(t.deadline?.kind==='instant'||t.deadline?.kind==='zoned'||t.deadline?.kind==='floating')warning='原有精确截止时间将替换为日期或清除';
+  }else{
+   if(t.listId===fields.listId&&t.sectionId===fields.sectionId)continue;
+   command={type:'task.organize',id:t.id,baseRevision:t.revision,listId:fields.listId,sectionId:fields.sectionId,parentId:t.parentId,tagIds:[...t.tagIds],dependsOn:[...t.dependsOn],sortKey:t.sortKey};
+   beforeLabel=place(t.listId,t.sectionId);afterLabel=place(fields.listId,fields.sectionId);
+   if(t.listId!==fields.listId&&t.customStage)warning='跨清单移动将清除原清单自定义状态';
+  }
+  validateCommand(command);commands.push(command);rows.push({id:t.id,title:t.title,beforeLabel,afterLabel,...(warning?{warning}:{})});
+ }
+ const command=commands.length===0?null:commands.length===1?commands[0]:transactionCommand(commands);
+ return {command,rows};
 }
