@@ -1,3 +1,4 @@
+import type {WorkflowRule} from '../../core/workflow.types.ts';
 import {uuid,transactionCommand} from '../../core/v3/contracts.ts';
 import type {Command,OperationId,Cursor,TransactionMember} from '../../core/v3/contracts.ts';
 import type {RecordStore} from './record-store.ts';
@@ -19,7 +20,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  };
  const notify=()=>{if(closed)return;for(const listener of listeners){try{listener()}catch{/* observer failures cannot reverse a committed write */}}};
  return {
-  find:run(repository.find),findConfirmed:run(repository.findConfirmed),listTasks:run(repository.listTasks),listCatalog:run(repository.listCatalog),listChildren:run(repository.listChildren),listCheckins:run(repository.listCheckins),listActiveTasks:run(repository.listActiveTasks),listTrash:run(repository.listTrash),taskPage:run(repository.taskPage),taskWorkspace:run(repository.taskWorkspace),searchCommands:run(repository.searchCommands),resolveSearchHit:run(repository.resolveSearchHit),goalProgress:run(repository.goalProgress),reviewModel:run(repository.reviewModel),planningPage:run(repository.planningPage),smartLists:run(repository.smartLists),taskDetail:run(repository.taskDetail),taskOrganization:run(repository.taskOrganization),taskExtensions:run(repository.taskExtensions),modulePage:run(repository.modulePage),reorderContext:run(repository.reorderContext),history:run(repository.history),pointsBalance:run(repository.pointsBalance),status:run(repository.status),syncState:run(repository.syncState),conflicts:run(repository.conflicts),
+  find:run(repository.find),findConfirmed:run(repository.findConfirmed),listTasks:run(repository.listTasks),listCatalog:run(repository.listCatalog),listChildren:run(repository.listChildren),listCheckins:run(repository.listCheckins),listActiveTasks:run(repository.listActiveTasks),listTrash:run(repository.listTrash),taskPage:run(repository.taskPage),taskWorkspace:run(repository.taskWorkspace),searchCommands:run(repository.searchCommands),resolveSearchHit:run(repository.resolveSearchHit),goalProgress:run(repository.goalProgress),reviewModel:run(repository.reviewModel),workflowWorkspace:run(repository.workflowWorkspace),previewWorkflow:run(repository.previewWorkflow),planningPage:run(repository.planningPage),smartLists:run(repository.smartLists),taskDetail:run(repository.taskDetail),taskOrganization:run(repository.taskOrganization),taskExtensions:run(repository.taskExtensions),modulePage:run(repository.modulePage),reorderContext:run(repository.reorderContext),history:run(repository.history),pointsBalance:run(repository.pointsBalance),status:run(repository.status),syncState:run(repository.syncState),conflicts:run(repository.conflicts),
   execute:run(async(command:Command,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.execute(operationId,command,clock());notify();return result;
   }),
@@ -28,6 +29,13 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   }),
   executeTransaction:run(async(commands:TransactionMember[],viewVersion:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.execute(operationId,transactionCommand(commands),clock(),'application',viewVersion);notify();return result;
+  }),
+  saveWorkflow:run(async(rules:WorkflowRule[],version:Cursor)=>{await repository.saveWorkflow(rules,version);notify()}),
+  executeWorkflow:run(async(rules:WorkflowRule[],day:string,timeZone:string,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+   const result=await repository.executeWorkflow(rules,day,timeZone,version,operationId,clock());notify();return result;
+  }),
+  undoWorkflow:run(async(runId:OperationId,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+   const result=await repository.undoWorkflow(runId,version,operationId,clock());notify();return result;
   }),
   undoEdit:run(async(sequence:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const command=await repository.prepareUndoEdit(sequence);

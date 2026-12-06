@@ -1,3 +1,7 @@
+import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumulator,workflowCommand,validateWorkflowJournal,workflowCanUndo,workflowLogChanges,WORKFLOW_RUN_LIMIT} from '../../core/v3/workflow.ts';
+import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
+import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
+import {dayProjector} from '../../core/v3/planning.ts';
 import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
 import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
@@ -100,7 +104,7 @@ function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
  if(r.status==='accepted')counter(r.entityRevision,'revision');else if(r.entityRevision!==null)throw Error('invalid rejection revision');
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-active:','view-trash:','view-business:','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-active:','view-trash:','view-business:','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -286,7 +290,10 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   });
  }
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
-  return write(async t=>{
+  const snapshot=structuredClone(command);
+  return write(t=>stage(t,operationId,snapshot,at,source,expectedView));
+ }
+ async function stage(t:RecordTransaction,operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
    const m=await meta(t);uuid(operationId,'operation');validateCommand(command);
    if(expectedView!==undefined&&counter(expectedView,'cursor')!==m.viewVersion)throw Error('view-changed');
    if(source!=='application'&&source!=='capture')throw Error('invalid operation source');
@@ -327,7 +334,6 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    for(const r of d.rows)await writeView(t,r);
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
    return operation;
-  });
  }
  async function nextPush(){
   return read(async t=>{
@@ -596,6 +602,138 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    return null;
   });
  }
+ // Rules and journals are device/workspace/generation-scoped local
+ // metadata; the resulting task operations use the existing sync protocol.
+ const workflowState=async(t:RecordTransaction):Promise<RuleState>=>{
+  const saved=await get<unknown>(t,'workflow-config');
+  if(saved===undefined)return emptyWorkflow();validateWorkflowState(saved);return saved;
+ };
+ async function workflowOutcome(t:RecordTransaction,operation:Operation,sequence:Cursor):Promise<WorkflowOutcome>{
+  if(operation.workspaceId!==space||operation.deviceId!==device||operation.generation!==generation||await t.get(key('identity:',operation.operationId))===undefined)throw Error('workflow evidence scope mismatch');
+  const pendingKey='outbox:'+sequence.padStart(19,'0');
+  const p=await get<Pending>(t,pendingKey),archived=await get<Pending>(t,key('conflict:',operation.operationId)),receipt=await get<Receipt>(t,key('finished:',operation.operationId));
+  if(p){
+   checkPending(pendingKey,p,identity);if(canonical(p.operation)!==canonical(operation)||archived||receipt)throw Error('invalid workflow pending evidence');
+   return p.blocked||p.receipt&&p.receipt.status!=='accepted'?'conflict':'pending';
+  }
+  if(archived){
+   checkPending(pendingKey,archived,identity);
+   if(canonical(archived.operation)!==canonical(operation)||receipt&&receipt.status==='accepted')throw Error('invalid workflow conflict evidence');
+   if(receipt)checkReceipt(receipt,operation);
+   return 'conflict';
+  }
+  if(!receipt)throw Error('workflow receipt missing');checkReceipt(receipt,operation);
+  if(receipt.status!=='accepted')throw Error('workflow terminal conflict evidence missing');
+  return 'confirmed';
+ }
+ async function workflowRecords(t:RecordTransaction){
+  const records=await t.scan('workflow-run:',WORKFLOW_RUN_LIMIT+1);
+  if(records.length>WORKFLOW_RUN_LIMIT)throw Error('invalid workflow journal capacity');
+  return records.map(([k,raw])=>{const r:unknown=JSON.parse(raw);validateWorkflowJournal(r);if(k!=='workflow-run:'+r.sequence.padStart(19,'0'))throw Error('workflow journal sequence mismatch');return {k,r}});
+ }
+ async function workflowUndoAllowed(t:RecordTransaction,r:WorkflowJournal){
+  if(r.undo||await workflowOutcome(t,r.operation,r.sequence)!=='confirmed')return false;
+  for(const c of r.changes){
+   const row=await get<EntityRow>(t,key('view:',c.id)),confirmed=await get<EntityRow>(t,key('confirmed:',c.id));
+   if(!row||!confirmed||row.kind!=='task'||confirmed.kind!=='task')return false;
+   validateRow(row,space);validateRow(confirmed,space);
+   if(!workflowCanUndo(c,row)||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',c.id))!==undefined||await t.get(key('batch-lock:',c.id))!==undefined)return false;
+  }
+  return true;
+ }
+ const workflowWorkspace=()=>read(async(t):Promise<WorkflowWorkspace>=>{
+  const m=await meta(t),state=await workflowState(t);
+  // Original rule editor requires a complete catalog. Refuse rather than
+  // misrepresent a truncated catalog as removed rules or labels.
+  const lists=await queryIndex(t,'view-kind:list:',500),tags=await queryIndex(t,'view-kind:tag:',500);
+  if(lists.length===500&&(await t.scan('view-kind:list:',1,viewIndex(lists[499])!)).length||tags.length===500&&(await t.scan('view-kind:tag:',1,viewIndex(tags[499])!)).length)throw Error('自动化编辑器清单或标签超过500项，尚需分页选择器');
+  const label=(row:EntityRow,kind:'list'|'tag')=>{if(row.kind!==kind)throw Error('invalid workflow catalog');return {id:row.id,name:row.name}};
+  const logs=[];
+  for(const {r} of (await workflowRecords(t)).reverse()){
+   const state=await workflowOutcome(t,r.operation,r.sequence),undoState=r.undo?await workflowOutcome(t,r.undo.operation,r.undo.sequence):null;
+   logs.push({id:r.operation.operationId,at:r.at,trigger:'manual' as const,state,undoState,undone:undoState==='confirmed',canUndo:await workflowUndoAllowed(t,r),changes:workflowLogChanges(r.changes)});
+  }
+  return {viewVersion:m.viewVersion,state,lists:lists.map(r=>label(r,'list')),tags:tags.map(r=>label(r,'tag')),logs};
+ });
+ const saveWorkflow=async(rules:WorkflowRule[],expectedVersion:Cursor)=>{
+  const copy=structuredClone(rules);validateWorkflowRules(copy);counter(expectedVersion,'cursor');
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+   await workflowState(t);
+   for(const r of copy){
+    for(const [id,kind] of [[r.list==='all'?null:r.list,'list'],[r.tag||null,'tag']] as const){
+     if(id===null)continue;const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!==kind)throw Error('invalid workflow reference');
+    }
+   }
+   await put(t,'workflow-config',{...emptyWorkflow(),rules:copy});
+   m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+  });
+ };
+ async function workflowInputsConfirmed(t:RecordTransaction,changes:WorkflowPreview['changes']){
+  for(const c of changes){
+   const row=await get<EntityRow>(t,key('view:',c.id)),confirmed=await get<EntityRow>(t,key('confirmed:',c.id));
+   if(!row||!confirmed||row.kind!=='task'||confirmed.kind!=='task'||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',c.id))!==undefined||await t.get(key('batch-lock:',c.id))!==undefined)return false;
+  }
+  return true;
+ }
+ async function previewWorkflow(rules:WorkflowRule[],day:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal):Promise<WorkflowPreview>{
+  counter(expectedVersion,'cursor');const copy=structuredClone(rules),aggregate=workflowAccumulator(copy,day,timeZone);
+  for(const prefix of ['view-kind:list:','view-kind:tag:','view-active:']){
+   for await(const row of reportRows(prefix,expectedVersion)){
+    signal?.throwIfAborted();
+    if(row.kind==='list')aggregate.list(row.id);else if(row.kind==='tag')aggregate.tag(row.id);else if(row.kind==='task')aggregate.task(row);else throw Error('unexpected workflow fact');
+   }
+  }
+  signal?.throwIfAborted();const preview=aggregate.result(expectedVersion);
+  await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   if(!preview.blocked&&!await workflowInputsConfirmed(t,preview.changes))preview.blocked='规则涉及尚未确认的任务，请先同步';
+  });
+  signal?.throwIfAborted();return preview;
+ }
+ function checkWorkflowDay(day:string,timeZone:string,at:string){
+  if(!instant(at)||dayProjector(timeZone)({kind:'instant',timestamp:at})!==day)throw Error('自动化日期已变化，请重新预览');
+ }
+ async function executeWorkflow(rules:WorkflowRule[],day:string,timeZone:string,expectedVersion:Cursor,operationId:OperationId,at:string){
+  const copy=structuredClone(rules);checkWorkflowDay(day,timeZone,at);
+  const preview=await previewWorkflow(copy,day,timeZone,expectedVersion);
+  if(preview.blocked||preview.matched!==preview.changes.length||!preview.matched)throw Error(preview.blocked??'没有可执行的规则变更');
+  const command=workflowCommand(preview.changes);
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+   const saved=await workflowState(t);if(canonical(saved.rules)!==canonical(copy))throw Error('请先保存当前规则');
+   // No predecessor and no pending participant. Every inverse refers to
+   // exact confirmed revisions, not a speculative chain.
+   if(!await workflowInputsConfirmed(t,preview.changes))throw Error('规则涉及尚未确认的任务，请先同步');
+   const records=await workflowRecords(t);
+   if(records.length===WORKFLOW_RUN_LIMIT){
+    // Retain all unresolved evidence. The ordinary operation journal is
+    // not pruned here, even when a settled workflow summary ages out.
+    let victim:string|undefined;
+    for(const {k,r} of records){
+     const state=await workflowOutcome(t,r.operation,r.sequence);
+     const undoState=r.undo?await workflowOutcome(t,r.undo.operation,r.undo.sequence):null;
+     const pending=await t.get('outbox:'+r.sequence.padStart(19,'0'))!==undefined||r.undo!==null&&await t.get('outbox:'+r.undo.sequence.padStart(19,'0'))!==undefined;
+     if(!pending&&state!=='pending'&&undoState!=='pending'){victim=k;break}
+    }
+    if(!victim)throw Error('自动化执行记录已满，请先处理待确认操作');
+    await t.remove(victim);
+   }
+   const operation=await stage(t,operationId,command,at,'application',expectedVersion),after=await meta(t);
+   const record:WorkflowJournal={sequence:after.sequence,operation,at,changes:preview.changes,undo:null};
+   validateWorkflowJournal(record);await put(t,'workflow-run:'+record.sequence.padStart(19,'0'),record);return operation;
+  });
+ }
+ async function undoWorkflow(runId:OperationId,expectedVersion:Cursor,operationId:OperationId,at:string){
+  uuid(runId,'operation');counter(expectedVersion,'cursor');
+  return write(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   const entry=(await workflowRecords(t)).find(({r})=>r.operation.operationId===runId);
+   if(!entry||!await workflowUndoAllowed(t,entry.r))throw Error('执行记录未确认、已撤销或任务已变化，不能安全撤销');
+   const operation=await stage(t,operationId,workflowCommand(entry.r.changes,true),at,'application',expectedVersion),m=await meta(t);
+   entry.r.undo={operation,sequence:m.sequence,at};validateWorkflowJournal(entry.r);await put(t,entry.k,entry.r);return operation;
+  });
+ }
  const taskPage=(query:TaskPageQuery,limit=100,token:TaskPageToken|null=null)=>read(t=>readTaskPage(t,query,limit,token));
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
@@ -848,5 +986,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

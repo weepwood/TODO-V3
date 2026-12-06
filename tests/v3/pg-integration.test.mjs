@@ -1108,9 +1108,69 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await palette.waitFor({state:'hidden'});await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).waitFor();
     console.log('V3_REACT_ORIGINAL_COMMAND_PALETTE_OK '+engine.name());
 
+    // Reuse original workflow editor; the local journal tracks one atomic
+    // mixed transaction through a real PostgreSQL receipt and inverse.
+    const workflowFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,listId=crypto.randomUUID(),a=crypto.randomUUID(),b=crypto.randomUUID();
+     const now=new Date(),date=d=>String(d.getFullYear()).padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+     const today=date(now),y=new Date(now),t=new Date(now);y.setDate(y.getDate()-1);t.setDate(t.getDate()+1);
+     await app.execute({type:'list.create',id:listId,name:'Workflow isolated fixture'});
+     await app.execute({type:'task.create',id:a,listId,title:'Workflow date fixture',notes:'preserve notes',priority:0});
+     await app.execute({type:'task.create',id:b,listId,title:'Workflow priority fixture',notes:'keep',priority:0});
+     await app.execute({type:'task.schedule',id:a,baseRevision:'1',start:{kind:'date',date:date(y)},deadline:{kind:'date',date:today},durationMinutes:45});
+     return {a,b,listId,today,yesterday:date(y),tomorrow:date(t)};
+    });
+    await syncUi();
+    await page.locator('.sidebar').getByRole('button',{name:'自动化工作台',exact:true}).click();
+    const workflow=page.getByRole('region',{name:'任务工作流自动化',exact:true});
+    await workflow.getByRole('button',{name:'添加规则',exact:true}).click();
+    await workflow.getByLabel('规则名称 1',{exact:true}).fill('Move fixture overdue');
+    const pick=async(label,option)=>{await workflow.getByRole('combobox',{name:label,exact:true}).click();await page.getByRole('option',{name:option,exact:true}).click()};
+    await pick('规则清单 1','Workflow isolated fixture');
+    await workflow.getByRole('button',{name:'添加规则',exact:true}).click();
+    await workflow.getByLabel('规则名称 2',{exact:true}).fill('Priority fixture');
+    await pick('规则清单 2','Workflow isolated fixture');
+    await pick('触发条件 2','没有日期');await pick('规则操作 2','设置高优先级');
+    await workflow.getByRole('button',{name:'保存规则',exact:true}).click();
+    await workflow.getByText('规则已保存',{exact:true}).waitFor();
+    await workflow.getByRole('button',{name:'执行预览',exact:true}).click();
+    await workflow.getByRole('heading',{name:'执行预览 · 2 项',exact:true}).waitFor();
+    assert.ok(await workflow.getByText('Workflow date fixture',{exact:true}).isVisible());
+    assert.ok(await workflow.getByText('Workflow priority fixture',{exact:true}).isVisible());
+    page.once('dialog',d=>d.accept());await workflow.getByRole('button',{name:'执行规则',exact:true}).click();
+    await workflow.getByRole('button',{name:'执行记录',exact:true}).click();
+    await workflow.getByText(/ · 待同步确认/).waitFor();
+    assert.ok(await workflow.getByRole('button',{name:'撤销',exact:true}).isDisabled());
+    await syncUi();
+    await workflow.getByText(/ · 已确认/).waitFor();
+    let authorityRows=(await remote.bootstrap()).rows;
+    assert.deepEqual(authorityRows.find(r=>r.id===workflowFixture.a).start,{kind:'date',date:workflowFixture.tomorrow});
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).durationMinutes,45);
+    assert.deepEqual(authorityRows.find(r=>r.id===workflowFixture.a).deadline,{kind:'date',date:workflowFixture.today});
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.b).priority,3);
+    page.once('dialog',d=>d.accept());await workflow.getByRole('button',{name:'撤销',exact:true}).click();
+    await workflow.getByText(/撤销待确认/).waitFor();
+    await syncUi();
+    await workflow.getByText(/ · 已撤销/).waitFor();
+    authorityRows=(await remote.bootstrap()).rows;
+    assert.deepEqual(authorityRows.find(r=>r.id===workflowFixture.a).start,{kind:'date',date:workflowFixture.yesterday});
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.b).priority,0);
+    await workflow.getByRole('button',{name:'规则编排',exact:true}).click();
+    await workflow.getByLabel('规则名称 1',{exact:true}).fill('Unsaved workflow name');
+    page.once('dialog',d=>d.dismiss());await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
+    assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Unsaved workflow name');
+    page.once('dialog',d=>d.accept());await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
+    await page.locator('.sidebar').getByRole('button',{name:'自动化工作台',exact:true}).click();
+    assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Move fixture overdue');
+    await workflow.getByRole('button',{name:'执行记录',exact:true}).click();
+    await workflow.getByText(/ · 已撤销/).waitFor();
+    console.log('V3_REACT_ORIGINAL_WORKFLOW_OK '+engine.name());
+
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
     await replacement.getByRole('button',{name:'UI Project',exact:true}).waitFor();
+    const savedWorkflow=await replacement.evaluate(()=>window.ui.app.workflowWorkspace());
+    assert.equal(savedWorkflow.state.rules.length,2);assert.equal(savedWorkflow.logs.length,1);assert.equal(savedWorkflow.logs[0].undone,true);
     await replacement.evaluate(()=>window.ui.close());await context.close();
     console.log('V3_REACT_UI_OK '+engine.name()+' offline-reload-draft-conflict-lease');
    }finally{await browser.close()}

@@ -997,3 +997,99 @@ test('V3 palette rejects mixed versions and cancelled scans between bounded page
   mode='write';reads=0;await assert.rejects(scan.searchCommands('Search','task',[],version),/view-changed/);
  }finally{store.destroy()}
 });
+
+test('V3 workflow rules use bounded real task facts and reject unsupported or ambiguous partial writes',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),today='2026-12-05',zone='UTC';
+  const tag={kind:'tag',id:id(903),workspaceId:w,revision:'1',name:'Rule tag'};
+  const done={...task,id:id(904),title:'Dependency done',status:'completed',completedAt:at};
+  const waiting={...task,id:id(905),title:'Rule target',tagIds:[tag.id],dependsOn:[done.id],start:{kind:'date',date:'2026-12-04'},deadline:{kind:'date',date:'2026-12-06'},durationMinutes:35};
+  const timed={...task,id:id(906),title:'Exact task',start:{kind:'instant',timestamp:at}};
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,tag,done,waiting,timed]});
+  let version=(await repo.workflowWorkspace()).viewVersion;
+  const rule=(n,overrides={})=>({id:id(n),name:'Rule '+n,list:'all',condition:'unblocked',action:'tomorrow',enabled:true,trigger:'manual',...overrides});
+  const rules=[rule(907,{tag:tag.id}),rule(908,{action:'today',tag:tag.id})];
+  const preview=await repo.previewWorkflow(rules,today,zone,version);
+  assert.equal(preview.matched,1);assert.equal(preview.blocked,null);assert.equal(preview.changes[0].id,waiting.id);assert.equal(preview.changes[0].after.start.date,'2026-12-06');assert.deepEqual(preview.changes[0].after.deadline,waiting.deadline);assert.equal(preview.changes[0].after.durationMinutes,35);assert.match(preview.issues[0].reason,/冲突/);
+  await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(903),at),/先保存/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{condition:'doing'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{action:'doing'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{trigger:'created'})],version),/unsupported V3/);
+  const mixed=await repo.previewWorkflow([...rules,rule(909,{action:'high'})],today,zone,version);
+  assert.match(mixed.blocked,/同一任务/);
+  assert.match((await repo.previewWorkflow([rule(910,{condition:'any',action:'clear-date'})],today,zone,version)).blocked,/不能安全/);
+  await repo.saveWorkflow(rules,version);
+  await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(903),at),/view-changed/);
+  version=(await repo.workflowWorkspace()).viewVersion;
+  await assert.rejects(repo.executeWorkflow(rules,'2026-12-04',zone,version,op(903),at),/日期已变化/);
+  await repo.execute(op(904),{type:'task.edit',id:waiting.id,baseRevision:'1',patch:{title:'Pending edit'}},at);
+  version=(await repo.workflowWorkspace()).viewVersion;
+  assert.match((await repo.previewWorkflow(rules,today,zone,version)).blocked,/尚未确认/);
+  await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(905),at),/尚未确认/);
+  assert.equal((await repo.workflowWorkspace()).logs.length,0);
+ }finally{store.destroy()}
+});
+
+test('V3 workflow journal and atomic mixed task operations survive failure and restart; undo requires confirmed unchanged tasks',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),today='2026-12-05',zone='UTC',tag={kind:'tag',id:id(910),workspaceId:w,revision:'1',name:'Priority only'};
+  const dateTask={...task,id:id(911),title:'Date target',start:{kind:'date',date:'2026-12-04'},deadline:{kind:'date',date:today},durationMinutes:40};
+  const priorityTask={...task,id:id(912),title:'Priority target',tagIds:[tag.id]};
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,tag,dateTask,priorityTask]});
+  const rules=[{id:id(913),name:'Move overdue',list:'all',condition:'overdue',action:'tomorrow',enabled:true,trigger:'manual'},
+   {id:id(914),name:'Priority tag',list:'all',tag:tag.id,condition:'unscheduled',action:'high',enabled:true,trigger:'manual'}];
+  await repo.saveWorkflow(rules,(await repo.workflowWorkspace()).viewVersion);
+  let version=(await repo.workflowWorkspace()).viewVersion;
+  store.failNext();
+  await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(910),at),/injected/);
+  assert.deepEqual(await repo.find(dateTask.id),dateTask);assert.equal((await repo.status()).pending.length,0);assert.equal((await repo.workflowWorkspace()).logs.length,0);
+  const op1=await repo.executeWorkflow(rules,today,zone,version,op(910),at);
+  assert.equal(op1.command.type,'transaction.apply');assert.equal(op1.command.commands.length,2);
+  const predicted=[await repo.find(dateTask.id),await repo.find(priorityTask.id)];
+  assert.equal(predicted[0].start.date,'2026-12-06');assert.equal(predicted[1].priority,3);
+  store.close();store.reopen();
+  let model=await repo.workflowWorkspace();assert.equal(model.logs[0].state,'pending');assert.equal(model.logs[0].canUndo,false);assert.deepEqual(canonical(model.state.rules),canonical(rules));
+  await assert.rejects(repo.undoWorkflow(op1.operationId,model.viewVersion,op(911),at),/不能安全撤销/);
+  await repo.receiveReceipt(ack(op1,'1','2'));assert.equal((await repo.workflowWorkspace()).logs[0].state,'pending');
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:predicted});
+  model=await repo.workflowWorkspace();assert.equal(model.logs[0].state,'confirmed');assert.equal(model.logs[0].canUndo,true);
+  await repo.pruneConfirmedHistory('1');model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,true);
+  const inverse=await repo.undoWorkflow(op1.operationId,model.viewVersion,op(911),at);
+  model=await repo.workflowWorkspace();assert.equal(model.logs[0].undoState,'pending');assert.equal(model.logs[0].undone,false);assert.equal(model.logs[0].canUndo,false);
+  await assert.rejects(repo.undoWorkflow(op1.operationId,model.viewVersion,op(912),at),/不能安全撤销/);
+  const restored=[await repo.find(dateTask.id),await repo.find(priorityTask.id)];
+  await repo.receiveReceipt(ack(inverse,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:restored});
+  model=await repo.workflowWorkspace();assert.equal(model.logs[0].undone,true);assert.equal(restored[0].start.date,'2026-12-04');assert.equal(restored[0].deadline.date,today);assert.equal(restored[0].durationMinutes,40);assert.equal(restored[1].priority,0);
+  const next=await repo.executeWorkflow(rules,today,zone,model.viewVersion,op(913),at);
+  const after=[await repo.find(dateTask.id),await repo.find(priorityTask.id)];
+  await repo.receiveReceipt(ack(next,'3','4'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:after});
+  await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[{...after[1],title:'Changed remotely',revision:'5'}]});
+  model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,false);
+  await assert.rejects(repo.undoWorkflow(next.operationId,model.viewVersion,op(914),at),/不能安全撤销/);
+  const other=createV3Repository(store,{...scope,deviceId:'20000000-0000-4000-8000-000000000002'});await other.bootstrap(initial);assert.equal((await other.workflowWorkspace()).logs.length,0);assert.equal((await other.workflowWorkspace()).state.rules.length,0);
+ }finally{store.destroy()}
+});
+
+test('V3 workflow rejects over-limit previews without creating partial operations and retains terminal conflict evidence',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),today='2026-12-05',zone='UTC';
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...Array.from({length:51},(_,i)=>({...task,id:id(2000+i),title:'Rule task '+i}))]});
+  const rule={id:id(915),name:'High priority',list:'all',condition:'any',action:'high',enabled:true,trigger:'manual'};
+  await repo.saveWorkflow([rule],(await repo.workflowWorkspace()).viewVersion);
+  let version=(await repo.workflowWorkspace()).viewVersion;
+  const preview=await repo.previewWorkflow([rule],today,zone,version);
+  assert.equal(preview.matched,51);assert.equal(preview.rows.length,50);assert.match(preview.blocked,/超过 50/);
+  await assert.rejects(repo.executeWorkflow([rule],today,zone,version,op(915),at),/超过 50/);
+  assert.equal((await repo.status()).pending.length,0);
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,id:id(2050),title:'Rule task 50',status:'completed',completedAt:at,revision:'2'}]});
+  version=(await repo.workflowWorkspace()).viewVersion;
+  const op1=await repo.executeWorkflow([rule],today,zone,version,op(915),at);
+  await repo.receiveReceipt({...ack(op1,'1',null),status:'conflict',reason:'field-conflict'});
+  assert.equal((await repo.workflowWorkspace()).logs[0].state,'conflict');
+  await repo.discardRejected();const model=await repo.workflowWorkspace();assert.equal(model.logs[0].state,'conflict');assert.equal(model.logs[0].canUndo,false);
+  assert.equal((await repo.find(id(2000))).priority,0);
+ }finally{store.destroy()}
+});
