@@ -1466,6 +1466,21 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     const persistedChecks=(await remote.bootstrap()).rows.filter(r=>r.kind==='checklist'&&r.taskId===rowFixture.first).sort((a,b)=>a.sortKey.localeCompare(b.sortKey));
     assert.deepEqual(persistedChecks.map(r=>r.text),orderBefore.slice().reverse());
+    await page.getByLabel('新检查项',{exact:true}).fill('Strict append UI');await checklist.getByRole('button',{name:'添加',exact:true}).click();
+    await checklist.getByRole('textbox',{name:'编辑检查项 Strict append UI',exact:true}).waitFor();
+    assert.equal((await checklist.locator('.property-text-input').evaluateAll(els=>els.map(e=>e.value))).at(-1),'Strict append UI');
+    await syncUi();
+    const appended=(await remote.bootstrap()).rows.find(r=>r.kind==='checklist'&&r.taskId===rowFixture.first&&r.text==='Strict append UI');
+    assert.ok(appended.sortKey>persistedChecks.at(-1).sortKey);
+    page.once('dialog',d=>d.accept());
+    await checklist.getByRole('button',{name:'删除检查项 Strict append UI',exact:true}).click();
+    await checklist.getByRole('textbox',{name:'编辑检查项 Strict append UI',exact:true}).waitFor({state:'detached'});
+    await syncUi();
+    const retiredCheck=(await remote.bootstrap()).rows.find(r=>r.id===appended.id);
+    assert.equal(retiredCheck.kind,'checklist-tombstone');assert.equal(retiredCheck.revision,'2');
+    assert.equal(Object.hasOwn(retiredCheck,'text'),false);
+    console.log('V3_REACT_CHECKLIST_APPEND_DELETE_OK '+engine.name());
+
     await page.evaluate(async ({first,second})=>{const app=window.ui.app,r=await app.find(second);await app.execute({type:'task.organize',id:second,baseRevision:r.revision,listId:r.listId,sectionId:r.sectionId,parentId:first,tagIds:r.tagIds,dependsOn:r.dependsOn,sortKey:r.sortKey})},rowFixture);
     await syncUi();
     const childrenSection=page.locator('[data-detail-section=children]');
@@ -1690,6 +1705,19 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
    const hash=actualSha;
    await accepted(11001,{type:'task.create',id:parent,listId,title:'Children',notes:'',priority:0});
    await accepted(11002,{type:'checklist.create',id:check,taskId:parent,text:'check',sortKey:'7fffffffffffffff'});
+   const aCheck=id(11980),bCheck=id(11981),rank='80000000ffffffff';
+   const appended=await accepted(11980,{type:'checklist.append',id:aCheck,taskId:parent,text:'append',sortKey:rank});
+   const t2=createV3Transport(url,second,async()=>'one');
+   const raced=await t2.push({protocolVersion:1,...second,operationId:op(11981),predecessor:null,command:{type:'checklist.append',id:bCheck,taskId:parent,text:'raced',sortKey:rank}});
+   assert.equal(raced.reason,'checklist-append-conflict');assert.ok(!(await t.bootstrap()).rows.some(r=>r.id===bCheck));
+   const wrong=await send(11982,{type:'checklist.delete',id:aCheck,taskId:parent,baseRevision:'2'});assert.equal(wrong.reason,'revision-conflict');
+   const delCommand={type:'checklist.delete',id:aCheck,taskId:parent,baseRevision:'1'};
+   const deletedCheck=await accepted(11983,delCommand);assert.deepEqual(await send(11983,delCommand),deletedCheck);
+   const tomb=(await t.bootstrap()).rows.find(r=>r.id===aCheck);
+   assert.deepEqual(tomb,{kind:'checklist-tombstone',id:aCheck,workspaceId:space,revision:'2'});
+   assert.equal((await send(11984,{type:'checklist.create',id:aCheck,taskId:parent,text:'resurrect',sortKey:rank})).reason,'identity-reserved');
+   console.log('V3_CHECKLIST_LIFECYCLE_OK');
+
    await accepted(11003,{type:'reminder.create',id:rem,taskId:parent,when:{kind:'floating',dateTime:'2026-12-06T09:00'}});
    await accepted(11004,{type:'field.create',id:field,listId,name:'Field',fieldType:'text',options:[]});
    await accepted(11005,{type:'field-value.create',id:value,taskId:parent,fieldId:field,fieldRevision:'1',value:'retained'});

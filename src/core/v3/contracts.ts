@@ -176,6 +176,8 @@ export type LeafCommand=
  |{type:'list.organize';id:EntityId;baseRevision:Revision;folderId:EntityId|null}
  |({type:'task.organize';id:EntityId;baseRevision:Revision}&TaskOrganization)
  |{type:'checklist.create';id:EntityId;taskId:EntityId;text:string;sortKey:string}
+ |{type:'checklist.append';id:EntityId;taskId:EntityId;text:string;sortKey:string}
+ |{type:'checklist.delete';id:EntityId;taskId:EntityId;baseRevision:Revision}
  |{type:'checklist.edit';id:EntityId;baseRevision:Revision;text:string;done:boolean;sortKey:string}
  |({type:'task.schedule';id:EntityId;baseRevision:Revision}&TaskTiming)
  |{type:'reminder.create';id:EntityId;taskId:EntityId;when:TemporalValue}
@@ -187,7 +189,7 @@ export type LeafCommand=
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
  |{type:'task.complete'|'task.delete'|'task.restore'|'task.reopen';id:EntityId;baseRevision:Revision};
-export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'task.undoEdit'}>;
+export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'task.undoEdit'|'checklist.append'}>;
 export type TransactionCommand={type:'transaction.apply';id:EntityId;commands:TransactionMember[]};
 export type Command=LeafCommand|TransactionCommand;
 export const TRANSACTION_LIMIT=50,TRANSACTION_BYTES=384*1024;
@@ -218,7 +220,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','commands'])||!Array.isArray(c.commands)||c.commands.length<2||c.commands.length>TRANSACTION_LIMIT)throw Error('invalid transaction');
   const seen=new Set<string>();
   for(const member of c.commands){
-   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit'].includes(String(member.type)))throw Error('unsupported transaction member');
+   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append'].includes(String(member.type)))throw Error('unsupported transaction member');
    validateCommand(member);if(seen.has(member.id))throw Error('duplicate transaction target');seen.add(member.id);
   }
   if(c.commands[0].id!==c.id||new TextEncoder().encode(canonical(c)).length>TRANSACTION_BYTES)throw Error('invalid transaction budget or anchor');
@@ -302,9 +304,11 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'task.organize':
   if(!exact(c,['type','id','baseRevision','listId','sectionId','parentId','tagIds','dependsOn','sortKey']))throw Error('invalid task organization');
   counter(c.baseRevision,'revision');organization(c);return;
- case 'checklist.create':
+ case 'checklist.append':case 'checklist.create':
   if(!exact(c,['type','id','taskId','text','sortKey'])||!validText(c.text,1000,true)||!validRank(c.sortKey))throw Error('invalid checklist');
   uuid(c.taskId,'entity');return;
+ case 'checklist.delete':
+  if(!exact(c,['type','id','taskId','baseRevision']))throw Error('invalid checklist delete');uuid(c.taskId,'entity');counter(c.baseRevision,'revision');return;
  case 'checklist.edit':
   if(!exact(c,['type','id','baseRevision','text','done','sortKey'])||!validText(c.text,1000,true)||typeof c.done!=='boolean'||!validRank(c.sortKey))throw Error('invalid checklist edit');counter(c.baseRevision,'revision');return;
  case 'task.schedule':

@@ -878,7 +878,7 @@ BEGIN
  END IF;
  c:=op->'command';typ:=c->>'type';target:=(c->>'id')::uuid;
  IF target IS NULL OR c->>'id' IS DISTINCT FROM target::text THEN RAISE EXCEPTION 'invalid entity identity'; END IF;
- IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+ IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
  dep:=op->'predecessor';
  IF dep IS DISTINCT FROM 'null'::jsonb THEN
   IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
@@ -896,7 +896,7 @@ BEGIN
   tx_ids:='{}'::uuid[];
   FOR tx_member IN SELECT value FROM jsonb_array_elements(c->'commands') LOOP
    tx_id:=todo_v3.wire_id(tx_member->'id');
-   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
    tx_ids:=array_append(tx_ids,tx_id);
   END LOOP;
   tx_changes:='[]'::jsonb;
@@ -1036,13 +1036,27 @@ BEGIN
     change:=todo_v3.catalog_json(w,target);entity_revision:=br+1;
    END IF;
   END IF;
- ELSIF typ IN('checklist.create','checklist.edit') THEN
-  IF NOT todo_v3.exact(c,CASE WHEN typ='checklist.create' THEN ARRAY['type','id','taskId','text','sortKey'] ELSE ARRAY['type','id','baseRevision','text','done','sortKey'] END) OR jsonb_typeof(c->'text') IS DISTINCT FROM 'string' OR char_length(c->>'text') NOT BETWEEN 1 AND 1000 OR c->>'text' !~ '[^[:space:]]' OR NOT coalesce(todo_v3.valid_rank(c->'sortKey'),false) THEN RAISE EXCEPTION 'invalid checklist';END IF;
-  IF typ='checklist.create' THEN
+ ELSIF typ='checklist.delete' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','taskId','baseRevision']),false) THEN RAISE EXCEPTION 'invalid checklist delete';END IF;
+  par:=todo_v3.wire_id(c->'taskId');br:=todo_v3.wire_revision(c->'baseRevision');
+  SELECT * INTO ck FROM todo_v3.checklist_items WHERE workspace_id=w AND id=target;
+  IF NOT FOUND OR ck.task_id<>par THEN status:='rejected';reason:='checklist-not-found';
+  ELSIF ck.revision<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSIF NOT EXISTS(SELECT 1 FROM todo_v3.tasks WHERE workspace_id=w AND id=par AND todo_v3.tasks.status<>'deleted') THEN status:='rejected';reason:='task-not-active';
+  ELSE
+   entity_revision:=br+1;
+   INSERT INTO todo_v3.child_tombstones(workspace_id,id,kind,revision) VALUES(w,target,'checklist',entity_revision);
+   DELETE FROM todo_v3.checklist_items WHERE workspace_id=w AND id=target;
+   change:=jsonb_build_object('kind','checklist-tombstone','id',target,'workspaceId',w,'revision',entity_revision::text);
+  END IF;
+ ELSIF typ IN('checklist.create','checklist.append','checklist.edit') THEN
+  IF NOT todo_v3.exact(c,CASE WHEN typ IN('checklist.create','checklist.append') THEN ARRAY['type','id','taskId','text','sortKey'] ELSE ARRAY['type','id','baseRevision','text','done','sortKey'] END) OR jsonb_typeof(c->'text') IS DISTINCT FROM 'string' OR char_length(c->>'text') NOT BETWEEN 1 AND 1000 OR c->>'text' !~ '[^[:space:]]' OR NOT coalesce(todo_v3.valid_rank(c->'sortKey'),false) THEN RAISE EXCEPTION 'invalid checklist';END IF;
+  IF typ IN('checklist.create','checklist.append') THEN
    par:=(c->>'taskId')::uuid;
    IF par IS NULL OR c->>'taskId' IS DISTINCT FROM par::text THEN RAISE EXCEPTION 'invalid task identity';END IF;
    IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=target) THEN status:='conflict';reason:='identity-reserved';
    ELSIF NOT EXISTS(SELECT 1 FROM todo_v3.tasks WHERE workspace_id=w AND id=par AND todo_v3.tasks.status<>'deleted') THEN status:='rejected';reason:='task-not-active';
+   ELSIF typ='checklist.append' AND EXISTS(SELECT 1 FROM todo_v3.checklist_items ci WHERE ci.workspace_id=w AND ci.task_id=par AND ci.sort_key>=c->>'sortKey') THEN status:='conflict';reason:='checklist-append-conflict';
    ELSE INSERT INTO todo_v3.entity_ids VALUES(w,target,'checklist'); INSERT INTO todo_v3.checklist_items(workspace_id,id,task_id,text,sort_key) VALUES(w,target,par,c->>'text',c->>'sortKey') RETURNING * INTO ck;change:=todo_v3.checklist_json(ck);entity_revision:=ck.revision;END IF;
   ELSE
    IF jsonb_typeof(c->'done') IS DISTINCT FROM 'boolean' OR jsonb_typeof(c->'baseRevision') IS DISTINCT FROM 'string' OR c->>'baseRevision' !~ '^[1-9][0-9]{0,18}$' THEN RAISE EXCEPTION 'invalid checklist edit';END IF;

@@ -50,7 +50,7 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  }
  return null;
 }
-export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string,device:DeviceId,business:BusinessLookup,balance:number,listMembers?:readonly EntityId[]):Decision{
+export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string,device:DeviceId,business:BusinessLookup,balance:number,listMembers?:readonly EntityId[],checklistTail?:string|null):Decision{
  validateCommand(command);if(command.type==='transaction.apply')throw Error('transaction requires repository orchestration');if(!instant(at))throw Error('invalid clock');
  const c=command,row=lookup(c.id),one=counter('1','revision');
  const accepted=(...rows:EntityRow[]):Decision=>{for(const r of rows)validateRow(r,space);return {status:'accepted',rows}};
@@ -114,7 +114,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   }
   return accepted(...rows);
  }
- case 'folder.create':case 'tag.create':case 'list.create':case 'section.create':case 'checklist.create':case 'reminder.create':case 'task.create':{
+ case 'folder.create':case 'tag.create':case 'list.create':case 'section.create':case 'checklist.append':case 'checklist.create':case 'reminder.create':case 'task.create':{
   if(row)return conflict('identity-reserved');
   if(c.type==='folder.create'||c.type==='tag.create')return accepted({...base,kind:c.type==='folder.create'?'folder':'tag',name:c.name});
   if(c.type==='list.create')return accepted({...base,kind:'list',name:c.name,folderId:null});
@@ -122,8 +122,9 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
    const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted')return rejected('task-not-active');
    return accepted({...base,kind:'reminder',taskId:c.taskId,when:c.when,enabled:true});
   }
-  if(c.type==='checklist.create'){
+  if(c.type==='checklist.create'||c.type==='checklist.append'){
    const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted')return rejected('task-not-active');
+   if(c.type==='checklist.append'&&(checklistTail===undefined||checklistTail!==null&&c.sortKey<=checklistTail))return conflict('checklist-append-conflict');
    return accepted({...base,kind:'checklist',taskId:c.taskId,text:c.text,sortKey:c.sortKey,done:false});
   }
   if(c.type==='section.create'||c.type==='task.create'){
@@ -134,6 +135,12 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
    return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
   }
   return rejected('unsupported command');
+ }
+ case 'checklist.delete':{
+  if(row?.kind!=='checklist'||row.taskId!==c.taskId)return rejected('checklist-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const parent=get(c.taskId);if(parent?.kind!=='task'||parent.status==='deleted')return rejected('task-not-active');
+  return accepted({kind:'checklist-tombstone',id:row.id,workspaceId:space,revision:nextCounter(row.revision,'revision')});
  }
  case 'catalog.rename':case 'list.organize':case 'checklist.edit':case 'reminder.edit':{
   if(!row||row.workspaceId!==space)return rejected('entity-not-found');

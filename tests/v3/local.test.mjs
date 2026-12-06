@@ -589,9 +589,9 @@ test('child retirement requires atomic parent deletion, keeps definitions and fe
   const marker=(r)=>({kind:r.kind+'-tombstone',id:r.id,workspaceId:w,revision:String(BigInt(r.revision)+1n)});
   await repo.bootstrap({...initial,rows:[list,deleted,child,rem,field,value]});
   const frame=changes=>({workspaceId:w,from:'0',to:'1',changes});
-  await assert.rejects(repo.receiveCommit(frame([marker(child)])),/child retirement requires parent retirement/);
+  await assert.rejects(repo.receiveCommit(frame([marker(rem)])),/child retirement requires parent retirement/);
   await assert.rejects(repo.receiveCommit(frame([marker(deleted),marker(child)])),/retirement leaves live reference/);
-  await assert.rejects(repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,deleted,marker(child),rem,field,value]}),/child retirement requires parent retirement/);
+  await assert.rejects(repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,deleted,child,marker(rem),field,value]}),/child retirement requires parent retirement/);
   store.failNext();await assert.rejects(repo.receiveCommit(frame([marker(deleted),marker(child),marker(rem),marker(value)])),/injected/);
   assert.deepEqual(await repo.find(child.id),child);
   await repo.receiveCommit(frame([marker(deleted),marker(child),marker(rem),marker(value)]));
@@ -1662,3 +1662,39 @@ test('timeline period command fences full task and version, only writes executio
  assert.equal(planningMatcher({...query,mode:'day'}).task(row),false);
  const events=calendarFacts([row],[],version,zone);assert.equal(events.length,1);assert.equal(events[0].id,'period:'+row.id);assert.equal(events[0].end,'2026-12-10');assert.equal(events[0].editable,false);
 });
+
+test('checklist append strictly follows the full ordered tail beyond the first page, rejects stale rank and exhaustion',()=>use(async repo=>{
+ const {checklistAppendRank}=await import('../../src/core/v3/checklist-order.ts');
+ const rows=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(9100+i),workspaceId:w,revision:'1',taskId:task.id,text:'check '+i,done:i%2===0,sortKey:(BigInt('0x7fffffffffffffff')+BigInt(i)*100n).toString(16).padStart(16,'0')}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...rows]});
+ const view=(await repo.taskDetail(task.id)).viewVersion;
+ const a=await repo.prepareChecklistAppend(task.id,id(9300),'Append A',view),b=await repo.prepareChecklistAppend(task.id,id(9301),'Append B',view);
+ assert.ok(a.sortKey>rows.at(-1).sortKey);assert.equal(a.sortKey,b.sortKey);
+ await repo.execute(op(9300),a,at,'application',view);
+ await assert.rejects(repo.execute(op(9301),b,at),/checklist-append-conflict/);
+ await assert.rejects(repo.prepareChecklistAppend(task.id,id(9302),'stale',view),/view-changed/);
+ const after=(await repo.taskDetail(task.id)).viewVersion,c=await repo.prepareChecklistAppend(task.id,id(9302),'Append C',after);
+ assert.ok(c.sortKey>a.sortKey);await repo.execute(op(9302),c,at,'application',after);
+ assert.equal((await repo.listChildren(task.id,'checklist',500)).at(-1).id,c.id);
+ assert.equal(checklistAppendRank('fffffffffffffffe'),null);
+ assert.throws(()=>validateCommand({type:'transaction.apply',id:a.id,commands:[a,c]}),/unsupported transaction member/);
+}));
+test('checklist delete independently retires identity, updates progress, and converges with a second device',()=>use(async(repo)=>{
+ const child={kind:'checklist',id:id(9400),workspaceId:w,revision:'1',taskId:task.id,text:'private check',done:true,sortKey:'7fffffffffffffff'};
+ const other={...child,id:id(9401),done:false,text:'Other'};
+ const image={...initial,cursor:'1',rows:[list,task,child,other]};
+ await repo.bootstrap(image);
+ const view=(await repo.taskDetail(task.id)).viewVersion,c={type:'checklist.delete',id:child.id,taskId:task.id,baseRevision:'1'};
+ await assert.rejects(repo.execute(op(9400),{...c,taskId:other.id},at),/checklist-not-found/);
+ await assert.rejects(repo.execute(op(9401),{...c,baseRevision:'2'},at),/revision-conflict/);
+ const request=await repo.execute(op(9402),c,at,'application',view);
+ const marker={kind:'checklist-tombstone',id:child.id,workspaceId:w,revision:'2'};
+ assert.deepEqual(await repo.find(child.id),marker);
+ assert.deepEqual((await repo.taskDetail(task.id)).checklistSummary,{total:1,done:0});
+ await repo.receiveReceipt(ack(request,'2','2'));
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[marker]});
+ assert.equal((await repo.syncState()).pendingCount,0);
+ await assert.rejects(repo.execute(op(9403),{type:'checklist.create',id:child.id,taskId:task.id,text:'reuse',sortKey:child.sortKey},at),/identity-reserved/);
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...child,revision:'3'}]}),/invalid entity revision/);
+ const store=sqliteFixture();try{const second=createV3Repository(store,{...scope,deviceId:id(9499)});await second.bootstrap(image);await second.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[marker]});assert.deepEqual(await second.find(child.id),marker);assert.deepEqual((await second.taskDetail(task.id)).checklistSummary,{total:1,done:0})}finally{store.destroy()}
+}));

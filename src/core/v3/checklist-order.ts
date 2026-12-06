@@ -11,3 +11,15 @@ export function checklistReorder(rows:readonly ChecklistRow[],from:EntityId,to:E
  if(commands.length===1){validateCommand(commands[0]);return commands[0]}
  return transactionCommand(commands);
 }
+
+// Fixed increment instead of halving the remaining interval on every append.
+// With the ordinary initial midpoint, this leaves billions of append slots.
+export function checklistAppendRank(tail:string|null):string|null{
+ const max=(1n<<64n)-2n;
+ if(tail===null)return '7fffffffffffffff';
+ if(!/^[0-9a-f]{16}$/.test(tail))throw Error('invalid checklist rank');
+ const n=BigInt('0x'+tail);if(n<1n||n>max)throw Error('invalid checklist rank');
+ if(n===max)return null;
+ const step=1n<<32n;
+ return (n+(max-n<step?max-n:step)).toString(16).padStart(16,'0');
+}

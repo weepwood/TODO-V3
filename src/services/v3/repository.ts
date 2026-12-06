@@ -1,3 +1,4 @@
+import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
 import type {ContentImage} from '../../core/v3/content-archive.ts';
 import {statisticsAccumulator} from '../../core/v3/statistics.ts';
@@ -168,6 +169,18 @@ async function readPrediction(t:RecordTransaction,p:Pending,r:Prediction):Promis
    if(keys.length<=200)return affected;after=keys[199][0];
   }
  }
+async function checklistTail(t:RecordTransaction,id:EntityId,space:WorkspaceId):Promise<string|null|undefined>{
+ const prefix='view-child:'+id+':checklist:';let after:string|undefined,examined=0,last:readonly [string,string]|undefined;
+ for(;;){
+  const page=await t.scan(prefix,201,after);
+  for(const pair of page.slice(0,200)){if(++examined>10000)return undefined;last=pair}
+  if(page.length<=200)break;after=page[199][0];
+ }
+ if(!last)return null;
+ const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(last[1]),'entity')));validateRow(row,space);
+ if(row.kind!=='checklist'||row.taskId!==id||childIndex(row)!==last[0])throw Error('invalid checklist tail');
+ return row.sortKey;
+}
 async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const found=new Map<EntityId,EntityRow>();
  const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
@@ -188,7 +201,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='series.advance'){const task=found.get(c.id);if(task?.kind==='task'&&task.occurrence){const r=await load(task.occurrence.seriesId);if(r?.kind==='series')await load(r.listId);for(const id of task.dependsOn)await load(id)}}
  if(c.type==='reward.redeem')await load(c.rewardId);
  if(c.type==='list.organize'&&c.folderId)await load(c.folderId);
- if(c.type==='checklist.create'||c.type==='reminder.create')await load(c.taskId);
+ if(c.type==='checklist.append'||c.type==='checklist.delete'||c.type==='checklist.create'||c.type==='reminder.create')await load(c.taskId);
  if(c.type==='checklist.edit'||c.type==='reminder.edit'){const r=found.get(c.id);if(r?.kind==='checklist'||r?.kind==='reminder')await load(r.taskId)}
  if(c.type==='task.complete'||c.type==='task.completeBatch')for(const id of commandTargets(c)){
   const r=found.get(id);if(r?.kind==='task')for(const d of r.dependsOn)await load(d);
@@ -211,14 +224,14 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
    if(!r||lifecycleIndex(r)!==k)throw Error('invalid active index');listMembers.push(id);
   }
  }
- return {found,business,listMembers,balance:c.type==='reward.redeem'?await wallet(t):0};
+ return {found,business,listMembers,tailRank:c.type==='checklist.append'?await checklistTail(t,c.taskId,space):undefined,balance:c.type==='reward.redeem'?await wallet(t):0};
 }
 // Plan against a transaction-local overlay. Nothing is written to the
 // durable projection until every member has succeeded, including on replay.
 async function planCommand(t:RecordTransaction,c:Command,space:WorkspaceId,at:string,device:DeviceId){
  const leaf=async(tx:RecordTransaction,command:Command)=>{
-  const {found,business,balance,listMembers}=await commandContext(tx,command,space);
-  return {decision:decide(command,space,id=>found.get(id),at,device,k=>business.get(k),balance,listMembers),original:found.get(command.id)};
+  const {found,business,balance,listMembers,tailRank}=await commandContext(tx,command,space);
+  return {decision:decide(command,space,id=>found.get(id),at,device,k=>business.get(k),balance,listMembers,tailRank),original:found.get(command.id)};
  };
  if(c.type!=='transaction.apply')return leaf(t,c);
  const writes=new Map<string,string|undefined>(),rows:EntityRow[]=[];
@@ -304,7 +317,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
     const n=rows.get(r.id);
     if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
     checkImmutable(r,n);
-    if(retiredKind(n.kind)===r.kind&&(r.kind==='checklist'||r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
+    if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
    }
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
@@ -395,7 +408,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      if(old.kind==='attachment'&&!old.archived)throw Error('attachment retirement requires archive');
      if(old.kind==='checklist'||old.kind==='reminder'||old.kind==='field-value'){
       const parent=await get<EntityRow>(t,key('confirmed:',old.taskId));
-      if(parent?.kind!=='task'||parent.status!=='deleted'||rows.get(old.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
+      if(!(old.kind==='checklist'&&parent?.kind==='task'&&parent.status!=='deleted')&&(parent?.kind!=='task'||parent.status!=='deleted'||rows.get(old.taskId)?.kind!=='task-tombstone'))throw Error('child retirement requires parent retirement');
      }
     }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
     if(old)checkImmutable(old,row);
@@ -1029,6 +1042,14 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(!tasks)throw Error('状态迁移超过100个受影响任务或10000项扫描预算');
   return {type:'list.statusConfig' as const,id:listId,baseRevision:list.revision,config:structuredClone(config),members:tasks.map(r=>({id:r.id,baseRevision:r.revision}))};
  });
+ const prepareChecklistAppend=(taskId:EntityId,id:EntityId,text:string,expected:Cursor)=>read(async t=>{
+  uuid(taskId,'entity');uuid(id,'entity');counter(expected,'cursor');
+  if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+  const tail=await checklistTail(t,taskId,space);
+  if(tail===undefined)throw Error('检查清单超出10000项安全读取预算');
+  const sortKey=checklistAppendRank(tail);if(sortKey===null)throw Error('检查项排序空间已耗尽，请先整理顺序');
+  const c:Command={type:'checklist.append',id,taskId,text,sortKey};validateCommand(c);return c;
+ });
  const taskDetail=(id:EntityId,checklistAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t);
   const task=await get<EntityRow>(t,key('view:',id));if(task===undefined||task.kind==='task-tombstone')return null;
@@ -1261,5 +1282,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
