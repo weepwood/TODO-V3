@@ -883,7 +883,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const a=await stream<TaskRow>(taskPrefix,token?.taskAfter??null,token?.tasksDone??false,'task',match.task);
   const b=await stream<CalendarRow>(eventPrefix,token?.eventAfter??null,['board','matrix'].includes(query.mode)||!!token?.eventsDone,'calendar',match.event);
   const boardLists:ListRow[]=[],boardTags:CatalogRow[]=[];
-  if(query.mode==='board'){
+  if(['board','matrix','month','week'].includes(query.mode)){
    for(const id of new Set([...a.rows.map(r=>r.listId),...(query.listId?[query.listId]:[])])){
     const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='list')throw Error('invalid board list');boardLists.push(r);
    }
@@ -892,30 +892,30 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return {status:'ok' as const,viewVersion:m.viewVersion,tasks:a.rows,events:b.rows,boardLists,boardTags,examinedTasks:a.examined,examinedEvents:b.examined,next:a.done&&b.done?null:{viewVersion:m.viewVersion,query,taskAfter:a.after,eventAfter:b.after,tasksDone:a.done,eventsDone:b.done} satisfies PlanningToken};
  });
- // Bounded complete board read. Never present a truncated aggregate as a
+ // Bounded complete board/matrix/calendar read. Never present a truncated aggregate as a
  // complete count. Each page shares the same materialized view fence.
  const boardWindow=async(query:PlanningQuery,expectedVersion:Cursor,signal?:AbortSignal)=>{
-  if(query.mode!=='board')throw Error('invalid board query');
+  if(!['board','matrix','month','week'].includes(query.mode))throw Error('invalid planning window query');
   counter(expectedVersion,'cursor');signal?.throwIfAborted();
   const first=await planningPage(query);signal?.throwIfAborted();
   if(first.status==='restart')return first;
   if(first.viewVersion!==expectedVersion)return {status:'restart' as const,viewVersion:first.viewVersion};
   if(!first.next)return first;
-  const tasks=[...first.tasks],lists=new Map(first.boardLists.map(r=>[r.id,r])),tags=new Map(first.boardTags.map(r=>[r.id,r]));
-  let next:PlanningToken|null=first.next;let examined=first.examinedTasks,bytes=new TextEncoder().encode(JSON.stringify(first)).length;
+  const tasks=[...first.tasks],events=[...first.events],lists=new Map(first.boardLists.map(r=>[r.id,r])),tags=new Map(first.boardTags.map(r=>[r.id,r]));
+  let next:PlanningToken|null=first.next;let examinedEvents=first.examinedEvents;let examined=first.examinedTasks+first.examinedEvents,bytes=new TextEncoder().encode(JSON.stringify(first)).length;
   while(next){
-   if(tasks.length>=1000||bytes>=8*1024*1024||examined>=1000)return first;
+   if(tasks.length+events.length>=1000||bytes>=8*1024*1024||examined>=1000)return first;
    signal?.throwIfAborted();
    const page=await planningPage(query,next);signal?.throwIfAborted();
    if(page.status==='restart')return page;
    if(page.viewVersion!==expectedVersion)return {status:'restart' as const,viewVersion:page.viewVersion};
    bytes+=new TextEncoder().encode(JSON.stringify(page)).length;
-   examined+=page.examinedTasks;
-   if(tasks.length+page.tasks.length>1000||bytes>8*1024*1024||examined>1000)return first;
-   tasks.push(...page.tasks);for(const r of page.boardLists)lists.set(r.id,r);for(const r of page.boardTags)tags.set(r.id,r);
+   examined+=page.examinedTasks+page.examinedEvents;examinedEvents+=page.examinedEvents;
+   if(tasks.length+events.length+page.tasks.length+page.events.length>1000||bytes>8*1024*1024||examined>1000)return first;
+   tasks.push(...page.tasks);events.push(...page.events);for(const r of page.boardLists)lists.set(r.id,r);for(const r of page.boardTags)tags.set(r.id,r);
    next=page.next;
   }
-  return {...first,tasks,boardLists:[...lists.values()],boardTags:[...tags.values()],examinedTasks:examined,next:null};
+  return {...first,tasks,events,boardLists:[...lists.values()],boardTags:[...tags.values()],examinedTasks:examined-examinedEvents,examinedEvents,next:null};
  };
  const smartLists=(after?:EntityId)=>read(async t=>{
   const m=await meta(t),rows=await queryIndex(t,'view-kind:smart-list:',51,after),tags=await queryIndex(t,'view-kind:tag:',101),lists=await queryIndex(t,'view-kind:list:',101);

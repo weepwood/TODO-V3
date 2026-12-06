@@ -876,17 +876,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     const month=await selectModule('月历');
     await month.getByLabel('规划日期').fill('2026-12-06');
-    await month.getByRole('region',{name:'2026-12-06',exact:true}).getByRole('button',{name:'Atomic UI first · 开始',exact:true}).waitFor();
-    await month.getByRole('region',{name:'2026-12-08',exact:true}).getByRole('button',{name:'Atomic UI first · 截止',exact:true}).waitFor();
+    await month.locator('[data-planning-event="task:'+planned.id+'"]').waitFor();
+    await month.locator('[data-planning-event="deadline:'+planned.id+'"]').waitFor();
     await month.getByLabel('规划事件标题').fill('Planning UI event');
     await month.getByLabel('规划事件开始').fill('2026-12-06');
     await month.getByLabel('规划事件结束').fill('2026-12-08');
     await month.getByRole('button',{name:'创建规划事件',exact:true}).click();
-    await month.getByRole('region',{name:'2026-12-07',exact:true}).getByRole('button',{name:'Planning UI event',exact:true}).waitFor();
-    assert.equal(await month.getByRole('region',{name:'2026-12-08',exact:true}).getByRole('button',{name:'Planning UI event',exact:true}).count(),0);
+    try{await month.locator('[data-planning-event^="event:"]').filter({hasText:'Planning UI event'}).first().waitFor()}catch(e){console.error('CALENDAR_EVENT_DIAGNOSTIC',await page.evaluate(async()=>({footer:document.querySelector('footer')?.textContent,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),shown:[...document.querySelectorAll('[data-planning-event]')].map(e=>[e.dataset.planningEvent,e.textContent]),facts:await window.ui.app.planningPage({mode:'month',day:'2026-12-06',timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,listId:null})})));throw e}
     await syncUi();
     const event=(await remote.bootstrap()).rows.find(r=>r.kind==='calendar'&&r.title==='Planning UI event');assert.ok(event);
-    await month.getByRole('region',{name:'2026-12-06',exact:true}).getByRole('button',{name:'Planning UI event',exact:true}).click();
+    await month.locator('[data-planning-event="event:'+event.id+'"]').first().click();
     await month.getByLabel('编辑事件标题').fill('Unsaved event draft');
     assert.equal((await sendPlan(1,{type:'calendar.edit',id:event.id,baseRevision:event.revision,title:'Remote event',start:event.start,end:event.end,archived:false})).status,'accepted');
     await syncUi();
@@ -896,7 +895,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await month.getByRole('button',{name:'取消',exact:true}).click();
     const week=await selectModule('周历');
     await week.getByLabel('规划日期').fill('2026-12-06');
-    await week.getByRole('region',{name:'2026-12-06',exact:true}).getByRole('button',{name:'Remote event',exact:true}).waitFor();
+    await week.locator('[data-planning-event="event:'+event.id+'"]').filter({hasText:'Remote event'}).first().waitFor();
     const daily=await selectModule('每日规划');
     await daily.getByLabel('规划日期').fill('2026-12-07');
     await daily.getByRole('button',{name:'Atomic UI first · 计划区间',exact:true}).waitFor();
@@ -910,7 +909,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const matrix=await selectModule('四象限');
     await matrix.getByLabel('规划日期').fill('2026-12-08');
     await matrix.getByLabel('规划清单').selectOption(mixedProject.id);
-    await matrix.locator('.v3-plan-groups section').filter({has:page.getByRole('heading',{name:'紧急不重要',exact:true})}).getByRole('button',{name:'Atomic UI first',exact:true}).waitFor();
+    await matrix.locator('[data-lane-key=urgent-low] [data-board-task="'+planned.id+'"]').waitFor();
     await page.locator('.sidebar').getByRole('button',{name:'管理智能清单',exact:true}).click();
     const smart=page.getByRole('region',{name:'智能清单',exact:true});
     await smart.getByLabel('智能清单名称').fill('Atomic filter');

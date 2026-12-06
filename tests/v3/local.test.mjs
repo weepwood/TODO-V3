@@ -1467,3 +1467,43 @@ test('original list presentation scopes layout preferences, preserves time kinds
  const groups=layoutRows([t],[list],[],{},{...layout,group:'date'},true,null,'Asia/Tokyo');
  assert.equal(groups[0].name,'2026-12-07');assert.deepEqual(groups[0].items[0].start,t.start);
 });
+
+test('original matrix default moves use one fenced patch and preserve time kind and deadline',async()=>{
+ const {matrixCapture,matrixMove}=await import('../../src/core/v3/matrix.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,rule={importance:'priority',priority:2,tagId:'',listId:'',urgency:'plan',days:0};
+ const row={...task,start:{kind:'floating',dateTime:'2026-12-06T09:30'},deadline:{kind:'instant',timestamp:'2026-12-08T12:00:00.000Z'}};
+ const gesture=matrixCapture(row,'1','2026-12-06',zone,null,rule);assert.ok(gesture);
+ const c=matrixMove(gesture,row,'1','2026-12-06',zone,null,rule,'important');
+ assert.deepEqual(c.patch,{priority:2,start:{kind:'floating',dateTime:'2026-12-07T09:30'}});
+ assert.throws(()=>matrixMove(gesture,row,'2','2026-12-06',zone,null,rule,'urgent'),/变化/);
+ assert.equal(matrixCapture({...row,plan:{minutes:30,segments:[],locked:true}},'1','2026-12-06',zone,null,rule),null);
+ assert.equal(matrixCapture({...row,start:row.deadline},'1','2026-12-06',zone,null,rule),null);
+ assert.equal(matrixCapture(row,'1','2026-12-06',zone,null,{...rule,urgency:'deadline'}),null);
+});
+test('shared calendar projection preserves exclusive end, deadline markers, typed time and fenced moves',async()=>{
+ const {calendarFacts,calendarGestureCommand}=await import('../../src/core/v3/calendar-view.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,day=date=>({kind:'date',date});
+ const row={...task,start:day('2026-12-06'),deadline:day('2026-12-08')},event={kind:'calendar',id:id(7401),workspaceId:w,revision:'1',title:'All day',start:day('2026-12-06'),end:day('2026-12-08'),archived:false};
+ const facts=calendarFacts([row],[event],'1',zone),main=facts.find(f=>f.id==='task:'+row.id),due=facts.find(f=>f.id==='deadline:'+row.id),external=facts.find(f=>f.id==='event:'+event.id);
+ assert.equal(main.start,'2026-12-06');assert.equal(due.start,'2026-12-08');assert.equal(due.editable,false);assert.equal(external.end,'2026-12-08');assert.equal(external.editable,false);
+ const move={date:'2026-12-07',time:'',minutes:null,allDay:true};assert.deepEqual(calendarGestureCommand(row,main.extendedProps.gesture,'1',zone,'move',move).patch,{start:day('2026-12-07')});
+ assert.throws(()=>calendarGestureCommand(row,main.extendedProps.gesture,'2',zone,'move',move),/变化/);
+ assert.throws(()=>calendarGestureCommand(row,main.extendedProps.gesture,'1',zone,'move',{...move,allDay:false}),/转换/);
+ const floating={...row,start:{kind:'floating',dateTime:'2026-12-06T09:30'},durationMinutes:30};
+ const fact=calendarFacts([floating],[],'1',zone)[0];assert.equal(fact.allDay,false);
+ const target={date:'2026-12-07',time:'10:00',minutes:30,allDay:false};
+ assert.deepEqual(calendarGestureCommand(floating,fact.extendedProps.gesture,'1',zone,'move',target).patch,{start:{kind:'floating',dateTime:'2026-12-07T10:00'}});
+ assert.throws(()=>calendarGestureCommand(floating,fact.extendedProps.gesture,'1',zone,'move',{...target,minutes:60}),/时长改变/);
+ assert.equal(calendarGestureCommand(floating,fact.extendedProps.gesture,'1',zone,'resize',{date:'2026-12-06',time:'09:30',minutes:60,allDay:false}).plan.minutes,60);
+ assert.equal(calendarFacts([{...floating,start:{kind:'instant',timestamp:'2026-12-06T01:00:00.000Z'}}],[],'1',zone)[0].editable,false);
+});
+test('bounded calendar window merges both streams without claiming complete when fenced out',()=>use(async repo=>{
+ const date=date=>({kind:'date',date});
+ const rows=[task,...Array.from({length:54},(_,i)=>({...task,id:id(7500+i),title:'Scheduled '+i,start:date('2026-12-06')}))];
+ const events=Array.from({length:55},(_,i)=>({kind:'calendar',id:id(7600+i),workspaceId:w,revision:'1',title:'Event '+i,start:date('2026-12-06'),end:date('2026-12-08'),archived:false}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,...rows,...events]});
+ const q={mode:'month',day:'2026-12-06',timeZone:'UTC',listId:null},first=await repo.planningPage(q);
+ assert.ok(first.next);const window=await repo.boardWindow(q,first.viewVersion);
+ assert.equal(window.next,null);assert.equal(window.events.length,55);assert.ok(window.tasks.length>=54);assert.equal(window.examinedEvents,55);assert.equal(window.examinedTasks,55);
+ assert.equal((await repo.boardWindow(q,'999')).status,'restart');
+}));

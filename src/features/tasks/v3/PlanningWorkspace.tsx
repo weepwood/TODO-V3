@@ -1,3 +1,4 @@
+import {CalendarWorkspace} from './CalendarWorkspace.tsx';
 import {BoardWorkspace} from './BoardWorkspace.tsx';
 import {SmartPlanningDialog} from './SmartPlanningDialog.tsx';
 import WeeklyPlanner from '../../../components/WeeklyPlanner.jsx';
@@ -10,7 +11,7 @@ import {useEffect,useMemo,useState} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {PlanningToken} from '../../../services/v3/repository.ts';
 import type {PlanningMode,PlanningQuery} from '../../../core/v3/planning.ts';
-import {calendarSpan,dayProjector,matrixGroup,planningDays,taskSpan,shiftDay,planSegments,blockSpan} from '../../../core/v3/planning.ts';
+import {calendarSpan,dayProjector,planningDays,taskSpan,shiftDay,planSegments,blockSpan} from '../../../core/v3/planning.ts';
 import type {CalendarRow,Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
 import {browseQuery} from './TaskOrganization.tsx';
@@ -43,9 +44,9 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  },[timeZone]);
  useEffect(()=>{
   let active=true;const controller=new AbortController();setLoading(true);setError('');
-  const request=mode==='board'&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null);
+  const request=['board','matrix','month','week'].includes(mode)&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null);
   request.then(p=>{
-   if(!active)return;if(p.status==='restart'){setPageResult(null);if(mode!=='board'||tokens.length>1)setTokens([null]);return}setPageResult(p)
+   if(!active)return;if(p.status==='restart'){if(tokens.length>1){setPageResult(null);setTokens([null])}else setError('规划读取版本已变化，请重新读取');return}setPageResult(p)
   }).catch(e=>{if(active){setPageResult(null);setError(String(e))}}).finally(()=>{if(active)setLoading(false)});
   return()=>{active=false;controller.abort()}
  },[app,query,tokens,version,mode]);
@@ -59,11 +60,8 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  };
  const taskButton=(t:TaskRow,extra='',key=extra)=><button className="v3-plan-task" type="button" key={t.id+key} disabled={locked} onClick={()=>onOpen(t.id)}><span className={'v3-plan-dot p'+t.priority}/><span>{t.status==='completed'?'✓ ':''}{t.title}{extra}</span></button>;
  const eventButton=(r:CalendarRow)=><button className="v3-plan-event" type="button" key={r.id} disabled={locked} onClick={()=>{if(permitEvent())setEditEvent(r)}}>{r.title}</button>;
- const action=(t:TaskRow)=>void run(()=>{if(!data)throw Error('view-changed');return app.executeFromView({type:t.status==='completed'?'task.reopen':'task.complete',id:t.id,baseRevision:t.revision},data.viewVersion)});
- const card=(t:TaskRow)=><div className="v3-plan-card" key={t.id}>{taskButton(t)}<small>{temporalLabel(t.start)} · 截止 {temporalLabel(t.deadline)}</small><button className="secondary" disabled={locked||t.occurrence?.mode==='completion'} onClick={()=>action(t)}>{t.status==='completed'?'取消完成':'完成'} {t.title}</button></div>;
  const staleEvent=editEvent!==null&&(!data?.events.some(r=>r.id===editEvent.id&&r.revision===editEvent.revision)||data.viewVersion!==version);
  const blocks=useMemo(()=>data&&mode==='day'?blockProjection(data.tasks,anchor,timeZone):null,[data,mode,anchor,timeZone]);
- const groups=mode==='board'?[['pending','待办'],['completed','已完成']]:[['important-urgent','重要且紧急'],['important-later','重要不紧急'],['other-urgent','紧急不重要'],['other-later','不紧急不重要']];
  const first=days[0],last=days.at(-1)!;
  return <section className="v3-planning" aria-label={planningNames[mode]}>
   <h1>{planningNames[mode]}</h1>
@@ -74,7 +72,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button>}
   {smartPlan&&<SmartPlanningDialog app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
   {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
-  <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；本机完整读取超出预算时按批次展示。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
+  <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；本机完整读取超出预算时按批次展示。':mode==='matrix'?'沿用原版象限规则：默认以计划日期判断紧急性，也可切换为截止日期或两者。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}
   {data&&<>
@@ -83,19 +81,19 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
     {blocks.omitted>0&&<p role="status">有 {blocks.omitted} 个时间块未投影至可编辑时间轴。</p>}
     <TimeBlocks segments={blocks.segments} start={0} end={24} date={anchor} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} today={browseQuery().day} onDateChange={undefined}/>
    </section>}
-   {mode==='board'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={listId} version={data.viewVersion} busy={locked} partial={tokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences}/>:mode==='matrix'?<div className="v3-plan-groups">{groups.map(([key,name])=><section key={key}><h3>{name}</h3>{data.tasks.filter(t=>matrixGroup(t,anchor,day)===key).map(card)}</section>)}</div>:mode==='timeline'?<div className="v3-timeline">
+    {mode==='board'||mode==='matrix'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={listId} version={data.viewVersion} busy={locked} partial={tokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences} mode={mode} today={anchor} zone={timeZone}/>:mode==='month'||mode==='week'?<CalendarWorkspace app={app} key={mode} mode={mode} anchor={anchor} zone={timeZone} version={data.viewVersion} rows={data.tasks} events={data.events} busy={locked||dirty} partial={tokens.length>1||!!data.next} run={run} onOpen={onOpen} onEvent={row=>{if(permitEvent())setEditEvent(row)}} onDay={jump} preferences={preferences}/>:mode==='timeline'?<div className="v3-timeline">
     <div className="v3-timeline-scale">{days.map(d=><span key={d}>{d.slice(8)}</span>)}</div>
     {data.tasks.map(t=>{const {start,deadline,span}=taskSpan(t,day);const points=span?days.map((d,i)=>d>=span.from&&d<=span.to?i:-1).filter(i=>i>=0):days.map((d,i)=>d===start||d===deadline?i:-1).filter(i=>i>=0);const segments=t.status==='pending'?planSegments(t,timeZone):[];const main=t.status==='pending'&&t.start&&t.start.kind!=='date'?blockSpan(t.start,t.plan?.minutes??t.durationMinutes,timeZone):null;const occupied=days.map((d,i)=>segments.some(s=>d>=s.from&&d<=s.to)||main&&d>=main.from&&d<=main.to?i:-1).filter(i=>i>=0);return <div key={t.id} className="v3-timeline-row">{taskButton(t)}<div className="v3-timeline-track">{[...new Set([...points,...occupied])].map(i=><span className="v3-timeline-cell" key={i} style={{gridColumn:i+1}}/>)}</div><small>{start??'未安排开始'} → {deadline??'未设截止'}</small></div>})}
     {data.events.map(r=>{const s=calendarSpan(r,day);return <div className="v3-timeline-row" key={r.id}>{eventButton(r)}<div className="v3-timeline-track">{days.map((d,i)=>d>=s.from&&d<=s.to?<span key={d} className="v3-timeline-cell event" style={{gridColumn:i+1}}/>:null)}</div></div>})}
    </div>:<div className={'v3-calendar-grid '+(mode==='day'?'single':'')} role="group" aria-label="日期网格">
-    {days.map(d=><section className={'v3-day '+(mode==='month'&&d.slice(0,7)!==anchor.slice(0,7)?'outside':'')} key={d} aria-label={d}><strong>{d}</strong>
+    {days.map(d=><section className={'v3-day'} key={d} aria-label={d}><strong>{d}</strong>
      {data.tasks.flatMap(t=>{const s=taskSpan(t,day);return s.start===d&&s.deadline===d?[taskButton(t,' · 开始/截止')]:[...(s.start===d?[taskButton(t,' · 开始')]:[]),...(s.deadline===d?[taskButton(t,' · 截止')]:[]),...(s.span&&d>s.span.from&&d<s.span.to?[taskButton(t,' · 计划区间')]:[])]})}
      {data.tasks.filter(t=>t.status==='pending'&&t.start&&t.start.kind!=='date'&&(()=>{const s=blockSpan(t.start,t.plan?.minutes??t.durationMinutes,timeZone);return d>s.from&&d<=s.to})()).map(t=>taskButton(t,' · 主时间块延续'))}
      {data.tasks.flatMap(t=>t.status==='pending'?planSegments(t,timeZone).filter(s=>d>=s.from&&d<=s.to).map(s=>taskButton(t,' · 补充段 '+s.dateTime+' ('+s.minutes+' 分钟)',s.id)):[])}
      {data.events.filter(r=>{const s=calendarSpan(r,day);return d>=s.from&&d<=s.to}).map(eventButton)}
     </section>)}
    </div>}
-   {(mode!=='board'||tokens.length>1||data.next)&&<div className="v3-actions"><button className="secondary" disabled={locked||!!editEvent||tokens.length===1} onClick={()=>{setPageResult(null);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {tokens.length} 批 · 本批 {data.tasks.length} 个任务、{data.events.length} 个事件 · 检查 {data.examinedTasks+data.examinedEvents} 条记录</small><button className="secondary" disabled={locked||!!editEvent||!data.next} onClick={()=>{setPageResult(null);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>}
+   {(!['board','matrix'].includes(mode)||tokens.length>1||data.next)&&<div className="v3-actions"><button className="secondary" disabled={locked||!!editEvent||tokens.length===1} onClick={()=>{setPageResult(null);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {tokens.length} 批 · 本批 {data.tasks.length} 个任务、{data.events.length} 个事件 · 检查 {data.examinedTasks+data.examinedEvents} 条记录</small><button className="secondary" disabled={locked||!!editEvent||!data.next} onClick={()=>{setPageResult(null);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>}
    {data.next&&<p className="muted">尚有记录未检查；本批空白不代表全部无任务。</p>}
    {!['board','matrix'].includes(mode)&&<form className="v3-form" onSubmit={e=>{e.preventDefault();void run(()=>app.executeFromView({type:'calendar.create',id:newEntityId(),title:eventTitle.trim(),start:{kind:'date',date:eventStart},end:{kind:'date',date:eventEnd}},data.viewVersion),()=>{setEventTitle('');setEventStart(anchor);setEventEnd(shiftDay(anchor,1))})}}><h3>新增全天事件</h3><label>标题<input aria-label="规划事件标题" value={eventTitle} onChange={e=>setEventTitle(e.target.value)} maxLength={1000}/></label><label>开始<input type="date" aria-label="规划事件开始" value={eventStart} onChange={e=>setEventStart(e.target.value)}/></label><label>结束（不含当天）<input type="date" aria-label="规划事件结束" value={eventEnd} onChange={e=>setEventEnd(e.target.value)}/></label><button className="primary" disabled={locked||!eventTitle.trim()||!eventStart||eventEnd<=eventStart}>创建规划事件</button></form>}
    {editEvent&&<><EventEditor key={editEvent.id+':'+editEvent.revision} row={editEvent} disabled={locked||staleEvent} cancel={()=>setEditEvent(null)} save={title=>void run(()=>app.executeFromView({type:'calendar.edit',id:editEvent.id,baseRevision:editEvent.revision,title,start:editEvent.start,end:editEvent.end,archived:editEvent.archived},data.viewVersion),()=>setEditEvent(null))}/>{staleEvent&&<p role="alert">事件已变化，请取消并重新选择；原草稿未覆盖。</p>}</>}
