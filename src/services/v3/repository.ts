@@ -1,5 +1,5 @@
-import {weeklyAccumulator,reflowCommand} from '../../core/v3/weekly-planning.ts';
-import type {WeeklyQuery,Move} from '../../core/v3/weekly-planning.ts';
+import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
+import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
 import {validateStatusConfig} from '../../core/v3/contracts.ts';
 import type {StatusConfig} from '../../core/v3/contracts.ts';
@@ -582,6 +582,27 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const pending=await read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');return m.pendingCount});
   signal?.throwIfAborted();return aggregate.result(expectedVersion,pending);
  }
+ async function smartPlanning(input:SmartQuery,expectedVersion:Cursor,now:number,signal?:AbortSignal){
+  const q=structuredClone(input);validateSmartQuery(q);counter(expectedVersion,'cursor');
+  const aggregate=weeklyAccumulator({date:q.date,days:q.days,zone:q.zone,week:q.week},now,q);
+  for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const row of reportRows(prefix,expectedVersion)){
+   signal?.throwIfAborted();
+   if(row.kind==='task')aggregate.task(row);else if(row.kind==='calendar')aggregate.calendar(row);else if(row.kind==='focus')aggregate.focus(row);else throw Error('invalid smart planning fact');
+  }
+  const pending=await read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');return m.pendingCount});
+  signal?.throwIfAborted();return aggregate.smartResult(expectedVersion,pending);
+ }
+ async function executeSmartPlanning(query:SmartQuery,expected:Placement[],selected:EntityId[],version:Cursor,operationId:OperationId,at:string){
+  const proposal=structuredClone(expected),ids=structuredClone(selected),model=await smartPlanning(query,version,Date.parse(at)),command=smartCommand(model,proposal,ids);
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==version||m.pendingCount!==0)throw Error('view-changed');
+   for(const id of ids){
+    const confirmed=await get<EntityRow>(t,key('confirmed:',id)),row=await get<EntityRow>(t,key('view:',id));
+    if(!confirmed||!row||row.kind!=='task'||row.revision!==proposal.find(p=>p.id===id)?.revision||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)throw Error('任务未确认或已经变化');
+   }
+   return stage(t,operationId,command,at,'application',version);
+  });
+ }
  async function executeWeeklyReflow(query:WeeklyQuery,expected:Move[],version:Cursor,operationId:OperationId,at:string){
   const proposal=structuredClone(expected),model=await weeklyPlanning(query,version,Date.parse(at)),command=reflowCommand(model,proposal);
   return write(async t=>{
@@ -1065,5 +1086,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,weeklyPlanning,executeWeeklyReflow,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -167,7 +167,7 @@ export type LeafCommand=
  |{type:'section.create';id:EntityId;listId:EntityId;name:string}
  |{type:'catalog.rename';id:EntityId;baseRevision:Revision;name:string}
  |{type:'list.statusConfig';id:EntityId;baseRevision:Revision;config:StatusConfig;members:BatchMember[]}
- |{type:'task.plan';id:EntityId;baseRevision:Revision;plan:TaskPlan|null}
+ |{type:'task.plan';id:EntityId;baseRevision:Revision;plan:TaskPlan|null;start?:Extract<TemporalValue,{kind:'floating'}>}
  |{type:'task.stage';id:EntityId;baseRevision:Revision;listRevision:Revision;value:string}
  |{type:'list.organize';id:EntityId;baseRevision:Revision;folderId:EntityId|null}
  |({type:'task.organize';id:EntityId;baseRevision:Revision}&TaskOrganization)
@@ -226,7 +226,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   for(const m of c.members){if(!exact(m,['id','baseRevision']))throw Error('invalid status member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate status member');seen.add(m.id)}return;
  }
  case 'task.plan':
-  if(!exact(c,['type','id','baseRevision','plan']))throw Error('invalid plan command');
+  if(!exact(c,['type','id','baseRevision','plan',...(Object.hasOwn(c,'start')?['start']:[])]))throw Error('invalid plan command');
+  if(Object.hasOwn(c,'start')){validateTemporal(c.start);if(c.start.kind!=='floating'||c.plan===null)throw Error('invalid plan start')}
   counter(c.baseRevision,'revision');if(c.plan!==null)validateTaskPlan(c.plan);return;
  case 'task.stage':
   if(!exact(c,['type','id','baseRevision','listRevision','value'])||!['todo','doing'].includes(String(c.value))&&!customStatusId(c.value)||typeof c.value!=='string')throw Error('invalid task stage');

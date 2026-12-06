@@ -21,6 +21,7 @@ psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-pat
 psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-progress-upgrade.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-status-upgrade.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-plan-upgrade.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-plan-start-upgrade.sql"
 # Fresh installations must expose exactly the same new gateway and roster.
 psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE v3_fresh"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/core.sql"

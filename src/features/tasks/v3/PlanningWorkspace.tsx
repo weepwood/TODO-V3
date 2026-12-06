@@ -1,3 +1,4 @@
+import {SmartPlanningDialog} from './SmartPlanningDialog.tsx';
 import WeeklyPlanner from '../../../components/WeeklyPlanner.jsx';
 import type {WeeklyQuery,Move} from '../../../core/v3/weekly-planning.ts';
 import type {UiPreferences} from './ui-preferences.ts';
@@ -29,9 +30,9 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const [timeZone,setZone]=useState(()=>browseQuery().timeZone);
  const [tokens,setTokens]=useState<(PlanningToken|null)[]>([null]),[data,setPageResult]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const [editEvent,setEditEvent]=useState<CalendarRow|null>(null),[eventTitle,setEventTitle]=useState(''),[eventStart,setEventStart]=useState(anchor),[eventEnd,setEventEnd]=useState(()=>shiftDay(anchor,1));
- const [weekly,setWeekly]=useState(false);
+ const [weekly,setWeekly]=useState(false),[smartPlan,setSmartPlan]=useState(false);
  const weeklyLoad=useMemo(()=>(q:WeeklyQuery,v:string,now:number,signal:AbortSignal)=>app.weeklyPlanning(q,v as Cursor,now,signal),[app]);
- const dirty=weekly||!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
+ const dirty=weekly||smartPlan||!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty,onDirty]);
  const query=useMemo<PlanningQuery>(()=>({mode,day:anchor,timeZone,listId}),[mode,anchor,timeZone,listId]);
  const days=useMemo(()=>planningDays(query),[query]),day=useMemo(()=>dayProjector(timeZone),[timeZone]);
@@ -68,6 +69,8 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
    <select aria-label="规划清单" value={listId??''} onChange={e=>{if(!permitEvent())return;setEditEvent(null);setPageResult(null);setListId((e.target.value||null) as EntityId|null);setTokens([null])}}><option value="">所有清单</option>{listId&&!lists.some(l=>l.id===listId)&&<option value={listId}>当前清单</option>}{lists.map(l=><option value={l.id} key={l.id}>{l.name}</option>)}</select>
   </div>
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button>}
+  {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button>}
+  {smartPlan&&<SmartPlanningDialog app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
   {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
   <p className="muted">{mode==='board'?'按待办/已完成分组；每列仅显示当前读取批次。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}

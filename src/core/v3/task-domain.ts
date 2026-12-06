@@ -83,9 +83,9 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   if(row?.kind!=='task')return rejected('task-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   if(row.status!=='pending')return conflict('lifecycle-conflict');
-  if(row.plan?.locked&&(c.plan===null||canonical({...row.plan,locked:false})!==canonical({...c.plan,locked:false})))return conflict('plan-locked');
-  if(canonical(row.plan??null)===canonical(c.plan))return accepted();
-  const n=next(row);if(c.plan===null)delete n.plan;else n.plan=c.plan;
+  if(row.plan?.locked&&(c.plan===null||canonical({...row.plan,locked:false})!==canonical({...c.plan,locked:false})||c.start!==undefined&&canonical(c.start)!==canonical(row.start)))return conflict('plan-locked');
+  if(canonical(row.plan??null)===canonical(c.plan)&&(c.start===undefined||canonical(c.start)===canonical(row.start)))return accepted();
+  const n=next(row);if(c.plan===null)delete n.plan;else n.plan=c.plan;if(c.start!==undefined)n.start=c.start;
   return accepted(n);
  }
  case 'task.stage':{

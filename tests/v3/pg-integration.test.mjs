@@ -1283,6 +1283,41 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.fixed).start.dateTime,weeklyFixture.friday+'T09:00');
     assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.fixed).plan.minutes,540);
     console.log('V3_REACT_ORIGINAL_WEEKLY_PLANNING_OK '+engine.name());
+    // A different future week, with an all-list fixed interval. Smart
+    // placement must split across a deadline, and exclude a deselected task.
+    const smartFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,d=new Date('2091-01-01T12:00');while(d.getDay()!==1)d.setDate(d.getDate()+1);
+     const civil=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+     const monday=civil(d);d.setDate(d.getDate()+1);const tuesday=civil(d);
+     const listId=crypto.randomUUID(),other=crypto.randomUUID(),fixed=crypto.randomUUID(),a=crypto.randomUUID(),b=crypto.randomUUID();
+     await app.execute({type:'list.create',id:listId,name:'Smart candidates'});await app.execute({type:'list.create',id:other,name:'Smart blockers'});
+     for(const [id,l,title,priority] of [[a,listId,'Smart split',3],[b,listId,'Smart optional',0],[fixed,other,'Smart fixed',0]])await app.execute({type:'task.create',id,listId:l,title,notes:'',priority});
+     await app.execute({type:'task.schedule',id:a,baseRevision:'1',start:null,deadline:{kind:'date',date:tuesday},durationMinutes:600});
+     await app.execute({type:'task.schedule',id:fixed,baseRevision:'1',start:{kind:'floating',dateTime:monday+'T09:00'},deadline:null,durationMinutes:240});
+     return {listId,monday,tuesday,a,b,fixed};
+    });
+    await syncUi();
+    await daily.getByLabel('规划日期').fill(smartFixture.monday);
+    await daily.getByLabel('规划清单').selectOption(smartFixture.listId);
+    await daily.getByRole('button',{name:'智能时间安排',exact:true}).click();
+    const smartDialog=page.getByRole('dialog',{name:'智能时间安排',exact:true});
+    await smartDialog.getByRole('combobox',{name:'安排范围',exact:true}).click();await page.getByRole('option',{name:'3 日',exact:true}).click();
+    const smartPreview=smartDialog.getByRole('region',{name:'智能安排预览',exact:true});
+    await smartPreview.getByRole('checkbox',{name:'安排 Smart split',exact:true}).waitFor();
+    await smartPreview.getByRole('checkbox',{name:'安排 Smart optional',exact:true}).uncheck();
+    assert.match(await smartPreview.innerText(),/600 分钟 · 2 段/);
+    assert.match(await smartPreview.innerText(),new RegExp(smartFixture.monday+' 13:00 / 270'));
+    assert.match(await smartPreview.innerText(),new RegExp(smartFixture.tuesday+' 09:00 / 330'));
+    await smartDialog.getByRole('button',{name:'应用安排',exact:true}).click();await smartDialog.waitFor({state:'hidden'});
+    await syncUi();
+    const smartAuthority=(await remote.bootstrap()).rows;
+    const smartRow=smartAuthority.find(r=>r.id===smartFixture.a);
+    assert.equal(smartRow.revision,'3');assert.equal(smartRow.durationMinutes,600);assert.equal(smartRow.start.dateTime,smartFixture.monday+'T13:00');assert.equal(smartRow.plan.minutes,270);
+    assert.equal(smartRow.plan.segments[0].dateTime,smartFixture.tuesday+'T09:00');assert.equal(smartRow.plan.segments[0].minutes,330);
+    assert.equal(smartAuthority.find(r=>r.id===smartFixture.b).start,null);
+    assert.equal(smartAuthority.find(r=>r.id===smartFixture.fixed).start.dateTime,smartFixture.monday+'T09:00');
+    console.log('V3_REACT_SMART_PLANNING_OK '+engine.name());
+
 
     }
 
@@ -1665,6 +1700,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const clearPlan=await t.push(request(13029,{type:'task.plan',id:task,baseRevision:'14',plan:null}));assert.equal(clearPlan.entityRevision,'15');
     planRow=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(planRow.plan,undefined);assert.equal(planRow.durationMinutes,120);
     console.log('V3_PLAN_LOCK_OK');
+    const splitPlan={minutes:45,segments:[{id:id(13030),dateTime:'2026-12-08T09:00',minutes:75}],locked:false};
+    const composite=request(13030,{type:'task.plan',id:task,baseRevision:'15',start:{kind:'floating',dateTime:'2026-12-07T09:00'},plan:splitPlan});
+    const compound=await t.push(composite);assert.equal(compound.entityRevision,'16');assert.deepEqual(await t.push(composite),compound);
+    const compoundFrame=(await t.pull(clearPlan.cursor,1)).commits[0];assert.equal(compoundFrame.changes.length,1);
+    assert.deepEqual(compoundFrame.changes[0].start,composite.command.start);assert.deepEqual(compoundFrame.changes[0].plan,splitPlan);assert.equal(compoundFrame.changes[0].durationMinutes,120);
+    const compoundLock=await t.push(request(13031,{type:'task.plan',id:task,baseRevision:'16',plan:{...splitPlan,locked:true}}));assert.equal(compoundLock.entityRevision,'17');
+    const bypass=await remote.push(request(13032,{type:'task.plan',id:task,baseRevision:'17',plan:splitPlan,start:{kind:'floating',dateTime:'2026-12-07T10:00'}},b));assert.equal(bypass.reason,'plan-locked');assert.equal(bypass.cursor,compoundLock.cursor);
+    const malformed=request(13033,{type:'task.plan',id:task,baseRevision:'17',plan:splitPlan,start:{kind:'date',date:'2026-12-07'}});
+    assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(malformed))+'::jsonb)',true),/invalid task plan/);
+    console.log('V3_COMPOUND_PLAN_OK');
+
 
     }
     console.log('V3_MANUAL_PROGRESS_OK');

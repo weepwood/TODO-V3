@@ -1314,3 +1314,51 @@ test('V3 weekly reflow keeps fixed intervals, checks deadline and revalidates an
  assert.equal((await repo.status()).pending.length,0);
  await assert.rejects(repo.executeWeeklyReflow(q,model.proposal,version,op(2751),clock),/view-changed/);
 }));
+
+test('V3 smart planning respects all-list capacity, deadline, reserve, selected tasks and atomic splitting',()=>use(async(repo,store)=>{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const other={...list,id:id(3100),name:'Other'};
+ const candidate={...task,revision:'2',durationMinutes:120,priority:3,deadline:{kind:'date',date:'2026-12-08'}};
+ const secondary={...task,id:id(3101),durationMinutes:30,title:'Secondary'};
+ const locked={...task,id:id(3102),title:'Locked',plan:{minutes:30,locked:true,segments:[]}};
+ const linked={...task,id:id(3103),title:'Linked',dependsOn:[locked.id]};
+ const overdue={...task,id:id(3104),title:'Past deadline',deadline:{kind:'date',date:'2026-12-06'}};
+ const external={kind:'calendar',id:id(3105),workspaceId:w,revision:'1',title:'Busy',start:{kind:'floating',dateTime:'2026-12-07T09:30'},end:{kind:'floating',dateTime:'2026-12-07T10:00'},archived:false};
+ const fixed={...task,id:id(3106),listId:other.id,title:'Fixed',start:{kind:'floating',dateTime:'2026-12-08T09:00'},durationMinutes:30};
+ const unrelated={...task,id:id(3107),listId:other.id,title:'Excluded other list'};
+ const finished={kind:'focus',id:id(3108),workspaceId:w,revision:'1',taskId:candidate.id,ownerDeviceId:scope.deviceId,startedAt:'2026-12-05T08:00:00.000Z',endedAt:'2026-12-05T08:30:00.000Z',status:'finished'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,other,candidate,secondary,locked,linked,overdue,external,fixed,unrelated,finished]});
+ const week=defaultWeek().map(r=>({...r,start:'09:00',end:'10:30'}));
+ const q={date:'2026-12-07',days:3,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,week,split:true,reserve:10,includeBacklog:true,listId:list.id};
+ const clock=new Date('2026-12-07T08:00').toISOString(),version=(await repo.taskWorkspace(null)).viewVersion;
+ const model=await repo.smartPlanning(q,version,Date.parse(clock));
+ assert.equal(model.blocked,null);
+ const p=model.placements.find(r=>r.id===candidate.id);assert.ok(p);assert.equal(p.parts.reduce((sum,r)=>sum+r.minutes,0),90);assert.ok(p.parts.length>1);
+ assert.deepEqual(p.parts,[{date:'2026-12-07',time:'09:00',minutes:30},{date:'2026-12-07',time:'10:00',minutes:24},{date:'2026-12-08',time:'09:30',minutes:36}]);
+ assert.equal(model.capacity[0].reserved,6);assert.equal(model.capacity[1].reserved,6);
+ assert.ok(model.placements.some(r=>r.id===secondary.id));assert.ok(!model.placements.some(r=>r.id===unrelated.id));
+ for(const row of [locked,linked,overdue])assert.ok(model.skipped.some(r=>r.id===row.id));
+ assert.ok(!(await repo.smartPlanning({...q,split:false},version,Date.parse(clock))).placements.some(r=>r.id===candidate.id));
+ await assert.rejects(repo.executeSmartPlanning(q,model.placements,[unrelated.id],version,op(3100),clock),/预览已变化/);
+ await assert.rejects(repo.executeSmartPlanning(q,model.placements.map(r=>r.id===candidate.id?{...r,parts:[{date:'2026-12-07',time:'09:00',minutes:120}]}:r),[candidate.id],version,op(3100),clock),/预览已变化/);
+ store.failNext();await assert.rejects(repo.executeSmartPlanning(q,model.placements,[candidate.id],version,op(3100),clock),/injected/);
+ assert.deepEqual(await repo.find(candidate.id),candidate);
+ const request=await repo.executeSmartPlanning(q,model.placements,[candidate.id],version,op(3100),clock);
+ assert.equal(request.command.type,'task.plan');assert.equal(request.command.start.dateTime,'2026-12-07T09:00');
+ const row=await repo.find(candidate.id);assert.equal(row.revision,'3');assert.equal(row.durationMinutes,120);assert.equal(row.plan.minutes,30);assert.equal(row.plan.segments.length,2);assert.equal(row.plan.segments.reduce((sum,r)=>sum+r.minutes,0),60);assert.deepEqual(await repo.find(secondary.id),secondary);
+ await repo.receiveReceipt(ack(request,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[row]});
+ assert.equal((await repo.status()).pending.length,0);
+ await assert.rejects(repo.executeSmartPlanning(q,model.placements,[candidate.id],version,op(3101),clock),/view-changed/);
+}));
+
+test('V3 compound task plan validates start and preserves locked schedules',()=>use(async(repo)=>{
+ const plan={minutes:30,segments:[],locked:true};
+ const r=await repo.execute(op(3110),{type:'task.plan',id:task.id,baseRevision:'1',plan,start:{kind:'floating',dateTime:'2026-12-07T09:00'}},at);
+ const locked=await repo.find(task.id);
+ await repo.receiveReceipt(ack(r,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[locked]});
+ const command={type:'task.plan',id:task.id,baseRevision:'2',plan:{...plan,locked:false}};
+ await assert.rejects(repo.execute(op(3111),{...command,start:{kind:'floating',dateTime:'2026-12-07T10:00'}},at),/plan-locked/);
+ for(const bad of [null,{kind:'date',date:'2026-12-07'},{kind:'floating',dateTime:'2026-02-30T09:00'}])await assert.rejects(repo.execute(op(3111),{...command,start:bad},at),/invalid/);
+ await assert.rejects(repo.execute(op(3111),{...command,plan:null,start:{kind:'floating',dateTime:'2026-12-07T09:00'}},at),/invalid/);
+ assert.deepEqual(await repo.find(task.id),locked);
+}));

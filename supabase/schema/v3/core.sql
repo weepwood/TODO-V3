@@ -964,15 +964,15 @@ BEGIN
    END IF;
   END IF;
  ELSIF typ='task.plan' THEN
-  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','plan']) OR (c->'plan'<>'null'::jsonb AND NOT coalesce(todo_v3.valid_task_plan(c->'plan'),false)) THEN RAISE EXCEPTION 'invalid task plan' USING ERRCODE='22023';END IF;
+  IF NOT todo_v3.exact(c- 'start',ARRAY['type','id','baseRevision','plan']) OR (c->'plan'<>'null'::jsonb AND NOT coalesce(todo_v3.valid_task_plan(c->'plan'),false)) OR (c?'start' AND (c->'plan'='null'::jsonb OR c->'start'->>'kind' IS DISTINCT FROM 'floating' OR NOT coalesce(todo_v3.valid_temporal(c->'start'),false))) THEN RAISE EXCEPTION 'invalid task plan' USING ERRCODE='22023';END IF;
   br:=todo_v3.wire_revision(c->'baseRevision');p:=nullif(c->'plan','null'::jsonb);
   SELECT * INTO r FROM todo_v3.tasks WHERE workspace_id=w AND id=target;
   IF NOT FOUND THEN status:='rejected';reason:='task-not-found';
   ELSIF r.revision<>br THEN status:='conflict';reason:='revision-conflict';
   ELSIF r.status<>'pending' THEN status:='conflict';reason:='lifecycle-conflict';
-  ELSIF r.plan->'locked'='true'::jsonb AND (p IS NULL OR (r.plan-'locked') IS DISTINCT FROM (p-'locked')) THEN status:='conflict';reason:='plan-locked';
-  ELSIF r.plan IS DISTINCT FROM p THEN
-   UPDATE todo_v3.tasks SET plan=p,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
+  ELSIF r.plan->'locked'='true'::jsonb AND (p IS NULL OR (r.plan-'locked') IS DISTINCT FROM (p-'locked') OR (c?'start' AND c->'start' IS DISTINCT FROM r.start_value)) THEN status:='conflict';reason:='plan-locked';
+  ELSIF r.plan IS DISTINCT FROM p OR (c?'start' AND c->'start' IS DISTINCT FROM r.start_value) THEN
+   UPDATE todo_v3.tasks SET plan=p,start_value=coalesce(c->'start',r.start_value),revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
    change:=todo_v3.task_json(r);
   END IF;
  ELSIF typ='task.stage' THEN
