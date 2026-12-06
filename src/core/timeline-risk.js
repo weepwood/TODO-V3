@@ -1,6 +1,6 @@
 import {dayKey,shiftDay} from './domain.js';
 import {deadlineEnd} from './deadline.ts';
-import {taskProgress} from './task-progress.ts';
+import {timelineProgress} from './project-timeline.js';
 import {calendarDaysBetween,periodDays} from './task-period.ts';
 import {timelineTaskWindow} from './project-timeline.js';
 import {dependencyTiming} from './timeline-dependencies.js';
@@ -13,12 +13,13 @@ export function projectRisks(tasks,{scope='',periods=false,progress=true,marks=[
  for(const task of tasks){
   if(task.deletedAt||task.status!=='pending'||scope&&task.listId!==scope)continue;
   const reasons=[],add=(level,code,label)=>reasons.push({level,code,label});
-  const span=timelineTaskWindow(task,periods),due=deadlineEnd(task.deadline),hasDue=Number.isFinite(due),milestone=markMap.get(task.id),p=progress?taskProgress(task):null;
+  const span=timelineTaskWindow(task,periods),due=Object.hasOwn(task,'deadlineInstant')?task.deadlineInstant:deadlineEnd(task.deadline),hasDue=Number.isFinite(due),milestone=markMap.get(task.id),p=progress?timelineProgress(task):null;
   const critical=!!criticalIds?.has(task.id);
+  if(!hasDue&&task.deadlineDay)add('watch','deadline-ambiguous','截止时刻无法唯一解析，请在任务详情确认');
   if(hasDue){
    if(due<+now)add('high','deadline-overdue','截止期限已过，任务尚未完成');
    else{
-    if(task.deadline.slice(0,10)<=soon)add('watch','deadline-soon','截止期限在未来 3 天内（含今天）');
+    if((task.deadlineDay??task.deadline.slice(0,10))<=soon)add('watch','deadline-soon','截止期限在未来 3 天内（含今天）');
     if(Number.isFinite(task.duration)&&task.duration>0){
      const minutes=Math.ceil(task.duration*(100-(p??0))/100);
      // Only flag when even continuous wall-clock time is insufficient.
@@ -28,7 +29,7 @@ export function projectRisks(tasks,{scope='',periods=false,progress=true,marks=[
   }
   if(span){
    if(span.kind==='period'){
-    if(hasDue&&span.end>task.deadline.slice(0,10))add('high','period-after-deadline','计划周期结束日晚于截止日期');
+    if(hasDue&&span.end>(task.deadlineDay??task.deadline.slice(0,10)))add('high','period-after-deadline','计划周期结束日晚于截止日期');
     if(milestone&&span.end>milestone)add('watch','period-after-milestone','计划周期结束日晚于本机交付节点');
     if(span.end<today)add('high','period-overdue','执行周期已结束，任务尚未完成');
     else if(span.end<=soon)add('watch','period-soon','周期将在未来 3 天内结束');

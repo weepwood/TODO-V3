@@ -1,4 +1,4 @@
-import {taskProgress} from './task-progress.ts';
+import {timelineProgress} from './project-timeline.js';
 import {timelineTaskWindow} from './project-timeline.js';
 import {calendarDaysBetween} from './task-period.ts';
 export {MAX_MILESTONES,normalizeMilestones,setMilestone,removeMilestone} from './timeline-milestone-preferences.js';
@@ -16,7 +16,7 @@ export function projectPhases(tasks,lists,{scope='',periods=false,progress=true}
   if(t.deletedAt||!['pending','completed'].includes(t.status)||scope&&scope!==t.listId)continue;
   const list=byList.get(t.listId),key=JSON.stringify([t.listId,list?.sections?.some(s=>s.id===t.sectionId)?t.sectionId:null]),g=groups.get(key);if(!g)continue;
   g.total++;if(t.status==='completed')g.completed++;
-  const p=progress?taskProgress(t):null;if(p!==null){g.known++;g.progressSum+=p}
+  const p=progress?timelineProgress(t):null;if(p!==null){g.known++;g.progressSum+=p}
   const span=timelineTaskWindow(t,periods);
   if(!span){g.unscheduled++;continue}
   if(!g.start||span.start<g.start)g.start=span.start;if(!g.end||span.end>g.end)g.end=span.end;

@@ -1507,3 +1507,37 @@ test('bounded calendar window merges both streams without claiming complete when
  assert.equal(window.next,null);assert.equal(window.events.length,55);assert.ok(window.tasks.length>=54);assert.equal(window.examinedEvents,55);assert.equal(window.examinedTasks,55);
  assert.equal((await repo.boardWindow(q,'999')).status,'restart');
 }));
+
+test('V3 original timeline reads all dates and unscheduled tasks with exact progress and scope dependencies',()=>use(async repo=>{
+ const other={...list,id:id(7700),name:'External'};
+ const section={kind:'section',id:id(7701),workspaceId:w,revision:'1',listId:list.id,name:'Phase'};
+ const prerequisite={...task,id:id(7702),listId:other.id,title:'External prerequisite'};
+ const dated={...task,id:id(7703),sectionId:section.id,title:'Dated',start:{kind:'date',date:'2026-12-06'},deadline:{kind:'instant',timestamp:'2027-05-01T12:00:00.000Z'},dependsOn:[prerequisite.id]};
+ const future={...task,id:id(7704),title:'Future',start:{kind:'date',date:'2027-04-01'},manualProgress:25};
+ const checks=[{kind:'checklist',id:id(7705),workspaceId:w,revision:'1',taskId:dated.id,text:'Done',done:true,sortKey:'7fffffffffffffff'},{kind:'checklist',id:id(7706),workspaceId:w,revision:'1',taskId:dated.id,text:'Open',done:false,sortKey:'8fffffffffffffff'}];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,other,section,prerequisite,dated,future,...checks]});
+ const v=(await repo.planningPage({mode:'board',day:'2026-12-06',timeZone:'UTC',listId:null})).viewVersion;
+ const all=await repo.timelineWorkspace(v);assert.equal(all.status,'ok');assert.equal(all.complete,true);assert.equal(all.tasks.length,4);assert.equal(all.progress[dated.id],50);assert.equal(all.progress[future.id],25);assert.equal(all.progress[task.id],null);assert.deepEqual(all.sections,[section]);
+ const scoped=await repo.timelineWorkspace(v,list.id);assert.equal(scoped.complete,true);assert.equal(scoped.tasks.length,3);assert.deepEqual(scoped.related,[prerequisite]);assert.equal(scoped.dependenciesComplete,true);
+ const {timelinePresentation}=await import('../../src/core/v3/timeline.ts');
+ const {timelineProjection,timelineWindow}=await import('../../src/core/project-timeline.js');
+ const {analyzeCPM}=await import('../../src/core/timeline-cpm.js');
+ const {projectRisks}=await import('../../src/core/timeline-risk.js');
+ const {projectPhases}=await import('../../src/core/timeline-phases.js');
+ const data=timelinePresentation(scoped.tasks,scoped.related,scoped.lists,scoped.sections,scoped.progress,'Asia/Tokyo');
+ const result=timelineProjection(data.tasks,timelineWindow('2026-12-06',180),{listId:list.id,periods:false});
+ assert.equal(result.rows.length,2);assert.equal(result.unscheduled.length,1);assert.equal(result.rows.find(r=>r.task.id===dated.id).length,1);assert.equal(result.rows.find(r=>r.task.id===dated.id).progress,50);
+ assert.equal(data.tasks.find(r=>r.id===dated.id).deadlineInstant,Date.parse(dated.deadline.timestamp));
+ assert.equal(projectPhases(data.tasks,data.lists,{scope:list.id}).find(p=>p.label.endsWith('Phase')).total,1);
+ const cpm=analyzeCPM(data.tasks,{scope:list.id,periods:false,assumeOneDay:true});assert.equal(cpm.state,'incomplete');assert.ok(cpm.issues.some(i=>i.type==='external'));
+ assert.ok(projectRisks(data.tasks,{scope:list.id,now:new Date('2027-05-01T12:00:01.000Z')}).rows.find(r=>r.task.id===dated.id).reasons.some(r=>r.code==='deadline-overdue'));
+ assert.equal((await repo.timelineWorkspace('999')).status,'restart');
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.timelineWorkspace(v,null,controller.signal),{name:'AbortError'});
+}));
+test('V3 timeline bounds the global population and never labels truncated progress complete',()=>use(async repo=>{
+ const large=Array.from({length:1000},(_,i)=>({...task,id:id(7800+i),title:'Large '+i}));
+ const checks=Array.from({length:101},(_,i)=>({kind:'checklist',id:id(8900+i),workspaceId:w,revision:'1',taskId:task.id,text:'Check '+i,done:true,sortKey:'7fffffffffffffff'}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...large,...checks]});
+ const v=(await repo.planningPage({mode:'board',day:'2026-12-06',timeZone:'UTC',listId:null})).viewVersion;
+ const result=await repo.timelineWorkspace(v);assert.equal(result.tasks.length,1000);assert.equal(result.complete,false);assert.equal(result.progressComplete,false);assert.equal(result.progress[task.id],null);
+}));

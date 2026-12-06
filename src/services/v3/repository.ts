@@ -917,6 +917,53 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return {...first,tasks,events,boardLists:[...lists.values()],boardTags:[...tags.values()],examinedTasks:examined-examinedEvents,examinedEvents,next:null};
  };
+ const timelineWorkspace=(expected:Cursor,scopeId:EntityId|null=null,signal?:AbortSignal)=>read(async t=>{
+  counter(expected,'cursor');if(scopeId)uuid(scopeId,'entity');signal?.throwIfAborted();
+  const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const catalog=await queryIndex(t,'view-kind:list:',101),lists=new Map<EntityId,ListRow>(),sections=new Map<EntityId,CatalogRow>(),tasks:TaskRow[]=[],related:TaskRow[]=[],progress:Record<string,number|null>={};
+  for(const r of catalog.slice(0,100)){if(r.kind!=='list')throw Error('invalid timeline catalog');lists.set(r.id,r)}
+  const owner=async(id:EntityId)=>{if(lists.has(id))return;const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='list')throw Error('invalid timeline owner');lists.set(id,r)};
+  if(scopeId)await owner(scopeId);
+  const prefix='view-active:'+(scopeId?scopeId+':':''),maxRows=1000,maxBytes=8*1024*1024;
+  let after:string|undefined,bytes=0,complete=true,checkBudget=10000,progressComplete=true,dependenciesComplete=true;
+  while(true){
+   signal?.throwIfAborted();const limit=Math.min(101,maxRows-tasks.length+1),candidates=await t.scan(prefix,limit,after);
+   if(!candidates.length)break;
+   for(const [k,raw] of candidates){
+    signal?.throwIfAborted();
+    if(tasks.length===maxRows){complete=false;break}
+    const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+    if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid timeline index');
+    const size=new TextEncoder().encode(canonical(r)).length;
+    if(bytes+size>maxBytes){complete=false;break}
+    tasks.push(r);bytes+=size;after=k;
+   }
+   if(!complete||candidates.length<limit)break;
+  }
+  const known=new Set(tasks.map(r=>r.id));
+  for(const row of tasks){
+   signal?.throwIfAborted();await owner(row.listId);
+   if(row.sectionId&&!sections.has(row.sectionId)){const r=await get<EntityRow>(t,key('view:',row.sectionId));validateRow(r,space);if(r.kind!=='section'||r.listId!==row.listId)throw Error('invalid timeline section');sections.set(r.id,r)}
+   if(row.status==='completed'){progress[row.id]=100;continue}
+   if(row.manualProgress!==undefined){progress[row.id]=row.manualProgress;continue}
+   if(checkBudget<=0){progressComplete=false;progress[row.id]=null;continue}
+   const cap=Math.min(101,checkBudget),children=await queryIndex(t,'view-child:'+row.id+':checklist:',cap);checkBudget-=children.length;
+   let done=0;for(const r of children){if(r.kind!=='checklist')throw Error('invalid timeline checklist');if(r.done)done++}
+   if(children.length===cap){progressComplete=false;progress[row.id]=null}else progress[row.id]=children.length?Math.floor(100*done/children.length):null;
+  }
+  // Direct prerequisites outside a scoped query must not be mistaken for
+  // missing dependencies (especially by CPM). Do not include them in totals.
+  if(complete)for(const id of new Set(tasks.flatMap(r=>r.dependsOn))){
+   signal?.throwIfAborted();if(known.has(id))continue;
+   if(related.length>=1000){dependenciesComplete=false;break}
+   const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+   if(r.kind!=='task')throw Error('invalid timeline dependency');
+   const size=new TextEncoder().encode(canonical(r)).length;
+   if(bytes+size>maxBytes){dependenciesComplete=false;break}
+   bytes+=size;related.push(r);known.add(id);
+  }
+  return {status:'ok' as const,viewVersion:m.viewVersion,tasks,related,lists:[...lists.values()],sections:[...sections.values()],progress,complete,progressComplete,dependenciesComplete,catalogMore:catalog.length>100,scopeId};
+ });
  const smartLists=(after?:EntityId)=>read(async t=>{
   const m=await meta(t),rows=await queryIndex(t,'view-kind:smart-list:',51,after),tags=await queryIndex(t,'view-kind:tag:',101),lists=await queryIndex(t,'view-kind:list:',101);
   const page=rows.slice(0,50).map(r=>{if(r.kind!=='smart-list')throw Error('invalid smart list index');return r});
@@ -1136,5 +1183,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

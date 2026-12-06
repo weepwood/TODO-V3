@@ -3,7 +3,7 @@ import {normalizeMilestones} from './timeline-milestone-preferences.js';
 // Read-only projection. Calendar-day windows are not reservations or deadlines.
 import {validDate,shiftDay,civilWeekday} from './domain.js';
 import {validTaskPeriod,calendarDaysBetween} from './task-period.ts';
-import {taskProgress} from './task-progress.ts';
+import {taskProgress,validManualProgress} from './task-progress.ts';
 export const TIMELINE_DAYS=28,TIMELINE_PAGE_SIZE=50;
 export function timelineWindow(start,days=TIMELINE_DAYS){
  if(!validDate(start)||!Number.isInteger(days)||days<1||days>366)return null;
@@ -15,6 +15,7 @@ export function timelineTaskWindow(t,periods){
  if(validDate(t.date))return {start:t.date,end:t.date,kind:'plan'};
  return null;
 }
+export function timelineProgress(t){if(t.status==='completed')return 100;if(t.status==='skipped')return null;return Object.hasOwn(t,'recordedProgress')?(typeof t.recordedProgress==='number'&&validManualProgress(t.recordedProgress)?t.recordedProgress:null):taskProgress(t)}
 export function timelineProjection(tasks,window,{listId='',completed=false,periods=false,progress=true}={}){
  const rows=[],unscheduled=[];let outside=0,total=0;
  for(const t of tasks){
@@ -24,7 +25,7 @@ export function timelineProjection(tasks,window,{listId='',completed=false,perio
   if(!span){unscheduled.push(t);continue}
   if(span.start>window.end||span.end<window.start){outside++;continue}
   const start=span.start<window.start?window.start:span.start,end=span.end>window.end?window.end:span.end;
-  rows.push({task:t,...span,offset:calendarDaysBetween(window.start,start),length:calendarDaysBetween(start,end)+1,clippedStart:span.start<window.start,clippedEnd:span.end>window.end,progress:progress?taskProgress(t):null});
+  rows.push({task:t,...span,offset:calendarDaysBetween(window.start,start),length:calendarDaysBetween(start,end)+1,clippedStart:span.start<window.start,clippedEnd:span.end>window.end,progress:progress?timelineProgress(t):null});
  }
  rows.sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end)||a.task.title.localeCompare(b.task.title,'zh-CN',{numeric:true})||a.task.id.localeCompare(b.task.id));
  return {rows,unscheduled,outside,total};

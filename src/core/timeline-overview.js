@@ -1,4 +1,4 @@
-import {taskProgress} from './task-progress.ts';
+import {timelineProgress} from './project-timeline.js';
 export function projectOverview(tasks,{scope='',progress=true}={}){
  const result={total:0,completed:0,doing:0,todo:0,estimated:0,estimatedMinutes:0,covered:0,coveredMinutes:0,weightedProgress:null,completion:null};
  let weighted=0;
@@ -8,7 +8,7 @@ export function projectOverview(tasks,{scope='',progress=true}={}){
   if(t.status==='completed')result.completed++;else if(t.stage==='doing')result.doing++;else result.todo++;
   if(!Number.isFinite(t.duration)||t.duration<=0)continue;
   result.estimated++;result.estimatedMinutes+=t.duration;
-  const p=progress?taskProgress(t):null;
+  const p=progress?timelineProgress(t):null;
   if(p===null)continue;
   result.covered++;result.coveredMinutes+=t.duration;weighted+=t.duration*p;
  }
