@@ -305,3 +305,11 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - Supabase 待部署升级源码 supabase/schema/v3/task-patch-upgrade.sql 使用 CREATE OR REPLACE FUNCTION 替换原有私有 push 函数；不改变表结构、角色、ACL、正式迁移历史或云端数据。隔离数据库从已部署基线和设备管理升级执行该脚本，并与全新安装的 push、device_page、public gateway 定义比较一致。正式发布须先升级服务端函数与 Edge Function，不能将新客户端直接指向尚未升级的旧云端。
 - 验收：537/537 常规、69/69 V3 本地及容量（新增2项原子命令与兼容日志测试）；TypeScript、架构约束、Deno cached-only、Web 构建通过；真实隔离 PostgreSQL / HTTP 综合测试 exit 0，包含严格版本冲突、空值、幂等、字段版本戳、Chromium/WebKit 离线详情一键保存及自动化同任务双属性执行/撤销；Rust 39/39 已执行（6项既有 ignored）；Pages 双浏览器隔离 1/1。回归分别运行，汇总日志打印命令有 zsh 等号扩展错误，已单独复核各实际测试日志均成功。构建仍有既有大 chunk 警告。
 - 限制：一般任务 patch 未新增通用历史撤销接口；自定义状态、手工进度和独立规划时间块仍未迁移。自动化仍只支持本机手动执行，跨设备记录与触发规则待完成；未实测原生真机、真实 OAuth、云端。门禁仍为0/15完整、15部分接入。不推送、不合并、不发布。
+
+## V3 手动及检查项任务进度
+
+- 新增可选 TaskRow.manualProgress（0–100 整数），自动模式不携带该字段；task.patch 的 manualProgress=null 明确清除手动值。原子保存支持八项属性。仅待处理任务允许修改进度，完成/删除/恢复操作保留原值。100% 不隐式完成、不发放积分、不生成重复实例；完成后重复的后继实例继承手动模式并重置为 0，固定周期与模板默认进度仍待补齐。
+- 复用原版 TaskProgressEditor 和 ProgressValue，V3 注入真实汇总和受控草稿，保存使用现有视图/实体版本围栏。详情自动进度跨全部检查项页面，在同一读取事务中计算，分批扫描最多10000项，超过时显示不可计算；不把当前可见100项当作总数。尚未为列表自动进度建立汇总索引，列表只显示已有手动进度；原版功能开关、看板及完整进度展示待迁移。大规模检查项查询的性能仍待专项优化。
+- 待授权数据库升级源码 supabase/schema/v3/task-progress-upgrade.sql 在上一 task-patch-upgrade.sql 后执行，新增 nullable manual_progress 列及约束，替换既有 task_json、life_apply、push；不增加角色权限、RLS 策略、公开端点。已部署基线依次应用三个本地升级脚本后与全新 schema 的相关函数逐字比较一致。旧 V3 客户端严格校验任务行，收到新 manualProgress 字段将拒绝；正式发布前必须协调客户端、Edge Function 与 SQL 版本，禁止未经验证混用。本轮未部署 Supabase；changelog.md 无法读取，参考现有 RLS 官方文档，未宣称完成最新版变更核对或云端 advisor 验收。
+- 新增2项 SQLite 测试：进度取值与回滚、100%生命周期/积分隔离、完成后拒绝编辑、重开/清除和无变化；205项检查项跨页与编辑后的完整汇总。首次测试同游标不同快照被正确拒绝，修正合成 fixture 的游标，未修改验证约束。实际 PostgreSQL/HTTP 验证进度设置、非法值、完成状态围栏、重开清空，完成后重复重置与五设备收敛；Chromium/WebKit 验证原版进度弹层、八属性离线原子保存、重载及同步。
+- 完整 sh tests/v3/check-all.sh exit 0（150.10s）：537/537常规、71/71 V3本地及容量、1/1 PostgreSQL/HTTP 综合、五设备 cursor90/40行、39/39 Rust已执行（6项既有 ignored）、1/1双浏览器 Pages 恢复隔离；TS、架构、Deno cached-only、Web 构建均通过。既有构建资源块警告不影响通过。未运行独立原版进度 E2E、真实 OAuth、原生真机或云端。门禁仍0/15完整、15部分接入；本地提交，不推送、不合并、不发布。

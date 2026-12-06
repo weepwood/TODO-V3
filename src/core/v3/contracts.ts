@@ -29,11 +29,11 @@ export type TaskStatus='pending'|'completed'|'deleted';
 export type TaskFields={title:string;notes:string;priority:Priority};
 export type TaskOrganization={listId:EntityId;sectionId:EntityId|null;parentId:EntityId|null;tagIds:EntityId[];dependsOn:EntityId[];sortKey:string};
 export type TaskTiming={start:TemporalValue|null;deadline:TemporalValue|null;durationMinutes:number};
-export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number}>;
+export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number;manualProgress:number|null}>;
 export const emptyTiming:TaskTiming={start:null,deadline:null,durationMinutes:30};
 const timing=(v:Record<string,unknown>)=>{nullableTemporal(v.start);nullableTemporal(v.deadline);if(!Number.isInteger(v.durationMinutes)||Number(v.durationMinutes)<1||Number(v.durationMinutes)>10080)throw Error('invalid duration')};
 export type Occurrence={seriesId:EntityId;day:string;ruleRevision:Revision;mode:'fixed'|'completion';previousId:EntityId|null;completedOn:string|null};
-export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
+export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
 type BaseRow={id:EntityId;workspaceId:WorkspaceId;revision:Revision};
 export type ListRow=BaseRow&{kind:'list';name:string;folderId:EntityId|null};
 export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string}|{kind:'section';listId:EntityId;name:string});
@@ -174,6 +174,7 @@ export const canonical=(v:unknown):string=>{
  throw Error('non-JSON value');
 };
 export const validText=(v:unknown,max:number,nonblank=false):v is string=>typeof v==='string'&&[...v].length<=max&&!v.includes('\0')&&(!nonblank||v.trim().length>0)&&!(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u).test(v);
+export const validManualProgress=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=100;
 export const validPriority=(v:unknown):v is Priority=>v===0||v===1||v===2||v===3;
 
 export function validateCommand(value:unknown):asserts value is Command{
@@ -285,6 +286,7 @@ export function validateCommand(value:unknown):asserts value is Command{
     case 'start':case 'deadline':nullableTemporal(v);break;
     case 'durationMinutes':if(typeof v!=='number'||!Number.isInteger(v)||v<1||v>10080)throw Error('invalid task patch duration');break;
     case 'points':if(!pointsValue(v))throw Error('invalid task patch points');break;
+    case 'manualProgress':if(v!==null&&!validManualProgress(v))throw Error('invalid manual progress');break;
     default:throw Error('invalid task patch field');
    }
   }
@@ -359,7 +361,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','text','done','sortKey'])||!validText(v.text,1000,true)||typeof v.done!=='boolean'||!validRank(v.sortKey))throw Error('invalid checklist row');
   uuid(v.taskId,'entity');return;
  }
- if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt'])||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
  organization(v);timing(v);if(!pointsValue(v.points))throw Error('invalid task points');
  if(v.occurrence!==null){if(!exact(v.occurrence,['seriesId','day','ruleRevision','mode','previousId','completedOn'])||!civilDay(v.occurrence.day)||!['fixed','completion'].includes(String(v.occurrence.mode))||typeof v.occurrence.mode!=='string'||v.occurrence.mode==='fixed'&&(v.occurrence.previousId!==null||v.occurrence.completedOn!==null)||v.occurrence.completedOn!==null&&!civilDay(v.occurrence.completedOn)||v.occurrence.previousId===v.id)throw Error('invalid occurrence');uuid(v.occurrence.seriesId,'entity');nullableId(v.occurrence.previousId);counter(v.occurrence.ruleRevision,'revision');if(v.occurrence.mode==='completion'&&(v.status==='completed'&&v.occurrence.completedOn===null||v.status==='pending'&&v.occurrence.completedOn!==null))throw Error('invalid completion occurrence lifecycle')}
  if(v.status==='pending'?(v.completedAt!==null||v.deletedAt!==null):v.status==='completed'?(!instant(v.completedAt)||v.deletedAt!==null):v.status==='deleted'?(!instant(v.deletedAt)||v.completedAt!==null&&!instant(v.completedAt)):true)throw Error('invalid lifecycle');

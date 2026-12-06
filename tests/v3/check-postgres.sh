@@ -18,13 +18,14 @@ psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE v3_untrusted NOLOGIN NOBYPASSRLS; CRE
 psql -X -1 -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/migrations/20261205192020_todo_v3_initial_cloud_schema.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/device-management-upgrade.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-patch-upgrade.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-progress-upgrade.sql"
 # Fresh installations must expose exactly the same new gateway and roster.
 psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE v3_fresh"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/core.sql"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/backend-role.sql"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/edge-gateway.sql"
 for db in postgres v3_fresh; do
- PGDATABASE="$db" psql -X -At -v ON_ERROR_STOP=1 -c "SELECT pg_get_functiondef('todo_v3.push(uuid,jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync(uuid,text,jsonb)'::regprocedure);" > "$base/$db.functions"
+ PGDATABASE="$db" psql -X -At -v ON_ERROR_STOP=1 -c "SELECT pg_get_functiondef('todo_v3.life_apply(uuid,uuid,jsonb,timestamp with time zone)'::regprocedure); SELECT pg_get_functiondef('todo_v3.task_json(todo_v3.tasks)'::regprocedure); SELECT pg_get_functiondef('todo_v3.push(uuid,jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync(uuid,text,jsonb)'::regprocedure);" > "$base/$db.functions"
 done
 cmp "$base/postgres.functions" "$base/v3_fresh.functions"
 echo V3_DEPLOYED_SCHEMA_UPGRADE_PARITY_OK

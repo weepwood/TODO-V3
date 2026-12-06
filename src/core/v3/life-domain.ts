@@ -92,7 +92,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const finished:TaskRow={...row,revision:version(row),updatedAt:completedAt,status:'completed',completedAt,occurrence:{...row.occurrence,completedOn:c.completedOn}};
   if(!c.nextId||!day)return ok(finished);
   if(get(series.listId)?.kind!=='list')return reject('list-not-found');
-  const successor:TaskRow={id:c.nextId,workspaceId:space,revision:counter('1','revision'),kind:'task',...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:day},title:series.title,notes:series.notes,priority:series.priority,points:0,occurrence:{seriesId:series.id,day,ruleRevision:series.revision,mode:'completion',previousId:row.id,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
+  const successor:TaskRow={id:c.nextId,workspaceId:space,revision:counter('1','revision'),kind:'task',...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:day},title:series.title,notes:series.notes,priority:series.priority,points:0,...(row.manualProgress!==undefined?{manualProgress:0}:{}),occurrence:{seriesId:series.id,day,ruleRevision:series.revision,mode:'completion',previousId:row.id,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
   return ok(finished,successor);
  }
  case 'task.points':

@@ -1134,3 +1134,40 @@ test('V3 workflow combines date and priority in one task revision and supports p
  assert.doesNotThrow(()=>validateWorkflowJournal(legacy));
  assert.throws(()=>validateWorkflowJournal({...legacy,operation:{...legacy.operation,command:{...legacy.operation.command,patch:{priority:2}}}}),/journal command mismatch/);
 }));
+
+test('V3 manual progress is an independent bounded attribute; 100 percent does not complete tasks or grant points',()=>use(async(repo,store)=>{
+ const {patchTask,taskFields,taskTiming}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const command={type:'task.patch',id:task.id,baseRevision:'1',patch:{manualProgress:100,points:20}};
+ for(const value of [-1,101,0.5,'50',true,undefined])assert.throws(()=>validateCommand({...command,patch:{manualProgress:value}}));
+ assert.throws(()=>validateRow({...task,manualProgress:null},w));
+ assert.throws(()=>validateRow({...task,manualProgress:101},w));
+ store.failNext();await assert.rejects(repo.execute(op(2301),command,at),/injected/);
+ assert.deepEqual(await repo.find(task.id),task);
+ const staged=await repo.execute(op(2301),command,at);const row=await repo.find(task.id);
+ assert.equal(row.manualProgress,100);assert.equal(row.status,'pending');assert.equal(row.completedAt,null);assert.equal(await repo.pointsBalance(),0);assert.equal(row.revision,'2');
+ await repo.receiveReceipt(ack(staged,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[row]});
+ const complete=await repo.execute(op(2302),{type:'task.complete',id:task.id,baseRevision:'2'},at);const finished=await repo.find(task.id);
+ assert.equal(finished.manualProgress,100);assert.equal(await repo.pointsBalance(),20);
+ await repo.receiveReceipt(ack(complete,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[finished]});
+ await assert.rejects(repo.execute(op(2303),{type:'task.patch',id:task.id,baseRevision:'3',patch:{manualProgress:null}},at),/lifecycle-conflict/);
+ const reopen=await repo.execute(op(2303),{type:'task.reopen',id:task.id,baseRevision:'3'},at);
+ const reopened=await repo.find(task.id);assert.equal(reopened.manualProgress,100);assert.equal(await repo.pointsBalance(),0);
+ await repo.receiveReceipt(ack(reopen,'3','4'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[reopened]});
+ const clear=patchTask(reopened,taskFields(reopened),taskTiming(reopened),20,null);
+ assert.deepEqual(clear.patch,{manualProgress:null});
+ const clearing=await repo.execute(op(2304),clear,at),cleared=await repo.find(task.id);assert.equal(Object.hasOwn(cleared,'manualProgress'),false);
+ await repo.receiveReceipt(ack(clearing,'4','5'));await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[cleared]});
+ assert.equal(patchTask(cleared,taskFields(cleared),taskTiming(cleared),20,null),null);
+}));
+
+test('V3 checklist progress uses all pages, not the currently displayed 100 rows',()=>use(async(repo)=>{
+ const children=Array.from({length:205},(_,i)=>({kind:'checklist',id:id(2400+i),workspaceId:w,revision:'1',taskId:task.id,text:'Check '+i,done:i>=100,sortKey:'7fffffffffffffff'}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...children]});
+ const first=await repo.taskDetail(task.id);
+ assert.equal(first.checklist.length,100);assert.equal(first.checklist.filter(c=>c.done).length,0);
+ assert.deepEqual(first.checklistSummary,{total:205,done:105});
+ const second=await repo.taskDetail(task.id,first.nextChecklist);
+ assert.deepEqual(second.checklistSummary,first.checklistSummary);
+ await repo.execute(op(2305),{type:'checklist.edit',id:children[0].id,baseRevision:'1',text:children[0].text,done:true,sortKey:children[0].sortKey},at);
+ assert.deepEqual((await repo.taskDetail(task.id)).checklistSummary,{total:205,done:106});
+}));

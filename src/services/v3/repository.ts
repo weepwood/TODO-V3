@@ -800,6 +800,21 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return {viewVersion:m.viewVersion,rows:page,next:rows.length>50?page.at(-1)!.id:null,tags:tags.slice(0,100),lists:lists.slice(0,100),tagsTruncated:tags.length>100,listsTruncated:lists.length>100,related:[...refs.values()]};
  });
+ // Aggregate all checklist pages, never derive the percentage from a
+ // visible page. A bounded exceptional result is explicit, not zero.
+ const checklistSummary=async(t:RecordTransaction,id:EntityId)=>{
+  const prefix='view-child:'+id+':checklist:';let after:EntityId|undefined,total=0,done=0;
+  for(;;){
+   const rows=await queryIndex(t,prefix,201,after);
+   for(const row of rows.slice(0,200)){
+    if(row.kind!=='checklist'||row.taskId!==id)throw Error('invalid checklist summary');
+    total++;if(row.done)done++;
+    if(total>10000)return null;
+   }
+   if(rows.length<=200)return {total,done};
+   after=rows[199].id;
+  }
+ };
  const taskDetail=(id:EntityId,checklistAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t);
   const task=await get<EntityRow>(t,key('view:',id));if(task===undefined||task.kind==='task-tombstone')return null;
@@ -809,7 +824,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const checklist:ChecklistRow[]=all.slice(0,100).map(r=>{if(r.kind!=='checklist')throw Error('invalid checklist');return r});
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
-  return {viewVersion:m.viewVersion,task,list,checklist,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:await checklistSummary(t,id),nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
  });
  const taskOrganization=(id:EntityId,tagAfter?:EntityId,sectionAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);

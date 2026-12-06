@@ -138,9 +138,14 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  if(c.type==='task.complete'&&row.status!=='pending'||c.type==='task.reopen'&&row.status!=='completed'||c.type==='task.restore'&&row.status!=='deleted')return conflict('lifecycle-conflict');
  const n=next(row);
  switch(c.type){
- case 'task.patch':
-  if(Object.entries(c.patch).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v)))return accepted();
-  Object.assign(n,c.patch);break;
+ case 'task.patch':{
+  const {manualProgress,...fields}=c.patch;
+  if(manualProgress!==undefined&&row.status!=='pending')return conflict('lifecycle-conflict');
+  if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress))return accepted();
+  Object.assign(n,fields);
+  if(manualProgress===null)delete n.manualProgress;else if(manualProgress!==undefined)n.manualProgress=manualProgress;
+  break;
+ }
  case 'task.edit':case 'task.undoEdit':
   if(Object.entries(c.patch).every(([k,v])=>row[k as keyof typeof row]===v))return accepted();
   Object.assign(n,c.patch);break;

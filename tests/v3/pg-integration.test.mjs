@@ -257,8 +257,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await stage(351,{type:'series.materialize',id:id(351),seriesId:completionSeries,seriesRevision:'1',day:'2026-12-01'});
   assert.equal((await direct(352,{type:'task.complete',id:id(351),baseRevision:'1'})).reason,'series-advance-required');
   assert.equal((await direct(353,{type:'series.materialize',id:id(353),seriesId:completionSeries,seriesRevision:'1',day:'2026-12-01'})).reason,'occurrence-exists');
+  await stage(359,{type:'task.patch',id:id(351),baseRevision:'1',patch:{manualProgress:100}});
+  assert.equal((await repos[0].find(id(351))).status,'pending');
   for(let i=1;i<5;i++)await engines[i].sync();
-  const advance={type:'series.advance',id:id(351),baseRevision:'1',seriesRevision:'1',completedOn:'2026-12-05',nextId:id(354)};
+  const advance={type:'series.advance',id:id(351),baseRevision:'2',seriesRevision:'1',completedOn:'2026-12-05',nextId:id(354)};
   const prevCursor=(await repos[0].status()).cursor;
   const firstAdvance=await repos[0].execute(op(354),advance,iso);
   await repos[1].execute(op(355),{...advance,nextId:id(355)},iso);
@@ -271,11 +273,11 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await engines[0].sync();await engines[1].sync();
   const advanceFrame=await transports[0].pull(prevCursor,1);assert.equal(advanceFrame.commits[0].changes.length,2);
   assert.equal((await repos[1].status()).pending[0].receipt.status,'conflict');await repos[1].discardRejected();
-  assert.equal((await repos[1].find(id(354))).occurrence.previousId,id(351));assert.equal((await repos[1].find(id(354))).occurrence.day,'2026-12-07');
+  assert.equal((await repos[1].find(id(354))).manualProgress,0);assert.equal((await repos[1].find(id(351))).manualProgress,100);assert.equal((await repos[1].find(id(354))).occurrence.previousId,id(351));assert.equal((await repos[1].find(id(354))).occurrence.day,'2026-12-07');
   assert.equal(await repos[1].find(id(355)),undefined);
   await stage(356,{type:'series.advance',id:id(354),baseRevision:'1',seriesRevision:'1',completedOn:'2026-12-07',nextId:null});
   assert.equal((await repos[0].find(id(354))).status,'completed');
-  assert.equal((await direct(357,{type:'task.reopen',id:id(351),baseRevision:'2'})).reason,'series-advance-required');
+  assert.equal((await direct(357,{type:'task.reopen',id:id(351),baseRevision:'3'})).reason,'series-advance-required');
   assert.equal((await direct(358,{type:'series.edit',id:completionSeries,baseRevision:'1',...completionRule,frequency:'daily',archived:false})).reason,'series-mode-immutable');
   for(let i=1;i<5;i++)await engines[i].sync();
   console.log('V3_COMPLETION_CHAIN_OK');
@@ -544,10 +546,15 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('优先级',{exact:true}).selectOption('2');
     await page.getByLabel('开始类型').selectOption('date');await page.getByLabel('开始',{exact:true}).fill('2026-12-06');
     await page.getByLabel('积分',{exact:true}).fill('20');
+    await page.getByRole('button',{name:'任务进度',exact:true}).click();
+    await page.getByRole('button',{name:'手动 · 百分比',exact:true}).click();
+    await page.getByLabel('手动任务进度',{exact:true}).fill('100');
+    await page.getByLabel('手动任务进度',{exact:true}).press('Enter');
+    await page.getByRole('button',{name:'完成设置',exact:true}).click();
     await page.getByRole('button',{name:'保存全部任务属性',exact:true}).click();
     await page.getByRole('button',{name:'Offline edited',exact:true}).waitFor();
     const atomicDraft=await page.evaluate(async()=>{const app=window.ui.app,l=(await app.listCatalog('list')).find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0]});
-    assert.equal(atomicDraft.revision,'2');assert.equal(atomicDraft.priority,2);assert.equal(atomicDraft.points,20);assert.equal(atomicDraft.start.date,'2026-12-06');
+    assert.equal(atomicDraft.revision,'2');assert.equal(atomicDraft.manualProgress,100);assert.equal(atomicDraft.status,'pending');assert.equal(atomicDraft.priority,2);assert.equal(atomicDraft.points,20);assert.equal(atomicDraft.start.date,'2026-12-06');
     await page.getByLabel('新检查项').fill('Review');await page.getByRole('button',{name:'添加',exact:true}).click();
     await page.getByLabel('检查项 Review').click();
     await page.waitForFunction(()=>document.querySelector('input[aria-label="检查项 Review"]')?.checked===true);
@@ -564,7 +571,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     let authority=(await remote.bootstrap()).rows.find(r=>r.id===localId);
-    assert.equal(authority.title,'Offline edited');assert.equal(authority.notes,'Persistent notes');assert.equal(authority.points,20);
+    assert.equal(authority.manualProgress,100);assert.equal(authority.status,'pending');assert.equal(authority.title,'Offline edited');assert.equal(authority.notes,'Persistent notes');assert.equal(authority.points,20);
     // Keep unsaved editor content while applying a remote commit.
     await page.getByLabel('任务标题').fill('Unsaved draft');
     assert.equal((await remote.push({protocolVersion:1,...remoteScope,operationId:op(n*100),predecessor:null,command:{type:'task.edit',id:localId,baseRevision:authority.revision,patch:{title:'Remote title'}}})).status,'accepted');
@@ -1516,6 +1523,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const malformedPatch=request(13013,{type:'task.patch',id:task,baseRevision:'5',patch:{status:'completed'}});
     assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(malformedPatch))+'::jsonb)',true),/invalid task patch/);
     assert.equal((await t.bootstrap()).cursor,clear.cursor);
+    const progress=await t.push(request(13014,{type:'task.patch',id:task,baseRevision:'5',patch:{manualProgress:100}}));
+    assert.equal(progress.status,'accepted');assert.equal(progress.entityRevision,'6');
+    const work=(await t.bootstrap()).rows.find(r=>r.id===task);
+    assert.equal(work.manualProgress,100);assert.equal(work.status,'pending');assert.equal(work.completedAt,null);
+    const invalidProgress=request(13015,{type:'task.patch',id:task,baseRevision:'6',patch:{manualProgress:101}});
+    assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(invalidProgress))+'::jsonb)',true),/integer out of range/);
+    const complete=await t.push(request(13016,{type:'task.complete',id:task,baseRevision:'6'}));assert.equal(complete.entityRevision,'7');
+    const blocked=await t.push(request(13017,{type:'task.patch',id:task,baseRevision:'7',patch:{manualProgress:null}}));assert.equal(blocked.status,'conflict');assert.equal(blocked.cursor,complete.cursor);
+    assert.equal((await t.push(request(13018,{type:'task.reopen',id:task,baseRevision:'7'}))).entityRevision,'8');
+    const clearedProgress=await t.push(request(13019,{type:'task.patch',id:task,baseRevision:'8',patch:{manualProgress:null}}));assert.equal(clearedProgress.entityRevision,'9');
+    assert.equal(Object.hasOwn((await t.bootstrap()).rows.find(r=>r.id===task),'manualProgress'),false);
+    console.log('V3_MANUAL_PROGRESS_OK');
     console.log('V3_STRICT_TASK_PATCH_OK');
     console.log('V3_MIXED_TRANSACTION_OK');
    }finally{store.destroy()}

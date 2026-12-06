@@ -1,3 +1,4 @@
+import {TaskProgressEditor,ProgressValue} from '../TaskProgress.jsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
 import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,PanelLeftClose,PanelLeftOpen,Target,ChartNoAxesCombined,Workflow,Search,Menu as MenuIcon,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical} from 'lucide-react';
@@ -96,37 +97,40 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  const task=detail.task;
  const [organizationOpen,setOrganizationOpen]=useState(false),[extensionsOpen,setExtensionsOpen]=useState(false),[extensionsDirty,setExtensionsDirty]=useState(false),[notesExpanded,setNotesExpanded]=useState(false);
  const execute=(c:Command)=>app.executeFromView(c,detail.viewVersion);
- const [base,setBase]=useState(task),[fields,setFields]=useState<TaskFields>(()=>taskFields(task)),[timing,setTiming]=useState<TaskTiming>(()=>taskTiming(task)),[points,setPoints]=useState(String(task.points)),[item,setItem]=useState('');
- const dirty=canonical(fields)!==canonical(taskFields(base))||canonical(timing)!==canonical(taskTiming(base))||points!==String(base.points);
+ const [base,setBase]=useState(task),[fields,setFields]=useState<TaskFields>(()=>taskFields(task)),[timing,setTiming]=useState<TaskTiming>(()=>taskTiming(task)),[points,setPoints]=useState(String(task.points)),[progress,setProgress]=useState<number|null>(task.manualProgress??null),[item,setItem]=useState('');
+ const dirty=canonical(fields)!==canonical(taskFields(base))||canonical(timing)!==canonical(taskTiming(base))||points!==String(base.points)||progress!==(base.manualProgress??null);
  const [awaitView,setAwaitView]=useState<Cursor|null>(null);
  const waiting=awaitView!==null&&BigInt(detail.viewVersion)<=BigInt(awaitView);
  const stale=!waiting&&taskEditFingerprint(task)!==taskEditFingerprint(base);
  const unsaved=dirty||!!item.trim()||extensionsDirty||notesExpanded;
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
- const reset=(row:TaskRow)=>{setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points))};
+ const reset=(row:TaskRow)=>{setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
  useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
  const blocked=busy||waiting||stale||task.status==='deleted';
  // Forms can be saved individually without losing the other draft sections.
- const commit=async(kind:'fields'|'timing'|'points'|'all')=>{
+ const commit=async(kind:'fields'|'timing'|'points'|'progress'|'all')=>{
   await run(async()=>{
    let command:Command|null=null;
    if(kind==='fields')command=editTask(base,fields);
    if(kind==='timing')command=scheduleTask(base,timing);
    if(kind==='points'){const n=Number(points);if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');if(n!==base.points)command={type:'task.points',id:base.id,baseRevision:base.revision,points:n}}
+   if(kind==='progress'&&progress!==(base.manualProgress??null))command={type:'task.patch',id:base.id,baseRevision:base.revision,patch:{manualProgress:progress}};
    if(kind==='all'){
     const n=Number(points);
     if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');
-    command=patchTask(base,fields,timing,n);
+    command=patchTask(base,fields,timing,n,progress);
    }
    if(!command)return;
    await execute(command);
    // Only advance to our predicted revision. Do not silently rebase other
    // unsaved sections onto a newer remote row. The next read validates it.
-   const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='all'?{...fields,...timing,points:Number(points)}:kind==='fields'?fields:kind==='timing'?timing:{points:Number(points)})};
+   const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='all'?{...fields,...timing,points:Number(points)}:kind==='fields'?fields:kind==='timing'?timing:kind==='points'?{points:Number(points)}:{})};
+   if(kind==='progress'||kind==='all'){if(progress===null)delete expected.manualProgress;else expected.manualProgress=progress}
    setAwaitView(detail.viewVersion);setBase(expected);
    if(kind==='fields'||kind==='all')setFields(taskFields(expected));
    if(kind==='timing'||kind==='all')setTiming(taskTiming(expected));
    if(kind==='points'||kind==='all')setPoints(String(expected.points));
+   if(kind==='progress'||kind==='all')setProgress(expected.manualProgress??null);
   });
  };
  const guardClose=()=>{if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))onClose()};
@@ -149,6 +153,11 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     <Button type="submit" disabled={blocked||canonical(timing)===canonical(taskTiming(base))}>保存计划</Button>
    </form>
    <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
+   <div className="v3-form">
+    <h3>任务进度</h3>
+    <TaskProgressEditor task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable disabled={blocked||task.status!=='pending'} onChange={(value:number|undefined,expected:number|undefined)=>{if(!blocked&&task.status==='pending'&&(progress??undefined)===expected)setProgress(value??null)}}/>
+    {task.status==='pending'&&<Button disabled={blocked||progress===(base.manualProgress??null)} onClick={()=>void commit('progress')}>保存进度</Button>}
+   </div>
    <div className="v3-actions"><Button variant="primary" disabled={blocked||notesExpanded||!dirty||!fields.title.trim()} onClick={()=>void commit('all')}>保存全部任务属性</Button></div>
    <div className="v3-form">
     <label>所属清单<select aria-label="移动任务" disabled={blocked||dirty} value={task.listId} onChange={e=>{const target=lists.find(l=>l.id===e.target.value);if(target){const c=moveTask(task,target.id);if(c)void run(()=>execute(c))}}}>{!lists.some(l=>l.id===task.listId)&&<option value={task.listId}>{detail.list.name}</option>}{lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
@@ -392,7 +401,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {activePage&&<div aria-label="任务列表">{activePage.rows.map(t=><ContextMenu key={t.id} items={rowItems(t)} disabled={compact||busy||reading} className="task-action-menu"><div data-row-id={t.id} className={'task-row '+(selected===t.id?'selected ':'')+(t.status!=='pending'?'historical':'')}>
      {!trash&&t.status==='pending'&&t.occurrence?.mode!=='completion'&&<Checkbox aria-label={'选择 '+t.title} checked={checked.includes(t.id)} disabled={busy||reading} onChange={e=>setChecked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/>}
      <TaskCompletionButton priority={t.priority} taskTitle={t.title} status={t.status} title={undefined} disabled={busy||reading||!!readError||t.status==='deleted'||t.occurrence?.mode==='completion'} onClick={()=>{if(selected===t.id&&draftDirty.current){setError('请先保存或放弃详情中的草稿');return}void run(()=>execute({type:t.status==='completed'?'task.reopen':'task.complete',id:t.id,baseRevision:t.revision}))}}/>
-     {inlineId===t.id?<InlineTitle caret={null} value={t.title} onCommit={(title:string)=>{if(inlineBase?.revision!==t.revision){setError('任务版本已变化，请重新打开标题编辑。');setInlineId(null);return}if(title.trim()&&title!==t.title)updateRow(t,{type:'task.edit',id:t.id,baseRevision:inlineBase.revision,patch:{title:title.trim()}});else setInlineId(null)}} onClose={()=>setInlineId(null)}/>:<button type="button" className="task-body" data-task-id={t.id} aria-pressed={selected===t.id} onDoubleClick={()=>{if(t.status==='pending'&&!busy&&!reading&&!(selected===t.id&&draftDirty.current))setInlineId(t.id)}} onClick={()=>{if(selected!==t.id)open(t.id)}}><span><TaskRowTitle title={t.title} editable={t.status==='pending'}/></span></button>}<div className="task-row-meta">{t.start&&<span className="task-date">{temporalLabel(t.start)}</span>}{t.points!==0&&<span className="task-points">{t.points} 分</span>}</div><Menu items={rowItems(t)} trigger={<button className="icon-button task-more" aria-label={'任务操作 '+t.title} disabled={busy||reading}><MoreHorizontal size={18}/></button>} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined} className="task-action-menu"/>
+     {inlineId===t.id?<InlineTitle caret={null} value={t.title} onCommit={(title:string)=>{if(inlineBase?.revision!==t.revision){setError('任务版本已变化，请重新打开标题编辑。');setInlineId(null);return}if(title.trim()&&title!==t.title)updateRow(t,{type:'task.edit',id:t.id,baseRevision:inlineBase.revision,patch:{title:title.trim()}});else setInlineId(null)}} onClose={()=>setInlineId(null)}/>:<button type="button" className="task-body" data-task-id={t.id} aria-pressed={selected===t.id} onDoubleClick={()=>{if(t.status==='pending'&&!busy&&!reading&&!(selected===t.id&&draftDirty.current))setInlineId(t.id)}} onClick={()=>{if(selected!==t.id)open(t.id)}}><span><TaskRowTitle title={t.title} editable={t.status==='pending'}/></span></button>}<div className="task-row-meta">{t.start&&<span className="task-date">{temporalLabel(t.start)}</span>}{t.manualProgress!==undefined&&<ProgressValue task={t} compact/>}{t.points!==0&&<span className="task-points">{t.points} 分</span>}</div><Menu items={rowItems(t)} trigger={<button className="icon-button task-more" aria-label={'任务操作 '+t.title} disabled={busy||reading}><MoreHorizontal size={18}/></button>} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined} className="task-action-menu"/>
      {t.status==='deleted'?<Button compact disabled={busy} onClick={()=>void run(()=>execute({type:'task.restore',id:t.id,baseRevision:t.revision}))}>恢复</Button>:<button className="icon-button" disabled={busy||reading||!!readError} aria-label={'移入回收站 '+t.title} onClick={()=>{if(selected===t.id&&draftDirty.current){setError('请先保存或放弃详情中的草稿');return}void run(()=>execute({type:'task.delete',id:t.id,baseRevision:t.revision}))}}><Trash2 size={15}/></button>}
     </div></ContextMenu>)}</div>}
     {activePage&&<div className="v3-actions"><Button disabled={busy||reading||tokens.length===1} onClick={()=>setTokens(t=>t.slice(0,-1))}><ChevronLeft size={14}/>上一页</Button><small>第 {tokens.length} 页{(query?.kind==='browse'||query?.kind==='smart'||query?.kind==='search')?' · 检查 '+activePage.examined+' 条':''}</small><Button disabled={busy||reading||!activePage.next} onClick={()=>setTokens(t=>[...t,activePage.next!])}>下一页<ChevronRight size={14}/></Button></div>}

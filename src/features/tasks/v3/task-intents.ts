@@ -61,9 +61,9 @@ export function reorderList(list:ListRow,rows:readonly TaskRow[]):Command{
 }
 
 // Only include changed attributes; unedited times retain their exact kind.
-export function patchTask(base:TaskRow,fields:TaskFields,timing:TaskTiming,points:number):Command|null{
- const draft={...fields,...timing,points};
- const patch=Object.fromEntries(Object.entries(draft).filter(([k,v])=>canonical(base[k as keyof TaskRow])!==canonical(v))) as TaskPatch;
+export function patchTask(base:TaskRow,fields:TaskFields,timing:TaskTiming,points:number,manualProgress:number|null=base.manualProgress??null):Command|null{
+ const draft={...fields,...timing,points,manualProgress};
+ const patch=Object.fromEntries(Object.entries(draft).filter(([k,v])=>canonical(k==='manualProgress'?base.manualProgress??null:base[k as keyof TaskRow])!==canonical(v))) as TaskPatch;
  if(!Object.keys(patch).length)return null;
  const command:Command={type:'task.patch',id:base.id,baseRevision:base.revision,patch};
  validateCommand(command);return command;
