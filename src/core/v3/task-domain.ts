@@ -141,8 +141,9 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
    if(c.type==='section.create')return accepted({...base,kind:'section',listId:c.listId,name:c.name});
    const parent=c.parent?get(c.parent.id):undefined;
    if(c.initial?.sectionId){const section=get(c.initial.sectionId);if(section?.kind!=='section'||section.listId!==c.listId)return rejected('section-not-found')}
+   if(c.initial?.tagIds?.some(id=>get(id)?.kind!=='tag'))return rejected('tag-not-found');
    if(c.parent&&(parent?.kind!=='task'||parent.status!=='pending'||parent.listId!==c.listId||parent.revision!==c.parent.revision))return conflict('parent-conflict');
-   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,...(c.initial?{durationMinutes:c.initial.durationMinutes,points:c.initial.points,start:c.initial.startDate?{kind:'date' as const,date:c.initial.startDate}:null,...(c.initial.sectionId!==undefined?{sectionId:c.initial.sectionId}:{})}:{}),occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,...(c.initial?{durationMinutes:c.initial.durationMinutes,points:c.initial.points,start:c.initial.start??(c.initial.startDate?{kind:'date' as const,date:c.initial.startDate}:null),...(c.initial.tagIds?{tagIds:[...c.initial.tagIds].sort()}:{}),...(c.initial.sectionId!==undefined?{sectionId:c.initial.sectionId}:{})}:{}),occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
   }
   return rejected('unsupported command');
  }

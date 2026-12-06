@@ -2102,3 +2102,39 @@ test('bulk priority uses a single bounded transaction and preserves unselected t
  assert.equal((await repo.find(task.id)).priority,3);assert.equal((await repo.find(second.id)).priority,3);
  assert.equal((await repo.find(second.id)).title,'Second');assert.equal((await repo.status()).pending.length,1);
 }));
+
+test('copy task content with rich initial fields and checklist is atomic, isolated and revision fenced',()=>use(async(repo,store)=>{
+ const {duplicateTaskCommand,duplicateTaskFromView}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const tag={kind:'tag',id:id(90),workspaceId:w,revision:'1',name:'Copy tag'},section={kind:'section',id:id(91),workspaceId:w,revision:'1',listId:list.id,name:'Copy group'};
+ const source={...task,revision:'2',tagIds:[tag.id],sectionId:section.id,start:{kind:'floating',dateTime:'2026-12-10T09:30'},manualProgress:50,points:3};
+ const check={kind:'checklist',id:id(92),workspaceId:w,revision:'1',taskId:task.id,text:'done before',done:true,sortKey:'1000000000000000'};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,source,tag,section,check]});
+ const offline={bootstrap(){throw Error('offline')},push(){throw Error('offline')},pull(){throw Error('offline')},ack(){throw Error('offline')}};
+ const app=await openV3Application(store,scope,offline,()=>at),detail=await app.taskDetail(task.id);
+ const command=duplicateTaskCommand(source,[check],1,id(93),()=>id(94));
+ assert.throws(()=>duplicateTaskCommand(source,[check],50,id(93),()=>id(94)),/不完整/);
+ assert.throws(()=>validateCommand({...command.commands[0],initial:{...command.commands[0].initial,startDate:'2026-12-10'}}),/ambiguous/);
+ store.failNext();await assert.rejects(repo.execute(op(90),command,at),/injected/);
+ assert.equal(await repo.find(id(93)),undefined);assert.equal(await repo.find(id(94)),undefined);
+ await duplicateTaskFromView(app,source,detail.viewVersion,id(93),()=>id(94));
+ const copy=await repo.find(id(93));assert.equal(copy.title,'Task（副本）');assert.deepEqual(copy.start,source.start);assert.deepEqual(copy.tagIds,[tag.id]);assert.equal(copy.sectionId,section.id);assert.equal(copy.points,3);assert.equal(copy.manualProgress,undefined);assert.equal(copy.occurrence,null);
+ assert.equal((await repo.find(id(94))).done,false);assert.deepEqual(await repo.find(task.id),source);assert.deepEqual(await repo.find(check.id),check);
+ await assert.rejects(duplicateTaskFromView(app,source,detail.viewVersion,id(95),()=>id(96)),/view-changed/);
+ const bad={...command.commands[0],id:id(97),initial:{...command.commands[0].initial,tagIds:[id(999)]}};
+ await assert.rejects(repo.execute(op(97),bad,at),/tag-not-found/);assert.equal(await repo.find(id(97)),undefined);
+}));
+test('parsed batch capture honors explicit metadata and defaults with one bounded transaction',()=>use(async(repo,store)=>{
+ const {parsedCaptureCommand,parsedCapturePreview,saveCaptureDefaults}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const prefs=memoryPreferences();saveCaptureDefaults(prefs,list.id,{duration:45,priority:1,points:5,date:'tomorrow',reminderTime:'20:00'});
+ const text='Read 明天 09:30 !3 积分2\nReview',now=Date.parse(at);let seq=100;
+ const rows=parsedCapturePreview(prefs,list.id,'2026-12-05',text,now);
+ assert.equal(rows[0].initial.start.dateTime,'2026-12-06T09:30');assert.equal(rows[0].initial.points,2);assert.equal(rows[0].priority,3);
+ assert.equal(rows[1].initial.startDate,'2026-12-06');assert.equal(rows[1].priority,1);assert.equal(rows[1].initial.points,5);
+ assert.throws(()=>parsedCapturePreview(prefs,list.id,'2026-12-05',Array(26).fill('Task').join('\n'),now),/50条记录/);
+ const command=parsedCaptureCommand(prefs,list.id,'2026-12-05',text,()=>id(seq++),now);assert.equal(command.commands.length,4);
+ store.failNext();await assert.rejects(repo.execute(op(100),command,at),/injected/);assert.equal(await repo.find(id(100)),undefined);
+ await repo.execute(op(100),command,at);
+ assert.deepEqual((await repo.find(id(100))).start,{kind:'floating',dateTime:'2026-12-06T09:30'});assert.equal((await repo.find(id(102))).durationMinutes,45);
+ assert.equal((await repo.find(id(101))).taskId,id(100));assert.equal((await repo.status()).pending.length,1);
+}));

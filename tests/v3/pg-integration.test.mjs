@@ -422,6 +422,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await stage(14101,{type:'transaction.apply',id:captureTask,commands:[{type:'task.create',id:captureTask,listId:id(1),title:'Capture default group',notes:'',priority:3,initial:{durationMinutes:90,points:8,startDate:'2026-12-30',sectionId:captureSection}},{type:'reminder.create',id:captureReminder,taskId:captureTask,when:{kind:'instant',timestamp:'2026-12-30T12:00:00.000Z'}}]});
   assert.equal((await repos[0].find(captureTask)).sectionId,captureSection);assert.equal((await repos[0].find(captureReminder)).taskId,captureTask);
   console.log('V3_RICH_TEMPLATE_CAPTURE_OK');
+  const copied=id(14110),copyCheck=id(14111);
+  const copyCreate={type:'task.create',id:copied,listId:id(1),title:'Rich copy',notes:'Copy notes',priority:2,initial:{durationMinutes:60,points:5,startDate:null,start:{kind:'floating',dateTime:'2026-12-30T14:30'},tagIds:[richTag],sectionId:captureSection}};
+  const copyCmd={type:'transaction.apply',id:copied,commands:[copyCreate,{type:'checklist.create',id:copyCheck,taskId:copied,text:'Reset check',sortKey:'1000000000000000'}]};
+  await stage(14110,copyCmd);
+  const copyRow=await repos[0].find(copied);assert.deepEqual(copyRow.start,copyCreate.initial.start);assert.deepEqual(copyRow.tagIds,[richTag]);assert.equal(copyRow.sectionId,captureSection);assert.equal((await repos[0].find(copyCheck)).done,false);
+  assert.equal((await direct(14112,{...copyCreate,id:id(14112),initial:{...copyCreate.initial,tagIds:[id(14999)]}})).reason,'tag-not-found');
+  const badCopy={...copyCreate,id:id(14113),initial:{...copyCreate.initial,startDate:'2026-12-30'}};
+  assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify({protocolVersion:1,...ident(1),operationId:op(14113),predecessor:null,command:badCopy}))+'::jsonb)',true),/invalid initial start/);
+  console.log('V3_RICH_CREATE_ATOMIC_OK');
+
   // Stable option identities and order, including supplementary Unicode.
   await stage(506,{type:'field.create',id:field,listId:id(1),name:'Category',fieldType:'multi',options:['😀','中','A']});
   for(let i=1;i<5;i++)await engines[i].sync();

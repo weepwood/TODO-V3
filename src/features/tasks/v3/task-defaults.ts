@@ -1,6 +1,8 @@
 import type {UiPreferences} from './ui-preferences.ts';
 import type {EntityId,Priority,TaskInitial,Command,LeafCommand} from '../../../core/v3/contracts.ts';
-import {uuid,pointsValue,transactionCommand} from '../../../core/v3/contracts.ts';
+import {uuid,pointsValue,transactionCommand,validateCommand,TRANSACTION_LIMIT} from '../../../core/v3/contracts.ts';
+import type {TransactionMember} from '../../../core/v3/contracts.ts';
+import {previewCapture} from '../../../core/v3/capture.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
 import {shiftDay,uniqueWallInstant} from '../../../core/v3/planning.ts';
 export const TASK_DEFAULTS_KEY='todo-v3-task-defaults-v1';
@@ -32,4 +34,29 @@ export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:s
  // Ambiguous/nonexistent or already past reminders are not silently guessed.
  if(stamp===null||stamp<=now)return task;
  return transactionCommand([task,{type:'reminder.create',id:newId(),taskId:id,when:{kind:'instant',timestamp:new Date(stamp).toISOString()}}]);
+}
+
+export function parsedCapturePreview(storage:UiPreferences,listId:EntityId,today:string,text:string,now=Date.now()){
+ const defaults=readCaptureDefaults(storage)[listId],base=captureDefaultFields(storage,listId,today);
+ const rows=previewCapture(text,today).map(row=>{
+  const p=row.parsed,day=p.date||base.initial?.startDate||null;
+  const stamp=day&&defaults?.reminderTime?uniqueWallInstant(day,defaults.reminderTime):null;
+  const initial:TaskInitial={durationMinutes:base.initial?.durationMinutes??30,points:p.points??base.initial?.points??0,startDate:p.time?null:day,...(base.initial?.sectionId?{sectionId:base.initial.sectionId}:{}),...(day&&p.time?{start:{kind:'floating',dateTime:day+'T'+p.time}}:{})};
+  const reminder=stamp!==null&&stamp>now?new Date(stamp).toISOString():null;
+  return {...row,initial,priority:p.priority||base.priority,reminder};
+ });
+ const count=rows.reduce((n,r)=>n+1+Number(r.reminder!==null),0);
+ if(count>TRANSACTION_LIMIT)throw Error('每批最多50条记录（含默认提醒），请减少任务数量');
+ return rows;
+}
+export function parsedCaptureCommand(storage:UiPreferences,listId:EntityId,today:string,text:string,newId:()=>EntityId,now=Date.now()):Command{
+ const rows=parsedCapturePreview(storage,listId,today,text,now);
+ if(!rows.length||rows.some(r=>r.error))throw Error('存在无效任务标题');
+ const members:TransactionMember[]=[];
+ for(const r of rows){
+  const id=newId();
+  members.push({type:'task.create',id,listId,title:r.parsed.title,notes:'',priority:r.priority,initial:r.initial});
+  if(r.reminder)members.push({type:'reminder.create',id:newId(),taskId:id,when:{kind:'instant',timestamp:r.reminder}});
+ }
+ if(members.length>1)return transactionCommand(members);validateCommand(members[0]);return members[0];
 }

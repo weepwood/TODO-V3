@@ -580,10 +580,12 @@ BEGIN
   IF NOT todo_v3.exact(c,ARRAY['type','id','listId','title','notes','priority'] || CASE WHEN c?'parent' THEN ARRAY['parent'] ELSE '{}'::text[] END || CASE WHEN c?'initial' THEN ARRAY['initial'] ELSE '{}'::text[] END) OR jsonb_typeof(c->'title') IS DISTINCT FROM 'string' OR char_length(c->>'title') NOT BETWEEN 1 AND 1000 OR c->>'title' !~ '[^[:space:]]' OR jsonb_typeof(c->'notes') IS DISTINCT FROM 'string' OR char_length(c->>'notes')>100000 OR jsonb_typeof(c->'priority') IS DISTINCT FROM 'number' OR c->>'priority' NOT IN('0','1','2','3') THEN RAISE EXCEPTION 'invalid task'; END IF;
   p:=c->'initial';
   IF c?'initial' THEN
-   IF NOT coalesce(todo_v3.exact(p,ARRAY['durationMinutes','points','startDate']||CASE WHEN p?'sectionId' THEN ARRAY['sectionId'] ELSE '{}'::text[] END),false) THEN RAISE EXCEPTION 'invalid initial task attributes';END IF;
+   IF NOT coalesce(todo_v3.exact(p,ARRAY['durationMinutes','points','startDate']||CASE WHEN p?'sectionId' THEN ARRAY['sectionId'] ELSE '{}'::text[] END||CASE WHEN p?'start' THEN ARRAY['start'] ELSE '{}'::text[] END||CASE WHEN p?'tagIds' THEN ARRAY['tagIds'] ELSE '{}'::text[] END),false) THEN RAISE EXCEPTION 'invalid initial task attributes';END IF;
    PERFORM todo_v3.wire_int(p->'durationMinutes',1,10080);PERFORM todo_v3.wire_int(p->'points',-99999,99999);
    IF p->'startDate'<>'null'::jsonb THEN PERFORM todo_v3.wire_day(p->'startDate');END IF;
+   IF p?'start' AND (p->'startDate' IS DISTINCT FROM 'null'::jsonb OR jsonb_typeof(p->'start') IS DISTINCT FROM 'object' OR NOT coalesce(todo_v3.valid_temporal(p->'start'),false)) THEN RAISE EXCEPTION 'invalid initial start';END IF;
   END IF;
+  tag_ids:=todo_v3.id_array(coalesce(p->'tagIds','[]'::jsonb));
   parent_list:=(c->>'listId')::uuid;
   IF parent_list IS NULL OR c->>'listId' IS DISTINCT FROM parent_list::text THEN RAISE EXCEPTION 'invalid list identity'; END IF;
   par:=NULL;sec:=CASE WHEN p?'sectionId' AND p->'sectionId'<>'null'::jsonb THEN todo_v3.wire_id(p->'sectionId') ELSE NULL END;
@@ -596,11 +598,13 @@ BEGIN
   IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=target) THEN status:='conflict';reason:='identity-reserved';
   ELSIF NOT EXISTS(SELECT 1 FROM todo_v3.lists WHERE workspace_id=w AND id=parent_list) THEN status:='rejected';reason:='list-not-found';
   ELSIF sec IS NOT NULL AND NOT EXISTS(SELECT 1 FROM todo_v3.sections WHERE workspace_id=w AND id=sec AND list_id=parent_list) THEN status:='rejected';reason:='section-not-found';
+  ELSIF EXISTS(SELECT 1 FROM unnest(tag_ids) x WHERE NOT EXISTS(SELECT 1 FROM todo_v3.tags WHERE workspace_id=w AND id=x)) THEN status:='rejected';reason:='tag-not-found';
   ELSIF par IS NOT NULL AND NOT EXISTS(SELECT 1 FROM todo_v3.tasks parent_task WHERE parent_task.workspace_id=w AND parent_task.id=par AND parent_task.list_id=parent_list AND parent_task.status='pending' AND parent_task.revision=member_rev) THEN status:='conflict';reason:='parent-conflict';
   ELSE
    IF par IS NOT NULL THEN SELECT parent_task.section_id INTO sec FROM todo_v3.tasks parent_task WHERE parent_task.workspace_id=w AND parent_task.id=par;END IF;
    INSERT INTO todo_v3.entity_ids VALUES(w,target,'task');
-   INSERT INTO todo_v3.tasks(workspace_id,id,list_id,section_id,parent_id,title,notes,priority,status,created_at,updated_at,duration_minutes,points,start_value) VALUES(w,target,parent_list,sec,par,c->>'title',c->>'notes',(c->>'priority')::smallint,'pending',now_at,now_at,coalesce((p->>'durationMinutes')::int,30),coalesce((p->>'points')::int,0),CASE WHEN p->>'startDate' IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('kind','date','date',p->>'startDate') END) RETURNING * INTO r;change:=todo_v3.task_json(r);
+   INSERT INTO todo_v3.tasks(workspace_id,id,list_id,section_id,parent_id,title,notes,priority,status,created_at,updated_at,duration_minutes,points,start_value) VALUES(w,target,parent_list,sec,par,c->>'title',c->>'notes',(c->>'priority')::smallint,'pending',now_at,now_at,coalesce((p->>'durationMinutes')::int,30),coalesce((p->>'points')::int,0),coalesce(p->'start',CASE WHEN p->>'startDate' IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('kind','date','date',p->>'startDate') END)) RETURNING * INTO r;
+   INSERT INTO todo_v3.task_tags SELECT w,target,unnest(tag_ids);change:=todo_v3.task_json(r);
   END IF;
  ELSIF typ IN('task.patch','task.edit','task.undoEdit','task.complete','task.delete','task.restore','task.reopen','task.organize','task.schedule') THEN
   IF jsonb_typeof(c->'baseRevision') IS DISTINCT FROM 'string' OR c->>'baseRevision' !~ '^[1-9][0-9]{0,18}$' THEN RAISE EXCEPTION 'invalid base revision'; END IF;

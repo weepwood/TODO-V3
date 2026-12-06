@@ -90,3 +90,16 @@ export function bulkPriority(rows:readonly TaskRow[],priority:Priority):Command|
  const commands:TransactionMember[]=rows.filter(r=>r.priority!==priority).map(r=>({type:'task.edit',id:r.id,baseRevision:r.revision,patch:{priority}}));
  return commands.length===0?null:commands.length===1?commands[0]:transactionCommand(commands);
 }
+
+export function duplicateTaskCommand(task:TaskRow,checklist:readonly ChecklistRow[],total:number|null,id:EntityId,newId:()=>EntityId):Command{
+ if(task.status!=='pending')throw Error('仅待办任务可以复制');
+ if(total===null||total!==checklist.length||total>49)throw Error('原子复制最多支持49个检查项，不能复制不完整的检查清单');
+ if(checklist.some(r=>r.taskId!==task.id)||new Set(checklist.map(r=>r.id)).size!==checklist.length)throw Error('检查清单不一致');
+ const members:TransactionMember[]=[{type:'task.create',id,listId:task.listId,title:[...task.title].slice(0,996).join('')+'（副本）',notes:task.notes,priority:task.priority,initial:{durationMinutes:task.durationMinutes,points:task.points,startDate:null,sectionId:task.sectionId,tagIds:[...task.tagIds],...(task.start?{start:task.start}:{})}},...checklist.map((r,i)=>({type:'checklist.create' as const,id:newId(),taskId:id,text:r.text,sortKey:(i+1).toString(16).padStart(4,'0')+'000000000000'}))];
+ if(members.length>1)return transactionCommand(members);validateCommand(members[0]);return members[0];
+}
+export async function duplicateTaskFromView(app:TemplateSource,task:TaskRow,version:Cursor,id:EntityId,newId:()=>EntityId){
+ const detail=await app.taskDetail(task.id);
+ if(!detail||detail.viewVersion!==version||taskEditFingerprint(detail.task)!==taskEditFingerprint(task))throw Error('view-changed');
+ return app.executeFromView(duplicateTaskCommand(detail.task,detail.checklist,detail.checklistSummary?.total??null,id,newId),version);
+}

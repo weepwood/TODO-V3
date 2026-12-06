@@ -228,6 +228,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='task.create'||c.type==='section.create'||c.type==='series.create'||c.type==='series.edit')await load(c.listId);
  if(c.type==='task.create'&&c.parent)await load(c.parent.id);
  if(c.type==='task.create'&&c.initial?.sectionId)await load(c.initial.sectionId);
+ if(c.type==='task.create')for(const id of c.initial?.tagIds??[])await load(id);
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  if(c.type==='focus.start'&&c.taskId)await load(c.taskId);

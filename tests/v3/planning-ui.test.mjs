@@ -214,6 +214,19 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
     assert.equal(await bulkPage.locator('.task-body').count(),1);
     console.log('V3_SAVE_FILTER_UI_OK '+engine.name());
+    await bulkPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await bulkPage.getByRole('button',{name:'任务操作 Locked fixture',exact:true}).click();
+    await bulkPage.getByText('复制任务',{exact:true}).click();
+    await waitForState(bulkPage,async()=>{const a=window.fixture.app,rows=await a.taskPage({kind:'browse',view:'all',day:'2026-12-07',timeZone:'Asia/Tokyo',text:'Locked fixture（副本）',priority:null,listId:null,tagId:null},50);return rows.rows.length===1&&rows.rows[0].dependsOn.length===0&&rows.rows[0].plan===undefined});
+    await bulkPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();
+    await bulkPage.getByText('批量创建',{exact:true}).click();
+    const batch=bulkPage.getByRole('dialog',{name:'批量创建任务'});
+    await batch.getByLabel('批量任务文本').fill('Batch alpha 明天 09:30 !2 积分3\nBatch beta 后天');
+    await batch.getByRole('button',{name:'创建 2 项任务',exact:true}).click();
+    await waitForState(bulkPage,async()=>{const a=window.fixture.app,rows=await a.taskPage({kind:'browse',view:'all',day:'2026-12-07',timeZone:'Asia/Tokyo',text:'Batch ',priority:null,listId:null,tagId:null},50),r=rows.rows.find(r=>r.title==='Batch alpha');return rows.rows.length===2&&r?.start?.kind==='floating'&&r.start.dateTime.endsWith('T09:30')&&r.priority===2&&r.points===3});
+    console.log('V3_DUPLICATE_BATCH_CAPTURE_UI_OK '+engine.name());
+
    }finally{await bulkPage.close()}
 
 
