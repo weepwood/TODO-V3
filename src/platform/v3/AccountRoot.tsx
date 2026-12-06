@@ -16,7 +16,8 @@ import {DeviceManager} from './DeviceManager.tsx';
 import {QuickCapture} from './QuickCapture.tsx';
 import {PlatformTools} from './PlatformTools.tsx';
 import {useAppearance} from '../../appearance.jsx';
-import {AppearanceSettings} from '../../components/AppearanceSettings.jsx';
+import {V3WorkspaceSettings} from './WorkspaceSettings.tsx';
+import {SHORTCUT_KEY,loadShortcuts,validBinding,SHORTCUTS,defaults} from '../../core/shortcuts.js';
 import {GlisseContext,useGlisseRuntime} from '../../design-system/glisse-runtime.jsx';
 import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from '../../components/useCompactLayout.js';
@@ -35,12 +36,21 @@ function ordered<T>(fn:()=>Promise<T>):Promise<T>{
 function AuthenticatedHost({owner}:{owner:string}){
  const appearancePort=useMemo(()=>({getItem:(key:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');return window.localStorage.getItem('todo-account:'+owner+':'+key)},setItem:(key:string,value:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');window.localStorage.setItem('todo-account:'+owner+':'+key,value)}}),[owner]);
  const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
- const [appearanceOpen,setAppearanceOpen]=useState(false),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
+ const [settingsOpen,setSettingsOpen]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
  const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[owner]);
  // Theme is a V3-only presentation preference, not a V2 domain snapshot.
  const themeKey='todo-v3-theme:'+owner;
- const [theme,setTheme]=useState(()=>{try{return window.localStorage.getItem(themeKey)==='dark'?'dark':'light'}catch{return 'light'}});
- useEffect(()=>{document.documentElement.dataset.theme=theme;try{window.localStorage.setItem(themeKey,theme)}catch{}},[theme,themeKey]);
+ const [theme,setTheme]=useState(()=>{try{const v=window.localStorage.getItem(themeKey);return v==='dark'||v==='system'?v:'light'}catch{return 'light'}});
+ const [systemDark,setSystemDark]=useState(()=>window.matchMedia('(prefers-color-scheme: dark)').matches);
+ const effectiveTheme=theme==='system'?(systemDark?'dark':'light'):theme;
+ useEffect(()=>{const media=window.matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);
+ useEffect(()=>{document.documentElement.dataset.theme=effectiveTheme},[effectiveTheme]);
+ const [themeError,setThemeError]=useState('');
+ const changeTheme=(v:string)=>{if(!['system','dark','light'].includes(v))return;try{window.localStorage.setItem(themeKey,v);setTheme(v);setThemeError('')}catch{setThemeError('主题未保存')}};
+ const [shortcuts,setShortcuts]=useState(()=>{const next:Record<string,string>={...loadShortcuts(uiPreferences),undo:'Mod+Z',redo:'Mod+Shift+Z'};return SHORTCUTS.every(([id])=>!validBinding(id,next[id],next))?next:defaults()});
+ const saveShortcuts=(value:ReturnType<typeof defaults>)=>{const next:Record<string,string>={...value,undo:'Mod+Z',redo:'Mod+Shift+Z'};if(!SHORTCUTS.every(([id])=>!validBinding(id,next[id],next)))return false;try{uiPreferences.setItem(SHORTCUT_KEY,JSON.stringify(next));setShortcuts(next);return true}catch{return false}};
+ const openSettings=(section='account')=>{setSettingsSection(section);setSettingsOpen(true)};
+ const handoff=(fn:()=>void)=>{setSettingsOpen(false);fn()};
 
  const [session,setSession]=useState<AccountHost|null>(null),[error,setError]=useState(''),[sync,setSync]=useState<AutoSyncState>({phase:'idle',message:''}),[attempt,setAttempt]=useState(0),[closing,setClosing]=useState(false),[devices,setDevices]=useState(false);
  const autoRef=useRef<ReturnType<typeof startV3AutoSync>|null>(null);
@@ -84,13 +94,17 @@ function AuthenticatedHost({owner}:{owner:string}){
   try{await stop();const {error}=await cloud.auth.signOut({scope:'local'});if(error)throw error}
   catch(e){setError(String(e));setClosing(false)}
  };
- return <GlisseContext.Provider value={runtime}><div className="v3-account-host">{appearance.value.material==='glisse'&&<GlisseBackdrop theme={theme}/>}
+ return <GlisseContext.Provider value={runtime}><div className="v3-account-host">{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}
   {error&&<section className="account-gate"><p role="alert">{error}</p><button className="primary" disabled={closing} onClick={()=>setAttempt(n=>n+1)}>重新打开</button></section>}
-  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace app={session.app} preferences={uiPreferences} attachments={session.attachments}
-   onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):setAppearanceOpen(true)}
-   headerActions={<><span className="v3-sync-label" role="status">{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}{sync.message?' · '+sync.message:''}</span><button className="secondary compact" disabled={closing} onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary compact" disabled={closing} onClick={()=>setDevices(true)}>设备管理</button><button className="secondary compact" disabled={closing} onClick={()=>setAppearanceOpen(true)}>外观</button><button className="secondary compact" disabled={closing} onClick={()=>void logout()}>退出登录</button></>}
+  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace app={session.app} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
+   onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):openSettings()}
+   headerActions={<><span className="v3-sync-label" role="status">{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}{sync.message?' · '+sync.message:''}</span><button className="secondary compact" disabled={closing} onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary compact" disabled={closing} onClick={()=>setDevices(true)}>设备管理</button><button className="secondary compact" disabled={closing} onClick={()=>openSettings('appearance')}>外观</button><button className="secondary compact" disabled={closing} onClick={()=>void logout()}>退出登录</button></>}
    hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture host={session} openSignal={captureSignal}/><PlatformTools host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}
- <Modal description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined} open={appearanceOpen} onClose={()=>setAppearanceOpen(false)} title="工作台外观"><div className="button-grid"><button className="secondary" aria-pressed={theme==='light'} onClick={()=>setTheme('light')}>浅色</button><button className="secondary" aria-pressed={theme==='dark'} onClick={()=>setTheme('dark')}>深色</button></div><AppearanceSettings appearance={appearance}/></Modal></div></GlisseContext.Provider>;
+ {session&&<V3WorkspaceSettings open={settingsOpen&&!closing} initialSection={settingsSection} onClose={()=>setSettingsOpen(false)} app={session.app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={saveShortcuts}
+ account={<><p role="status">同步：{sync.phase}{sync.message?' · '+sync.message:''}</p>{themeError&&<p role="alert">{themeError}</p>}<div className="button-grid"><button className="secondary" onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary" onClick={()=>handoff(()=>setDevices(true))}>设备管理</button><button className="secondary" onClick={()=>void logout()}>退出登录</button></div></>}
+ platform={<><p className="muted">提醒仅在本会话运行期间检查；关闭应用后不保证投递。平台权限与 CLI 授权由现有专用入口管理。</p><button className="secondary" onClick={()=>handoff(()=>setNotificationsSignal(n=>n+1))}>通知与 CLI</button></>}/>}
+ </div></GlisseContext.Provider>;
+
 }
 const gateQuit=async()=>()=>{};
 const gateQuitError=(message:string)=>window.alert(message);

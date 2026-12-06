@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {UserRound,RefreshCw,Palette,ListTodo,Timer,PanelsTopLeft,Keyboard,Database,Monitor,Bell,SlidersHorizontal} from 'lucide-react';
-import './settings-layout.css';
+
 const icons={account:UserRound,updates:RefreshCw,appearance:Palette,tasks:ListTodo,focus:Timer,components:PanelsTopLeft,shortcuts:Keyboard,data:Database,platform:Monitor,notifications:Bell,modules:SlidersHorizontal};
 const descriptions={account:'账号、同步状态和跨设备偏好',updates:'当前版本、更新渠道与安装状态',appearance:'主题、文字、密度与工作台布局',tasks:'任务默认值及清单显示方式',focus:'专注记录和智能番茄规划',components:'查看公共控件与交互状态',shortcuts:'应用操作与任务列表快捷键',data:'导入、导出、备份及本机附件',platform:'本机系统能力与后台行为',notifications:'系统提醒及权限',modules:'按需显示工作台与管理后台行为'};
 export function SettingsSection({id,title,children}){
@@ -12,7 +12,7 @@ export function SettingsSection({id,title,children}){
 export function SettingsGroup({title,children,description}){
  return <section className="settings-group"><h3>{title}</h3>{description&&<p className="muted small">{description}</p>}{children}</section>
 }
-export function SettingsLayout({children}){
+export function SettingsLayout({children,initialSection}){
  const sections=React.Children.toArray(children).filter(React.isValidElement),root=useRef(null),content=useRef(null);
  const [active,setActive]=useState(sections[0]?.props.id);
  const go=id=>{
@@ -20,6 +20,7 @@ export function SettingsLayout({children}){
   pane.scrollTo({top:pane.scrollTop+target.getBoundingClientRect().top-pane.getBoundingClientRect().top-16,behavior:'instant'});
   setActive(id);
  };
+ useEffect(()=>{if(!initialSection)return;const frame=requestAnimationFrame(()=>go(initialSection));return()=>cancelAnimationFrame(frame)},[initialSection]);
  useEffect(()=>{
   const pane=content.current;if(!pane)return;
   const update=()=>{

@@ -1,3 +1,5 @@
+import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
+import type {ContentImage} from '../../core/v3/content-archive.ts';
 import {statisticsAccumulator} from '../../core/v3/statistics.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
@@ -640,6 +642,25 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   await checkReportVersion(expectedVersion);
   return aggregate.result(expectedVersion);
  }
+ async function contentImage(signal?:AbortSignal):Promise<ContentImage>{
+  signal?.throwIfAborted();const initial=await read(meta),rows:EntityRow[]=[];let after:string|undefined,bytes=0;
+  for(;;){
+   signal?.throwIfAborted();
+   const page=await read(async t=>{
+    if((await meta(t)).viewVersion!==initial.viewVersion)throw Error('view-changed');
+    const entries=await t.scan('view:',201,after);
+    return entries;
+   });
+   for(const [k,raw] of page.slice(0,200)){
+    signal?.throwIfAborted();bytes+=new TextEncoder().encode(raw).byteLength;
+    if(rows.length>=ARCHIVE_ROWS||bytes>ARCHIVE_LIMIT)throw Error('内容归档超过本机安全上限，未导出部分数据');
+    const r:unknown=JSON.parse(raw);validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid content image key');rows.push(r);
+   }
+   if(page.length<=200)break;after=page[199][0];
+  }
+  signal?.throwIfAborted();await checkReportVersion(initial.viewVersion);signal?.throwIfAborted();
+  return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
+ }
  async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
   for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
@@ -1213,5 +1234,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

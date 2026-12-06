@@ -19,7 +19,7 @@ import {useCompactLayout} from '../../../components/useCompactLayout.js';
 import {useTaskListMotion} from '../../../components/useTaskListMotion.js';
 import {TaskRow as OriginalTaskRow} from '../TaskRow.jsx';
 import {desktopSelection} from '../../../core/task-list-interaction.js';
-import {defaults as shortcutDefaults} from '../../../core/shortcuts.js';
+import {defaults as shortcutDefaults,shortcutAction} from '../../../core/shortcuts.js';
 import {rowPresentation,rowScheduleCommand,canReorderRows,rowReorderCommand} from './row-presentation.ts';
 import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
 import {TaskReview} from '../../workspaces/TaskReview.jsx';
@@ -251,7 +251,7 @@ function readSidebar(p:UiPreferences):SidebarPrefs{
   return {favorites:ids(v.favorites),archived:ids(v.archived),hidden:v.hidden,collapsed:[...new Set<string>(v.collapsed.filter((i:unknown)=>typeof i==='string').map((id:string)=>['filters','smart','lists','tags','history','planning','business','tools'].includes(id)?'sidebar-section:'+id:id).slice(0,100))],order};
  }catch{return defaultSidebar()}
 }
-export function V3TaskWorkspace({app,preferences:providedPreferences,headerActions,hostTools,onRailTool,attachments}:{app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onRailTool?:(tool:RailTool)=>void;attachments?:AttachmentPort}){
+export function V3TaskWorkspace({app,preferences:providedPreferences,headerActions,hostTools,onRailTool,attachments,shortcuts=rowShortcuts}:{app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onRailTool?:(tool:RailTool)=>void;attachments?:AttachmentPort;shortcuts?:ReturnType<typeof shortcutDefaults>}){
  const preferences=useMemo(()=>providedPreferences??memoryPreferences(),[providedPreferences]);
  const [sidebarPrefs,setSidebarPrefs]=useState(()=>readSidebar(preferences));
  useEffect(()=>{try{preferences.setItem('todo-v3-sidebar-v1',JSON.stringify(sidebarPrefs))}catch{}},[sidebarPrefs,preferences]);
@@ -437,13 +437,13 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const commands=[...railModules.map(([key,label])=>({id:'module:'+key,name:'打开 '+label,run:()=>navigate(String(key))})),...views.map(([view,label])=>({id:'view:'+view,name:'打开 '+label,run:()=>choose(browseQuery(view))})),{id:'view:trash',name:'打开 回收站',run:()=>choose({kind:'trash'})},{id:'history',name:'打开 操作历史',run:()=>{setHistoryOpen(true);setHistoryAfter(undefined);return true}},{id:'conflicts',name:'打开 冲突记录',run:()=>{setConflictOpen(true);return true}},...(onRailTool?[{id:'capture',name:'快捷录入',run:()=>{onRailTool('capture');return true}},{id:'settings',name:'打开 设置',run:()=>{onRailTool('settings');return true}}]:[])];
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
-   if(e.defaultPrevented||e.isComposing||e.repeat||e.altKey||e.shiftKey||!(e.ctrlKey||e.metaKey)||document.querySelector(':is([role="dialog"],[data-anchored-popup][data-state=open]):not([data-state=closed]):not([aria-hidden=true]):not([inert])'))return;
-   const key=e.key.toLowerCase();
-   if(key==='k'||key==='f'){if(gate.current)return;e.preventDefault();showPalette()}
-   else if(key==='n'&&onRailTool&&!gate.current){e.preventDefault();onRailTool('capture')}
+   if(e.defaultPrevented||e.isComposing||e.repeat||!(e.ctrlKey||e.metaKey)||document.querySelector(':is([role="dialog"],[data-anchored-popup][data-state=open]):not([data-state=closed]):not([aria-hidden=true]):not([inert])'))return;
+   const action=shortcutAction(e,shortcuts,'global');
+   if(action==='command'||action==='search'){if(gate.current)return;e.preventDefault();showPalette()}
+   else if(action==='capture'&&onRailTool&&!gate.current){e.preventDefault();onRailTool('capture')}
   };
   window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
- },[onRailTool]);
+ },[onRailTool,shortcuts]);
  const navArgs={modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
  const folders=(snapshot?.folders??[]).filter((r):r is CatalogRow=>r.kind==='folder'),tags=(snapshot?.tags??[]).filter((r):r is CatalogRow=>r.kind==='tag');
  const rowTagMap=useMemo(()=>new Map((snapshot?.rowTags??[]).map(t=>[t.id,t])),[snapshot?.rowTags]);
@@ -522,7 +522,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
       today={localDay()} showCustomStatuses={!!list} onStatusChange={changeStatus} manual={canDrag} blockedTask={false} pinned={pins.includes(t.id)} togglePin={()=>pin(t.id)} conflict={false}
       schedule={(date:string)=>setSchedule(date)} updateFields={(patch:{priority?:Priority;date?:string;stage?:string})=>{if(patch.priority!==undefined)updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{priority:patch.priority}});else if(patch.date==='')setSchedule(null);else if(patch.stage)changeStatus(patch.stage)}}
       toggleTag={(id:EntityId)=>{try{const command=organizeTask(t,{tagIds:t.tagIds.includes(id)?t.tagIds.filter(x=>x!==id):[...t.tagIds,id]});if(command)updateRow(t,command)}catch(e){setError(message(e))}}}
-      compactLayout={compact} shortcuts={rowShortcuts} navigate={(key:string,range:boolean)=>navigateRow(t,key,range)} inlineEdit={inlineId===t.id}
+      compactLayout={compact} shortcuts={shortcuts} navigate={(key:string,range:boolean)=>navigateRow(t,key,range)} inlineEdit={inlineId===t.id}
       beginInline={()=>{if(!rowBusy&&(selected!==t.id||!draftDirty.current))setInlineId(t.id);else setError('请先保存详情草稿')}}
       endInline={(restoreFocus:boolean)=>endRowEdit(t.id,restoreFocus)}
       saveInline={(title:string,previous:string,restoreFocus:boolean)=>{if(!inlineBase||taskEditFingerprint(inlineBase)!==taskEditFingerprint(t)||t.title!==previous){setError('任务已变化，请重新打开标题编辑');endRowEdit(t.id,restoreFocus);return}if(title.trim()&&title!==t.title)void updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{title:title.trim()}}).then(()=>endRowEdit(t.id,restoreFocus));else endRowEdit(t.id,restoreFocus)}}

@@ -1,7 +1,7 @@
 import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
 import {uuid} from '../../core/v3/contracts.ts';
 // Local UI-only state. No legacy domain snapshot keys can be read or written.
-const keys=new Set(['todo-panel-layout-v1','todo-detail-density-v1','todo-detail-order-v1','todo-v3-sidebar-v1','todo-v3-list-layout-v1','todo-v3-task-pins-v1','todo-review-goals-v1','todo-review-goal-history-v1','todo-period-goals-v1','todo-period-snapshots-v1','todo-review-snapshots-v1','todo-command-recent-v1','todo-weekly-hours-v1','todo-board-preferences-v1','todo-matrix-preferences-v1','todo-calendar-display-v1','todo-project-timeline-v1']);
+const keys=new Set(['todo-panel-layout-v1','todo-detail-density-v1','todo-detail-order-v1','todo-v3-sidebar-v1','todo-v3-list-layout-v1','todo-v3-task-pins-v1','todo-review-goals-v1','todo-review-goal-history-v1','todo-period-goals-v1','todo-period-snapshots-v1','todo-review-snapshots-v1','todo-command-recent-v1','todo-weekly-hours-v1','todo-board-preferences-v1','todo-matrix-preferences-v1','todo-calendar-display-v1','todo-project-timeline-v1','todo-shortcuts-v1']);
 export function accountUiPreferences(owner:string,storage:Storage):UiPreferences{
  uuid(owner,'account');
  const path=(key:string)=>{

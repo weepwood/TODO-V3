@@ -118,6 +118,7 @@ import './desktop-list-interaction.css';
 import './detail-sections.css';
 import './focus-appearance.css';
 import './components/quantity-habit.css';
+import './components/settings-layout.css';
 import './design-system/controls.css';
 import './design-system/glisse-theme.css';
 import './design-system/native-appearance.css';

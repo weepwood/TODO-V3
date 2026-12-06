@@ -1560,3 +1560,28 @@ test('V3 original statistics projection uses full fenced current facts and autho
  await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,'999'),/view-changed/);
  const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,version,controller.signal),{name:'AbortError'});
 }));
+
+test('V3 content archive is read-only, checks checksum and relationships, includes local visible edits without operation queue',()=>use(async(repo,store)=>{
+ const {createContentArchive,inspectContentArchive,compareContent}=await import('../../src/core/v3/content-archive.ts');
+ const before=await repo.contentImage();assert.equal(before.pendingCount,0);
+ await repo.execute(op(7000),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Local visible change'}},at);
+ const after=await repo.contentImage(),text=await createContentArchive(after,at),archive=await inspectContentArchive(text);
+ assert.deepEqual(archive.image,after);assert.equal(after.pendingCount,1);assert.equal(after.rows.find(r=>r.id===task.id).title,'Local visible change');
+ assert.equal(text.includes(op(7000)),false);assert.equal((await repo.status()).pending.length,1);
+ assert.deepEqual(compareContent(after,before).find(r=>r.kind==='task'),{kind:'task',added:0,removed:0,changed:1,unchanged:0});
+ await assert.rejects(inspectContentArchive(text.replace('Local visible change','tampered')),/SHA-256/);
+ await assert.rejects(createContentArchive({...after,rows:[...after.rows,after.rows[0]]},at),/重复/);
+ await assert.rejects(createContentArchive({...after,rows:after.rows.filter(r=>r.kind!=='list')},at),/引用/);
+ await assert.rejects(inspectContentArchive(JSON.stringify({...archive,version:2})),/格式/);
+ assert.throws(()=>compareContent(after,{...before,workspaceId:id(7000)}),/不同工作空间/);
+ const c=new AbortController();c.abort();await assert.rejects(repo.contentImage(c.signal),{name:'AbortError'});
+ // Interleave a real local write after reading a page; no mixed image escapes.
+ let changed=false;
+ const intercepted={transact:async(scope,mode,fn)=>{
+  let saw=false;const result=await store.transact(scope,mode,tx=>fn({...tx,scan:async(...args)=>{if(args[0]==='view:')saw=true;return tx.scan(...args)}}));
+  if(saw&&!changed){changed=true;await repo.execute(op(7001),{type:'task.edit',id:task.id,baseRevision:'2',patch:{notes:'Concurrent'}},at)}
+  return result;
+ }};
+ await assert.rejects(createV3Repository(intercepted,scope).contentImage(),/view-changed/);
+ assert.equal((await repo.find(task.id)).notes,'Concurrent');
+}));
