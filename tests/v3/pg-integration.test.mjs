@@ -222,8 +222,12 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const habit=id(300),quantity=id(301),series=id(310),focus=id(320),reward=id(330);
   await stage(300,{type:'habit.create',id:habit,name:'Read',mode:'binary',target:1,unit:''});
   await stage(301,{type:'habit.create',id:quantity,name:'Water',mode:'quantity',target:2000,unit:'ml'});
-  await stage(302,{type:'habit.checkin',id:id(302),habitId:quantity,day:'2026-12-05',amount:1500});
+  await stage(302,{type:'habit.checkin',id:id(302),habitId:quantity,habitRevision:'1',day:'2026-12-05',amount:1500});
   await stage(303,{type:'habit.correct',id:id(302),baseRevision:'1',amount:2000});
+  await stage(13800,{type:'habit.increment',id:id(302),baseRevision:'2',delta:250});
+  assert.equal((await repos[0].find(id(302))).amount,2250);
+  assert.equal((await direct(13801,{type:'habit.increment',id:id(302),baseRevision:'2',delta:250})).reason,'revision-conflict');
+
   for(let i=1;i<5;i++)await engines[i].sync();
   await repos[0].execute(op(304),{type:'habit.checkin',id:id(304),habitId:habit,day:'2026-12-05',amount:1},iso);
   await repos[1].execute(op(305),{type:'habit.checkin',id:id(305),habitId:habit,day:'2026-12-05',amount:1},iso);
@@ -234,6 +238,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await direct(306,{type:'habit.checkin',id:id(306),habitId:habit,day:'2026-12-06',amount:2})).reason,'binary-amount');
   assert.throws(()=>sql('INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount) VALUES('+[w,id(999),habit,'binary','2026-12-05'].map(q).join(',')+',1)'),/foreign key|duplicate key/);
   await stage(307,{type:'habit.edit',id:quantity,baseRevision:'1',name:'Drink water',target:2500,archived:true});
+  const snapshotCheckin=(await repos[0].find(id(302)));assert.equal(snapshotCheckin.targetAtRecord,2000);assert.equal(snapshotCheckin.targetRevision,'1');assert.equal(snapshotCheckin.amount,2250);
+  assert.equal((await direct(13802,{type:'habit.increment',id:id(302),baseRevision:'3',delta:1})).reason,'habit-not-active-quantity');
+  console.log('V3_HABIT_TARGET_SNAPSHOT_OK');
+
   assert.equal((await direct(308,{type:'habit.checkin',id:id(308),habitId:quantity,day:'2026-12-06',amount:1000})).reason,'habit-not-active');
   const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1,periodDays:3};
   await stage(310,{type:'series.create',id:series,...rule});
@@ -299,6 +307,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await direct(324,{type:'focus.finish',id:focus,baseRevision:'2',endedAt})).reason,'timer-owner-conflict');
   await repos[1].execute(op(325),{type:'focus.finish',id:focus,baseRevision:'2',endedAt},iso);await engines[1].sync();await engines[0].sync();
   assert.equal((await repos[0].find(focus)).status,'finished');
+  const pauseTimer=id(13700),pausedAt='2026-12-05T12:02:00.000Z',resumedAt='2026-12-05T12:12:00.000Z';
+  await stage(13700,{type:'focus.start',id:pauseTimer,taskId:null,startedAt:iso,targetMinutes:15});
+  await stage(13701,{type:'focus.pause',id:pauseTimer,baseRevision:'1',at:pausedAt});
+  await engines[1].sync();
+  assert.equal((await repos[1].find(pauseTimer)).clock.pausedAt,pausedAt);
+  await assert.rejects(repos[1].execute(op(13702),{type:'focus.resume',id:pauseTimer,baseRevision:'2',at:resumedAt},iso),/timer-owner-conflict/);
+  await repos[1].execute(op(13703),{type:'focus.takeover',id:pauseTimer,baseRevision:'2'},iso);await engines[1].sync();
+  await repos[1].execute(op(13704),{type:'focus.resume',id:pauseTimer,baseRevision:'3',at:resumedAt},iso);await engines[1].sync();
+  await repos[1].execute(op(13705),{type:'focus.finish',id:pauseTimer,baseRevision:'4',endedAt},iso);await engines[1].sync();await engines[0].sync();
+  const pausedRecord=await repos[0].find(pauseTimer);assert.equal(pausedRecord.targetMinutes,15);assert.equal(pausedRecord.clock.pausedMs,600000);assert.equal(pausedRecord.status,'finished');
+  console.log('V3_FOCUS_CLOCK_OK');
+
   await stage(326,{type:'focus.start',id:id(326),taskId:null,startedAt:iso});
   await stage(327,{type:'focus.cancel',id:id(326),baseRevision:'1',endedAt:iso});
   // One fact per completed task; redemption is serialized by workspace lock.
@@ -744,10 +764,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await habitPanel.getByLabel('习惯模式').selectOption('quantity');
     await habitPanel.getByLabel('业务数量').fill('8');await habitPanel.getByLabel('习惯单位').fill('cup');
     await habitPanel.getByRole('button',{name:'创建习惯',exact:true}).click();
-    await habitPanel.getByLabel('数量 Drink water UI').fill('3');
+    await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).fill('3');
     await habitPanel.getByRole('button',{name:'保存数量 Drink water UI',exact:true}).click();
     await syncUi();
-    await habitPanel.getByLabel('数量 Drink water UI').fill('5');
+    await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).fill('5');
     await habitPanel.getByRole('button',{name:'保存数量 Drink water UI',exact:true}).click();
     await syncUi();
     authoritative=(await remote.bootstrap()).rows;
@@ -756,14 +776,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // Remote correction while editing quantity: retain unsubmitted value,
     // require explicit reload, never silently overwrite authority.
     const currentCheckin=authoritative.find(r=>r.kind==='checkin'&&r.habitId===habit.id);
-    await habitPanel.getByLabel('数量 Drink water UI').fill('6');
+    await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).fill('6');
     assert.equal((await remote.push({protocolVersion:1,...remoteScope,operationId:op(n*100+21),predecessor:null,command:{type:'habit.correct',id:currentCheckin.id,baseRevision:currentCheckin.revision,amount:4}})).status,'accepted');
     await syncUi();
     await habitPanel.getByRole('button',{name:'载入数量 Drink water UI',exact:true}).waitFor();
-    assert.equal(await habitPanel.getByLabel('数量 Drink water UI').inputValue(),'6');
+    assert.equal(await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).inputValue(),'6');
     assert.ok(await habitPanel.getByRole('button',{name:'保存数量 Drink water UI',exact:true}).isDisabled());
     page.once('dialog',d=>d.accept());await habitPanel.getByRole('button',{name:'载入数量 Drink water UI',exact:true}).click();
-    assert.equal(await habitPanel.getByLabel('数量 Drink water UI').inputValue(),'4');
+    assert.equal(await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).inputValue(),'4');
     await habitPanel.getByLabel('打卡日期').fill('2026-12-06');
     await page.waitForFunction(()=>document.querySelector('input[aria-label="数量 Drink water UI"]')?.value==='0');
     await habitPanel.getByRole('button',{name:'月度记录',exact:true}).click();
@@ -772,6 +792,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await monthHabit.getByRole('button',{name:'2026-12-05 4 cup',exact:true}).getAttribute('data-level'),'partial');
     await monthHabit.getByRole('button',{name:'2026-12-05 4 cup',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('input[aria-label="数量 Drink water UI"]')?.value==='4');
+    await habitPanel.getByLabel('增加数量 Drink water UI',{exact:true}).fill('2');
+    await habitPanel.getByRole('button',{name:'增加数量 Drink water UI',exact:true}).click();
+    await syncUi();
+    const added=(await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id);
+    assert.equal(added.amount,6);assert.equal(added.targetAtRecord,8);assert.equal(added.targetRevision,'1');
+    console.log('V3_HABIT_INCREMENT_UI_OK '+engine.name());
+
 
 
     const rewardPanel=await selectModule('奖励');
@@ -804,12 +831,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await templatePanel.getByRole('button',{name:'创建模板',exact:true}).click();
     await templatePanel.getByRole('button',{name:'编辑模板周期 Template UI',exact:true}).click();
     await templatePanel.getByLabel('编辑模板执行周期天数',{exact:true}).fill('4');
+    await templatePanel.getByLabel('编辑模板备注',{exact:true}).fill('Edited template note');
     await templatePanel.getByRole('button',{name:'保存模板周期',exact:true}).click();
     await templatePanel.getByLabel('模板周期基准日 Template UI',{exact:true}).fill('2026-12-30');
     await templatePanel.getByRole('button',{name:'从模板创建 Template UI',exact:true}).click();
     await syncUi();
     const periodTemplateRows=(await remote.bootstrap()).rows;
     assert.equal(periodTemplateRows.find(r=>r.kind==='template'&&r.name==='Template UI').periodDays,4);
+    assert.equal(periodTemplateRows.find(r=>r.kind==='task'&&r.title==='Task from template UI').notes,'Edited template note');
     assert.deepEqual(periodTemplateRows.find(r=>r.kind==='task'&&r.title==='Task from template UI').taskPeriod,{start:'2026-12-30',end:'2027-01-02'});
     console.log('V3_TEMPLATE_PERIOD_UI_OK '+engine.name());
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
@@ -842,7 +871,26 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await ext.getByLabel('属性 Estimate UI',{exact:true}).inputValue(),'4.5');
     // Existing task-bound focus should use selected task, not last viewed list.
     const focusPanel=await selectModule('专注');
+    await focusPanel.getByRole('combobox',{name:'专注计时模式',exact:true}).click();
+    await page.getByRole('option',{name:'番茄倒计时',exact:true}).click();
+    await focusPanel.getByLabel('专注目标分钟',{exact:true}).fill('15');
     await focusPanel.getByRole('button',{name:'开始任务专注',exact:true}).click();
+    await focusPanel.getByRole('button',{name:'暂停专注',exact:true}).click();
+    await focusPanel.getByRole('button',{name:'恢复专注',exact:true}).waitFor();
+    await syncUi();
+    const pausedTimer=(await remote.bootstrap()).rows.find(r=>r.kind==='focus'&&r.status==='running'&&r.taskId===fromTemplate.id);
+    assert.equal(pausedTimer.targetMinutes,15);assert.ok(pausedTimer.clock.pausedAt);
+    await focusPanel.getByRole('button',{name:'恢复专注',exact:true}).click();
+    await focusPanel.getByRole('button',{name:'暂停专注',exact:true}).waitFor();
+    console.log('V3_FOCUS_CLOCK_UI_OK '+engine.name());
+    const priorAuthority=(await remote.bootstrap()).rows.find(r=>r.id===fromTemplate.id);
+    const noteEdit=await remote.push({protocolVersion:1,...remoteScope,operationId:op(n*100+98),predecessor:null,command:{type:'task.patch',id:priorAuthority.id,baseRevision:priorAuthority.revision,patch:{notes:'Remote observed note'}}});
+    assert.equal(noteEdit.status,'accepted');await syncUi();
+    const observed=await page.evaluate(async taskId=>{const view=await window.ui.app.taskDetail(taskId);return window.ui.app.taskActivityPage(taskId,view.viewVersion)},fromTemplate.id);
+    assert.deepEqual(observed.observed[0].fields,['notes']);
+    console.log('V3_OBSERVED_TASK_ACTIVITY_OK '+engine.name());
+
+
     await focusPanel.getByRole('button',{name:'取消专注',exact:true}).click();
     await syncUi();
     authoritative=(await remote.bootstrap()).rows;
@@ -2184,6 +2232,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await settingsNav.getByRole('button',{name:'快捷键',exact:true}).click();
     const rename=settings.getByRole('button',{name:'编辑快捷键 编辑任务标题',exact:true});
     await rename.click();await rename.press('F3');
+    await settingsNav.getByRole('button',{name:'任务默认属性',exact:true}).click();
+    await settings.getByRole('combobox',{name:'默认优先级',exact:true}).click();
+    await page.getByRole('option',{name:'高优先级',exact:true}).click();
+    await settings.getByRole('combobox',{name:'默认计划日期',exact:true}).click();
+    await page.getByRole('option',{name:'今天',exact:true}).click();
+    await settings.getByLabel('默认预计分钟',{exact:true}).fill('60');
+    await settings.getByLabel('默认预计分钟',{exact:true}).press('Enter');
+    await settings.getByLabel('默认积分',{exact:true}).fill('7');
+    await settings.getByLabel('默认积分',{exact:true}).press('Enter');
+
     await settingsNav.getByRole('button',{name:'本地数据',exact:true}).click();
     const downloadPromise=page.waitForEvent('download');
     await settings.getByRole('button',{name:'导出 V3 内容归档',exact:true}).click();
@@ -2278,11 +2336,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'快捷录入',exact:true}).click();await page.getByLabel('快捷任务标题').fill(title+' offline');
     await page.getByRole('button',{name:'保存快捷任务',exact:true}).click();
     await page.locator('.task-body').filter({hasText:title+' offline'}).waitFor();
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 1 项'));
+
     await context.setOffline(false);
     await page.getByRole('button',{name:'重试同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
     assert.ok((await authoritative.bootstrap()).rows.some(r=>r.kind==='task'&&r.title===title+' offline'));
     await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByLabel('邮箱',{exact:true}).waitFor();
+    const defaultCreated=(await authoritative.bootstrap()).rows.find(r=>r.kind==='task'&&r.title===title+' offline');
+    assert.equal(defaultCreated.priority,3);assert.equal(defaultCreated.durationMinutes,60);assert.equal(defaultCreated.points,7);assert.equal(defaultCreated.start?.kind,'date');
+    console.log('V3_CAPTURE_DEFAULTS_OK '+engine.name());
     console.log('V3_REAL_PWA_ENTRY_OK '+engine.name()+' login-fixture-sw-offline-capture-sync');
     await context.close();
    }finally{await browser.close()}

@@ -71,8 +71,9 @@ export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string}|{kind:'section
 export type ChecklistRow=BaseRow&{kind:'checklist';taskId:EntityId;text:string;done:boolean;sortKey:string};
 export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalValue;enabled:boolean};
 export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean};
-export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number};
-export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled'};
+export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
+export type FocusClock={pausedAt:string|null;pausedMs:number;changedAt:string};
+export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled';clock?:FocusClock;targetMinutes?:number};
 export type SeriesRow=BaseRow&FixedRule&TaskFields&{kind:'series';listId:EntityId;archived:boolean;periodDays?:number};
 export type RewardRow=BaseRow&{kind:'reward';name:string;cost:number;archived:boolean};
 export type RedemptionRow=BaseRow&{kind:'redemption';rewardId:EntityId;name:string;cost:number;createdAt:string;refundedAt:string|null};
@@ -123,6 +124,16 @@ const habitFields=(v:Record<string,unknown>)=>validText(v.name,200,true)&&validT
 const seriesFields=(v:Record<string,unknown>)=>validRule(v as unknown as FixedRule)&&validText(v.title,1000,true)&&validText(v.notes,100000)&&validPriority(v.priority);
 const durationValid=(a:string,b:string)=>Date.parse(b)-Date.parse(a)>=60000&&Date.parse(b)-Date.parse(a)<=86400000;
 export const focusDurationValid=durationValid;
+export const focusTargetValid=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=1440;
+export function focusActiveMs(row:Pick<FocusRow,'startedAt'|'endedAt'|'clock'>,now:number=Date.now()){
+ const end=row.endedAt?Date.parse(row.endedAt):row.clock?.pausedAt?Date.parse(row.clock.pausedAt):Math.max(now,row.clock?Date.parse(row.clock.changedAt):Date.parse(row.startedAt));
+ return Math.max(0,end-Date.parse(row.startedAt)-(row.clock?.pausedMs??0));
+}
+const validFocusClock=(clock:unknown,startedAt:string,endedAt:unknown,status:unknown):clock is FocusClock=>{
+ if(!exact(clock,['pausedAt','pausedMs','changedAt'])||!instant(clock.changedAt)||!civilDay(clock.changedAt.slice(0,10))||clock.changedAt<startedAt||typeof clock.pausedMs!=='number'||!Number.isSafeInteger(clock.pausedMs)||clock.pausedMs<0||clock.pausedMs>Date.parse(clock.changedAt)-Date.parse(startedAt))return false;
+ if(clock.pausedAt!==null&&(status!=='running'||clock.pausedAt!==clock.changedAt))return false;
+ return endedAt===null||typeof endedAt==='string'&&endedAt>=clock.changedAt;
+};
 export const DEFAULT_RANK='7fffffffffffffff';
 export const emptyOrganization=(listId:EntityId):TaskOrganization=>({listId,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:DEFAULT_RANK});
 export const validRank=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{16}$/.test(v)&&v!=='0000000000000000'&&v!=='ffffffffffffffff';
@@ -139,6 +150,7 @@ function organization(v:Record<string,unknown>){
 export type BatchMember={id:EntityId;baseRevision:Revision};
 export type ChecklistOrderMember=BatchMember&{sortKey:string};
 export type ChecklistWindowCommand={type:'checklist.reorderWindow';id:EntityId;baseRevision:Revision;left:ChecklistOrderMember|null;right:ChecklistOrderMember|null;members:ChecklistOrderMember[]};
+export type TaskInitial={durationMinutes:number;points:number;startDate:string|null};
 export type LeafCommand=
  |ChecklistWindowCommand
  |{type:'list.reorder';id:EntityId;baseRevision:Revision;members:BatchMember[]}
@@ -157,9 +169,11 @@ export type LeafCommand=
  |{type:'attachment.archive';id:EntityId;baseRevision:Revision;archived:boolean}
  |{type:'habit.create';id:EntityId;name:string;mode:'binary'|'quantity';target:number;unit:string}
  |{type:'habit.edit';id:EntityId;baseRevision:Revision;name:string;target:number;archived:boolean}
- |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number}
+ |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number;habitRevision?:Revision}
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
- |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string}
+ |{type:'habit.increment';id:EntityId;baseRevision:Revision;delta:number}
+ |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number}
+ |{type:'focus.pause'|'focus.resume';id:EntityId;baseRevision:Revision;at:string}
  |{type:'focus.finish'|'focus.cancel';id:EntityId;baseRevision:Revision;endedAt:string}
  |{type:'focus.takeover';id:EntityId;baseRevision:Revision}
  |({type:'series.create';id:EntityId;listId:EntityId;periodDays?:number|null}&FixedRule&TaskFields)
@@ -189,7 +203,7 @@ export type LeafCommand=
  |{type:'reminder.edit';id:EntityId;baseRevision:Revision;when:TemporalValue;enabled:boolean}
  |{type:'task.completeBatch';id:EntityId;baseRevision:Revision;others:BatchMember[]}
 
- |{type:'task.create';id:EntityId;listId:EntityId;title:string;notes:string;priority:Priority;parent?:{id:EntityId;revision:Revision}}
+ |{type:'task.create';id:EntityId;listId:EntityId;title:string;notes:string;priority:Priority;parent?:{id:EntityId;revision:Revision};initial?:TaskInitial}
  |{type:'task.patch';id:EntityId;baseRevision:Revision;patch:TaskPatch}
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
@@ -283,11 +297,15 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'habit.edit':
   if(!exact(c,['type','id','baseRevision','name','target','archived'])||!validText(c.name,200,true)||!quantityValue(c.target)||c.target===0||typeof c.archived!=='boolean')throw Error('invalid habit edit');counter(c.baseRevision,'revision');return;
  case 'habit.checkin':
-  if(!exact(c,['type','id','habitId','day','amount'])||!civilDay(c.day)||!quantityValue(c.amount))throw Error('invalid checkin');uuid(c.habitId,'entity');return;
+  if(!exact(c,['type','id','habitId','day','amount',...(Object.hasOwn(c,'habitRevision')?['habitRevision']:[])])||!civilDay(c.day)||!quantityValue(c.amount))throw Error('invalid checkin');uuid(c.habitId,'entity');if(Object.hasOwn(c,'habitRevision'))counter(c.habitRevision,'revision');return;
+ case 'habit.increment':
+  if(!exact(c,['type','id','baseRevision','delta'])||!quantityValue(c.delta)||c.delta===0)throw Error('invalid habit increment');counter(c.baseRevision,'revision');return;
  case 'habit.correct':
   if(!exact(c,['type','id','baseRevision','amount'])||!quantityValue(c.amount))throw Error('invalid correction');counter(c.baseRevision,'revision');return;
  case 'focus.start':
-  if(!exact(c,['type','id','taskId','startedAt'])||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);return;
+  if(!exact(c,['type','id','taskId','startedAt',...(Object.hasOwn(c,'targetMinutes')?['targetMinutes']:[])])||Object.hasOwn(c,'targetMinutes')&&!focusTargetValid(c.targetMinutes)||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);return;
+ case 'focus.pause':case 'focus.resume':
+  if(!exact(c,['type','id','baseRevision','at'])||!instant(c.at)||!civilDay(c.at.slice(0,10)))throw Error('invalid focus transition');counter(c.baseRevision,'revision');return;
  case 'focus.finish':case 'focus.cancel':
   if(!exact(c,['type','id','baseRevision','endedAt'])||!instant(c.endedAt)||!civilDay(c.endedAt.slice(0,10)))throw Error('invalid focus end');counter(c.baseRevision,'revision');return;
  case 'focus.takeover':case 'reward.refund':
@@ -335,7 +353,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   counter(c.baseRevision,'revision');const seen=new Set([c.id]);for(const m of c.others){if(!exact(m,['id','baseRevision']))throw Error('invalid member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate batch member');seen.add(m.id)}return;
  }
  case 'task.create':
-  if(!exact(c,['type','id','listId','title','notes','priority',...(Object.hasOwn(c,'parent')?['parent']:[])])||!validText(c.title,1000,true)||!validText(c.notes,100000)||!validPriority(c.priority))throw Error('invalid task');uuid(c.listId,'entity');if(Object.hasOwn(c,'parent')){if(!exact(c.parent,['id','revision'])||uuid(c.parent.id,'entity')===c.id)throw Error('invalid child parent');counter(c.parent.revision,'revision')}return;
+  if(!exact(c,['type','id','listId','title','notes','priority',...(Object.hasOwn(c,'parent')?['parent']:[]),...(Object.hasOwn(c,'initial')?['initial']:[])])||!validText(c.title,1000,true)||!validText(c.notes,100000)||!validPriority(c.priority))throw Error('invalid task');uuid(c.listId,'entity');if(Object.hasOwn(c,'initial')&&(!exact(c.initial,['durationMinutes','points','startDate'])||typeof c.initial.durationMinutes!=='number'||!Number.isInteger(c.initial.durationMinutes)||c.initial.durationMinutes<1||c.initial.durationMinutes>10080||!pointsValue(c.initial.points)||c.initial.startDate!==null&&!civilDay(c.initial.startDate)))throw Error('invalid initial task attributes');if(Object.hasOwn(c,'parent')){if(!exact(c.parent,['id','revision'])||uuid(c.parent.id,'entity')===c.id)throw Error('invalid child parent');counter(c.parent.revision,'revision')}return;
  case 'task.patch':
   if(!exact(c,['type','id','baseRevision','patch'])||!isRecord(c.patch)||Object.keys(c.patch).length===0)throw Error('invalid task patch');
   counter(c.baseRevision,'revision');
@@ -394,12 +412,14 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived'])||!habitFields(v)||typeof v.archived!=='boolean')throw Error('invalid habit row');return;
  }
  if(v.kind==='checkin'){
-  if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount'])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');return;
+  if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;
  }
  if(v.kind==='focus'){
-  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status'])||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
+  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
   nullableId(v.taskId);uuid(v.ownerDeviceId,'device');
-  if(v.status==='running'?v.endedAt!==null:!instant(v.endedAt)||!civilDay(v.endedAt.slice(0,10))||v.endedAt<v.startedAt||v.status==='finished'&&!durationValid(v.startedAt,v.endedAt))throw Error('invalid focus duration');return;
+  if(v.status==='running'?v.endedAt!==null:!instant(v.endedAt)||!civilDay(v.endedAt.slice(0,10))||v.endedAt<v.startedAt )throw Error('invalid focus duration');
+  if(Object.hasOwn(v,'clock')&&!validFocusClock(v.clock,v.startedAt,v.endedAt,v.status))throw Error('invalid focus clock');
+  if(v.status==='finished'){const ms=focusActiveMs(v as unknown as FocusRow);if(ms<60000||ms>86400000)throw Error('invalid focus duration')}return;
  }
  if(v.kind==='series'){
   if(!exact(v,['kind','id','workspaceId','revision','listId','frequency','interval','startsOn','endsOn','title','notes','priority','archived',...(Object.hasOwn(v,'periodDays')?['periodDays']:[]),...(Object.hasOwn(v,'options')?['options']:[])])||!seriesFields(v)||!optionalPeriodDays(v,false)||typeof v.archived!=='boolean')throw Error('invalid series row');uuid(v.listId,'entity');return;

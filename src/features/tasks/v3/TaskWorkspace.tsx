@@ -1,3 +1,4 @@
+import {captureDefaultFields} from './task-defaults.ts';
 import {TaskPeriod} from '../TaskPeriod.jsx';
 import {dayProjector} from '../../../core/v3/planning.ts';
 import {ChildSection,ActivitySection,ChecklistSection} from './DetailSupplement.tsx';
@@ -325,7 +326,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  };
  const choose=(q:TaskPageQuery,approved=false)=>{if(!approved&&!permitModuleExit())return false;setModule(null);setPlanning(null);setSmart(false);setGoals(false);setReport(false);setWorkflow(false);setChecked([]);setReorder(null);setQuery(q);setTokens([null]);setSnapshot(null);setMobileNav(false);return true};
  const open=(id:EntityId,approved=false)=>{if(id===selected||gate.current&&!approved)return;if(!approved&&!permitDiscard())return;detailMotion.prepare(currentDetail?'switch':'open',id,true);setSelected(id);setDetailUnavailable(false);setChecklistAfter(undefined);setDetail(null)};
- const addTask=(e:FormEvent)=>{e.preventDefault();const list=snapshot?.selectedList;if(!list||!snapshot||!title.trim()||!permitDiscard())return;const id=newEntityId();void run(()=>app.executeFromView({type:'task.create',id,listId:list.id,title:title.trim(),notes:'',priority:0},snapshot.viewVersion),()=>{setTitle('');setTokens([null]);open(id,true);setNotice('任务已保存到本机')})};
+ const addTask=(e:FormEvent)=>{e.preventDefault();const list=snapshot?.selectedList;if(!list||!snapshot||!title.trim()||!permitDiscard())return;const id=newEntityId();void run(()=>app.executeFromView({type:'task.create',id,listId:list.id,title:title.trim(),notes:'',...captureDefaultFields(preferences,list.id,localDay())},snapshot.viewVersion),()=>{setTitle('');setTokens([null]);open(id,true);setNotice('任务已保存到本机')})};
  const addList=(e:FormEvent)=>{e.preventDefault();if(!listName.trim()||!permitModuleExit())return;const id=newEntityId();
   const name=listName.trim(),initialTitle=firstTask.trim(),version=snapshot?.viewVersion;
   if(initialTitle&&(!version||reading||!permitDiscard()))return;

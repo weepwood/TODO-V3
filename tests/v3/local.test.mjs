@@ -1924,3 +1924,77 @@ test('period rule edit preserves omission, clears explicitly and completion succ
  await repo.execute(op(13605),{type:'template.edit',...fields,baseRevision:'2',title:'Updated template',periodDays:null},at);assert.equal(Object.hasOwn(await repo.find(tpl),'periodDays'),false);
  assert.deepEqual(await repo.find(next),successor);
 }));
+
+test('focus pause and resume preserve exact effective time, reject out-of-order and owner/phase conflicts',()=>use(async(repo,store)=>{
+ const {focusActiveMs}=await import('../../src/core/v3/contracts.ts');
+ const timer=id(13700),start='2026-12-05T00:00:00.000Z',pause='2026-12-05T00:02:00.000Z',resume='2026-12-05T00:07:00.000Z',end='2026-12-05T00:10:00.000Z';
+ await repo.execute(op(13700),{type:'focus.start',id:timer,taskId:task.id,startedAt:start,targetMinutes:5},at);
+ await repo.execute(op(13701),{type:'focus.pause',id:timer,baseRevision:'1',at:pause},at);
+ const frozen=await repo.find(timer);assert.equal(focusActiveMs(frozen,Date.parse(end)),120000);assert.equal(frozen.targetMinutes,5);
+ await assert.rejects(repo.execute(op(13702),{type:'focus.pause',id:timer,baseRevision:'2',at:resume},at),/timer-phase-conflict/);
+ await assert.rejects(repo.execute(op(13702),{type:'focus.resume',id:timer,baseRevision:'2',at:start},at),/invalid-focus-duration/);
+ store.close();store.reopen();assert.deepEqual(await repo.find(timer),frozen);
+ await repo.execute(op(13703),{type:'focus.resume',id:timer,baseRevision:'2',at:resume},at);
+ await repo.execute(op(13704),{type:'focus.finish',id:timer,baseRevision:'3',endedAt:end},at);
+ const finished=await repo.find(timer);assert.equal(focusActiveMs(finished),300000);assert.deepEqual(finished.clock,{pausedAt:null,pausedMs:300000,changedAt:end});
+ assert.equal(finished.status,'finished');assert.throws(()=>validateRow({...finished,clock:{...finished.clock,pausedMs:599999}},w),/invalid focus duration/);
+ const timer2=id(13705);
+ await repo.execute(op(13705),{type:'focus.start',id:timer2,taskId:null,startedAt:start},at);
+ await repo.execute(op(13706),{type:'focus.pause',id:timer2,baseRevision:'1',at:'2026-12-05T00:00:30.000Z'},at);
+ await assert.rejects(repo.execute(op(13707),{type:'focus.finish',id:timer2,baseRevision:'2',endedAt:end},at),/invalid-focus-duration/);
+ await repo.execute(op(13708),{type:'focus.cancel',id:timer2,baseRevision:'2',endedAt:end},at);
+ assert.equal(focusActiveMs(await repo.find(timer2)),30000);
+}));
+
+test('habit first record snapshots goal version and incremental updates preserve it through target edits',()=>use(async repo=>{
+ const habit=id(13800),checkin=id(13801),day='2026-12-05';
+ await repo.execute(op(13800),{type:'habit.create',id:habit,name:'Water',mode:'quantity',target:8,unit:'cup'},at);
+ await repo.execute(op(13801),{type:'habit.checkin',id:checkin,habitId:habit,habitRevision:'1',day,amount:3},at);
+ assert.equal((await repo.find(checkin)).targetAtRecord,8);assert.equal((await repo.find(checkin)).targetRevision,'1');
+ await repo.execute(op(13802),{type:'habit.edit',id:habit,baseRevision:'1',name:'Water',target:4,archived:false},at);
+ await repo.execute(op(13803),{type:'habit.increment',id:checkin,baseRevision:'1',delta:2},at);
+ const recorded=await repo.find(checkin);assert.equal(recorded.amount,5);assert.equal(recorded.targetAtRecord,8);
+ await assert.rejects(repo.execute(op(13804),{type:'habit.increment',id:checkin,baseRevision:'1',delta:2},at),/revision-conflict|predecessor revision mismatch/);
+ await assert.rejects(repo.execute(op(13804),{type:'habit.increment',id:checkin,baseRevision:'2',delta:1000000000},at),/habit-quantity-overflow/);
+ await assert.rejects(repo.execute(op(13804),{type:'habit.checkin',id:id(13804),habitId:habit,habitRevision:'1',day:'2026-12-06',amount:1},at),/habit-revision-conflict/);
+ await repo.execute(op(13805),{type:'habit.checkin',id:id(13805),habitId:habit,habitRevision:'2',day:'2026-12-06',amount:4},at);
+ const model=await repo.statisticsWorkspace('2026-12-06',Intl.DateTimeFormat().resolvedOptions().timeZone,(await repo.contentImage()).viewVersion);
+ assert.deepEqual(model.data.habits.find(r=>r.id===habit).days,['2026-12-06']);
+ await repo.execute(op(13806),{type:'habit.edit',id:habit,baseRevision:'2',name:'Water',target:4,archived:true},at);
+ await assert.rejects(repo.execute(op(13807),{type:'habit.increment',id:checkin,baseRevision:'2',delta:2},at),/habit-not-active-quantity/);
+ await repo.execute(op(13808),{type:'habit.correct',id:checkin,baseRevision:'2',amount:8},at);
+ assert.equal((await repo.find(checkin)).targetAtRecord,8);
+}));
+
+test('observed cross-device task history contains only confirmed changed field names, is bounded and survives restart',()=>use(async(repo,store)=>{
+ let prior=task;
+ for(let i=1;i<=33;i++){
+  const row={...prior,title:'Remote '+i,revision:String(i+1),updatedAt:new Date(Date.parse(at)+i*1000).toISOString()};
+  await repo.receiveCommit({workspaceId:w,from:String(i-1),to:String(i),changes:[row]});prior=row;
+ }
+ const view=(await repo.taskDetail(task.id)).viewVersion,data=await repo.taskActivityPage(task.id,view);
+ assert.equal(data.items.length,0);assert.equal(data.observed.length,30);assert.equal(data.observed[0].cursor,'33');assert.equal(data.observed.at(-1).cursor,'4');assert.deepEqual(data.observed[0].fields,['title']);
+ assert.ok(!JSON.stringify(data.observed).includes('Remote '));
+ store.close();store.reopen();assert.deepEqual((await repo.taskActivityPage(task.id,view)).observed,data.observed);
+ const changed={...prior,notes:'Confidential change',priority:2,revision:'35',updatedAt:new Date(Date.parse(at)+34000).toISOString()};
+ store.failNext();await assert.rejects(repo.receiveCommit({workspaceId:w,from:'33',to:'34',changes:[changed]}),/injected/);
+ assert.deepEqual((await repo.taskActivityPage(task.id,view)).observed,data.observed);
+ await repo.receiveCommit({workspaceId:w,from:'33',to:'34',changes:[changed]});
+ const newView=(await repo.taskDetail(task.id)).viewVersion;
+ assert.deepEqual((await repo.taskActivityPage(task.id,newView)).observed[0].fields,['notes','priority']);
+ await repo.bootstrap({workspaceId:w,cursor:'36',rows:[list,{...changed,title:'Later snapshot',revision:'37'}]});
+ assert.equal((await repo.taskActivityPage(task.id,(await repo.taskDetail(task.id)).viewVersion)).observed[0].cursor,'34');
+}));
+test('per-list capture defaults are isolated, normalized, atomically created and never rewrite existing task',()=>use(async repo=>{
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const {saveCaptureDefaults,captureDefaultFields}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const a=memoryPreferences(),b=memoryPreferences();saveCaptureDefaults(a,list.id,{priority:3,duration:90,points:8,date:'tomorrow'});
+ assert.deepEqual(captureDefaultFields(b,list.id,'2026-12-05'),{priority:0});
+ const values=captureDefaultFields(a,list.id,'2026-12-31');
+ assert.deepEqual(values,{priority:3,initial:{durationMinutes:90,points:8,startDate:'2027-01-01'}});
+ await repo.execute(op(13900),{type:'task.create',id:id(13900),listId:list.id,title:'Default capture',notes:'',...values},at);
+ const created=await repo.find(id(13900));assert.equal(created.priority,3);assert.equal(created.durationMinutes,90);assert.equal(created.points,8);assert.deepEqual(created.start,{kind:'date',date:'2027-01-01'});
+ assert.deepEqual(await repo.find(task.id),task);
+ saveCaptureDefaults(a,list.id,null);assert.deepEqual(captureDefaultFields(a,list.id,'2026-12-05'),{priority:0});
+ assert.throws(()=>validateCommand({type:'task.create',id:id(13901),listId:list.id,title:'Invalid',notes:'',priority:0,initial:{durationMinutes:0,points:8,startDate:null}}),/invalid initial task attributes/);
+}));

@@ -1,3 +1,4 @@
+import {focusActiveMs} from './contracts.ts';
 import type {CalendarRow,CheckinRow,FocusRow,HabitRow,ListRow,TaskRow,TransactionMember,Cursor} from './contracts.ts';
 import type {TemporalValue} from './temporal.ts';
 import {civilDay} from './recurrence.ts';
@@ -7,7 +8,7 @@ import {buildReview} from '../task-review.js';
 import {makeVisual,reviewMetricValues} from '../review-visual.js';
 export type ReviewRange={since:string;until:string};
 type ReviewTaskFact={id:TaskRow['id'];title:string;listId:TaskRow['listId'];status:'pending'|'completed';deletedAt:null;completedAt:string|null;date:string;duration:number;points:number};
-type FocusFact={id:FocusRow['id'];taskId:FocusRow['taskId'];startedAt:string;seconds:number;mode:'focus'};
+type FocusFact={id:FocusRow['id'];taskId:FocusRow['taskId'];startedAt:string;seconds:number;mode:'focus'|'stopwatch'};
 type HabitFact={id:HabitRow['id'];name:string;days:string[];target:number};
 type BusyRange={id:string;start:number;end:number};
 type ScheduleCommand=Extract<TransactionMember,{type:'task.schedule'}>;
@@ -59,10 +60,10 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
     if(start.kind==='date'||timedInstant(start)!==null)commands.push({type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes});
    }
   },
-  focus(row:FocusRow){if(row.status==='finished'&&row.endedAt){take(150);sessions.push({id:row.id,taskId:row.taskId,startedAt:row.startedAt,seconds:(Date.parse(row.endedAt)-Date.parse(row.startedAt))/1000,mode:'focus'})}},
+  focus(row:FocusRow){if(row.status==='finished'&&row.endedAt){take(150);sessions.push({id:row.id,taskId:row.taskId,startedAt:row.startedAt,seconds:focusActiveMs(row)/1000,mode:row.targetMinutes?'focus':'stopwatch'})}},
   list(row:ListRow){take(row.name.length*4+80);lists.push({id:row.id,name:row.name})},
   habit(row:HabitRow){take(row.name.length*4+80);habits.set(row.id,{id:row.id,name:row.name,days:[],target:row.target})},
-  checkin(row:CheckinRow){take(20);const h=habits.get(row.habitId);if(!h)throw Error('checkin without habit');if(row.amount>=h.target)h.days.push(row.day)},
+  checkin(row:CheckinRow){take(20);const h=habits.get(row.habitId);if(!h)throw Error('checkin without habit');if(row.amount>=(row.targetAtRecord??h.target))h.days.push(row.day)},
   calendar(row:CalendarRow){
    if(row.archived||row.start.kind==='date')return;
    take(80);const start=timedInstant(row.start),end=timedInstant(row.end);

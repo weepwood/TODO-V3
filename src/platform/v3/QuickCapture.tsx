@@ -1,3 +1,7 @@
+import {captureDefaultFields} from '../../features/tasks/v3/task-defaults.ts';
+import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
+import type {Command} from '../../core/v3/contracts.ts';
+import {dayKey} from '../../core/civil-date.ts';
 import {useEffect,useState,useRef} from 'react';
 import {listen} from '@tauri-apps/api/event';
 import {desktopNative} from '../runtime.js';
@@ -5,16 +9,15 @@ import type {AccountHost} from '../../services/v3/account-host.ts';
 import type {EntityId} from '../../core/v3/contracts.ts';
 import {uuid} from '../../core/v3/contracts.ts';
 import {Modal} from '../../ui.jsx';
-export function QuickCapture({host,openSignal=0}:{host:AccountHost;openSignal?:number}){
+export function QuickCapture({host,openSignal=0,preferences}:{host:AccountHost;openSignal?:number;preferences:UiPreferences}){
  const [opened,setOpened]=useState(false),[title,setTitle]=useState(''),[list,setList]=useState<EntityId|null>(null),[lists,setLists]=useState<Awaited<ReturnType<typeof host.app.listCatalog>>>([]),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{if(openSignal>0)setOpened(true)},[openSignal]);
  const busyRef=useRef(false),request=useRef<ReturnType<typeof makeRequest>|null>(null);
- function makeRequest(){return {id:uuid(crypto.randomUUID(),'operation'),taskId:uuid(crypto.randomUUID(),'entity')}}
+ function makeRequest(target:EntityId,content:string){const command:Command={type:'task.create',id:uuid(crypto.randomUUID(),'entity'),listId:target,title:content,notes:'',...captureDefaultFields(preferences,target,dayKey())};return {id:uuid(crypto.randomUUID(),'operation'),command}}
  useEffect(()=>{if(!desktopNative)return;let active=true,unlisten:(()=>void)|undefined;void listen('todo-quick-add',()=>{if(active)setOpened(true)}).then(fn=>{if(active)unlisten=fn;else fn()});return()=>{active=false;unlisten?.()}},[]);
  useEffect(()=>{if(!opened)return;let active=true;host.app.listCatalog('list',100).then(rows=>{if(active){setLists(rows);setList(old=>old&&rows.some(r=>r.id===old)?old:rows[0]?.id??null)}}).catch(e=>{if(active)setError(String(e))});return()=>{active=false}},[host,opened]);
  const submit=async()=>{if(busyRef.current||!list||!title.trim())return;busyRef.current=true;setBusy(true);setError('');
-  const r=request.current??=makeRequest();
-  try{await host.app.capture({type:'task.create',id:r.taskId,listId:list,title:title.trim(),notes:'',priority:0},r.id);setTitle('');request.current=null;setOpened(false)}
+  try{const r=request.current??=makeRequest(list,title.trim());await host.app.capture(r.command,r.id);setTitle('');request.current=null;setOpened(false)}
   catch(e){setError(String(e))}
   finally{busyRef.current=false;setBusy(false)}
  };

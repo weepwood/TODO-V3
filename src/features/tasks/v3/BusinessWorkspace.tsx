@@ -14,7 +14,7 @@ import type {ReactNode} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,TemplateRow} from '../../../core/v3/contracts.ts';
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
-import {canonical,validPeriodDays} from '../../../core/v3/contracts.ts';
+import {canonical,validPeriodDays,focusActiveMs,focusTargetValid} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
 import {RecurrenceControls,changeFrequency,frequencyNames} from './RecurrenceControls.tsx';
 import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
@@ -81,13 +81,14 @@ const SharedFocus=FocusCard as unknown as ComponentType<Record<string,unknown>>;
 const SharedHistory=FocusHistory as unknown as ComponentType<Record<string,unknown>>;
 const SharedMetrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
 const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
-const checkinCommand=(row:HabitRow,checkin:CheckinRow|undefined,day:string,amount:number):Command=>checkin?{type:'habit.correct',id:checkin.id,baseRevision:checkin.revision,amount}:{type:'habit.checkin',id:newEntityId(),habitId:row.id,day,amount};
-const achieved=(row:HabitRow,c:CheckinRow|undefined)=>(c?.amount??0)>=row.target;
+const checkinCommand=(row:HabitRow,checkin:CheckinRow|undefined,day:string,amount:number):Command=>checkin?{type:'habit.correct',id:checkin.id,baseRevision:checkin.revision,amount}:{type:'habit.checkin',id:newEntityId(),habitId:row.id,day,amount,habitRevision:row.revision};
+const recordTarget=(row:HabitRow,c:CheckinRow|undefined)=>c?.targetAtRecord??row.target;
+const achieved=(row:HabitRow,c:CheckinRow|undefined)=>(c?.amount??0)>=recordTarget(row,c);
 function monthShift(month:string,delta:number){
  const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+delta,1,12);
  return String(d.getFullYear()).padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0');
 }
-function HabitMonth({app,row,day,version,disabled,execute,onDay}:{app:V3Application;row:HabitRow;day:string;version:Cursor;disabled:boolean;execute:Execute;onDay:(date:string)=>void}){
+function HabitMonth({app,row,day,version,disabled,execute,onDay,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;disabled:boolean;execute:Execute;onDay:(date:string)=>void;navigationLocked:boolean}){
  const [open,setOpen]=useState(false),[month,setMonth]=useState(day.slice(0,7)),[result,setResult]=useState<Extract<Awaited<ReturnType<V3Application['habitMonth']>>,{status:'ok'}>|null>(null),[error,setError]=useState('');
  useEffect(()=>{if(!open)return;let active=true;setResult(null);setError('');
   app.habitMonth(row.id,month,version).then(r=>{if(active){if(r.status==='ok')setResult(r);else setError('记录已变化，请重新打开')}}).catch(e=>{if(active)setError(String(e))});
@@ -97,25 +98,26 @@ function HabitMonth({app,row,day,version,disabled,execute,onDay}:{app:V3Applicat
  return <><button type="button" className="text-link" onClick={()=>{setMonth(day.slice(0,7));setOpen(true)}}>月度记录</button>
  <SharedModal open={open} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'}>
  <div className="quantity-month-nav"><button type="button" className="icon-button" aria-label="上一月" disabled={month<='1900-01'} onClick={()=>setMonth(m=>monthShift(m,-1))}><ChevronLeft size={18}/></button><strong>{month}</strong><button type="button" className="icon-button" aria-label="下一月" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(m=>monthShift(m,1))}><ChevronRight size={18}/></button></div>
- {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||row.archived&&!c,label:d+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today)return;const c=byDay.get(d);if(row.archived&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
- <p className="muted small">本月按当前目标达标 {records.filter(c=>achieved(row,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 当前目标变更会影响历史达标判断。</p></>}
+ {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||row.archived&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(row.archived&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
+ <p className="muted small">本月达标 {records.filter(c=>achieved(row,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 有目标快照的记录保留首次记录目标；旧记录缺少快照时按当前目标估算。</p></>}
  </SharedModal></>;
 }
-function HabitRecord({app,row,day,version,checkin,week,disabled,execute,onDay}:{app:V3Application;row:HabitRow;day:string;version:Cursor;checkin:CheckinRow|undefined;week:CheckinRow[];disabled:boolean;execute:Execute;onDay:(date:string)=>void}){
+function HabitRecord({app,row,day,version,checkin,week,disabled,execute,onDay,onDirty,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;checkin:CheckinRow|undefined;week:CheckinRow[];disabled:boolean;execute:Execute;onDay:(date:string)=>void;onDirty:(id:string,dirty:boolean)=>void;navigationLocked:boolean}){
  const byDay=new Map(week.map(c=>[c.day,c])),days=Array.from({length:7},(_,i)=>shiftDay(day,i-6)).filter(civilDay),done=week.filter(c=>achieved(row,c)).length,today=localDay();
- return <SharedHabit name={row.name} summary={row.archived?'已归档':'进行中'} progress={<><progress max={days.length} value={done} aria-label={row.name+'近七天达标进度'}/><small>近七天 {done}/{days.length} 天（按当前目标）</small></>}
- primary={<>{row.mode==='quantity'&&<SharedQuantity name={row.name} total={checkin?.amount??0} target={row.target} unit={row.unit}/>}<HabitActions row={row} checkin={checkin} day={day} disabled={disabled||day>today} execute={execute}/><HabitMonth app={app} row={row} day={day} version={version} disabled={disabled} execute={execute} onDay={onDay}/></>}
- managementLabel={'习惯设置与历史'+(row.archived?' · 已归档':'')} management={<><div className="habit-days" aria-label="最近七天打卡">{days.map(d=>{const c=byDay.get(d);return <SharedDay key={d} today={false} date={d} label={d+' '+row.name+(row.mode==='quantity'?' '+(c?.amount??0)+' '+row.unit:'')} checked={achieved(row,c)} disabled={disabled||d>today||row.archived&&!c} onClick={()=>row.mode==='quantity'?onDay(d):execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1))}/>})}</div><HabitSettings key={row.id} row={row} disabled={disabled} execute={execute}/></>}/>;
+ return <SharedHabit name={row.name} summary={row.archived?'已归档':'进行中'} progress={<><progress max={days.length} value={done} aria-label={row.name+'近七天达标进度'}/><small>近七天 {done}/{days.length} 天（旧记录按当前目标估算）</small></>}
+ primary={<>{row.mode==='quantity'&&<SharedQuantity name={row.name} total={checkin?.amount??0} target={recordTarget(row,checkin)} unit={row.unit}/>}<HabitActions row={row} checkin={checkin} day={day} disabled={disabled||day>today} execute={execute} onDirty={onDirty}/><HabitMonth app={app} row={row} day={day} version={version} disabled={disabled} execute={execute} onDay={onDay} navigationLocked={navigationLocked}/></>}
+ managementLabel={'习惯设置与历史'+(row.archived?' · 已归档':'')} management={<><div className="habit-days" aria-label="最近七天打卡">{days.map(d=>{const c=byDay.get(d);return <SharedDay key={d} today={false} date={d} label={d+' '+row.name+(row.mode==='quantity'?' '+(c?.amount??0)+' '+row.unit:'')} checked={achieved(row,c)} disabled={disabled||d>today||row.archived&&!c||row.mode==='quantity'&&navigationLocked&&d!==day} onClick={()=>row.mode==='quantity'?onDay(d):execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1))}/>})}</div><HabitSettings key={row.id} row={row} disabled={disabled} execute={execute} onDirty={onDirty}/></>}/>;
 }
-function HabitSettings({row,disabled,execute}:{row:HabitRow;disabled:boolean;execute:Execute}){
+function HabitSettings({row,disabled,execute,onDirty}:{row:HabitRow;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
  const [base,setBase]=useState<HabitRow|null>(null),[name,setName]=useState(''),[target,setTarget]=useState('1');
  const stale=!!base&&canonical(base)!==canonical(row);
+ useEffect(()=>{const key='habit-settings:'+row.id;onDirty(key,base!==null);return()=>onDirty(key,false)},[row.id,base,onDirty]);
  return <div className="habit-lifecycle"><small>{row.archived?'已归档':'进行中'}</small><div className="quantity-habit-actions"><button className="text-link" disabled={disabled||!!base} onClick={()=>{setBase(row);setName(row.name);setTarget(String(row.target))}}>编辑习惯</button><button className="text-link" disabled={disabled||!!base} onClick={()=>execute(()=>({type:'habit.edit',id:row.id,baseRevision:row.revision,name:row.name,target:row.target,archived:!row.archived}))}>{row.archived?'恢复习惯':'归档习惯'}</button></div>
  {base&&<Form label="保存习惯" disabled={disabled||stale||!name.trim()||row.mode==='quantity'&&(!/^\d+$/.test(target)||Number(target)<1||Number(target)>1000000000)} submit={()=>execute(()=>({type:'habit.edit',id:base.id,baseRevision:base.revision,name:name.trim(),target:base.mode==='binary'?1:int(target,1,1000000000),archived:base.archived}),()=>setBase(null))}>
- {stale&&<p role="alert">习惯已变化，请取消并重新编辑。</p>}<label>习惯名称<input aria-label="编辑习惯名称" maxLength={200} value={name} onChange={e=>setName(e.target.value)} disabled={stale||disabled}/></label>{row.mode==='quantity'&&<label>当前目标<input aria-label="编辑习惯目标" type="number" min={1} max={1000000000} value={target} onChange={e=>setTarget(e.target.value)} disabled={stale||disabled}/><small>V3 当前仅保存一个目标值，修改后历史记录按新目标判断。</small></label>}<button type="button" className="secondary" onClick={()=>setBase(null)}>取消编辑</button></Form>}</div>;
+ {stale&&<p role="alert">习惯已变化，请取消并重新编辑。</p>}<label>习惯名称<input aria-label="编辑习惯名称" maxLength={200} value={name} onChange={e=>setName(e.target.value)} disabled={stale||disabled}/></label>{row.mode==='quantity'&&<label>当前目标<input aria-label="编辑习惯目标" type="number" min={1} max={1000000000} value={target} onChange={e=>setTarget(e.target.value)} disabled={stale||disabled}/><small>已记录日保留首次打卡目标；未记录日使用当前目标。旧记录无快照，按当前目标估算。</small></label>}<button type="button" className="secondary" onClick={()=>setBase(null)}>取消编辑</button></Form>}</div>;
 }
 
-function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:string;disabled:boolean;execute:Execute;onDirty:(id:EntityId,dirty:boolean)=>void}){
+function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:string;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
  const [date,setDate]=useState(row.frequency==='completion'?row.startsOn:day);
  const [base,setBase]=useState<SeriesRow|null>(null),[draft,setDraft]=useState<FixedRule>({frequency:row.frequency,interval:row.interval,startsOn:row.startsOn,endsOn:row.endsOn,...(row.options?{options:row.options}:{})});
  const [title,setTitle]=useState(row.title),[periodDays,setPeriodDays]=useState(String(row.periodDays??''));
@@ -140,28 +142,40 @@ function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:str
   </form>}
  </>
 }
-function TemplateActions({row,day,disabled,execute,onDirty}:{row:TemplateRow;day:string;disabled:boolean;execute:Execute;onDirty:(id:EntityId,dirty:boolean)=>void}){
- const [anchor,setAnchor]=useState(day),[base,setBase]=useState<TemplateRow|null>(null),[length,setLength]=useState('');
+function TemplateActions({row,day,lists,disabled,execute,onDirty}:{row:TemplateRow;day:string;lists:ListRow[];disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
+ const [anchor,setAnchor]=useState(day),[base,setBase]=useState<TemplateRow|null>(null),[length,setLength]=useState(''),[draft,setDraft]=useState<TemplateRow>(row);
  const stale=!!base&&canonical(base)!==canonical(row),period=inheritedPeriod(row.periodDays,anchor);
+ const valid=periodInputValid(length)&&!!draft.name.trim()&&!!draft.title.trim()&&draft.notes.length<=100000&&Number.isInteger(draft.durationMinutes)&&draft.durationMinutes>=1&&draft.durationMinutes<=10080&&Number.isInteger(draft.points)&&Math.abs(draft.points)<=99999;
+ const listOptions=lists.some(l=>l.id===row.listId)?lists:[{id:row.listId,name:'原清单（未在当前目录批次）'},...lists];
  useEffect(()=>{onDirty(row.id,base!==null);return()=>onDirty(row.id,false)},[row.id,base,onDirty]);
  return <><small>{row.title} · {row.durationMinutes} 分钟 · {row.points} 积分</small><small>{row.periodDays?'执行周期 '+row.periodDays+' 天':'未配置执行周期'}</small>
  {row.periodDays!==undefined&&<><label>模板周期基准日<input type="date" aria-label={'模板周期基准日 '+row.name} value={anchor} disabled={disabled} onChange={e=>setAnchor(e.target.value)}/></label><small>{period?period.start+' 至 '+period.end:'请选择有效周期基准日'}</small></>}
  <button className="secondary" disabled={disabled||row.archived||!!base||period===undefined} onClick={()=>execute(()=>({type:'template.instantiate',id:newEntityId(),templateId:row.id,templateRevision:row.revision,...(row.periodDays!==undefined?{anchorDay:anchor}:{})}))}>从模板创建 {row.name}</button>
- {!base?<button className="secondary" disabled={disabled} onClick={()=>{setBase(row);setLength(String(row.periodDays??''))}}>编辑模板周期 {row.name}</button>:<Form label="保存模板周期" disabled={disabled||stale||!periodInputValid(length)} submit={()=>{if(!base||stale||!periodInputValid(length))return;execute(()=>({type:'template.edit',id:base.id,baseRevision:base.revision,name:base.name,listId:base.listId,title:base.title,notes:base.notes,priority:base.priority,durationMinutes:base.durationMinutes,points:base.points,archived:base.archived,periodDays:periodInputValue(length)}),()=>setBase(null))}}>
- {stale&&<p role="alert">模板已变化，请取消后重新编辑。</p>}<PeriodLength label="编辑模板执行周期天数" value={length} onChange={setLength} disabled={disabled||stale}/><button type="button" className="secondary" onClick={()=>setBase(null)}>取消模板编辑</button></Form>}
+ {!base?<button className="secondary" disabled={disabled} onClick={()=>{setBase(row);setDraft(row);setLength(String(row.periodDays??''))}}>编辑模板周期 {row.name}</button>:<Form label="保存模板周期" disabled={disabled||stale||!valid} submit={()=>{if(!base||stale||!valid)return;execute(()=>({type:'template.edit',id:base.id,baseRevision:base.revision,name:draft.name.trim(),listId:draft.listId,title:draft.title.trim(),notes:draft.notes,priority:draft.priority,durationMinutes:draft.durationMinutes,points:draft.points,archived:base.archived,periodDays:periodInputValue(length)}),()=>setBase(null))}}>
+ {stale&&<p role="alert">模板已变化，请取消后重新编辑。</p>}<label>模板名称<input aria-label="编辑模板名称" maxLength={200} value={draft.name} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,name:e.target.value}))}/></label>
+ <label>任务标题<input aria-label="编辑模板任务标题" maxLength={1000} value={draft.title} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,title:e.target.value}))}/></label>
+ <label>目标清单<SharedSelect aria-label="编辑模板目标清单" disabled={disabled||stale} value={draft.listId} onValueChange={(v:EntityId)=>setDraft(d=>({...d,listId:v}))}>{listOptions.map(l=><SharedOption key={l.id} value={l.id}>{l.name}</SharedOption>)}</SharedSelect></label>
+ <label>备注<textarea aria-label="编辑模板备注" maxLength={100000} value={draft.notes} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,notes:e.target.value}))}/></label>
+ <label>优先级<SharedSelect aria-label="编辑模板优先级" value={String(draft.priority)} disabled={disabled||stale} onValueChange={(v:string)=>setDraft(d=>({...d,priority:priorityFromInput(v)}))}>{[0,1,2,3].map(n=><SharedOption key={n} value={String(n)}>{['无','低','中','高'][n]}</SharedOption>)}</SharedSelect></label>
+ <label>预计时长（分钟）<input aria-label="编辑模板预计时长" type="number" min={1} max={10080} value={Number.isNaN(draft.durationMinutes)?'':draft.durationMinutes} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,durationMinutes:e.target.valueAsNumber}))}/></label>
+ <label>积分<input aria-label="编辑模板积分" type="number" min={-99999} max={99999} value={Number.isNaN(draft.points)?'':draft.points} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,points:e.target.valueAsNumber}))}/></label>
+ <PeriodLength label="编辑模板执行周期天数" value={length} onChange={setLength} disabled={disabled||stale}/><button type="button" className="secondary" onClick={()=>setBase(null)}>取消模板编辑</button></Form>}
  </>;
 }
-function HabitActions({row,checkin,day,disabled,execute}:{row:HabitRow;checkin:CheckinRow|undefined;day:string;disabled:boolean;execute:Execute}){
- const [amount,setAmount]=useState(String(checkin?.amount??0));
+function HabitActions({row,checkin,day,disabled,execute,onDirty}:{row:HabitRow;checkin:CheckinRow|undefined;day:string;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
+ const [amount,setAmount]=useState(String(checkin?.amount??0)),[delta,setDelta]=useState('');
  const [base,setBase]=useState(()=>({day,value:String(checkin?.amount??0),identity:canonical(checkin??null)}));
  const value=String(checkin?.amount??0),identity=canonical(checkin??null),stale=base.day!==day||base.identity!==identity;
+ const dirty=row.mode==='quantity'&&(amount!==base.value||delta!=='');useEffect(()=>{onDirty(row.id,dirty);return()=>onDirty(row.id,false)},[row.id,dirty,onDirty]);
  useEffect(()=>{
-  if(stale&&amount===base.value){setAmount(value);setBase({day,value,identity})}
+  if(stale&&amount===base.value){setAmount(value);setBase({day,value,identity});setDelta('')}
  },[stale,amount,base,day,value,identity]);
  const make=(n:number):Command=>checkinCommand(row,checkin,day,n);
  const submit=(value:number)=>execute(()=>make(value),()=>{setAmount(String(value));setBase({day,value:String(value),identity})});
- return <><small>{day} · {checkin?.amount??0} / {row.target} {row.unit}</small>{row.mode==='binary'?<SharedDay label={(checkin?.amount===1?'取消打卡 ':'打卡 ')+row.name} checked={checkin?.amount===1} today={day===localDay()} date={day} disabled={disabled||row.archived&&!checkin} onClick={()=>submit(checkin?.amount===1?0:1)}/>:<>
-  {stale&&<div role="status">打卡记录已变化。<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('放弃数量草稿并载入当前记录？')){setAmount(value);setBase({day,value,identity})}}}>载入数量 {row.name}</button></div>}
+ return <><small>{day} · {checkin?.amount??0} / {recordTarget(row,checkin)} {row.unit}{checkin?.targetAtRecord!==undefined?'（首次记录目标）':checkin?'（旧记录估算）':''}</small>{row.mode==='binary'?<SharedDay label={(checkin?.amount===1?'取消打卡 ':'打卡 ')+row.name} checked={checkin?.amount===1} today={day===localDay()} date={day} disabled={disabled||row.archived&&!checkin} onClick={()=>submit(checkin?.amount===1?0:1)}/>:<>
+  {stale&&<div role="status">打卡记录已变化。<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('放弃数量草稿并载入当前记录？')){setAmount(value);setDelta('');setBase({day,value,identity})}}}>载入数量 {row.name}</button></div>}
+  {dirty&&!stale&&<button type="button" className="secondary compact" onClick={()=>{setAmount(value);setDelta('');setBase({day,value,identity})}}>放弃数量草稿</button>}
+  <Form label={'增加数量 '+row.name} disabled={disabled||stale||row.archived||amount!==value||!/^\d+$/.test(delta)||Number(delta)<1||Number(delta)>1000000000-(checkin?.amount??0)} submit={()=>execute(()=>checkin?{type:'habit.increment',id:checkin.id,baseRevision:checkin.revision,delta:int(delta,1,1000000000)}:make(int(delta,1,1000000000)),()=>setDelta(''))}><input aria-label={'增加数量 '+row.name} type="number" min={1} disabled={disabled||stale||row.archived} value={delta} onChange={e=>setDelta(e.target.value)}/></Form>
   <Form label={'保存数量 '+row.name} disabled={disabled||stale||row.archived&&!checkin||amount===value} submit={()=>execute(()=>make(int(amount,0,1000000000)),()=>setBase({day,value:amount,identity}))}><input aria-label={'数量 '+row.name} type="number" min="0" disabled={disabled||stale} value={amount} onChange={e=>setAmount(e.target.value)}/></Form>
  </>}</>;
 }
@@ -177,34 +191,36 @@ function archiveCommand(row:EntityRow):Command|null{
 }
 function FocusControls({data,taskId,disabled,execute}:{data:Page;taskId:EntityId|null;disabled:boolean;execute:Execute}){
  const running=data.running,now=useFocusClock(running);
- const elapsed=running?Math.max(0,Math.floor((now-Date.parse(running.startedAt))/1000)):0;
+ const [mode,setMode]=useState<'stopwatch'|'countdown'>('stopwatch'),[minutes,setMinutes]=useState('25');
+ const elapsed=running?Math.floor(focusActiveMs(running,now)/1000):0,paused=!!running?.clock?.pausedAt,target=running?.targetMinutes;
+ const seconds=running?target?Math.max(0,target*60-elapsed):elapsed:mode==='countdown'&&focusTargetValid(Number(minutes))?Number(minutes)*60:0;
  const task=data.focusTasks.find(t=>t.id===running?.taskId),own=running?.ownerDeviceId===data.deviceId;
- return <div aria-label="专注计时"><SharedFocus running={!!running} progress="0%" seconds={elapsed} status={running?'专注中':'准备开始'}
- options={<div className="focus-options" data-single><span className="muted">{running?(running.taskId?(task?.title??'关联任务'):'独立专注')+' · '+(own?'本设备':'其他设备'):taskId?'将绑定当前选中任务':'独立专注'}</span><small>正向计时 · 暂不支持暂停与自动番茄钟周期；不足一分钟的专注不计入记录。</small></div>}
- controls={running?own?<><button className="secondary" disabled={disabled} onClick={()=>execute(()=>({type:'focus.cancel',id:running.id,baseRevision:running.revision,endedAt:new Date().toISOString()}))}><RotateCcw size={17}/> 取消专注</button><button className="primary" disabled={disabled||elapsed<60||elapsed>86400} onClick={()=>execute(()=>({type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:new Date().toISOString()}))}><Square size={16}/> 结束并保存专注</button></>:<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('将进行中的专注转移到此设备？'))execute(()=>({type:'focus.takeover',id:running.id,baseRevision:running.revision}))}}>接管专注</button>:<button className="primary" disabled={disabled} onClick={()=>execute(()=>({type:'focus.start',id:newEntityId(),taskId,startedAt:new Date().toISOString()}))}><Play size={18}/> {taskId?'开始任务专注':'开始专注'}</button>}/></div>;
+ return <div aria-label="专注计时"><SharedFocus running={!!running} progress={target?Math.min(100,elapsed/(target*60)*100)+'%':'0%'} seconds={seconds} status={running?paused?'已暂停':target&&seconds===0?'目标已达成 · 请保存':'专注中':'准备开始'}
+ options={<div className="focus-options" data-single><span className="muted">{running?(running.taskId?(task?.title??'关联任务'):'独立专注')+' · '+(own?'本设备':'其他设备'):taskId?'将绑定当前选中任务':'独立专注'}</span>{!running&&<><label>计时模式<SharedSelect aria-label="专注计时模式" value={mode} onValueChange={setMode}><SharedOption value="stopwatch">正向计时</SharedOption><SharedOption value="countdown">番茄倒计时</SharedOption></SharedSelect></label>{mode==='countdown'&&<label>专注分钟<input aria-label="专注目标分钟" type="number" min={1} max={1440} value={minutes} onChange={e=>setMinutes(e.target.value)}/></label>}</>}<small>暂停时长不计入有效记录；不足一分钟不保存。倒计时到期后手动保存，暂不自动推进休息周期。</small></div>}
+ controls={running?own?<><button className="secondary" disabled={disabled} onClick={()=>execute(()=>({type:paused?'focus.resume':'focus.pause',id:running.id,baseRevision:running.revision,at:new Date().toISOString()}))}>{paused?'恢复专注':'暂停专注'}</button><button className="secondary" disabled={disabled} onClick={()=>execute(()=>({type:'focus.cancel',id:running.id,baseRevision:running.revision,endedAt:new Date().toISOString()}))}><RotateCcw size={17}/> 取消专注</button><button className="primary" disabled={disabled||elapsed<60||elapsed>86400} onClick={()=>execute(()=>({type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:new Date().toISOString()}))}><Square size={16}/> 结束并保存专注</button></>:<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('将进行中的专注转移到此设备？'))execute(()=>({type:'focus.takeover',id:running.id,baseRevision:running.revision}))}}>接管专注</button>:<button className="primary" disabled={disabled||mode==='countdown'&&!focusTargetValid(Number(minutes))} onClick={()=>execute(()=>({type:'focus.start',id:newEntityId(),taskId,startedAt:new Date().toISOString(),...(mode==='countdown'?{targetMinutes:Number(minutes)}:{})}))}><Play size={18}/> {taskId?'开始任务专注':'开始专注'}</button>}/></div>;
 }
 function FocusRecords({data}:{data:Page}){
- const finished=data.rows.filter((r):r is FocusRow=>r.kind==='focus'&&r.status==='finished'&&r.endedAt!==null).map(r=>({...r,seconds:Math.floor((Date.parse(r.endedAt!)-Date.parse(r.startedAt))/1000)})).sort((a,b)=>a.startedAt.localeCompare(b.startedAt)||a.id.localeCompare(b.id));
+ const finished=data.rows.filter((r):r is FocusRow=>r.kind==='focus'&&r.status==='finished'&&r.endedAt!==null).map(r=>({...r,seconds:Math.floor(focusActiveMs(r)/1000)})).sort((a,b)=>a.startedAt.localeCompare(b.startedAt)||a.id.localeCompare(b.id));
  const titles=new Map(data.focusTasks.map(t=>[t.id,t.title])),groups=groupFocusRecords(finished,localDay);
- return <><SharedMetrics label="本批专注概览" items={[{label:'本批有效专注',value:finished.length,unit:'项',icon:Clock},{label:'本批时长',value:Math.floor(finished.reduce((n,r)=>n+r.seconds,0)/60),unit:'分钟',icon:Clock}]}/><SharedHistory groups={groups} count={finished.length} label={'本批 '+finished.length+' 项'} taskTitle={(r:FocusRow)=>r.taskId?titles.get(r.taskId)??'关联任务未读取':'自由专注'} description={()=>'正向计时'} emptyHint="当前批次没有已保存的有效专注。"/>{data.rows.some(r=>r.kind==='focus'&&r.status==='cancelled')&&<details className="timeline-unscheduled"><summary>本批取消的专注记录</summary>{data.rows.filter((r):r is FocusRow=>r.kind==='focus'&&r.status==='cancelled').map(r=><div className="record-row" key={r.id}><span>{r.taskId?titles.get(r.taskId)??'关联任务未读取':'自由专注'}</span><small>{new Date(r.startedAt).toLocaleString()} · 已取消</small></div>)}</details>}<p className="muted small">按本批真实记录分组；分页不是全量时间顺序。取消或进行中的专注不计入有效时长。</p></>;
+ return <><SharedMetrics label="本批专注概览" items={[{label:'本批有效专注',value:finished.length,unit:'项',icon:Clock},{label:'本批时长',value:Math.floor(finished.reduce((n,r)=>n+r.seconds,0)/60),unit:'分钟',icon:Clock}]}/><SharedHistory groups={groups} count={finished.length} label={'本批 '+finished.length+' 项'} taskTitle={(r:FocusRow)=>r.taskId?titles.get(r.taskId)??'关联任务未读取':'自由专注'} description={(r:FocusRow)=>r.targetMinutes?'番茄倒计时 · '+r.targetMinutes+' 分钟目标':'正向计时'} emptyHint="当前批次没有已保存的有效专注。"/>{data.rows.some(r=>r.kind==='focus'&&r.status==='cancelled')&&<details className="timeline-unscheduled"><summary>本批取消的专注记录</summary>{data.rows.filter((r):r is FocusRow=>r.kind==='focus'&&r.status==='cancelled').map(r=><div className="record-row" key={r.id}><span>{r.taskId?titles.get(r.taskId)??'关联任务未读取':'自由专注'}</span><small>{new Date(r.startedAt).toLocaleString()} · 已取消</small></div>)}</details>}<p className="muted small">按本批真实记录分组；分页不是全量时间顺序。取消或进行中的专注不计入有效时长。</p></>;
 }
 export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty}:{app:V3Application;kind:BusinessKind;version:Cursor;busy:boolean;run:Run;taskId:EntityId|null;onDirty:(dirty:boolean)=>void}){
  const [day,setDay]=useState(localDay),[anchors,setAnchors]=useState<(EntityId|undefined)[]>([undefined]),[data,setResult]=useState<Page|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
  useEffect(()=>{let active=true;setLoading(true);setError('');app.modulePage(kind,day,anchors.at(-1)).then(r=>{if(active)setResult(r)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[app,kind,version,day,anchors]);
- const [seriesDrafts,setSeriesDrafts]=useState<EntityId[]>([]),[habitFilter,setHabitFilter]=useState('active');
- const reportDirty=useCallback((id:EntityId,dirty:boolean)=>setSeriesDrafts(prev=>dirty?(prev.includes(id)?prev:[...prev,id]):(prev.includes(id)?prev.filter(v=>v!==id):prev)),[]);
+ const [seriesDrafts,setSeriesDrafts]=useState<string[]>([]),[habitFilter,setHabitFilter]=useState('active');
+ const reportDirty=useCallback((id:string,dirty:boolean)=>setSeriesDrafts(prev=>dirty?(prev.includes(id)?prev:[...prev,id]):(prev.includes(id)?prev.filter(v=>v!==id):prev)),[]);
  useEffect(()=>{onDirty(seriesDrafts.length>0);return()=>onDirty(false)},[seriesDrafts.length,onDirty]);
  const disabled=busy||loading||!!error||data?.viewVersion!==version||data?.day!==day||data?.kind!==kind;
  const execute:Execute=(fn,done)=>{if(!data||disabled)return;void run(()=>app.executeFromView(fn(),data.viewVersion),done)};
  return <section className={kind==='habit'?'habits-view':kind==='focus'?'focus-view':'v3-form'} aria-label={moduleNames[kind]}><h2>{moduleNames[kind]}</h2>
-  {kind==='habit'&&<label>打卡日期<input aria-label="打卡日期" type="date" value={day} onChange={e=>{if(e.target.value)setDay(e.target.value)}}/></label>}
+  {kind==='habit'&&<label>打卡日期<input aria-label="打卡日期" type="date" value={day} onChange={e=>{if(e.target.value)setDay(e.target.value)}} disabled={seriesDrafts.length>0}/></label>}
   {error&&<div role="alert">{error}<button className="secondary" onClick={()=>setAnchors([undefined])}>重新读取</button></div>}
   {!data&&<p>正在读取…</p>}
   {data&&<>
    {kind==='habit'&&<SharedMetrics variant="summary" label="习惯概览" items={[{label:'本批进行中',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived).length},{label:'所选日达标',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived&&achieved(r,data.checkins.find(c=>c.habitId===r.id))).length}]}/>}
    <CreateForm key={kind} kind={kind} data={data} day={day} disabled={disabled} execute={execute}/>
    {kind==='focus'&&<><FocusControls data={data} taskId={taskId} disabled={disabled} execute={execute}/><FocusRecords data={data}/></>}
-   {kind==='habit'&&<><label>习惯状态<SharedSelect aria-label="习惯状态筛选" value={habitFilter} onValueChange={setHabitFilter}><SharedOption value="active">进行中</SharedOption><SharedOption value="archived">已归档</SharedOption><SharedOption value="all">全部习惯</SharedOption></SharedSelect></label>{data.rows.filter((r):r is HabitRow=>r.kind==='habit'&&(habitFilter==='all'||r.archived===(habitFilter==='archived'))).map(row=><HabitRecord key={row.id} app={app} row={row} day={day} version={version} checkin={data.checkins.find(c=>c.habitId===row.id)} week={data.habitWeek.filter(c=>c.habitId===row.id)} disabled={disabled} execute={execute} onDay={setDay}/>)}</>}
+   {kind==='habit'&&<><label>习惯状态<SharedSelect aria-label="习惯状态筛选" value={habitFilter} disabled={seriesDrafts.length>0} onValueChange={setHabitFilter}><SharedOption value="active">进行中</SharedOption><SharedOption value="archived">已归档</SharedOption><SharedOption value="all">全部习惯</SharedOption></SharedSelect></label>{data.rows.filter((r):r is HabitRow=>r.kind==='habit'&&(habitFilter==='all'||r.archived===(habitFilter==='archived'))).map(row=><HabitRecord key={row.id} app={app} row={row} day={day} version={version} checkin={data.checkins.find(c=>c.habitId===row.id)} week={data.habitWeek.filter(c=>c.habitId===row.id)} disabled={disabled} execute={execute} onDay={setDay} navigationLocked={seriesDrafts.length>0} onDirty={reportDirty}/>)}</>}
 
    {(kind==='reward'||kind==='redemption')&&<p role="status">可用积分：{data.balance}（含本地待确认操作）</p>}
    {kind!=='habit'&&kind!=='focus'&&data.rows.map(row=>{
@@ -215,7 +231,7 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty}:{ap
      {row.kind==='reward'&&<><small>{row.cost} 积分</small><button className="secondary" disabled={disabled||row.archived||data.balance<row.cost} onClick={()=>execute(()=>({type:'reward.redeem',id:newEntityId(),rewardId:row.id,rewardRevision:row.revision}))}>兑换 {row.name}</button></>}
      {row.kind==='redemption'&&<><small>{row.cost} 积分 · {row.refundedAt?'已退款':'已兑换'}</small><button className="secondary" disabled={disabled||row.refundedAt!==null} onClick={()=>execute(()=>({type:'reward.refund',id:row.id,baseRevision:row.revision}))}>退回积分 {row.name}</button></>}
      {row.kind==='calendar'&&<small>{temporalLabel(row.start)} → {temporalLabel(row.end)}</small>}
-     {row.kind==='template'&&<TemplateActions row={row} day={day} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
+     {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
      {archive&&'archived' in row&&<button className="secondary" disabled={disabled||seriesDrafts.includes(row.id)} onClick={()=>execute(()=>archive)}>{row.archived?'恢复':'归档'} {name}</button>}
     </article>
    })}

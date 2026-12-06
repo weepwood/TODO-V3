@@ -34,3 +34,5 @@
 `tests/v3/check-postgres.sh` 使用私有临时 Unix socket，验证未维护拒绝升级、独立组件拒绝、维护期旧 RPC 拒绝、晚期故障回滚、初始 schema 中已有任务及幂等收据保留、新建/升级函数一致、旧 HTTP 路由及 RPC 拒绝、新 RPC 授权和完整五设备/双浏览器回归。真实 Supabase/PostgREST、运维停流排空、线上备份恢复、真实账号、真实原生版本分发及完整功能等价尚未验收。本手册不是生产执行授权。
 
 补充：未部署的 `period-inheritance-upgrade.sql` 纳入同一 epoch2 生成器，位于 gateway 切换前，增加 series/templates 的可选周期长度和统一实例投影；无历史回填。不得将先前开发中间版本的 epoch2 客户端或 SQL 当作已发布兼容版本混用。若曾部署中间版本，必须另行审计并建立新兼容边界。
+
+补充：未部署的 `focus-clock-upgrade.sql` 纳入同一 epoch2 生成器，在周期继承之后、gateway 切换之前。含专注计时、习惯首次目标快照/增量、task.create 初始属性契约，共十一项待部署组件。初始数据及旧队列不重写；无历史目标伪回填。仍不兼容此前未发布的 epoch2 中间版本。

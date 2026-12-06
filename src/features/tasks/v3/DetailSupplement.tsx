@@ -28,6 +28,7 @@ export function ChildSection({app,task,version,onOpen,disabled,run}:{app:V3Appli
  <p className="muted small">新建子任务将继承父任务的清单及分组；父任务版本变化时拒绝创建。</p></>;
 }
 const names:Record<string,string>={'task.create':'创建任务','task.edit':'修改任务','task.patch':'修改任务属性','task.undoEdit':'撤销任务编辑','task.organize':'调整任务关系','task.schedule':'调整计划','task.plan':'调整时间块','task.stage':'变更状态','task.points':'调整积分','task.complete':'完成任务','task.completeBatch':'批量完成','task.reopen':'取消完成','task.delete':'移入回收站','task.restore':'恢复任务','checklist.create':'添加检查项','checklist.append':'添加检查项','checklist.delete':'删除检查项','reminder.create':'添加提醒','list.reorder':'调整清单顺序','series.advance':'推进重复实例','list.statusConfig':'迁移状态'};
+const authorityNames:Record<string,string>={created:'创建',title:'标题',notes:'备注',priority:'优先级',listId:'清单',sectionId:'分组',parentId:'父任务',tagIds:'标签',dependsOn:'依赖',sortKey:'顺序',start:'计划开始',deadline:'截止时间',durationMinutes:'预计时长',points:'积分',manualProgress:'进度',taskPeriod:'执行周期',plan:'时间块',stage:'阶段',customStage:'自定义状态',status:'状态',occurrence:'重复实例',completedAt:'完成时间',deletedAt:'删除时间'};
 function entry(id:string,at:string,label:string,detail:string,kind='neutral'){const date=new Date(at);return {id,day:[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-'),time:date.toTimeString().slice(0,5),dateTime:date.toISOString(),label,detail,kind,order:date.getTime()}}
 export function ActivitySection({app,task,version}:{app:V3Application;task:TaskRow;version:Cursor}){
  const [anchor,setAnchor]=useState<{version:Cursor;id:Cursor}|null>(null),[data,setPageResult]=useState<ActivityPage|null>(null),[error,setError]=useState('');
@@ -37,6 +38,8 @@ export function ActivitySection({app,task,version}:{app:V3Application;task:TaskR
  const facts=[entry('created',task.createdAt,'创建时间','当前任务记录','created'),...(task.completedAt?[entry('completed',task.completedAt,'完成时间','当前任务记录','completed')]:[]),...(task.deletedAt?[entry('deleted',task.deletedAt,'移入回收站时间','当前任务记录','deleted')]:[])].sort((a,b)=>b.order-a.order);
  const operations=(current?.items??[]).map(h=>entry(h.sequence,h.at,h.types.map(t=>names[t]??t).join('、'),h.outcome==='confirmed'?'本机提交，已确认':'本机提交，冲突')).sort((a,b)=>b.order-a.order);
  return <><h3>任务记录</h3><Timeline entries={facts} label="任务已知时间"/>
+ <h3>已接收的同步变更</h3><p className="muted small">记录本机实际收到的最近30次任务确认变更（含其他设备及本机同步），仅显示发生变化的属性；没有操作者信息。首次同步、重新引导跳过的历史及子记录变更不在其中，不能替代完整审计日志。</p>
+ {current&&<Timeline entries={current.observed.map(r=>entry('sync-'+r.cursor,r.at,r.fields.map(f=>authorityNames[f]??f).join('、'),'同步游标 '+r.cursor+' · 任务版本 '+r.revision))} label="已接收同步变更" empty="暂无本机观察到的同步变更"/>}
  <h3>本机操作历史</h3><p className="muted small">仅包含本设备保留的已确认或冲突操作；不代表所有设备、历史删除项或完整审计日志。按操作序列从早到晚分页，每批按时间倒序显示。</p>
  {error?<p role="alert">{error}</p>:!current?<p role="status">正在读取操作历史…</p>:<><Timeline entries={operations} label="任务活动时间线" empty="本批无匹配操作"/><small>本批检查 {current.examined} 条操作</small><div className="v3-actions">{after&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor(null)}}>回到首批历史</button>}{current.next&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor({version,id:current.next!})}}>继续读取任务历史</button>}</div></>}</>;
 }

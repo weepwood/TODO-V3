@@ -1,6 +1,6 @@
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusDurationValid} from './contracts.ts';
-import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs} from './contracts.ts';
+import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {occursOn,nextCompletionDay} from './recurrence.ts';
 export type BusinessLookup=(key:string)=>EntityRow|undefined;
@@ -33,29 +33,42 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row||duplicate())return conflict('checkin-exists');
   const habit=get(c.habitId);
   if(habit?.kind!=='habit'||habit.archived)return reject('habit-not-active');
+  if(c.habitRevision!==undefined&&habit.revision!==c.habitRevision)return conflict('habit-revision-conflict');
   if(habit.mode==='binary'&&c.amount>1)return reject('binary-amount');
-  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount});
+  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(c.habitRevision!==undefined?{targetAtRecord:habit.target,targetRevision:habit.revision}:{})});
  }
- case 'habit.correct':{
+ case 'habit.increment':case 'habit.correct':{
   if(row?.kind!=='checkin')return reject('checkin-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   const habit=get(row.habitId);if(habit?.kind!=='habit')return reject('habit-not-found');
-  if(habit.mode==='binary'&&c.amount>1)return reject('binary-amount');
-  return row.amount===c.amount?ok():ok({...row,amount:c.amount,revision:version(row)});
+  if(c.type==='habit.increment'&&(habit.mode!=='quantity'||habit.archived))return reject('habit-not-active-quantity');
+  const amount=c.type==='habit.increment'?row.amount+c.delta:c.amount;
+  if(amount>1000000000)return reject('habit-quantity-overflow');
+  if(habit.mode==='binary'&&amount>1)return reject('binary-amount');
+  return row.amount===amount?ok():ok({...row,amount,revision:version(row)});
  }
  case 'focus.start':{
   if(row)return conflict('identity-reserved');
   if(duplicate())return conflict('timer-already-running');
   if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted')return reject('task-not-active')}
-  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running'});
+  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{})});
  }
- case 'focus.finish':case 'focus.cancel':case 'focus.takeover':{
+ case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.cancel':case 'focus.takeover':{
   if(row?.kind!=='focus')return reject('focus-not-found');
   if(row.revision!==c.baseRevision||row.status!=='running')return conflict('timer-conflict');
   if(c.type==='focus.takeover')return row.ownerDeviceId===device?ok():ok({...row,ownerDeviceId:device,revision:version(row)});
   if(row.ownerDeviceId!==device)return conflict('timer-owner-conflict');
-  if(c.endedAt<row.startedAt||c.type==='focus.finish'&&!focusDurationValid(row.startedAt,c.endedAt))return reject('invalid-focus-duration');
-  return ok({...row,status:c.type==='focus.finish'?'finished':'cancelled',endedAt:c.endedAt,revision:version(row)});
+  const stamp='at' in c?c.at:c.endedAt;
+  if(stamp<(row.clock?.changedAt??row.startedAt))return reject('invalid-focus-duration');
+  const paused=row.clock?.pausedAt??null,pausedMs=row.clock?.pausedMs??0;
+  if(c.type==='focus.pause'||c.type==='focus.resume'){
+   if(c.type==='focus.pause'?paused!==null:paused===null)return conflict('timer-phase-conflict');
+   return ok({...row,clock:{pausedAt:c.type==='focus.pause'?stamp:null,pausedMs:pausedMs+(paused?Date.parse(stamp)-Date.parse(paused):0),changedAt:stamp},revision:version(row)});
+  }
+  const clock=row.clock?{pausedAt:null,pausedMs:pausedMs+(paused?Date.parse(stamp)-Date.parse(paused):0),changedAt:stamp}:undefined;
+  const result:FocusRow={...row,...(clock?{clock}:{}),status:c.type==='focus.finish'?'finished':'cancelled',endedAt:stamp,revision:version(row)};
+  const ms=focusActiveMs(result);if(c.type==='focus.finish'&&(ms<60000||ms>86400000))return reject('invalid-focus-duration');
+  return ok(result);
  }
  case 'series.create':case 'series.edit':{
   const {listId,frequency,interval,startsOn,endsOn,title,notes,priority}=c;

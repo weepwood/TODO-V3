@@ -22,7 +22,7 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  if(row.kind==='attachment')return !kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind==='field-value'){const f=lookup(row.fieldId);return !kind(row.taskId,'task')||f?.kind!=='field'||f.workspaceId!==row.workspaceId||!validFieldValue(f,row.value)?'invalid-field-reference':null}
  if(row.kind==='series')return !kind(row.listId,'list')?'list-not-found':null;
- if(row.kind==='checkin'){const h=lookup(row.habitId);return h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode==='binary'&&row.amount>1?'invalid-habit-reference':null}
+ if(row.kind==='checkin'){const h=lookup(row.habitId);return h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode==='binary'&&(row.amount>1||row.targetAtRecord!==undefined&&row.targetAtRecord!==1)||row.targetRevision!==undefined&&BigInt(row.targetRevision)>BigInt(h.revision)?'invalid-habit-reference':null}
  if(row.kind==='focus')return row.taskId&&!kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind==='redemption')return !kind(row.rewardId,'reward')?'reward-not-found':null;
  if(row.kind==='list')return row.folderId&&!kind(row.folderId,'folder')?'folder-not-found':null;
@@ -141,7 +141,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
    if(c.type==='section.create')return accepted({...base,kind:'section',listId:c.listId,name:c.name});
    const parent=c.parent?get(c.parent.id):undefined;
    if(c.parent&&(parent?.kind!=='task'||parent.status!=='pending'||parent.listId!==c.listId||parent.revision!==c.parent.revision))return conflict('parent-conflict');
-   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+   return accepted({...base,kind:'task',...emptyOrganization(c.listId),...(parent?.kind==='task'?{parentId:parent.id,sectionId:parent.sectionId}:{}),...emptyTiming,points:0,...(c.initial?{durationMinutes:c.initial.durationMinutes,points:c.initial.points,start:c.initial.startDate?{kind:'date' as const,date:c.initial.startDate}:null}:{}),occurrence:null,title:c.title,notes:c.notes,priority:c.priority,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
   }
   return rejected('unsupported command');
  }
