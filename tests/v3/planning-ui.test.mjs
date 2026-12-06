@@ -340,6 +340,25 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await again.getByRole('button',{name:'恢复默认外观',exact:true}).click();await again.getByRole('button',{name:'保存分类',exact:true}).click();
     await waitForState(stylePage,async()=>{const r=(await window.fixture.app.listCatalog('list')).find(r=>r.name==='Planning fixture');return !Object.hasOwn(r,'color')&&!Object.hasOwn(r,'icon')&&r.revision==='3'});
     console.log('V3_LIST_APPEARANCE_UI_OK '+engine.name());
+    for(const [kind,label,color] of [['folder','文件夹','#4d9a79'],['tag','标签','#6784da']]){
+     const name='Styled '+kind;
+     await stylePage.getByRole('button',{name:'新建分类',exact:true}).click();
+     await stylePage.getByRole('menuitem',{name:'新建'+label,exact:true}).click();
+     const create=stylePage.getByRole('dialog',{name:'新建'+label});
+     await create.getByLabel('分类名称').fill(name);
+     await create.getByRole('button',{name:'颜色',exact:true}).click();
+     await stylePage.getByRole('button',{name:color,exact:true}).click();
+     await create.getByRole('button',{name:'保存分类'}).click();
+     await waitForState(stylePage,async ({kind,name,color})=>(await window.fixture.app.listCatalog(kind)).some(r=>r.name===name&&r.color===color),{kind,name,color});
+     await stylePage.getByRole('button',{name:label+'操作 '+name,exact:true}).click();
+     await stylePage.getByRole('menuitem',{name:label+'外观',exact:true}).click();
+     const edit=stylePage.getByRole('dialog',{name:label+'外观'});
+     await edit.getByRole('button',{name:'恢复默认外观',exact:true}).click();
+     await edit.getByRole('button',{name:'保存分类'}).click();
+     await waitForState(stylePage,async ({kind,name})=>(await window.fixture.app.listCatalog(kind)).some(r=>r.name===name&&!Object.hasOwn(r,'color')&&r.revision==='2'),{kind,name});
+    }
+    console.log('V3_CATALOG_COLOR_UI_OK '+engine.name());
+
    }finally{await stylePage.close()}
    // Separate origin storage context with a confirmed cycle due shortly after
    // mount. The host timer must advance even before the focus panel is opened.

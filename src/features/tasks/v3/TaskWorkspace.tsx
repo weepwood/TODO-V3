@@ -85,17 +85,18 @@ const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:s
 function EditCatalog({dialog,folders,busy,stale,onSave,onClose}:{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null,appearance?:ListAppearance|null)=>void;onClose:()=>void}){
  const [name,setName]=useState(dialog.row?.name??''),[folder,setFolder]=useState<EntityId|null>(dialog.row?.kind==='list'?dialog.row.folderId:null);
  const label={list:'清单',folder:'文件夹',tag:'标签',section:'分组'}[dialog.kind];
- const baseAppearance=dialog.row?.kind==='list'&&dialog.row.color!==undefined?{color:dialog.row.color,icon:dialog.row.icon??''}:null;
+ const row=dialog.row;
+ const baseAppearance=row&&row.kind!=='section'&&row.color!==undefined?{color:row.color,icon:row.kind==='list'?row.icon??'':''}:null;
  const [appearance,setAppearance]=useState<ListAppearance|null>(baseAppearance);
- const editAppearance=dialog.kind==='list'&&(dialog.mode==='create'||dialog.mode==='appearance');
+ const editAppearance=dialog.kind!=='section'&&(dialog.mode==='create'||dialog.mode==='appearance');
  const setColor=(color:string)=>setAppearance(v=>({color,icon:v?.icon??''}));
  const setIcon=(icon:string)=>setAppearance(v=>({color:v?.color??'#778396',icon}));
  const dirty=dialog.mode==='appearance'?canonical(appearance)!==canonical(baseAppearance):dialog.mode==='move'?dialog.row?.kind==='list'&&folder!==dialog.row.folderId:name!==(dialog.row?.name??'');
  const close=()=>{if(!busy&&(!dirty||window.confirm('放弃未保存的分类编辑？')))onClose()};
- return <Modal open onClose={close} title={dialog.mode==='appearance'?'清单外观':(dialog.mode==='create'?'新建':dialog.mode==='move'?'移动':'重命名')+label} className="entity-dialog" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form onSubmit={e=>{e.preventDefault();if(name.trim()&&!busy&&!stale&&dirty&&(!appearance||validListAppearance(appearance)))onSave(name.trim(),folder,editAppearance?appearance:undefined)}}>
+ return <Modal open onClose={close} title={dialog.mode==='appearance'?label+'外观':(dialog.mode==='create'?'新建':dialog.mode==='move'?'移动':'重命名')+label} className="entity-dialog" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form onSubmit={e=>{e.preventDefault();if(name.trim()&&!busy&&!stale&&dirty&&(!appearance||validListAppearance(appearance)))onSave(name.trim(),folder,editAppearance?appearance:undefined)}}>
   {stale&&<p role="alert">工作空间已变化，请关闭后重新打开此编辑。</p>}
   {dialog.mode==='move'?<label className="field"><span>文件夹</span><SharedSelect aria-label="所属文件夹" value={folder??''} disabled={busy||stale} onValueChange={v=>setFolder(v?folders.find(f=>f.id===v)?.id??null:null)}><Option value="">无</Option>{folder&&!folders.some(f=>f.id===folder)&&<Option value={folder}>当前文件夹</Option>}{folders.map(f=><Option key={f.id} value={f.id}>{f.name}</Option>)}</SharedSelect></label>:dialog.mode==='appearance'?<p className="muted small">{name}</p>:<label className="field"><span>名称</span><input className="dialog-input" aria-label="分类名称" autoFocus value={name} maxLength={200} disabled={busy||stale} onChange={e=>setName(e.target.value)} required/></label>}
-  {editAppearance&&<fieldset disabled={busy||stale} className="v3-appearance-fields"><div className="entity-list-icon"><span className="muted">清单图标</span><ListIconPicker value={appearance?.icon??''} onChange={setIcon} color={appearance?.color??'#778396'} listId={dialog.row?.id} allowCustom={false}/></div><label className="field"><span>颜色</span><ColorControl value={appearance?.color??'#778396'} onChange={setColor}/></label><Button type="button" disabled={!appearance||busy||stale} onClick={()=>setAppearance(null)}>恢复默认外观</Button><p className="muted small">颜色与内置图标随清单同步。自定义 Emoji 暂不支持。</p></fieldset>}
+  {editAppearance&&<fieldset disabled={busy||stale} className="v3-appearance-fields">{dialog.kind==='list'&&<div className="entity-list-icon"><span className="muted">清单图标</span><ListIconPicker value={appearance?.icon??''} onChange={setIcon} color={appearance?.color??'#778396'} listId={dialog.row?.id} allowCustom={false}/></div>}<label className="field"><span>颜色</span><ColorControl value={appearance?.color??'#778396'} onChange={setColor}/></label><Button type="button" disabled={!appearance||busy||stale} onClick={()=>setAppearance(null)}>恢复默认外观</Button><p className="muted small">{dialog.kind==='list'?'颜色与内置图标随清单同步。自定义 Emoji 暂不支持。':'颜色随分类同步。'}</p></fieldset>}
   <div className="dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy||stale||!name.trim()||!dirty}>保存分类</button></div>
  </form></Modal>;
 }
@@ -387,10 +388,11 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(!catalogDialog||!snapshot||reading||catalogDialog.kind==='section'&&draftDirty.current)return;const {kind,row,mode,version,listId}=catalogDialog;
   void run(async()=>{
    if(mode==='appearance'&&row?.kind==='list')await app.executeFromView({type:'list.appearance',id:row.id,baseRevision:row.revision,appearance:appearance??null},version);
+   else if(mode==='appearance'&&(row?.kind==='folder'||row?.kind==='tag'))await app.executeFromView({type:'catalog.color',id:row.id,baseRevision:row.revision,color:appearance?.color??null},version);
    else if(mode==='move'&&row?.kind==='list')await app.executeFromView({type:'list.organize',id:row.id,baseRevision:row.revision,folderId:folder},version);
    else if(mode==='rename'&&row)await app.executeFromView({type:'catalog.rename',id:row.id,baseRevision:row.revision,name},version);
    else if(mode==='create'&&kind==='section'&&listId)await app.executeFromView({type:'section.create',id:newEntityId(),listId,name},version);
-   else if(mode==='create'&&kind!=='section')await app.executeFromView(kind==='list'?{type:'list.create',id:newEntityId(),name,...(appearance?{appearance}:{})}:{type:kind==='folder'?'folder.create':'tag.create',id:newEntityId(),name},version);
+   else if(mode==='create'&&kind!=='section')await app.executeFromView(kind==='list'?{type:'list.create',id:newEntityId(),name,...(appearance?{appearance}:{})}:{type:kind==='folder'?'folder.create':'tag.create',id:newEntityId(),name,...(appearance?{color:appearance.color}:{})},version);
    else throw Error('invalid catalog action');
   },()=>setCatalogDialog(null));
  };
@@ -539,7 +541,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const nav=(key:string,label:string,Icon:NavIcon,_color?:string,iconList?:ListRow,items?:NavAction[],actionLabel?:string)=>{
   const active=activeTasks&&(key==='trash'?!!trash:key.startsWith('tag:')?query?.kind==='browse'&&query.tagId===key.slice(4):key.startsWith('smart:')?query?.kind==='smart'&&query.id===key.slice(6):query?.kind==='browse'&&query.view===key&&!filtered||snapshot?.selectedList?.id===key);
   const activate=()=>{setSearch('');setPriority(null);if(key==='trash')choose({kind:'trash'});else if(key==='history'){setHistoryOpen(v=>!v);setHistoryAfter(undefined)}else if(key==='conflicts')setConflictOpen(v=>!v);else if(key.startsWith('tag:')){const tag=tags.find(t=>t.id===key.slice(4));if(tag)choose({...browseQuery('all'),tagId:tag.id})}else if(key.startsWith('smart:')){const row=snapshot?.sidebarSmart.find(r=>r.id===key.slice(6));if(row&&!row.archived){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}else if(views.some(([v])=>v===key))choose(browseQuery(key as TaskView));else{const list=snapshot?.lists.find(l=>l.id===key);if(list)choose({kind:'list',listId:list.id})}};
-  return <SidebarRow key={key} viewKey={key} label={label} icon={Icon} iconList={iconList} active={active} pressed={active} disabled={busy} onClick={activate} items={items} actionLabel={actionLabel}/>;
+  return <SidebarRow key={key} viewKey={key} label={label} icon={Icon} iconList={iconList} color={_color} active={active} pressed={active} disabled={busy} onClick={activate} items={items} actionLabel={actionLabel}/>;
  };
  const toggleFavorite=(id:string)=>{if(busy||sidebarPrefs.archived.includes(id))return;setSidebarPrefs(v=>({...v,favorites:v.favorites.includes(id)?v.favorites.filter(x=>x!==id):[...v.favorites,id].slice(-300)}))};
  const toggleArchive=(id:EntityId)=>{if(busy)return;const archived=sidebarPrefs.archived.includes(id);if(!archived&&activeTasks&&snapshot?.selectedList?.id===id&&!choose(browseQuery('all')))return;setSidebarPrefs(v=>({...v,archived:archived?v.archived.filter(x=>x!==id):[...v.archived,id].slice(-300)}))};
@@ -551,8 +553,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   inboxId:null,smartItems,smartFooter:<><SidebarRow label="管理智能清单" viewKey="smart" icon={Filter} active={smart} pressed={smart} disabled={busy} onClick={()=>navigate('smart')}/>{snapshot?.sidebarSmartMore&&<small className="muted">更多智能清单请在管理中查看</small>}</>,
   smartActions:<button className="icon-button" aria-label="新建智能清单" disabled={busy} onClick={()=>navigate('smart')}><Plus size={16}/></button>,
   createActions:[{label:'新建清单',run:()=>openCatalog('list','create')},{label:'新建文件夹',run:()=>openCatalog('folder','create')},{label:'新建标签',run:()=>openCatalog('tag','create')}],
-  folderActions:(f:CatalogRow)=>[{label:'重命名文件夹',run:()=>openCatalog('folder','rename',f)}],
-  tagActions:(t:CatalogRow)=>[{label:'重命名标签',run:()=>openCatalog('tag','rename',t)}],
+  folderActions:(f:CatalogRow)=>[{label:'重命名文件夹',run:()=>openCatalog('folder','rename',f)},{label:'文件夹外观',run:()=>openCatalog('folder','appearance',f)}],
+  tagActions:(t:CatalogRow)=>[{label:'重命名标签',run:()=>openCatalog('tag','rename',t)},{label:'标签外观',run:()=>openCatalog('tag','appearance',t)}],
   listFooter,tagFooter:<>{tagAnchors.length>1&&<Button compact onClick={()=>setTagAnchors(a=>a.slice(0,-1))}>上页标签</Button>}{snapshot?.nextTag&&<Button compact onClick={()=>setTagAnchors(a=>[...a,snapshot.nextTag!])}>下页标签</Button>}</>,
   extraSections:[
    {id:'planning',title:'规划视图',content:<>{(Object.keys(planningNames) as PlanningMode[]).map(k=><SidebarRow key={k} viewKey={'planning:'+k} label={planningNames[k]} icon={planningIcons[k]} active={planning===k} pressed={planning===k} disabled={busy} onClick={()=>navigate('planning:'+k)}/>)}</>},

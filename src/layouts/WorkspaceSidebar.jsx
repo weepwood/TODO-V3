@@ -30,7 +30,7 @@ export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOp
  const mine=[
   ...(!source?[{id:'list:inbox',label:inbox?.name||'收集箱',render:()=>nav('inbox',inbox?.name||'收集箱',Inbox,undefined,inbox,[{label:'编辑清单',run:()=>editEntity('list',inbox)}],'收集箱操作')}]:inbox?listItems([inbox]):[]),
   ...data.folders.map(f=>({id:'folder:'+f.id,label:f.name,render:()=> <>
-   <SidebarRow label={f.name} icon={Folder} expanded={!collapsed.includes(f.id)} controls={'folder-content-'+f.id} leading={<ChevronRight className="disclosure-chevron" size={14}/>} onClick={()=>toggle(f.id)} items={source?source.folderActions(f):[{label:'在此新建清单',run:()=>editEntity('list',null,f.id)},{label:'编辑文件夹',run:()=>editEntity('folder',f)},{label:'删除文件夹',run:()=>deleteEntity('folder',f),danger:true}]} actionLabel={source?'文件夹操作 '+f.name:undefined}/>
+   <SidebarRow label={f.name} icon={Folder} color={f.color} expanded={!collapsed.includes(f.id)} controls={'folder-content-'+f.id} leading={<ChevronRight className="disclosure-chevron" size={14}/>} onClick={()=>toggle(f.id)} items={source?source.folderActions(f):[{label:'在此新建清单',run:()=>editEntity('list',null,f.id)},{label:'编辑文件夹',run:()=>editEntity('folder',f)},{label:'删除文件夹',run:()=>deleteEntity('folder',f),danger:true}]} actionLabel={source?'文件夹操作 '+f.name:undefined}/>
    <Disclosure open={!collapsed.includes(f.id)} id={'folder-content-'+f.id}><div className="nested">{rows('folder:'+f.id,listItems(data.lists.filter(l=>available(l)&&l.folderId===f.id)))}</div></Disclosure>
   </>})),
   ...listItems(data.lists.filter(l=>available(l)&&!l.folderId))

@@ -488,6 +488,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const reset=await repos[0].find(styleList);assert.equal(Object.hasOwn(reset,'color'),false);assert.equal(Object.hasOwn(reset,'icon'),false);assert.equal(reset.name,style.name);
   for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(styleList),reset)}
   console.log('V3_LIST_APPEARANCE_FIVE_DEVICE_OK');
+  {
+   const folder=id(15401),tag=id(15402),color='#4d9a79';
+   await stage(15401,{type:'folder.create',id:folder,name:'Color folder',color});
+   await stage(15402,{type:'tag.create',id:tag,name:'Color tag',color});
+   await stage(15403,{type:'catalog.color',id:folder,baseRevision:'1',color:'#6784da'});
+   await stage(15404,{type:'catalog.color',id:tag,baseRevision:'1',color:null});
+   const f=await repos[0].find(folder),t=await repos[0].find(tag);assert.equal(f.color,'#6784da');assert.equal(f.revision,'2');assert.equal(Object.hasOwn(t,'color'),false);assert.equal(t.revision,'2');
+   assert.equal((await direct(15405,{type:'catalog.color',id:folder,baseRevision:'1',color:null})).status,'conflict');
+   for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(folder),f);assert.deepEqual(await repos[i].find(tag),t)}
+   console.log('V3_CATALOG_COLOR_FIVE_DEVICE_OK');
+  }
+
   }
 
 

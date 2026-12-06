@@ -68,11 +68,12 @@ export type Occurrence={seriesId:EntityId;day:string;ruleRevision:Revision;mode:
 export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;taskPeriod?:ExecutionPeriod;plan?:TaskPlan;stage?:'doing';customStage?:CustomStage;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
 type BaseRow={id:EntityId;workspaceId:WorkspaceId;revision:Revision};
 export type ListAppearance={color:string;icon:string};
+export const validCatalogColor=(v:unknown):v is string=>typeof v==='string'&&v.length===7&&/^#[0-9a-f]{6}$/.test(v);
 export function validListAppearance(v:unknown):v is ListAppearance{
- return exact(v,['color','icon'])&&typeof v.color==='string'&&v.color.length===7&&/^#[0-9a-f]{6}$/.test(v.color)&&typeof v.icon==='string'&&(v.icon===''||LIST_SYMBOLS.some(s=>v.icon==='icon:'+s)||LIST_EMOJIS.some(e=>v.icon==='emoji:'+e));
+ return exact(v,['color','icon'])&&validCatalogColor(v.color)&&typeof v.icon==='string'&&(v.icon===''||LIST_SYMBOLS.some(s=>v.icon==='icon:'+s)||LIST_EMOJIS.some(e=>v.icon==='emoji:'+e));
 }
 export type ListRow=BaseRow&{kind:'list';name:string;folderId:EntityId|null;statusConfig?:StatusConfig;color?:string;icon?:string};
-export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string}|{kind:'section';listId:EntityId;name:string});
+export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string;color?:string}|{kind:'section';listId:EntityId;name:string});
 export type ChecklistRow=BaseRow&{kind:'checklist';taskId:EntityId;text:string;done:boolean;sortKey:string};
 export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalValue;enabled:boolean};
 export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean};
@@ -220,7 +221,8 @@ export type LeafCommand=
  |{type:'reward.refund';id:EntityId;baseRevision:Revision}
  |{type:'list.create';id:EntityId;name:string;appearance?:ListAppearance}
  |{type:'list.appearance';id:EntityId;baseRevision:Revision;appearance:ListAppearance|null}
- |{type:'folder.create'|'tag.create';id:EntityId;name:string}
+ |{type:'folder.create'|'tag.create';id:EntityId;name:string;color?:string}
+ |{type:'catalog.color';id:EntityId;baseRevision:Revision;color:string|null}
  |{type:'section.create';id:EntityId;listId:EntityId;name:string}
  |{type:'catalog.rename';id:EntityId;baseRevision:Revision;name:string}
  |{type:'list.statusConfig';id:EntityId;baseRevision:Revision;config:StatusConfig;members:BatchMember[]}
@@ -361,7 +363,9 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'reward.redeem':
   if(!exact(c,['type','id','rewardId','rewardRevision']))throw Error('invalid redemption');uuid(c.rewardId,'entity');counter(c.rewardRevision,'revision');return;
  case 'folder.create':case 'tag.create':case 'list.create':
-  if(!exact(c,['type','id','name',...(c.type==='list.create'&&Object.hasOwn(c,'appearance')?['appearance']:[])])||!validText(c.name,200,true)||c.type==='list.create'&&Object.hasOwn(c,'appearance')&&!validListAppearance(c.appearance))throw Error('invalid list');return;
+  if(!exact(c,['type','id','name',...(c.type==='list.create'&&Object.hasOwn(c,'appearance')?['appearance']:[]),...(c.type!=='list.create'&&Object.hasOwn(c,'color')?['color']:[])])||!validText(c.name,200,true)||c.type==='list.create'&&Object.hasOwn(c,'appearance')&&!validListAppearance(c.appearance)||c.type!=='list.create'&&Object.hasOwn(c,'color')&&!validCatalogColor(c.color))throw Error('invalid list');return;
+ case 'catalog.color':
+  if(!exact(c,['type','id','baseRevision','color'])||c.color!==null&&!validCatalogColor(c.color))throw Error('invalid catalog color');counter(c.baseRevision,'revision');return;
  case 'list.appearance':
   if(!exact(c,['type','id','baseRevision','appearance'])||c.appearance!==null&&!validListAppearance(c.appearance))throw Error('invalid list appearance');counter(c.baseRevision,'revision');return;
  case 'section.create':
@@ -469,8 +473,9 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','rewardId','name','cost','createdAt','refundedAt'])||!validText(v.name,100,true)||!positivePoints(v.cost)||!instant(v.createdAt)||v.refundedAt!==null&&(!instant(v.refundedAt)||v.refundedAt<v.createdAt))throw Error('invalid redemption row');uuid(v.rewardId,'entity');return;
  }
  if(v.kind==='folder'||v.kind==='tag'||v.kind==='list'||v.kind==='section'){
-  const fields=['kind','id','workspaceId','revision','name',...(v.kind==='list'?['folderId',...(Object.hasOwn(v,'statusConfig')?['statusConfig']:[]),...(Object.hasOwn(v,'color')||Object.hasOwn(v,'icon')?['color','icon']:[])]:v.kind==='section'?['listId']:[])];
+  const fields=['kind','id','workspaceId','revision','name',...(v.kind==='list'?['folderId',...(Object.hasOwn(v,'statusConfig')?['statusConfig']:[]),...(Object.hasOwn(v,'color')||Object.hasOwn(v,'icon')?['color','icon']:[])]:v.kind==='section'?['listId']:Object.hasOwn(v,'color')?['color']:[])];
   if(!exact(v,fields)||!validText(v.name,200,true))throw Error('invalid catalog row');
+  if((v.kind==='folder'||v.kind==='tag')&&Object.hasOwn(v,'color')&&!validCatalogColor(v.color))throw Error('invalid catalog color');
   if(v.kind==='list'){if((Object.hasOwn(v,'color')||Object.hasOwn(v,'icon'))&&!validListAppearance({color:v.color,icon:v.icon}))throw Error('invalid list appearance');nullableId(v.folderId);if(Object.hasOwn(v,'statusConfig'))validateStatusConfig(v.statusConfig)}if(v.kind==='section')uuid(v.listId,'entity');return;
  }
  if(v.kind==='reminder'){

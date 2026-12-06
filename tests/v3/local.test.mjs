@@ -2239,3 +2239,24 @@ test('list appearance is revision fenced, palette validated, resettable and pers
  assert.equal((await repo.find(id(15304))).icon,'icon:leaf');
  assert.throws(()=>validateRow({...list,color:'#abcdef'},w),/invalid catalog row|invalid list appearance/);
 }));
+
+test('folder and tag colors preserve references, reset without null fields and reject stale writes',()=>use(async(repo,store)=>{
+ const {validCatalogColor,validateCommand,validateRow}=await import('../../src/core/v3/contracts.ts');
+ const folder={kind:'folder',id:id(15401),workspaceId:w,revision:'1',name:'Folder'},tag={kind:'tag',id:id(15402),workspaceId:w,revision:'1',name:'Tag'};
+ const owned={...list,revision:'2',folderId:folder.id},tagged={...task,revision:'2',tagIds:[tag.id]};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[folder,tag,owned,tagged]});
+ for(const bad of ['red','#ABCDEF','#abcdef\n','#12345',null,123])assert.equal(validCatalogColor(bad),false);
+ assert.throws(()=>validateCommand({type:'section.create',id:id(15403),listId:list.id,name:'Group',color:'#abcdef'}));
+ assert.throws(()=>validateRow({...tag,color:null},w));
+ const edit={type:'catalog.color',id:folder.id,baseRevision:'1',color:'#4d9a79'};
+ store.failNext();await assert.rejects(repo.execute(op(15401),edit,at),/injected/);assert.deepEqual(await repo.find(folder.id),folder);
+ const req=await repo.execute(op(15401),edit,at),changed=await repo.find(folder.id);assert.deepEqual(changed,{...folder,revision:'2',color:'#4d9a79'});
+ await repo.receiveReceipt(ack(req,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[changed]});
+ await assert.rejects(repo.execute(op(15402),edit,at),/revision-conflict/);
+ await repo.execute(op(15403),{...edit,baseRevision:'2',color:null},at);assert.deepEqual(await repo.find(folder.id),{...folder,revision:'3'});
+ await repo.execute(op(15404),{type:'catalog.color',id:tag.id,baseRevision:'1',color:'#6784da'},at);
+ assert.equal((await repo.find(tag.id)).color,'#6784da');assert.deepEqual(await repo.find(list.id),owned);assert.deepEqual(await repo.find(task.id),tagged);
+ await repo.execute(op(15405),{type:'tag.create',id:id(15405),name:'New tag',color:'#d45b5b'},at);
+ assert.equal((await repo.find(id(15405))).color,'#d45b5b');
+ await assert.rejects(repo.execute(op(15406),{type:'catalog.color',id:list.id,baseRevision:'2',color:'#6784da'},at),/invalid catalog/);
+}));

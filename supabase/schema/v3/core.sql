@@ -359,13 +359,16 @@ CREATE FUNCTION todo_v3.valid_list_appearance(v jsonb) RETURNS boolean LANGUAGE 
  SELECT coalesce(todo_v3.exact(v,ARRAY['color','icon']) AND jsonb_typeof(v->'color')='string' AND char_length(v->>'color')=7 AND v->>'color' ~ '^#[0-9a-f]{6}$' AND jsonb_typeof(v->'icon')='string' AND v->>'icon' IN('','icon:inbox','icon:layers','icon:briefcase','icon:home','icon:book','icon:game','icon:star','icon:heart','icon:calendar','icon:code','icon:coffee','icon:shopping','icon:music','icon:travel','icon:fitness','icon:leaf','icon:target','icon:folder','emoji:📥','emoji:💼','emoji:🏠','emoji:📚','emoji:🎮','emoji:⭐','emoji:❤️','emoji:📅','emoji:💻','emoji:☕','emoji:🛒','emoji:🎵','emoji:✈️','emoji:🏃','emoji:🌿','emoji:🎯','emoji:📁','emoji:💡','emoji:🎨','emoji:💰','emoji:🧘','emoji:📝','emoji:🍀','emoji:🐱'),false)
 $$;
 ALTER TABLE todo_v3.lists ADD COLUMN appearance jsonb CHECK(appearance IS NULL OR todo_v3.valid_list_appearance(appearance));
+ALTER TABLE todo_v3.folders ADD COLUMN color text CHECK(color IS NULL OR (char_length(color)=7 AND color ~ '^#[0-9a-f]{6}$'));
+ALTER TABLE todo_v3.tags ADD COLUMN color text CHECK(color IS NULL OR (char_length(color)=7 AND color ~ '^#[0-9a-f]{6}$'));
+
 CREATE FUNCTION todo_v3.list_json(r todo_v3.lists) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT jsonb_build_object('kind','list','id',r.id,'workspaceId',r.workspace_id,'revision',r.revision::text,'name',r.name,'folderId',r.folder_id)||CASE WHEN r.status_config IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('statusConfig',r.status_config) END||coalesce(r.appearance,'{}'::jsonb)
 $$;
 CREATE FUNCTION todo_v3.catalog_json(w uuid,target uuid) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT body FROM (
- SELECT id, jsonb_build_object('kind','folder','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name) body FROM todo_v3.folders WHERE workspace_id=w
- UNION ALL SELECT id,jsonb_build_object('kind','tag','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name) FROM todo_v3.tags WHERE workspace_id=w
+ SELECT id, jsonb_build_object('kind','folder','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name)||CASE WHEN color IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('color',color) END body FROM todo_v3.folders WHERE workspace_id=w
+ UNION ALL SELECT id,jsonb_build_object('kind','tag','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name)||CASE WHEN color IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('color',color) END FROM todo_v3.tags WHERE workspace_id=w
  UNION ALL SELECT id,jsonb_build_object('kind','section','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name,'listId',list_id) FROM todo_v3.sections WHERE workspace_id=w
  UNION ALL SELECT id,todo_v3.list_json(l) FROM todo_v3.lists l WHERE workspace_id=w
  ) x WHERE id=target
@@ -1067,7 +1070,8 @@ BEGIN
   IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=target) THEN status:='conflict';reason:='identity-reserved';
   ELSE INSERT INTO todo_v3.entity_ids VALUES(w,target,'list'); INSERT INTO todo_v3.lists(workspace_id,id,name,appearance) VALUES(w,target,c->>'name',c->'appearance') RETURNING * INTO l;change:=todo_v3.list_json(l);END IF;
  ELSIF typ IN('folder.create','tag.create','section.create') THEN
-  IF NOT coalesce(todo_v3.exact(c,CASE WHEN typ='section.create' THEN ARRAY['type','id','name','listId'] ELSE ARRAY['type','id','name'] END),false) OR jsonb_typeof(c->'name') IS DISTINCT FROM 'string' OR char_length(c->>'name') NOT BETWEEN 1 AND 200 OR c->>'name' !~ '[^[:space:]]' THEN RAISE EXCEPTION 'invalid catalog';END IF;
+  IF NOT coalesce(todo_v3.exact(c,CASE WHEN typ='section.create' THEN ARRAY['type','id','name','listId'] ELSE ARRAY['type','id','name']||CASE WHEN c?'color' THEN ARRAY['color'] ELSE '{}'::text[] END END),false) OR jsonb_typeof(c->'name') IS DISTINCT FROM 'string' OR char_length(c->>'name') NOT BETWEEN 1 AND 200 OR c->>'name' !~ '[^[:space:]]' THEN RAISE EXCEPTION 'invalid catalog';END IF;
+  IF c?'color' AND (jsonb_typeof(c->'color') IS DISTINCT FROM 'string' OR char_length(c->>'color')<>7 OR c->>'color' !~ '^#[0-9a-f]{6}$') THEN RAISE EXCEPTION 'invalid catalog color';END IF;
   IF typ='section.create' THEN
    parent_list:=(c->>'listId')::uuid;
    IF parent_list IS NULL OR c->>'listId' IS DISTINCT FROM parent_list::text THEN RAISE EXCEPTION 'invalid list identity';END IF;
@@ -1076,8 +1080,8 @@ BEGIN
   ELSIF typ='section.create' AND NOT EXISTS(SELECT 1 FROM todo_v3.lists WHERE workspace_id=w AND id=parent_list) THEN status:='rejected';reason:='list-not-found';
   ELSE
    catalog_kind:=split_part(typ,'.',1);INSERT INTO todo_v3.entity_ids VALUES(w,target,catalog_kind);
-   IF catalog_kind='folder' THEN INSERT INTO todo_v3.folders(workspace_id,id,name) VALUES(w,target,c->>'name');
-   ELSIF catalog_kind='tag' THEN INSERT INTO todo_v3.tags(workspace_id,id,name) VALUES(w,target,c->>'name');
+   IF catalog_kind='folder' THEN INSERT INTO todo_v3.folders(workspace_id,id,name,color) VALUES(w,target,c->>'name',c->>'color');
+   ELSIF catalog_kind='tag' THEN INSERT INTO todo_v3.tags(workspace_id,id,name,color) VALUES(w,target,c->>'name',c->>'color');
    ELSE INSERT INTO todo_v3.sections(workspace_id,id,list_id,name) VALUES(w,target,parent_list,c->>'name');END IF;
    change:=todo_v3.catalog_json(w,target);entity_revision:=1;
   END IF;
@@ -1142,6 +1146,20 @@ BEGIN
      UPDATE todo_v3.tasks SET pending_stage=stage_value,custom_stage_id=custom_value,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
      change:=todo_v3.task_json(r);
     END IF;
+   END IF;
+  END IF;
+ ELSIF typ='catalog.color' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision','color']),false) OR c->'color' IS DISTINCT FROM 'null'::jsonb AND (jsonb_typeof(c->'color') IS DISTINCT FROM 'string' OR char_length(c->>'color')<>7 OR c->>'color' !~ '^#[0-9a-f]{6}$') THEN RAISE EXCEPTION 'invalid catalog color';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');catalog:=todo_v3.catalog_json(w,target);
+  IF catalog IS NULL THEN status:='rejected';reason:='entity-not-found';
+  ELSIF (catalog->>'revision')::bigint<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSIF catalog->>'kind' NOT IN('folder','tag') THEN status:='rejected';reason:='invalid catalog';
+  ELSE
+   entity_revision:=br;
+   IF catalog->>'color' IS DISTINCT FROM c->>'color' THEN
+    IF catalog->>'kind'='folder' THEN UPDATE todo_v3.folders SET color=c->>'color',revision=revision+1 WHERE workspace_id=w AND id=target;
+    ELSE UPDATE todo_v3.tags SET color=c->>'color',revision=revision+1 WHERE workspace_id=w AND id=target;END IF;
+    change:=todo_v3.catalog_json(w,target);entity_revision:=br+1;
    END IF;
   END IF;
  ELSIF typ='list.appearance' THEN

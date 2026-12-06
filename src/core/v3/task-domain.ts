@@ -125,7 +125,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  }
  case 'folder.create':case 'tag.create':case 'list.create':case 'section.create':case 'checklist.append':case 'checklist.create':case 'reminder.create':case 'task.create':{
   if(row)return conflict('identity-reserved');
-  if(c.type==='folder.create'||c.type==='tag.create')return accepted({...base,kind:c.type==='folder.create'?'folder':'tag',name:c.name});
+  if(c.type==='folder.create'||c.type==='tag.create')return accepted({...base,kind:c.type==='folder.create'?'folder':'tag',name:c.name,...(c.color?{color:c.color}:{})});
   if(c.type==='list.create')return accepted({...base,kind:'list',name:c.name,folderId:null,...c.appearance});
   if(c.type==='reminder.create'){
    const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted')return rejected('task-not-active');
@@ -153,13 +153,19 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   const parent=get(c.taskId);if(parent?.kind!=='task'||parent.status==='deleted')return rejected('task-not-active');
   return accepted({kind:'checklist-tombstone',id:row.id,workspaceId:space,revision:nextCounter(row.revision,'revision')});
  }
- case 'catalog.rename':case 'list.organize':case 'list.appearance':case 'checklist.edit':case 'reminder.edit':{
+ case 'catalog.rename':case 'list.organize':case 'list.appearance':case 'catalog.color':case 'checklist.edit':case 'reminder.edit':{
   if(!row||row.workspaceId!==space)return rejected('entity-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   const revision=nextCounter(row.revision,'revision');
   if(c.type==='catalog.rename'){
    if(row.kind!=='list'&&row.kind!=='folder'&&row.kind!=='tag'&&row.kind!=='section')return rejected('invalid catalog');
    return row.name===c.name?accepted():accepted({...row,name:c.name,revision});
+  }
+  if(c.type==='catalog.color'){
+   if(row.kind!=='folder'&&row.kind!=='tag')return rejected('invalid catalog');
+   if((row.color??null)===c.color)return accepted();
+   const {color,...rest}=row;
+   return accepted({...rest,...(c.color===null?{}:{color:c.color}),revision});
   }
   if(c.type==='list.appearance'){
    if(row.kind!=='list')return rejected('list-not-found');
