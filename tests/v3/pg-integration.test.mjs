@@ -703,7 +703,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      await page.getByRole('button',{name:'同步',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     };
-    const selectModule=async name=>{await page.locator('.sidebar').getByRole('button',{name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
+    const selectModule=async name=>{await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
     await seriesPanel.getByLabel('业务名称').fill('Completion chain UI');
     await seriesPanel.getByLabel('业务目标清单').selectOption({label:'UI Project'});
@@ -911,7 +911,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await matrix.getByLabel('规划日期').fill('2026-12-08');
     await matrix.getByLabel('规划清单').selectOption(mixedProject.id);
     await matrix.locator('.v3-plan-groups section').filter({has:page.getByRole('heading',{name:'紧急不重要',exact:true})}).getByRole('button',{name:'Atomic UI first',exact:true}).waitFor();
-    const smart=await selectModule('智能清单');
+    await page.locator('.sidebar').getByRole('button',{name:'管理智能清单',exact:true}).click();
+    const smart=page.getByRole('region',{name:'智能清单',exact:true});
     await smart.getByLabel('智能清单名称').fill('Atomic filter');
     await smart.getByLabel('智能关键词').fill('Atomic UI first');
     await smart.getByLabel('智能所属清单').selectOption(mixedProject.id);
@@ -1402,6 +1403,27 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(verifiedRows.find(r=>r.id===rowFixture.first).title,'Original row edited');
     assert.equal(verifiedRows.find(r=>r.id===rowFixture.first).start.kind,'date');
     console.log('V3_REACT_ORIGINAL_TASK_ROW_OK '+engine.name());
+    const layoutTrigger=page.getByRole('button',{name:'分组、排序与顺序',exact:true});
+    await layoutTrigger.click();await page.getByRole('menuitem',{name:/^排序/}).press('ArrowRight');await page.getByRole('menuitemradio',{name:'标题',exact:true}).press('Enter');
+    const waitOrder=async ids=>page.waitForFunction(expected=>[...document.querySelectorAll('.task-group .task-row[data-row-id]')].map(x=>x.dataset.rowId).join(',')===expected,ids.join(','));
+    await waitOrder([rowFixture.first,rowFixture.second]);
+    await secondRow.getByRole('button',{name:'任务操作 Original row second',exact:true}).click();await page.getByRole('menuitem',{name:'置顶任务',exact:true}).click();
+    await waitOrder([rowFixture.second,rowFixture.first]);
+    await page.getByRole('button',{name:'折叠分组 未分组',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.task-group .task-row[data-row-id]'));
+    await page.getByRole('button',{name:'展开分组 未分组',exact:true}).click();await waitOrder([rowFixture.second,rowFixture.first]);
+    await page.getByRole('button',{name:'清单操作 Original row fixture',exact:true}).click();await page.getByRole('menuitem',{name:'收藏清单',exact:true}).click();
+    await page.locator('#sidebar-section-favorites').getByRole('button',{name:'Original row fixture',exact:true}).waitFor();
+    await firstRow.locator('.task-body').press('Enter');
+    const notesSection=page.locator('[data-detail-section=notes]');await notesSection.waitFor();
+    await notesSection.getByRole('button',{name:'折叠备注',exact:true}).click();
+    assert.equal(await notesSection.getByRole('button',{name:'展开备注',exact:true}).getAttribute('aria-expanded'),'false');
+    await notesSection.getByRole('button',{name:'展开备注',exact:true}).click();
+    await notesSection.getByRole('button',{name:'拖动 备注',exact:true}).press('ArrowUp');
+    await page.waitForFunction(()=>{const ids=[...document.querySelectorAll('.detail-section-stack [data-detail-section]')].map(x=>x.dataset.detailSection);return ids.includes('notes')&&ids.indexOf('notes')<ids.indexOf('organization')});
+    assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
+    console.log('V3_REACT_SHARED_SIDEBAR_LIST_DETAIL_OK '+engine.name());
+
 
 
 

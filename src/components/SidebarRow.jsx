@@ -6,7 +6,7 @@ import {listColor} from '../core/list-appearance.ts';
 
 // Count and menu share one stable trailing slot on pointer-driven layouts.
 // Keep separate buttons for navigation and the menu (no nested buttons).
-export function SidebarRow({viewKey,label,icon:Icon,iconList=undefined,color=undefined,count=undefined,active,onClick,items=/** @type {any[]|undefined} */(undefined),actionLabel='更多操作',expanded=/** @type {boolean|undefined} */(undefined),controls=/** @type {string|undefined} */(undefined),leading=/** @type {import("react").ReactNode} */(undefined),disabled=false,pressed=/** @type {boolean|undefined} */ (undefined)}){
+export function SidebarRow({viewKey,label,icon:Icon,iconList=/** @type {{id?:string;icon?:unknown;color?:unknown}|undefined} */(undefined),color=undefined,count=undefined,active,onClick,items=/** @type {any[]|undefined} */(undefined),actionLabel='更多操作',expanded=/** @type {boolean|undefined} */(undefined),controls=/** @type {string|undefined} */(undefined),leading=/** @type {import("react").ReactNode} */(undefined),disabled=false,pressed=/** @type {boolean|undefined} */ (undefined)}){
  const editable=!!items?.length;
  return <div className="sidebar-row nav-wrap" data-editable={editable||undefined}>
   <button type="button" data-view-key={viewKey} className={'nav-row '+(active?'active':'')} disabled={disabled} aria-pressed={pressed} aria-current={active?'page':undefined} aria-expanded={expanded} aria-controls={controls} onClick={onClick}>

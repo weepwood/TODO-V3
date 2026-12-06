@@ -1,6 +1,7 @@
 import React,{useId,useRef,useCallback} from 'react';
 import {ChevronUp,ChevronDown,GripVertical} from 'lucide-react';
-import {useSortable} from '@dnd-kit/sortable';
+import {SortableContext,verticalListSortingStrategy,useSortable} from '@dnd-kit/sortable';
+import {DndContext,closestCenter} from '@dnd-kit/core';
 import {CSS} from '@dnd-kit/utilities';
 import {useDisclosureMotion} from './useDisclosureMotion.js';
 import {nextDetailDensity} from '../core/detail-density.js';
@@ -15,4 +16,9 @@ export function DetailSection({id,title,icon:Icon,children,meta,summary,density=
   {!expanded&&summary&&<div className="detail-folded-summary">{summary}</div>}
   <div id={bodyId} className="detail-section-body" hidden={!expanded} inert={!expanded?true:undefined} aria-hidden={!expanded?true:undefined}>{children}</div>
  </section>
+}
+
+const detailVerticalOnly=({transform})=>({...transform,x:0,scaleX:1,scaleY:1});
+export function DetailSectionStack({sensors,order,cards,onReorder}){
+ return <DndContext sensors={sensors} modifiers={[detailVerticalOnly]} collisionDetection={closestCenter} onDragEnd={({active,over})=>{if(over)onReorder(active.id,over.id)}}><SortableContext items={order} strategy={verticalListSortingStrategy}><div className="detail-section-stack">{order.map(id=>cards.find(card=>card.key===id))}</div></SortableContext></DndContext>
 }

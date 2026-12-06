@@ -838,11 +838,14 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   if(!selected&&token)throw Error('missing task query');
   const page=selected?await readTaskPage(t,selected,limit,token):null;
+  const smartPage=await queryIndex(t,'view-kind:smart-list:',51);
+  const sidebarSmart=smartPage.slice(0,50).map(r=>{if(r.kind!=='smart-list')throw Error('invalid smart list index');return r});
   const rowLists=new Map<EntityId,ListRow>(lists.map(r=>[r.id,r])),rowTags=new Map<EntityId,CatalogRow>(tags.filter((r):r is CatalogRow=>r.kind==='tag').map(r=>[r.id,r]));
-  const rowChecklist:Record<string,{total:number;done:number}|null>={};
+  const rowSections=new Map<EntityId,CatalogRow>(),rowChecklist:Record<string,{total:number;done:number}|null>={};
   let checklistBudget=1000;
   if(page?.status==='ok')for(const row of page.rows){
    if(!rowLists.has(row.listId)){const l=await get<EntityRow>(t,key('view:',row.listId));validateRow(l,space);if(l.kind!=='list')throw Error('invalid row list');rowLists.set(l.id,l)}
+   if(row.sectionId&&!rowSections.has(row.sectionId)){const section=await get<EntityRow>(t,key('view:',row.sectionId));validateRow(section,space);if(section.kind!=='section'||section.listId!==row.listId)throw Error('invalid row section');rowSections.set(section.id,section)}
    for(const id of row.tagIds)if(!rowTags.has(id)){const tag=await get<EntityRow>(t,key('view:',id));validateRow(tag,space);if(tag.kind!=='tag')throw Error('invalid row tag');rowTags.set(id,tag)}
    // Bounded view-specific metadata; unknown is null, not a fabricated empty checklist.
    if(checklistBudget<=0){rowChecklist[row.id]=null;continue}
@@ -852,7 +855,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    rowChecklist[row.id]=children.length===cap?null:{total:children.length,done};
   }
   const first=await firstPending(t,identity,m);
-  return {rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
+  return {rowSections:[...rowSections.values()],sidebarSmart,sidebarSmartMore:smartPage.length>50,rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
  });
  // A single read transaction observes both streams and their fence. Each
  // stream advances by last examined identity, never by last matching row.

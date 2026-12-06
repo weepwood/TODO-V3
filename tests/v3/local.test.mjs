@@ -1446,3 +1446,24 @@ test('original row intent preserves floating time and blocks lossy scheduling an
  assert.deepEqual(rowReorderCommand(list,[task,other],true,task.id,other.id).members.map(r=>r.id),[other.id,task.id]);
  assert.equal(canReorderRows(list,[task,{...other,sectionId:id(10)}],true),false);
 });
+
+test('original list presentation scopes layout preferences, preserves time kinds and excludes folded/hidden data from displayed groups',async()=>{
+ const {defaultListLayout,layoutRows,listLayoutScope,saveListLayout,readListLayouts,LIST_LAYOUT_KEY,toggleTaskPin,readTaskPins,TASK_PINS_KEY}=await import('../../src/features/tasks/v3/list-layout.ts');
+ const {accountUiPreferences}=await import('../../src/platform/v3/ui-preferences.ts');
+ const memory=new Map(),storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const prefs=accountUiPreferences(id(1),storage),other=accountUiPreferences(id(2),storage);
+ const layout={...defaultListLayout(),sort:'title',group:'none'},scopeKey=listLayoutScope({kind:'list',listId:list.id});
+ prefs.setItem(LIST_LAYOUT_KEY,JSON.stringify(saveListLayout({},scopeKey,layout)));
+ assert.deepEqual(readListLayouts(prefs)[scopeKey],layout);assert.deepEqual(readListLayouts(other),{});
+ const a={...task,title:'Z'},b={...task,id:id(3),title:'A'},c={...task,id:id(4),title:'Done',status:'completed',completedAt:at};
+ const render=(rows,layout,complete,pins=[])=>layoutRows(rows,[list],[],{},layout,complete,list,'UTC',pins).flatMap(b=>b.items.map(t=>t.id));
+ assert.deepEqual(render([a,b,c],layout,true),[b.id,a.id,c.id]);
+ assert.deepEqual(render([a,b,c],layout,false),[a.id,b.id,c.id]);
+ assert.deepEqual(render([a,b,c],{...layout,completed:'hide'},true,[a.id]),[a.id,b.id]);
+ prefs.setItem(TASK_PINS_KEY,JSON.stringify(toggleTaskPin([],a.id)));
+ assert.deepEqual(readTaskPins(prefs),[a.id]);assert.deepEqual(readTaskPins(other),[]);
+ assert.equal(memory.has(LIST_LAYOUT_KEY),false);
+ const t={...a,start:{kind:'instant',timestamp:'2026-12-06T23:30:00.000Z'}};
+ const groups=layoutRows([t],[list],[],{},{...layout,group:'date'},true,null,'Asia/Tokyo');
+ assert.equal(groups[0].name,'2026-12-07');assert.deepEqual(groups[0].items[0].start,t.start);
+});
