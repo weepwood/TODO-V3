@@ -1,6 +1,6 @@
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
-import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
-import type {ContentImage} from '../../core/v3/content-archive.ts';
+import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection} from '../../core/v3/content-archive.ts';
+import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
 import {statisticsAccumulator} from '../../core/v3/statistics.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
@@ -672,6 +672,22 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   await checkReportVersion(expectedVersion);
   return aggregate.result(expectedVersion);
  }
+ const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:(await t.scan('conflict:',1)).length!==0}});
+ async function restoreArchiveFields(incoming:ContentImage,selection:RestoreSelection[],expected:Cursor,operationId:OperationId,at:string){
+  validateRestoreSelection(selection);
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
+   if(m.pendingCount!==0||(await t.scan('conflict:',1)).length)throw Error('请先同步并处理冲突，再恢复归档属性');
+   const rows=new Map<EntityId,EntityRow>();
+   for(const item of selection){
+    const row=await get<EntityRow>(t,key('view:',item.id));
+    if(row){validateRow(row,space);rows.set(item.id,row)}
+    if(await t.get(key('tail:',item.id))!==undefined||await t.get(key('batch-lock:',item.id))!==undefined)throw Error('任务尚有待确认修改');
+   }
+   const command=archiveRestoreCommand(space,rows,incoming,selection);
+   return stage(t,operationId,command,at,'application',expected);
+  });
+ }
  async function contentImage(signal?:AbortSignal):Promise<ContentImage>{
   signal?.throwIfAborted();const initial=await read(meta),rows:EntityRow[]=[];let after:string|undefined,bytes=0;
   for(;;){
@@ -1311,5 +1327,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

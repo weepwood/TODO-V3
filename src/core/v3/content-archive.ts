@@ -1,5 +1,5 @@
-import {canonical,counter,exact,instant,uuid,validateRow} from './contracts.ts';
-import type {Cursor,WorkspaceId,EntityRow} from './contracts.ts';
+import {canonical,counter,exact,instant,uuid,validateRow,validateCommand,transactionCommand,TRANSACTION_LIMIT} from './contracts.ts';
+import type {Cursor,WorkspaceId,EntityRow,EntityId,TaskFields,TaskRow,Command,TransactionMember} from './contracts.ts';
 import {businessKey} from './life-domain.ts';
 import {relationshipError} from './task-domain.ts';
 export const ARCHIVE_LIMIT=24*1024*1024,ARCHIVE_ROWS=100000;
@@ -40,4 +40,53 @@ export function compareContent(current:ContentImage,incoming:ContentImage){
  for(const [id,r] of before){const next=after.get(id);count(r.kind,!next?'removed':canonical(r)===canonical(next)?'unchanged':'changed')}
  for(const [id,r] of after)if(!before.has(id))count(r.kind,'added');
  return [...counts.values()].sort((a,b)=>a.kind.localeCompare(b.kind));
+}
+
+// Deliberately content-only: restoring a task's old scheduling, lifecycle,
+// relations, points or identity requires separate domain semantics.
+export const RESTORE_FIELDS=['title','notes','priority'] as const;
+export type RestoreField=typeof RESTORE_FIELDS[number];
+export type RestoreSelection={id:EntityId;fields:RestoreField[]};
+export type RestoreCandidate={id:EntityId;title:string;before:TaskFields;after:TaskFields;fields:RestoreField[]};
+function eligibleRestore(current:EntityRow|undefined,archived:EntityRow|undefined):current is TaskRow{
+ return current?.kind==='task'&&archived?.kind==='task'&&current.workspaceId===archived.workspaceId&&current.id===archived.id&&current.createdAt===archived.createdAt&&current.status==='pending'&&archived.status==='pending'&&current.occurrence===null&&archived.occurrence===null;
+}
+const fieldsOf=(r:TaskRow):TaskFields=>({title:r.title,notes:r.notes,priority:r.priority});
+export function archiveRestoreCandidates(current:ContentImage,incoming:ContentImage){
+ if(current.workspaceId!==incoming.workspaceId)throw Error('不同工作空间不能恢复属性');
+ const rows=new Map(current.rows.map(r=>[r.id,r])),candidates:RestoreCandidate[]=[];let excluded=0;
+ for(const archived of incoming.rows){
+  if(archived.kind!=='task')continue;
+  const now=rows.get(archived.id);
+  if(!eligibleRestore(now,archived)){excluded++;continue}
+  const fields=RESTORE_FIELDS.filter(k=>now[k]!==archived[k]);
+  if(fields.length)candidates.push({id:now.id,title:now.title,before:fieldsOf(now),after:fieldsOf(archived),fields});
+ }
+ return {candidates,excluded};
+}
+export function validateRestoreSelection(selection:unknown):asserts selection is RestoreSelection[]{
+ if(!Array.isArray(selection)||selection.length<1||selection.length>TRANSACTION_LIMIT)throw Error('请选择1至50个任务');
+ const ids=new Set<string>();
+ for(const item of selection){
+  if(!exact(item,['id','fields'])||!Array.isArray(item.fields)||item.fields.length<1||item.fields.length>RESTORE_FIELDS.length||new Set(item.fields).size!==item.fields.length||!item.fields.every(k=>RESTORE_FIELDS.includes(k)))throw Error('无效恢复字段');
+  const id=uuid(item.id,'entity');if(ids.has(id))throw Error('重复恢复任务');ids.add(id);
+ }
+}
+export function archiveRestoreCommand(space:WorkspaceId,current:ReadonlyMap<EntityId,EntityRow>,incoming:ContentImage,selection:RestoreSelection[]):Command{
+ if(incoming.workspaceId!==space)throw Error('不同工作空间不能恢复属性');
+ validateRestoreSelection(selection);
+ const archived=new Map(incoming.rows.map(r=>[r.id,r])),commands:TransactionMember[]=[];
+ for(const item of selection){
+  const now=current.get(item.id),old=archived.get(item.id);
+  if(!eligibleRestore(now,old)||old?.kind!=='task')throw Error('任务已删除、退役、变化或不支持恢复');
+  validateRow(now,space);validateRow(old,space);
+  const patch:Partial<TaskFields>={};
+  for(const key of item.fields){
+   if(now[key]===old[key])throw Error('恢复字段已无差异，请重新比较');
+   if(key==='title')patch.title=old.title;else if(key==='notes')patch.notes=old.notes;else patch.priority=old.priority;
+  }
+  commands.push({type:'task.patch',id:now.id,baseRevision:now.revision,patch});
+ }
+ if(commands.length===1){validateCommand(commands[0]);return commands[0]}
+ return transactionCommand(commands);
 }

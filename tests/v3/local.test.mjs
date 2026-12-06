@@ -1740,3 +1740,46 @@ test('checklist window rejects concurrent insertion and changed boundary, commit
  assert.equal((await repo.syncState()).pendingCount,0);assert.equal((await repo.find(task.id)).revision,'1');
  }finally{store.destroy()}
 });
+
+test('archive selective restoration writes one transaction, preserves unselected fields, refuses stale and pending inputs',()=>use(async repo=>{
+ const {archiveRestoreCandidates}=await import('../../src/core/v3/content-archive.ts');
+ const other={...task,id:id(12501),title:'Other current',notes:'Other notes',priority:2};
+ const currentTask={...task,revision:'2',title:'Current',notes:'Current notes',priority:1};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,currentTask,other]});
+ const current=await repo.contentImage();assert.deepEqual(await repo.archiveRestoreStatus(),{viewVersion:current.viewVersion,pendingCount:0,hasConflicts:false});const incoming={...current,rows:[list,{...currentTask,title:'Archived',notes:'Archived notes',priority:3},{...other,title:'Other archived',notes:'Archived other',priority:0}]};
+ const candidates=archiveRestoreCandidates(current,incoming);
+ assert.equal(candidates.candidates.length,2);assert.deepEqual(candidates.candidates[0].fields,['title','notes','priority']);
+ const selected=[{id:task.id,fields:['notes']},{id:other.id,fields:['title']}];
+ await assert.rejects(repo.restoreArchiveFields({...incoming,workspaceId:id(12502)},selected,current.viewVersion,op(12500),at),/不同工作空间/);
+ await assert.rejects(repo.restoreArchiveFields(incoming,[...selected,{id:id(12503),fields:['title']}],current.viewVersion,op(12500),at),/不支持恢复/);
+ assert.deepEqual(await repo.contentImage(),current);
+ const request=await repo.restoreArchiveFields(incoming,selected,current.viewVersion,op(12500),at);
+ assert.equal(request.command.type,'transaction.apply');assert.equal(request.command.commands.length,2);
+ const a=await repo.find(task.id),b=await repo.find(other.id);
+ assert.equal(a.notes,'Archived notes');assert.equal(a.title,'Current');assert.equal(a.priority,1);
+ assert.equal(b.title,'Other archived');assert.equal(b.notes,'Other notes');assert.equal(b.priority,2);
+ assert.deepEqual(a.start,currentTask.start);assert.equal(a.points,currentTask.points);
+ assert.equal((await repo.syncState()).pendingCount,1);
+ await assert.rejects(repo.restoreArchiveFields(incoming,selected,current.viewVersion,op(12501),at),/view-changed/);
+ const newView=await repo.contentImage();assert.deepEqual(await repo.archiveRestoreStatus(),{viewVersion:newView.viewVersion,pendingCount:1,hasConflicts:false});
+ await assert.rejects(repo.restoreArchiveFields(incoming,[{id:task.id,fields:['title']}],newView.viewVersion,op(12501),at),/请先同步/);
+ await repo.receiveReceipt(ack(request,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[a,b]});
+ assert.equal((await repo.syncState()).pendingCount,0);
+ const final=await repo.contentImage();
+ await assert.rejects(repo.restoreArchiveFields(incoming,[{id:task.id,fields:['notes']}],final.viewVersion,op(12502),at),/无差异/);
+ assert.deepEqual(await repo.contentImage(),final);
+}));
+test('archive selection excludes deleted, completed, repeating and different identity; validates allowlist and budget',async()=>{
+ const {archiveRestoreCandidates,archiveRestoreCommand,validateRestoreSelection}=await import('../../src/core/v3/content-archive.ts');
+ const deleted={...task,id:id(12601),status:'deleted',deletedAt:at,revision:'2'},completed={...task,id:id(12602),status:'completed',completedAt:at,revision:'2'};
+ const other={...task,id:id(12603),createdAt:'2026-12-01T00:00:00.000Z'},repeating={...task,id:id(12604),occurrence:{mode:'fixed'}};
+ const current={workspaceId:w,cursor:'1',viewVersion:'1',pendingCount:0,rows:[task,deleted,completed,other,repeating]};
+ const archived={...current,rows:current.rows.map(r=>({...task,id:r.id,title:'Old'}))};
+ const result=archiveRestoreCandidates(current,archived);assert.equal(result.candidates.length,1);assert.equal(result.excluded,4);
+ for(const fields of [[],['points'],['notes','notes'],['__proto__']])assert.throws(()=>validateRestoreSelection([{id:task.id,fields}]),/恢复字段/);
+ assert.throws(()=>validateRestoreSelection(Array.from({length:51},(_,i)=>({id:id(12700+i),fields:['title']}))),/1至50/);
+ assert.throws(()=>archiveRestoreCommand(w,new Map(current.rows.map(r=>[r.id,r])),archived,[{id:deleted.id,fields:['title']}]),/不支持恢复/);
+ const large=Array.from({length:5},(_,i)=>({...task,id:id(12800+i),notes:'x'.repeat(100000)}));
+ const old={...current,rows:large},now=new Map(large.map(r=>[r.id,{...r,notes:''}]));
+ assert.throws(()=>archiveRestoreCommand(w,now,old,large.map(r=>({id:r.id,fields:['notes']}))),/transaction budget/);
+});
