@@ -5,6 +5,7 @@ import type {ListAppearance} from '../../../core/v3/contracts.ts';
 import {DatePicker} from '../../../components/DatePicker.jsx';
 import {TimeControl} from '../../../components/TimeControl.jsx';
 import {useFocusCycle} from './useFocusCycle.ts';
+import {OrganizationDialog} from './OrganizationDialog.tsx';
 import {BatchCapture} from '../../../components/ProfessionalCapture.jsx';
 import {BulkPropertiesDialog,readMoveCatalog,readListSections} from './BulkPropertiesDialog.tsx';
 import type {BulkSelection} from './BulkPropertiesDialog.tsx';
@@ -429,6 +430,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
 
  const [inlineBase,setInlineBase]=useState<TaskRow|null>(null);
  const inlineId=inlineBase?.id??null;
+ const [organizationDialog,setOrganizationDialog]=useState<{version:Cursor;day:string;timeZone:string}|null>(null);
+ const openOrganization=()=>{if(!snapshot||busy||reading||readError||draftDirty.current||inlineId)return false;const {day,timeZone}=browseQuery();setOrganizationDialog({version:snapshot.viewVersion,day,timeZone});return true};
  const [bulkDialog,setBulkDialog]=useState<BulkSelection|null>(null);
  const [sectionMigration,setSectionMigration]=useState<{name:string;version:Cursor;preview:Awaited<ReturnType<V3Application['sectionMigration']>>}|null>(null);
  const openSectionMigration=(row:CatalogRow)=>{
@@ -538,7 +541,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   else if(row.kind==='smart-list'){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone},true)}
   return true;
  };
- const commands=[...railModules.map(([key,label])=>({id:'module:'+key,name:'打开 '+label,run:()=>navigate(String(key))})),...views.map(([view,label])=>({id:'view:'+view,name:'打开 '+label,run:()=>choose(browseQuery(view))})),{id:'view:trash',name:'打开 回收站',run:()=>choose({kind:'trash'})},{id:'history',name:'打开 操作历史',run:()=>{setHistoryOpen(true);setHistoryAfter(undefined);return true}},{id:'conflicts',name:'打开 冲突记录',run:()=>{setConflictOpen(true);return true}},...(onRailTool?[{id:'capture',name:'快捷录入',run:()=>{onRailTool('capture');return true}},{id:'settings',name:'打开 设置',run:()=>{onRailTool('settings');return true}}]:[])];
+ const commands=[...railModules.map(([key,label])=>({id:'module:'+key,name:'打开 '+label,run:()=>navigate(String(key))})),...views.map(([view,label])=>({id:'view:'+view,name:'打开 '+label,run:()=>choose(browseQuery(view))})),{id:'view:trash',name:'打开 回收站',run:()=>choose({kind:'trash'})},{id:'organization',name:'跨清单组织任务',run:openOrganization},{id:'history',name:'打开 操作历史',run:()=>{setHistoryOpen(true);setHistoryAfter(undefined);return true}},{id:'conflicts',name:'打开 冲突记录',run:()=>{setConflictOpen(true);return true}},...(onRailTool?[{id:'capture',name:'快捷录入',run:()=>{onRailTool('capture');return true}},{id:'settings',name:'打开 设置',run:()=>{onRailTool('settings');return true}}]:[])];
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
    if(e.defaultPrevented||e.isComposing||e.repeat||!(e.ctrlKey||e.metaKey)||document.querySelector(':is([role="dialog"],[data-anchored-popup][data-state=open]):not([data-state=closed]):not([aria-hidden=true]):not([inert])'))return;
@@ -575,7 +578,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   extraSections:[
    {id:'planning',title:'规划视图',content:<>{(Object.keys(planningNames) as PlanningMode[]).map(k=><SidebarRow key={k} viewKey={'planning:'+k} label={planningNames[k]} icon={planningIcons[k]} active={planning===k} pressed={planning===k} disabled={busy} onClick={()=>navigate('planning:'+k)}/>)}</>},
    {id:'business',title:'业务模块',content:<>{(Object.keys(moduleNames) as ModuleKind[]).filter(k=>k!=='template').map(k=><SidebarRow key={k} viewKey={'module:'+k} label={moduleNames[k]} icon={moduleIcons[k as keyof typeof moduleIcons]??List} active={module===k} pressed={module===k} disabled={busy} onClick={()=>navigate('module:'+k)}/>)}</>},
-   {id:'tools',title:'工作台工具',content:<><SidebarRow viewKey="workflow" label="自动化工作台" icon={Workflow} active={workflow} pressed={workflow} disabled={busy} onClick={()=>navigate('workflow')}/><SidebarRow viewKey="goals" label="目标管理" icon={Target} active={goals} pressed={goals} disabled={busy} onClick={()=>navigate('goals')}/><SidebarRow viewKey="report" label="任务回顾" icon={ChartNoAxesCombined} active={report} pressed={report} disabled={busy} onClick={()=>navigate('report')}/></>}
+   {id:'tools',title:'工作台工具',content:<><SidebarRow viewKey="organization" label="跨清单组织任务" icon={FolderInput} active={!!organizationDialog} disabled={busy||reading||!!readError} onClick={openOrganization}/><SidebarRow viewKey="workflow" label="自动化工作台" icon={Workflow} active={workflow} pressed={workflow} disabled={busy} onClick={()=>navigate('workflow')}/><SidebarRow viewKey="goals" label="目标管理" icon={Target} active={goals} pressed={goals} disabled={busy} onClick={()=>navigate('goals')}/><SidebarRow viewKey="report" label="任务回顾" icon={ChartNoAxesCombined} active={report} pressed={report} disabled={busy} onClick={()=>navigate('report')}/></>}
   ],
   footer:<><SidebarRow label="任务模板" viewKey="module:template" icon={Bookmark} active={module==='template'} disabled={busy} onClick={()=>navigate('module:template')}/><small>V3 数据工作空间</small></>
  };
@@ -646,6 +649,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   </>}>
   {palettePresent&&<CommandPalette open={palette} onClose={()=>setPalette(false)} onExited={()=>setPalettePresent(false)} entries={commands} storage={preferences} onSearchAll={searchAll} initialQuery={query?.kind==='search'?query.text:""} searchSource={paletteSource} searchVersion={reading||readError?undefined:snapshot?.viewVersion} onSelectHit={selectPaletteHit}/>}
   {savedSearch&&<Modal open title="保存智能清单" className="entity-dialog" description="保存已应用的筛选条件，不保存搜索框中尚未执行的修改。" onClose={()=>{if(!busy)setSavedSearch(null)}} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form onSubmit={e=>{e.preventDefault();submitSaveSearch()}}><label className="field"><span>名称</span><input aria-label="保存筛选名称" value={savedSearchName} maxLength={200} disabled={busy} onChange={e=>setSavedSearchName(e.target.value)}/></label>{snapshot?.viewVersion!==savedSearch.version&&<p role="alert">工作空间已变化，请重新打开。</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={()=>setSavedSearch(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy||reading||!!readError||!savedSearchName.trim()||snapshot?.viewVersion!==savedSearch.version}>保存智能清单</Button></div></form></Modal>}
+  {organizationDialog&&<OrganizationDialog app={app} {...organizationDialog} blocked={busy||reading||!!readError||snapshot?.viewVersion!==organizationDialog.version} onClose={()=>{if(!busy)setOrganizationDialog(null)}} run={(work,done)=>run(()=>{if(draftDirty.current||inlineId||snapshot?.viewVersion!==organizationDialog.version)throw Error('view-changed');return work()},done)} onSaved={()=>{setOrganizationDialog(null);setChecked([]);setNotice('跨清单组织已保存到本机，等待同步确认')}}/>}
   {sectionMigration&&<Modal open title="迁移任务并删除分组" className="entity-dialog" description="删除分组，不删除任务。所有引用该分组的任务将移到原清单的未分组。" onClose={()=>{if(!busy)setSectionMigration(null)}} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>
     <p><strong>{sectionMigration.name}</strong></p>
     <p>待办 {sectionMigration.preview.counts.pending} 项 · 已完成 {sectionMigration.preview.counts.completed} 项 · 回收站 {sectionMigration.preview.counts.deleted} 项</p>

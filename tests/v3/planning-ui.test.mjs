@@ -26,13 +26,16 @@ const future={...task,id:id(4),title:'Future fixture',start:{kind:'date',date:'2
 const checklist=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(1000+i),workspaceId:w,revision:'1',taskId:future.id,text:'Window check '+String(i).padStart(3,'0'),done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
 const moveList={...list,id:id(900),name:'Move destination'},moveSection={kind:'section',id:id(901),workspaceId:w,revision:'1',listId:moveList.id,name:'Destination group'};
 const groupFixture=new URLSearchParams(location.search).has('groups');
+const orgFixture=new URLSearchParams(location.search).has('organization');
+const orgRows=Array.from({length:55},(_,i)=>({...task,id:id(3000+i),title:'Organization page '+String(i).padStart(2,'0')}));
+
 const groupA={kind:'section',id:id(910),workspaceId:w,revision:'1',listId:list.id,name:'Group A'},groupB={...groupA,id:id(911),name:'Empty group'};
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
 })().catch(e=>window.fixtureError=String(e));
@@ -347,6 +350,39 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     const r=await migrationPage.evaluate(()=>window.fixture.app.find(window.fixture.lockedId));assert.deepEqual(r.plan,{minutes:30,segments:[],locked:true});assert.equal(r.status,'pending');
     console.log('V3_SECTION_MIGRATION_UI_OK '+engine.name());
    }finally{await migrationPage.close()}
+   const orgPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});orgPage.setDefaultTimeout(10000);
+   try{
+    await orgPage.goto('http://127.0.0.1:'+server.address().port+'/?organization');
+    await orgPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await orgPage.evaluate(()=>window.fixtureError),undefined);
+    await orgPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await orgPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
+    await orgPage.getByRole('button',{name:'跨清单组织任务',exact:true}).click();
+    const dialog=orgPage.getByRole('dialog',{name:'跨清单组织任务'});await dialog.getByLabel('搜索组织任务').fill('Organization page');
+    await dialog.getByRole('checkbox',{name:'选择组织 Organization page 00',exact:true}).check();
+    await dialog.getByRole('button',{name:'下一页',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'选择组织 Organization page 54',exact:true}).check();
+    await dialog.getByLabel('搜索组织任务').fill('Locked fixture');
+    await dialog.getByRole('checkbox',{name:'选择组织 Locked fixture',exact:true}).check();
+    await dialog.getByRole('combobox',{name:'组织来源清单',exact:true}).click();
+    await orgPage.getByRole('option',{name:'Move destination',exact:true}).click();
+    await dialog.getByText('没有更多匹配任务。',{exact:true}).waitFor();
+    await dialog.getByText('已选任务（3）',{exact:true}).click();
+    assert.equal(await dialog.getByRole('checkbox',{name:/取消组织/}).count(),3);
+    await dialog.getByRole('checkbox',{name:'取消组织 Organization page 00',exact:true}).click();
+    await dialog.getByRole('checkbox',{name:'取消组织 Organization page 00',exact:true}).waitFor({state:'detached'});
+    assert.equal(await dialog.getByRole('checkbox',{name:/取消组织/}).count(),2);
+    await dialog.getByRole('combobox',{name:'组织目标清单',exact:true}).click();
+    await orgPage.getByRole('option',{name:'Move destination',exact:true}).click();
+    await dialog.getByRole('combobox',{name:'组织目标分组',exact:true}).click();
+    await orgPage.getByRole('option',{name:'Destination group',exact:true}).click();
+    await dialog.getByRole('button',{name:'预览组织',exact:true}).click();
+    assert.equal(await dialog.getByLabel('跨清单组织预览').locator('.record-row').count(),2);
+    await dialog.getByRole('button',{name:'确认组织',exact:true}).click();
+    await waitForState(orgPage,async()=>{const a=window.fixture.app,r=await a.find(window.fixture.lockedId);return r.listId.endsWith('000000000900')&&r.sectionId?.endsWith('000000000901')&&(await a.syncState()).pendingCount===1});
+    const result=await orgPage.evaluate(async()=>{const a=window.fixture.app;const pages=await a.listTasks('40000000-0000-4000-8000-000000000900');return {rows:pages,locked:await a.find(window.fixture.lockedId)}});
+    assert.deepEqual(result.rows.map(r=>r.title).sort(),['Locked fixture','Organization page 54']);assert.deepEqual(result.locked.plan,{minutes:30,segments:[],locked:true});
+    console.log('V3_ORGANIZATION_CROSS_PAGE_UI_OK '+engine.name());
+   }finally{await orgPage.close()}
    const stylePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});stylePage.setDefaultTimeout(10000);
    try{
     await stylePage.goto('http://127.0.0.1:'+server.address().port);
