@@ -74,6 +74,7 @@ export function planningMatcher(q:PlanningQuery){
    if(r.status==='deleted'||q.listId!==null&&r.listId!==q.listId)return false;
    if(q.mode==='board')return true;
    if(q.mode==='matrix')return r.status==='pending';
+   if((q.mode==='month'||q.mode==='week')&&r.status==='pending'&&r.taskPeriod&&overlap(r.taskPeriod.start,r.taskPeriod.end))return true;
    const s=taskSpan(r,day);if(r.status==='pending'&&(r.start&&r.start.kind!=='date'&&(()=>{const x=blockSpan(r.start,r.plan?.minutes??r.durationMinutes,q.timeZone);return overlap(x.from,x.to)})()||planSegments(r,q.timeZone).some(x=>overlap(x.from,x.to))))return true;return inRange(s.start)||inRange(s.deadline)||s.span!==null&&overlap(s.span.from,s.span.to);
   },
   event:(r:CalendarRow)=>!r.archived&&!['board','matrix'].includes(q.mode)&&overlap(calendarSpan(r,day).from,calendarSpan(r,day).to)

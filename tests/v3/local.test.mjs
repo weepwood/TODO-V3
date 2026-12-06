@@ -1643,3 +1643,22 @@ test('atomic child creation inherits parent list and section, stale or missing p
  assert.equal(await repo.find(id(8902)),undefined);
  assert.throws(()=>validateCommand({...child,parent:{id:child.id,revision:'1'}}),/parent/);
 }));
+
+test('timeline period command fences full task and version, only writes execution period; calendar includes period-only rows',async()=>{
+ const {timelinePeriodCommand,timelinePresentation}=await import('../../src/core/v3/timeline.ts');
+ const {timelinePeriodSnapshot}=await import('../../src/core/timeline-edit.js');
+ const {planningMatcher}=await import('../../src/core/v3/planning.ts');
+ const {calendarFacts}=await import('../../src/core/v3/calendar-view.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,version='4',period={start:'2026-12-06',end:'2026-12-09'},row={...task,taskPeriod:period};
+ const presented=timelinePresentation([row],[],[list],[],{},zone,version).tasks[0],snapshot=timelinePeriodSnapshot(presented),next={start:'2026-12-07',end:'2026-12-10'};
+ assert.deepEqual(timelinePeriodCommand(row,version,zone,snapshot,next),{type:'task.patch',id:task.id,baseRevision:'1',patch:{taskPeriod:next}});
+ assert.equal(timelinePeriodCommand(row,version,zone,snapshot,period),null);
+ assert.throws(()=>timelinePeriodCommand({...row,title:'changed'},version,zone,snapshot,next),/变化/);
+ assert.throws(()=>timelinePeriodCommand(row,'5',zone,snapshot,next),/变化/);
+ assert.throws(()=>timelinePeriodCommand({...row,plan:{locked:true,minutes:30,segments:[]}},version,zone,snapshot,next),/变化/);
+ const query={mode:'month',day:'2026-12-06',timeZone:zone,listId:null};
+ assert.equal(planningMatcher(query).task(row),true);
+ assert.equal(planningMatcher({...query,mode:'week'}).task(row),true);
+ assert.equal(planningMatcher({...query,mode:'day'}).task(row),false);
+ const events=calendarFacts([row],[],version,zone);assert.equal(events.length,1);assert.equal(events[0].id,'period:'+row.id);assert.equal(events[0].end,'2026-12-10');assert.equal(events[0].editable,false);
+});

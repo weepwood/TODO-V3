@@ -9,7 +9,7 @@ import type {GestureSnapshot} from './plan-blocks.ts';
 import {planBlockSnapshot} from '../plan-block.ts';
 type MoveKind='date'|'floating';
 export type CalendarGesture={row:TaskRow;version:Cursor;zone:string;segmentId:string|null;kind:MoveKind};
-export type CalendarFact={id:string;title:string;start:string;end?:string;allDay:boolean;editable:boolean;startEditable:boolean;durationEditable:boolean;extendedProps:{task:boolean;ownerId?:EntityId;deadlineFor?:EntityId;eventId?:EntityId;gesture?:CalendarGesture}};
+export type CalendarFact={id:string;title:string;start:string;end?:string;allDay:boolean;editable:boolean;startEditable:boolean;durationEditable:boolean;extendedProps:{task:boolean;ownerId?:EntityId;deadlineFor?:EntityId;periodFor?:EntityId;eventId?:EntityId;gesture?:CalendarGesture}};
 const wall=(dt:string)=>uniqueWallInstant(dt.slice(0,10),dt.slice(11));
 const localZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
 function timestamp(v:TemporalValue,zone:string):number|null{
@@ -36,6 +36,7 @@ export function calendarFacts(tasks:readonly TaskRow[],events:readonly CalendarR
    if(at===null)add('segment:'+r.id+':'+seg.id,title+' · 补充段 '+seg.dateTime.slice(11)+'（时刻待确认）',seg.dateTime.slice(0,10),undefined,true,base);
    else add('segment:'+r.id+':'+seg.id,title+' · 补充段',new Date(at).toISOString(),new Date(at+seg.minutes*60000).toISOString(),false,{...base,...(safe(r)?{gesture:{row:r,version,zone,segmentId:seg.id,kind:'floating' as const}}:{})});
   }
+  if(r.status==='pending'&&r.taskPeriod)add('period:'+r.id,'周期 · '+r.title,r.taskPeriod.start,shiftDay(r.taskPeriod.end,1),true,{task:false,periodFor:r.id,ownerId:r.id});
   if(r.deadline)add('deadline:'+r.id,'截止 · '+r.title,day(r.deadline)!,undefined,true,{task:false,deadlineFor:r.id});
  }
  for(const r of events){

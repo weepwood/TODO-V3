@@ -82,6 +82,49 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,2);
    assert.deepEqual(await page.evaluate(id=>window.fixture.app.find(id),taskId),actual);
    console.log('V3_ORIGINAL_TIMELINE_OK '+engine.name());
+   await timeline.getByRole('group',{name:'时间线尺度'}).getByRole('button',{name:'日',exact:true}).click();
+   await timeline.getByRole('textbox',{name:'时间线开始日期'}).fill('2026-12-06');
+   await timeline.getByRole('button',{name:'编辑周期',exact:true}).click();
+   assert.equal(await timeline.getByRole('button',{name:'编辑周期 Locked fixture',exact:true}).count(),0);
+   const editor=timeline.getByRole('button',{name:'编辑周期 Calendar drag fixture',exact:true});
+   await editor.click();
+   const dialog=page.getByRole('dialog',{name:'调整任务周期',exact:true}),start=dialog.getByRole('textbox',{name:'时间线周期开始'}),end=dialog.getByRole('textbox',{name:'时间线周期结束'});
+   await start.fill('2026-12-08');await end.fill('2026-12-12');
+   await dialog.getByRole('button',{name:'保存周期',exact:true}).click();
+   await page.waitForFunction(async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-12',taskId);
+   await dialog.waitFor({state:'hidden'});
+   const before=await page.evaluate(id=>window.fixture.app.find(id),taskId);
+   const editMode=async()=>{const toggle=timeline.getByRole('button',{name:'编辑周期',exact:true});if(await toggle.count())await toggle.click();await editor.waitFor()};
+   await editMode();
+   const width=Number(await timeline.locator('.timeline-scroll').getAttribute('data-day-width'));
+   const drag=async(target,delta,cancel=false)=>{
+    await target.scrollIntoViewIfNeeded();const rect=await target.boundingBox();assert.ok(rect);
+    const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+width*delta,y,{steps:8});
+    await timeline.locator('.timeline-drag-status').waitFor();
+    assert.deepEqual(await page.evaluate(id=>window.fixture.app.find(id),taskId),before);
+    if(cancel)await page.keyboard.press('Escape');await page.mouse.up();
+   };
+   await drag(bar,1,true);assert.equal(await dialog.count(),0);
+   await drag(bar,1);await dialog.waitFor();assert.equal(await start.inputValue(),'2026-12-09');assert.equal(await end.inputValue(),'2026-12-13');
+   await dialog.getByRole('button',{name:'取消',exact:true}).click();await dialog.waitFor({state:'hidden'});
+   await drag(timeline.getByRole('button',{name:'调整开始日期 Calendar drag fixture',exact:true}),1);
+   assert.equal(await start.inputValue(),'2026-12-09');assert.equal(await end.inputValue(),'2026-12-12');
+   await dialog.getByRole('button',{name:'取消',exact:true}).click();await dialog.waitFor({state:'hidden'});
+   await drag(timeline.getByRole('button',{name:'调整结束日期 Calendar drag fixture',exact:true}),2);
+   assert.equal(await start.inputValue(),'2026-12-08');assert.equal(await end.inputValue(),'2026-12-14');
+   await dialog.getByRole('button',{name:'保存周期',exact:true}).click();
+   await page.waitForFunction(async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-14',taskId);
+   const saved=await page.evaluate(id=>window.fixture.app.find(id),taskId);
+   assert.deepEqual(saved.start,before.start);assert.deepEqual(saved.deadline,before.deadline);assert.equal(saved.durationMinutes,before.durationMinutes);
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,4);
+   await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+   const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
+   const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
+   await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
+   await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
+   console.log('V3_TIMELINE_PERIOD_POINTER_AND_CALENDAR_OK '+engine.name());
+
 
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
