@@ -9,8 +9,8 @@ import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
 const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
-export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:(c.type==='series.advance'||c.type==='focus.advance')&&c.nextId?[c.id,c.nextId]:[c.id];
-export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='focus.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow';
+export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='section.migrateDelete')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:(c.type==='series.advance'||c.type==='focus.advance')&&c.nextId?[c.id,c.nextId]:[c.id];
+export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='focus.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow'||c.type==='section.migrateDelete';
 /** Check references and both relation kinds together, including deleted rows.
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
@@ -63,6 +63,15 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  const base={id:c.id,workspaceId:space,revision:one};
  const dependenciesDone=(r:TaskRow,completing=new Set<EntityId>())=>r.dependsOn.every(id=>{const d=get(id);return d?.kind==='task'&&(d.status==='completed'||completing.has(id)&&d.status==='pending')});
  switch(c.type){
+ case 'section.migrateDelete':{
+  if(row?.kind!=='section')return rejected('section-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const ids=new Set(c.members.map(m=>m.id));
+  if(!listMembers||listMembers.length!==ids.size||listMembers.some(id=>!ids.has(id)))return conflict('section-membership-conflict');
+  const rows:EntityRow[]=[];
+  for(const m of c.members){const r=get(m.id);if(r?.kind!=='task'||r.sectionId!==row.id||r.listId!==row.listId||r.revision!==m.baseRevision)return conflict('section-membership-conflict');rows.push({...next(r),sectionId:null})}
+  return accepted({kind:'section-tombstone',id:row.id,workspaceId:space,revision:nextCounter(row.revision,'revision')},...rows);
+ }
  case 'section.delete':
   if(row?.kind!=='section')return rejected('section-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');

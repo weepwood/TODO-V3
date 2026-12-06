@@ -307,10 +307,10 @@ BEGIN
  END IF;
  c:=op->'command';typ:=c->>'type';target:=(c->>'id')::uuid;
  IF target IS NULL OR c->>'id' IS DISTINCT FROM target::text THEN RAISE EXCEPTION 'invalid entity identity'; END IF;
- IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+ IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete','section.migrateDelete') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
  dep:=op->'predecessor';
  IF dep IS DISTINCT FROM 'null'::jsonb THEN
-  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit','checklist.reorderWindow') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
+  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit','checklist.reorderWindow','section.migrateDelete') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
   IF NOT coalesce(todo_v3.exact(dep,ARRAY['operationId','entityRevision']),false) OR jsonb_typeof(dep->'entityRevision') IS DISTINCT FROM 'string' OR dep->>'entityRevision' !~ '^[1-9][0-9]{0,18}$' OR dep->>'operationId'=o::text OR c->>'baseRevision' IS DISTINCT FROM dep->>'entityRevision' THEN RAISE EXCEPTION 'invalid predecessor';END IF;
   SELECT * INTO dep_row FROM todo_v3.receipts WHERE workspace_id=w AND operation_id=(dep->>'operationId')::uuid;
   IF NOT FOUND OR dep_row.device_id<>d OR dep_row.generation<>g OR dep_row.request->'command'->>'id' IS DISTINCT FROM target::text OR dep_row.receipt->>'status' IS DISTINCT FROM 'accepted' OR dep_row.receipt->>'entityRevision' IS DISTINCT FROM dep->>'entityRevision' THEN status:='conflict';reason:='predecessor-conflict';END IF;
@@ -325,7 +325,7 @@ BEGIN
   tx_ids:='{}'::uuid[];
   FOR tx_member IN SELECT value FROM jsonb_array_elements(c->'commands') LOOP
    tx_id:=todo_v3.wire_id(tx_member->'id');
-   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete') OR (tx_member->>'type'='template.instantiate' AND tx_member?'checklistIds') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete','section.migrateDelete') OR (tx_member->>'type'='template.instantiate' AND tx_member?'checklistIds') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
    tx_ids:=array_append(tx_ids,tx_id);
   END LOOP;
   tx_changes:='[]'::jsonb;
@@ -434,6 +434,34 @@ BEGIN
      UPDATE todo_v3.tasks SET pending_stage=stage_value,custom_stage_id=custom_value,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
      change:=todo_v3.task_json(r);
     END IF;
+   END IF;
+  END IF;
+ ELSIF typ='section.migrateDelete' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision','members']),false) OR jsonb_typeof(c->'members') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'invalid section migration';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');
+  IF jsonb_array_length(c->'members') NOT BETWEEN 1 AND 100 THEN RAISE EXCEPTION 'invalid section migration size';END IF;
+  batch_ids:='{}'::uuid[];
+  FOR member IN SELECT value FROM jsonb_array_elements(c->'members') LOOP
+   IF NOT todo_v3.exact(member,ARRAY['id','baseRevision']) THEN RAISE EXCEPTION 'invalid section member';END IF;
+   member_id:=todo_v3.wire_id(member->'id');member_rev:=todo_v3.wire_revision(member->'baseRevision');
+   IF member_id=target OR member_id=ANY(batch_ids) THEN RAISE EXCEPTION 'duplicate section member';END IF;
+   batch_ids:=array_append(batch_ids,member_id);
+  END LOOP;
+  catalog:=todo_v3.catalog_json(w,target);
+  IF catalog IS NULL OR catalog->>'kind'<>'section' THEN status:='rejected';reason:='section-not-found';
+  ELSIF (catalog->>'revision')::bigint<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSE
+   SELECT coalesce(array_agg(id ORDER BY id),'{}'::uuid[]) INTO affected FROM (SELECT t.id FROM todo_v3.tasks t WHERE t.workspace_id=w AND t.list_id=(catalog->>'listId')::uuid AND t.section_id=target LIMIT 101) z;
+   IF affected IS DISTINCT FROM ARRAY(SELECT unnest(batch_ids) ORDER BY 1) OR EXISTS(SELECT 1 FROM jsonb_array_elements(c->'members') m JOIN todo_v3.tasks t ON t.workspace_id=w AND t.id=(m->>'id')::uuid WHERE t.revision<>(m->>'baseRevision')::bigint) THEN status:='conflict';reason:='section-membership-conflict';
+   ELSE
+    entity_revision:=br+1;
+    tx_changes:=jsonb_build_array(jsonb_build_object('kind','section-tombstone','id',target,'workspaceId',w,'revision',entity_revision::text));
+    FOR r IN UPDATE todo_v3.tasks SET section_id=NULL,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=ANY(affected) RETURNING * LOOP
+     tx_changes:=tx_changes||jsonb_build_array(todo_v3.task_json(r));
+    END LOOP;
+    INSERT INTO todo_v3.child_tombstones(workspace_id,id,kind,revision) VALUES(w,target,'section',entity_revision);
+    DELETE FROM todo_v3.sections WHERE workspace_id=w AND id=target;
+    change:=tx_changes;
    END IF;
   END IF;
  ELSIF typ='section.delete' THEN

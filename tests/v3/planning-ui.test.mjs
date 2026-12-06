@@ -332,6 +332,21 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
     }finally{await groupPage.close()}
    }
+   const migrationPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});migrationPage.setDefaultTimeout(10000);
+   try{
+    await migrationPage.goto('http://127.0.0.1:'+server.address().port+'/?groups');
+    await migrationPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await migrationPage.evaluate(()=>window.fixtureError),undefined);
+    await migrationPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await migrationPage.getByRole('button',{name:'分组操作 Group A',exact:true}).click();
+    await migrationPage.getByRole('menuitem',{name:'迁移任务并删除分组',exact:true}).click();
+    const dialog=migrationPage.getByRole('dialog',{name:'迁移任务并删除分组'});
+    await dialog.getByText('待办 1 项 · 已完成 0 项 · 回收站 0 项',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'确认迁移并删除',exact:true}).click();
+    await waitForState(migrationPage,async()=>{const app=window.fixture.app,r=await app.find(window.fixture.lockedId);return r.sectionId===null&&r.revision==='2'&&(await app.syncState()).pendingCount===1});
+    await migrationPage.getByRole('button',{name:'折叠分组 Group A',exact:true}).waitFor({state:'detached'});
+    const r=await migrationPage.evaluate(()=>window.fixture.app.find(window.fixture.lockedId));assert.deepEqual(r.plan,{minutes:30,segments:[],locked:true});assert.equal(r.status,'pending');
+    console.log('V3_SECTION_MIGRATION_UI_OK '+engine.name());
+   }finally{await migrationPage.close()}
    const stylePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});stylePage.setDefaultTimeout(10000);
    try{
     await stylePage.goto('http://127.0.0.1:'+server.address().port);

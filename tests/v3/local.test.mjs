@@ -2298,3 +2298,37 @@ test('pending empty section retirement yields to an incoming confirmed task refe
  assert.equal((await repo.status()).pending[0].receipt.reason,'section-not-empty');
  await repo.discardRejected();assert.equal((await repo.status()).pending.length,0);
 }));
+
+test('section migration deletes only the group and moves all lifecycle members atomically with strict membership',()=>use(async(repo,store)=>{
+ const section={kind:'section',id:id(15601),workspaceId:w,revision:'1',listId:list.id,name:'Migration'};
+ const a={...task,revision:'2',sectionId:section.id,plan:{minutes:30,segments:[],locked:true}};
+ const b={...task,id:id(15602),sectionId:section.id,status:'completed',completedAt:at};
+ const c={...task,id:id(15603),sectionId:section.id,status:'deleted',deletedAt:at,dependsOn:[a.id]};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,section,a,b,c]});
+ const version=await repo.catalogVersion(),preview=await repo.sectionMigration(section.id,version),cmd=preview.command;
+ assert.deepEqual(preview.counts,{pending:1,completed:1,deleted:1});assert.equal(cmd.type,'section.migrateDelete');assert.equal(cmd.members.length,3);
+ await assert.rejects(repo.execute(op(15601),{...cmd,members:cmd.members.slice(0,2)},at),/section-membership-conflict/);
+ await assert.rejects(repo.execute(op(15602),{...cmd,members:cmd.members.map((m,i)=>i===0?{...m,baseRevision:'99'}:m)},at),/section-membership-conflict/);
+ store.failNext();await assert.rejects(repo.execute(op(15603),cmd,at),/injected/);assert.deepEqual(await repo.find(section.id),section);assert.deepEqual(await repo.find(c.id),c);
+ const request=await repo.execute(op(15603),cmd,at);
+ const tomb=await repo.find(section.id),moved=await Promise.all([a,b,c].map(r=>repo.find(r.id)));
+ assert.equal(tomb.kind,'section-tombstone');for(const [i,r] of [a,b,c].entries())assert.deepEqual(moved[i],{...r,sectionId:null,revision:String(BigInt(r.revision)+1n),updatedAt:at});
+ await assert.rejects(repo.execute(op(15604),{type:'task.edit',id:a.id,baseRevision:moved[0].revision,patch:{title:'No'}},at),/batch participant locked/);
+ await repo.receiveReceipt(ack(request,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[tomb,...moved]});
+ assert.equal((await repo.status()).pending.length,0);assert.deepEqual(await repo.find(c.id),moved[2]);
+ await assert.rejects(repo.sectionMigration(section.id,version),/view-changed/);
+}));
+test('section migration refuses oversized membership and incoming concurrent members before confirmation',()=>use(async(repo)=>{
+ const section={kind:'section',id:id(15610),workspaceId:w,revision:'1',listId:list.id,name:'Race'};
+ const first={...task,id:id(15611),sectionId:section.id};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,task,section,first]});
+ const {command}=await repo.sectionMigration(section.id,await repo.catalogVersion());
+ const request=await repo.execute(op(15610),command,at);
+ const incoming={...first,id:id(15612)};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[incoming]});
+ assert.deepEqual(await repo.find(section.id),section);assert.deepEqual(await repo.find(first.id),first);assert.deepEqual(await repo.find(incoming.id),incoming);
+ await repo.receiveReceipt({...ack(request,'2',null),status:'conflict',reason:'section-membership-conflict'});await repo.discardRejected();
+ const rows=[list,task,section,first,incoming,...Array.from({length:99},(_,i)=>({...first,id:id(15700+i)}))];
+ await repo.bootstrap({workspaceId:w,cursor:'3',rows});
+ await assert.rejects(repo.sectionMigration(section.id,await repo.catalogVersion()),/100个任务/);
+}));

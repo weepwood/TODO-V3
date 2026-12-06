@@ -213,6 +213,22 @@ async function checklistTail(t:RecordTransaction,id:EntityId,space:WorkspaceId):
  if(row.kind!=='checklist'||row.taskId!==id||childIndex(row)!==last[0])throw Error('invalid checklist tail');
  return row.sortKey;
 }
+// Includes completed and deleted rows; never infer membership from a page.
+async function sectionMembers(t:RecordTransaction,space:WorkspaceId,listId:EntityId,sectionId:EntityId,limit:number){
+ const prefix='view-list:'+listId+':',members:TaskRow[]=[];
+ let after:string|undefined,examined=0;
+ for(;;){
+  const page=await t.scan(prefix,201,after);
+  for(const [k,raw] of page.slice(0,200)){
+   if(++examined>10000)return undefined;
+   const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+   if(r.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
+   if(r.sectionId===sectionId){members.push(r);if(members.length>=limit)return members}
+  }
+  if(page.length<=200)return members;
+  after=page[199][0];
+ }
+}
 async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const found=new Map<EntityId,EntityRow>();
  const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
@@ -251,24 +267,9 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const business=new Map<string,EntityRow>(),k=requestedBusinessKey(c,id=>found.get(id));
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
- if(c.type==='section.delete'){
+ if(c.type==='section.delete'||c.type==='section.migrateDelete'){
   const section=found.get(c.id);
-  if(section?.kind==='section'){
-   const prefix='view-list:'+section.listId+':';
-   let after:string|undefined,examined=0;
-   for(;;){
-    const page=await t.scan(prefix,201,after);
-    for(const [k,raw] of page.slice(0,200)){
-     if(++examined>10000)break;
-     const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-     if(r.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
-     if(r.sectionId===section.id){listMembers=[r.id];break}
-    }
-    if(listMembers||examined>10000)break;
-    if(page.length<=200){listMembers=[];break}
-    after=page[199][0];
-   }
-  }
+  if(section?.kind==='section')listMembers=(await sectionMembers(t,space,section.listId,section.id,c.type==='section.delete'?1:101))?.map(r=>r.id);
  }
  if(c.type==='list.statusConfig'){listMembers=(await affectedStatusTasks(t,space,c.id,c.config))?.map(r=>r.id)}
  if(c.type==='checklist.reorderWindow'){
@@ -1184,6 +1185,14 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    after=rows[199].id;
   }
  };
+ const sectionMigration=(id:EntityId,expected:Cursor)=>read(async t=>{
+  uuid(id,'entity');counter(expected,'cursor');if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+  const section=await get<EntityRow>(t,key('view:',id));validateRow(section,space);if(section.kind!=='section')throw Error('section-not-found');
+  const rows=await sectionMembers(t,space,section.listId,id,101);
+  if(!rows||rows.length>100)throw Error('分组迁移超过100个任务或10000项扫描预算');
+  const command:Command=rows.length?{type:'section.migrateDelete',id,baseRevision:section.revision,members:rows.map(r=>({id:r.id,baseRevision:r.revision}))}:{type:'section.delete',id,baseRevision:section.revision};
+  return {command,counts:{pending:rows.filter(r=>r.status==='pending').length,completed:rows.filter(r=>r.status==='completed').length,deleted:rows.filter(r=>r.status==='deleted').length}};
+ });
  const statusMigration=(listId:EntityId,config:StatusConfig,expected:Cursor)=>read(async t=>{
   uuid(listId,'entity');validateStatusConfig(config);counter(expected,'cursor');
   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
@@ -1458,5 +1467,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

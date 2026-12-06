@@ -225,6 +225,7 @@ export type LeafCommand=
  |{type:'catalog.color';id:EntityId;baseRevision:Revision;color:string|null}
  |{type:'section.create';id:EntityId;listId:EntityId;name:string}
  |{type:'section.delete';id:EntityId;baseRevision:Revision}
+ |{type:'section.migrateDelete';id:EntityId;baseRevision:Revision;members:BatchMember[]}
  |{type:'catalog.rename';id:EntityId;baseRevision:Revision;name:string}
  |{type:'list.statusConfig';id:EntityId;baseRevision:Revision;config:StatusConfig;members:BatchMember[]}
  |{type:'task.plan';id:EntityId;baseRevision:Revision;plan:TaskPlan|null;start?:Extract<TemporalValue,{kind:'floating'}>}
@@ -245,7 +246,7 @@ export type LeafCommand=
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
  |{type:'task.complete'|'task.delete'|'task.restore'|'task.reopen';id:EntityId;baseRevision:Revision};
-export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'focus.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'|'section.delete'}>;
+export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'focus.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'|'section.delete'|'section.migrateDelete'}>;
 export type TransactionCommand={type:'transaction.apply';id:EntityId;commands:TransactionMember[]};
 export type Command=LeafCommand|TransactionCommand;
 export const TRANSACTION_LIMIT=50,TRANSACTION_BYTES=384*1024;
@@ -276,7 +277,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','commands'])||!Array.isArray(c.commands)||c.commands.length<2||c.commands.length>TRANSACTION_LIMIT)throw Error('invalid transaction');
   const seen=new Set<string>();
   for(const member of c.commands){
-   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete'].includes(String(member.type)))throw Error('unsupported transaction member');
+   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete','section.migrateDelete'].includes(String(member.type)))throw Error('unsupported transaction member');
    validateCommand(member);if(member.type==='template.instantiate'&&member.checklistIds)throw Error('unsupported transaction member');if(seen.has(member.id))throw Error('duplicate transaction target');seen.add(member.id);
   }
   if(c.commands[0].id!==c.id||new TextEncoder().encode(canonical(c)).length>TRANSACTION_BYTES)throw Error('invalid transaction budget or anchor');
@@ -369,6 +370,11 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','baseRevision','color'])||c.color!==null&&!validCatalogColor(c.color))throw Error('invalid catalog color');counter(c.baseRevision,'revision');return;
  case 'list.appearance':
   if(!exact(c,['type','id','baseRevision','appearance'])||c.appearance!==null&&!validListAppearance(c.appearance))throw Error('invalid list appearance');counter(c.baseRevision,'revision');return;
+ case 'section.migrateDelete':{
+  if(!exact(c,['type','id','baseRevision','members'])||!Array.isArray(c.members)||c.members.length<1||c.members.length>100)throw Error('invalid section migration');
+  counter(c.baseRevision,'revision');const seen=new Set([c.id]);
+  for(const m of c.members){if(!exact(m,['id','baseRevision']))throw Error('invalid section member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate section member');seen.add(m.id)}return;
+ }
  case 'section.delete':
   if(!exact(c,['type','id','baseRevision']))throw Error('invalid section delete');counter(c.baseRevision,'revision');return;
  case 'section.create':
@@ -427,7 +433,7 @@ export function validateCommand(value:unknown):asserts value is Command{
 export function validateOperation(v:unknown):asserts v is Operation{
  if(!exact(v,['protocolVersion','workspaceId','deviceId','generation','operationId','predecessor','command'])||v.protocolVersion!==PROTOCOL)throw Error('unsupported operation');
  uuid(v.workspaceId,'workspace');uuid(v.deviceId,'device');uuid(v.operationId,'operation');counter(v.generation,'revision');validateCommand(v.command);
- if(v.predecessor!==null){if(v.command.type==='template.instantiate'&&v.command.checklistIds||v.command.type==='transaction.apply'||v.command.type==='task.completeBatch'||v.command.type==='series.advance'||v.command.type==='focus.advance'||v.command.type==='list.reorder'||v.command.type==='list.statusConfig'||v.command.type==='task.undoEdit'||v.command.type==='checklist.reorderWindow')throw Error('batch requires confirmed inputs');if(!exact(v.predecessor,['operationId','entityRevision'])||v.predecessor.operationId===v.operationId)throw Error('invalid predecessor');uuid(v.predecessor.operationId,'operation');counter(v.predecessor.entityRevision,'revision');if(!('baseRevision' in v.command)||v.command.baseRevision!==v.predecessor.entityRevision)throw Error('predecessor revision mismatch')}
+ if(v.predecessor!==null){if(v.command.type==='template.instantiate'&&v.command.checklistIds||v.command.type==='transaction.apply'||v.command.type==='task.completeBatch'||v.command.type==='series.advance'||v.command.type==='focus.advance'||v.command.type==='list.reorder'||v.command.type==='list.statusConfig'||v.command.type==='task.undoEdit'||v.command.type==='checklist.reorderWindow'||v.command.type==='section.migrateDelete')throw Error('batch requires confirmed inputs');if(!exact(v.predecessor,['operationId','entityRevision'])||v.predecessor.operationId===v.operationId)throw Error('invalid predecessor');uuid(v.predecessor.operationId,'operation');counter(v.predecessor.entityRevision,'revision');if(!('baseRevision' in v.command)||v.command.baseRevision!==v.predecessor.entityRevision)throw Error('predecessor revision mismatch')}
 }
 export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
  if(!isRecord(v)||v.workspaceId!==space)throw Error('row scope mismatch');

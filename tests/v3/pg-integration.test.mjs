@@ -513,6 +513,27 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
    assert.equal((await direct(15509,{type:'task.create',id:id(15509),listId:id(1),title:'Invalid',notes:'',priority:0,initial:{durationMinutes:30,points:0,startDate:null,sectionId:empty}})).reason,'section-not-found');
    const image=await transports[0].bootstrap();assert.deepEqual(image.rows.filter(r=>r.id===empty),[tomb]);assert.equal(image.rows.find(r=>r.id===member).sectionId,occupied);
    console.log('V3_EMPTY_SECTION_RETIREMENT_FIVE_DEVICE_OK');
+   const migration=id(15600),m1=id(15601),m2=id(15602),m3=id(15603),m4=id(15604);
+   await stage(15600,{type:'section.create',id:migration,listId:id(1),name:'Migrate group'});
+   const create=(target)=>({type:'task.create',id:target,listId:id(1),title:'Migration member',notes:'Preserve',priority:2,initial:{durationMinutes:30,points:5,startDate:null,sectionId:migration}});
+   await stage(15601,{...create(m1)});
+   await stage(15602,{...create(m2),initial:{...create(m2).initial,points:0}});
+   await stage(15603,{...create(m3)});
+   await stage(15605,{type:'task.complete',id:m2,baseRevision:'1'});
+   await stage(15606,{type:'task.delete',id:m3,baseRevision:'1'});
+   const preview=await repos[0].sectionMigration(migration,await repos[0].catalogVersion());
+   assert.deepEqual(preview.counts,{pending:1,completed:1,deleted:1});
+   await stage(15604,{...create(m4)});
+   assert.equal((await direct(15607,preview.command)).reason,'section-membership-conflict');
+   const before=await Promise.all([m1,m2,m3,m4].map(i=>repos[0].find(i)));
+   const refreshed=await repos[0].sectionMigration(migration,await repos[0].catalogVersion());
+   await stage(15608,refreshed.command);
+   const retired=await repos[0].find(migration);assert.equal(retired.kind,'section-tombstone');
+   for(let i=0;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(migration),retired);
+    for(const row of before){const actual=await repos[i].find(row.id);assert.deepEqual({...actual,updatedAt:row.updatedAt},{...row,sectionId:null,revision:String(BigInt(row.revision)+1n)});}
+   }
+   console.log('V3_SECTION_MIGRATION_FIVE_DEVICE_OK');
+
 
   }
 
