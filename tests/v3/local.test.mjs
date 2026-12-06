@@ -1399,3 +1399,20 @@ test('V3 board uses authoritative list configuration, multi-tag lanes and fenced
  assert.equal(done.type,'task.complete');await repo.execute(op(3202),done,at);
  assert.equal((await repo.find(row.id)).status,'completed');assert.equal(await repo.pointsBalance(),7);
 }));
+
+test('V3 board window aggregates complete local pages and never reports a truncated count as complete',()=>use(async repo=>{
+ const tag={kind:'tag',id:id(4999),workspaceId:w,revision:'1',name:'Late tag'};
+ const rows=[task,...Array.from({length:124},(_,i)=>({...task,id:id(4000+i),title:'Board '+i,...(i===123?{tagIds:[tag.id]}:{})}))];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,tag,...rows]});
+ const q={mode:'board',day:'2026-12-07',timeZone:'UTC',listId:null};
+ const first=await repo.planningPage(q);assert.equal(first.tasks.length,50);assert.ok(first.next);
+ const whole=await repo.boardWindow(q,first.viewVersion);assert.equal(whole.tasks.length,125);assert.equal(whole.next,null);assert.deepEqual(whole.boardTags,[tag]);assert.equal(whole.examinedTasks,125);
+ const {boardLanes}=await import('../../src/core/v3/board.ts');
+ assert.equal(boardLanes(whole.tasks,whole.boardLists,whole.boardTags,{group:'status',listId:null,showCompleted:true})[0].rows.length,125);
+ assert.equal((await repo.boardWindow(q,'999')).status,'restart');
+ const c=new AbortController();c.abort();await assert.rejects(repo.boardWindow(q,first.viewVersion,c.signal),{name:'AbortError'});
+ const big=[...rows,...Array.from({length:876},(_,i)=>({...task,id:id(5000+i),title:'Large '+i}))];
+ await repo.bootstrap({...initial,cursor:'2',rows:[list,tag,...big]});
+ const p=await repo.planningPage(q),limited=await repo.boardWindow(q,p.viewVersion);
+ assert.deepEqual(limited,p);assert.ok(limited.next);
+}));

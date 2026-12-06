@@ -7,7 +7,7 @@ const core=resolve(root,'src/core');
 const v3UI=resolve(root,'src/features/tasks/v3');
 const v3Core=resolve(core,'v3');
 const v3Services=resolve(root,'src/services/v3');
-const sharedV3UI=new Set(['src/ui.jsx','src/design-system/Controls.jsx','src/components/SidebarRow.jsx','src/components/TaskTitle.jsx','src/components/DetailSurface.jsx','src/components/useTaskListMotion.js','src/components/useCompactLayout.js','src/features/tasks/TaskRowParts.jsx','src/layouts/DesktopNav.jsx','src/layouts/mobile/MobileNav.jsx','src/layouts/WorkspaceSidebar.jsx','src/layouts/SidebarSortable.jsx','src/panel-layout.jsx','src/detail-tools.jsx','src/components/DetailSection.jsx','src/components/useDetailDensity.js','src/components/useDetailMotion.js','src/components/SmartSelect.jsx','src/components/EditableProperty.jsx','src/components/DatePicker.jsx','src/components/TimeControl.jsx','src/design-system/Disclosure.jsx','src/features/workspaces/GoalWorkspace.jsx','src/features/workspaces/TaskReview.jsx','src/command-palette.jsx','src/components/WorkflowRules.jsx','src/features/tasks/TaskProgress.jsx','src/components/TaskStatusSettings.jsx','src/time-blocks.jsx','src/components/WeeklyPlanner.jsx','src/core/board-settings.js','src/components/BoardParts.jsx','src/components/BoardPresetControls.jsx','src/components/useBoardMotion.js'].map(p=>resolve(root,p)));
+const sharedV3UI=new Set(['src/ui.jsx','src/design-system/Controls.jsx','src/components/SidebarRow.jsx','src/components/TaskTitle.jsx','src/components/DetailSurface.jsx','src/components/useTaskListMotion.js','src/components/useCompactLayout.js','src/features/tasks/TaskRowParts.jsx','src/layouts/DesktopNav.jsx','src/layouts/WorkspaceFrame.tsx','src/layouts/mobile/MobileNav.jsx','src/layouts/WorkspaceSidebar.jsx','src/layouts/SidebarSortable.jsx','src/panel-layout.jsx','src/detail-tools.jsx','src/components/DetailSection.jsx','src/components/useDetailDensity.js','src/components/useDetailMotion.js','src/components/SmartSelect.jsx','src/components/EditableProperty.jsx','src/components/DatePicker.jsx','src/components/TimeControl.jsx','src/design-system/Disclosure.jsx','src/features/workspaces/GoalWorkspace.jsx','src/features/workspaces/TaskReview.jsx','src/command-palette.jsx','src/components/WorkflowRules.jsx','src/features/tasks/TaskProgress.jsx','src/components/TaskStatusSettings.jsx','src/time-blocks.jsx','src/components/WeeklyPlanner.jsx','src/core/board-settings.js','src/components/BoardParts.jsx','src/components/BoardView.jsx','src/components/BoardPresetControls.jsx','src/components/useBoardMotion.js'].map(p=>resolve(root,p)));
 const approvedPureServices=new Set(['src/services/cloud-core.js','src/services/sync-durability.js'].map(p=>resolve(root,p)));
 const inside=(dir,path)=>path.startsWith(dir+sep);
 function walk(node,fn){
@@ -65,6 +65,21 @@ export function inspectV3UIImports(source,file){
  });
  return failures;
 }
+// A migrated feature must render the original presentation, not a parallel
+// V3 DOM. Keep the restriction specific until each remaining feature migrates.
+export function inspectSharedBoardAdapter(source,file){
+ const failures=[],ast=parse(source,{sourceType:'module',plugins:['typescript','jsx']});
+ let renders=0;
+ walk(ast,node=>{
+  if(node.type==='JSXOpeningElement'){
+   if(node.name.type==='JSXIdentifier'&&node.name.name==='OriginalBoard')renders++;
+   else failures.push({file:relative(root,file),line:node.loc?.start.line??1,reason:'migrated V3 board must render only the original BoardView'});
+  }
+ });
+ const importsOriginal=ast.program.body.some(n=>n.type==='ImportDeclaration'&&n.source.value==='../../../components/BoardView.jsx'&&n.specifiers.some(s=>s.type==='ImportSpecifier'&&s.imported.name==='BoardView'));
+ if(!importsOriginal||renders!==1)failures.push({file:relative(root,file),line:1,reason:'migrated V3 board must import and render exactly one original BoardView'});
+ return failures;
+}
 export function checkAgentContracts(){
  const violations=[];
  const scan=(dir,inspect)=>{for(const ent of readdirSync(dir,{withFileTypes:true})){
@@ -74,6 +89,7 @@ export function checkAgentContracts(){
   else if(/\.[cm]?[jt]sx?$/.test(ent.name)){violations.push(...inspect(readFileSync(path,'utf8'),path))}
  }};
  scan(core,inspectCoreImports);scan(v3UI,inspectV3UIImports);
+ const board=resolve(v3UI,'BoardWorkspace.tsx');violations.push(...inspectSharedBoardAdapter(readFileSync(board,'utf8'),board));
  return violations;
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){

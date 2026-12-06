@@ -42,12 +42,13 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   window.addEventListener('focus',update);return()=>window.removeEventListener('focus',update)
  },[timeZone]);
  useEffect(()=>{
-  let active=true;setLoading(true);setError('');
-  app.planningPage(query,tokens.at(-1)??null).then(p=>{
-   if(!active)return;if(p.status==='restart'){setPageResult(null);setTokens([null]);return}setPageResult(p)
+  let active=true;const controller=new AbortController();setLoading(true);setError('');
+  const request=mode==='board'&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null);
+  request.then(p=>{
+   if(!active)return;if(p.status==='restart'){setPageResult(null);if(mode!=='board'||tokens.length>1)setTokens([null]);return}setPageResult(p)
   }).catch(e=>{if(active){setPageResult(null);setError(String(e))}}).finally(()=>{if(active)setLoading(false)});
-  return()=>{active=false}
- },[app,query,tokens,version]);
+  return()=>{active=false;controller.abort()}
+ },[app,query,tokens,version,mode]);
  const locked=busy||loading||!!error||data?.viewVersion!==version;
  const permitEvent=()=>!editEvent||window.confirm('放弃尚未保存的事件编辑？');
  const jump=(next:string)=>{if(!next||dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;try{planningDays({...query,day:next});setEditEvent(null);setEventTitle('');setPageResult(null);setAnchor(next);setTokens([null]);setEventStart(next);setEventEnd(shiftDay(next,1))}catch(e){setError(String(e))}};
@@ -73,7 +74,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button>}
   {smartPlan&&<SmartPlanningDialog app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
   {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
-  <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；每列仅显示当前读取批次。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
+  <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；本机完整读取超出预算时按批次展示。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}
   {data&&<>
@@ -94,7 +95,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
      {data.events.filter(r=>{const s=calendarSpan(r,day);return d>=s.from&&d<=s.to}).map(eventButton)}
     </section>)}
    </div>}
-   <div className="v3-actions"><button className="secondary" disabled={locked||!!editEvent||tokens.length===1} onClick={()=>{setPageResult(null);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {tokens.length} 批 · 本批 {data.tasks.length} 个任务、{data.events.length} 个事件 · 检查 {data.examinedTasks+data.examinedEvents} 条记录</small><button className="secondary" disabled={locked||!!editEvent||!data.next} onClick={()=>{setPageResult(null);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>
+   {(mode!=='board'||tokens.length>1||data.next)&&<div className="v3-actions"><button className="secondary" disabled={locked||!!editEvent||tokens.length===1} onClick={()=>{setPageResult(null);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {tokens.length} 批 · 本批 {data.tasks.length} 个任务、{data.events.length} 个事件 · 检查 {data.examinedTasks+data.examinedEvents} 条记录</small><button className="secondary" disabled={locked||!!editEvent||!data.next} onClick={()=>{setPageResult(null);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>}
    {data.next&&<p className="muted">尚有记录未检查；本批空白不代表全部无任务。</p>}
    {!['board','matrix'].includes(mode)&&<form className="v3-form" onSubmit={e=>{e.preventDefault();void run(()=>app.executeFromView({type:'calendar.create',id:newEntityId(),title:eventTitle.trim(),start:{kind:'date',date:eventStart},end:{kind:'date',date:eventEnd}},data.viewVersion),()=>{setEventTitle('');setEventStart(anchor);setEventEnd(shiftDay(anchor,1))})}}><h3>新增全天事件</h3><label>标题<input aria-label="规划事件标题" value={eventTitle} onChange={e=>setEventTitle(e.target.value)} maxLength={1000}/></label><label>开始<input type="date" aria-label="规划事件开始" value={eventStart} onChange={e=>setEventStart(e.target.value)}/></label><label>结束（不含当天）<input type="date" aria-label="规划事件结束" value={eventEnd} onChange={e=>setEventEnd(e.target.value)}/></label><button className="primary" disabled={locked||!eventTitle.trim()||!eventStart||eventEnd<=eventStart}>创建规划事件</button></form>}
    {editEvent&&<><EventEditor key={editEvent.id+':'+editEvent.revision} row={editEvent} disabled={locked||staleEvent} cancel={()=>setEditEvent(null)} save={title=>void run(()=>app.executeFromView({type:'calendar.edit',id:editEvent.id,baseRevision:editEvent.revision,title,start:editEvent.start,end:editEvent.end,archived:editEvent.archived},data.viewVersion),()=>setEditEvent(null))}/>{staleEvent&&<p role="alert">事件已变化，请取消并重新选择；原草稿未覆盖。</p>}</>}

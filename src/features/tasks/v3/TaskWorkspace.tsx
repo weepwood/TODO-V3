@@ -5,7 +5,7 @@ import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {TaskProgressEditor,ProgressValue} from '../TaskProgress.jsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
-import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,PanelLeftClose,PanelLeftOpen,Target,ChartNoAxesCombined,Workflow,Search,Menu as MenuIcon,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical} from 'lucide-react';
+import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical} from 'lucide-react';
 import {ActionButton,Empty,Menu,ContextMenu,InlineTitle,Modal} from '../../../ui.jsx';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
@@ -20,6 +20,7 @@ import {CommandPalette} from '../../../command-palette.jsx';
 import type {SearchHit,SearchScope} from '../../../core/v3/command-search.ts';
 import type {ReviewRange,ReviewModel} from '../../../core/v3/review.ts';
 import {DesktopNav} from '../../../layouts/DesktopNav.jsx';
+import {WorkspaceFrame,WorkspaceToolbar} from '../../../layouts/WorkspaceFrame.tsx';
 import {MobileNav} from '../../../layouts/mobile/MobileNav.jsx';
 import {SidebarFrame,SidebarSection} from '../../../layouts/WorkspaceSidebar.jsx';
 import {SidebarSortable} from '../../../layouts/SidebarSortable.jsx';
@@ -380,14 +381,15 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   section('goals','目标与回顾',<><SidebarRow viewKey="goals" label="目标管理" icon={Target} active={goals} pressed={goals} disabled={busy} onClick={()=>navigate('goals')}/><SidebarRow viewKey="report" label="任务回顾" icon={ChartNoAxesCombined} active={report} pressed={report} disabled={busy} onClick={()=>navigate('report')}/></>),
   section('history','历史记录',<><SidebarRow viewKey="trash" label="回收站" icon={Trash2} active={!!trash} pressed={!!trash} disabled={busy} onClick={()=>choose({kind:'trash'})}/><SidebarRow viewKey="history" label="操作历史" icon={History} active={historyOpen} pressed={historyOpen} disabled={busy} onClick={()=>{setHistoryOpen(v=>!v);setHistoryAfter(undefined)}}/><SidebarRow viewKey="conflicts" label="冲突记录" icon={AlertCircle} active={conflictOpen} pressed={conflictOpen} disabled={busy} onClick={()=>setConflictOpen(v=>!v)}/></>)
  ];
- return <div className={'app v3-shell v3-workspace '+(compact?'compact-mobile ':'')+(currentDetail?'has-detail':'')} style={layout.style as React.CSSProperties} data-sidebar-hidden={!compact&&sidebarPrefs.hidden||undefined} data-detail-visible={!compact&&!!currentDetail||undefined}>
-  {compact?<MobileNav {...navArgs}/>:<DesktopNav {...navArgs}/>}
-  {compact&&mobileNav&&<button type="button" className="mobile-sidebar-scrim" aria-label="收起导航" onClick={()=>setMobileNav(false)}/>}
-  <SidebarFrame hiddenDesktop={!compact&&sidebarPrefs.hidden} sidebar={mobileNav} setSidebar={setMobileNav} layout={layout} footer={<small>V3 独立工作空间</small>}>
+ const closeSelectedDetail=()=>{if(!currentDetail||gate.current||!permitDiscard())return;detailMotion.prepare("close",currentDetail.task.id,false);setSelected(null);setDetailUnavailable(false);setDetail(null)};
+ const toolbarTitle=workflow?'自动化工作台':report?'任务回顾':goals?'目标管理':planning?planningNames[planning]:smart?'智能清单':module?moduleNames[module]:trash?'回收站':heading;
+ return <WorkspaceFrame rootClass={'app v3-shell v3-workspace '+(compact?'compact-mobile ':'')+(currentDetail?'has-detail':'')} style={layout.style as React.CSSProperties} compact={compact} sidebarHidden={sidebarPrefs.hidden} detailVisible={!!currentDetail} mobileNav={mobileNav} closeNav={()=>setMobileNav(false)}
+  navigation={compact?<MobileNav {...navArgs}/>:<DesktopNav {...navArgs}/>}
+  sidebarContent={<SidebarFrame hiddenDesktop={!compact&&sidebarPrefs.hidden} sidebar={mobileNav} setSidebar={setMobileNav} layout={layout} footer={<small>V3 独立工作空间</small>}>
    <SidebarSortable items={sections} scope="sections" order={sidebarPrefs.order} onOrder={orderSection} section className="sidebar-sections" label="工作空间导航"/>
-  </SidebarFrame>
-  <main className="workspace">
-   <header className="toolbar"><button className="icon-button mobile-menu" aria-label="打开清单" onClick={()=>setMobileNav(v=>!v)}><MenuIcon size={19}/></button>{!compact&&<button type="button" className="icon-button sidebar-toggle" aria-label={sidebarPrefs.hidden?"显示清单栏":"隐藏清单栏"} aria-expanded={!sidebarPrefs.hidden} onClick={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))}>{sidebarPrefs.hidden?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>}<span className="breadcrumb"><span>任务</span><BreadcrumbArrow size={14}/><strong>{workflow?'自动化工作台':report?'任务回顾':goals?'目标管理':planning?planningNames[planning]:smart?'智能清单':module?moduleNames[module]:trash?'回收站':heading}</strong></span><span className="grow"/><button type="button" className="icon-button" aria-label="全局搜索" title="全局搜索" disabled={busy} onClick={showPalette}><Search size={18}/></button>{headerActions}<Button compact disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={14}/>同步</Button></header>
+  </SidebarFrame>}
+  workspace={<>
+   <WorkspaceToolbar compact={compact} sidebarHidden={sidebarPrefs.hidden} toggleSidebar={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))} toggleMobileNav={()=>setMobileNav(v=>!v)} title={toolbarTitle} module={railModule} quickAdd={onRailTool?()=>onRailTool('capture'):undefined} detailVisible={!!currentDetail} toggleDetail={currentDetail?closeSelectedDetail:undefined} openSearch={showPalette} searchDisabled={busy} extras={<>{headerActions}<Button compact disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={14}/>同步</Button></>}/>
    <div className="task-content" ref={contentRef}>{hostTools}
     {detailUnavailable&&<div role="alert" className="v3-notice">所选任务已不可用（可能已永久删除）。详情仅供核对未提交草稿，禁止继续写入。</div>}
     {readError&&<div role="alert" className="v3-notice">读取失败：{explain(readError)}<Button disabled={busy} onClick={()=>{setTokens([null]);setChecklistAfter(undefined);refresh(v=>v+1)}}>重新读取</Button></div>}
@@ -422,9 +424,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {conflictOpen&&<section className="v3-form" aria-label="冲突记录"><h2>冲突记录</h2>{conflicts.length===0&&<p className="muted">暂无已归档冲突</p>}{conflicts.map(c=><details key={c.operation.operationId}><summary>{c.operation.command.type} · {explain(c.receipt?.reason??c.blocked??'队列保留')}</summary><pre>{JSON.stringify(c.operation.command,null,2)}</pre><pre>{JSON.stringify(c.predicted,null,2)}</pre></details>)}</section>}
    </div>
    <footer aria-label="同步状态">{snapshot?'游标 '+snapshot.cursor+' · 待同步 '+snapshot.pendingCount+' 项':'尚未读取'}{snapshot?.rejection?' · 有冲突':''}{busy?' · 正在处理':''}</footer>
-  </main>
+  </>}>
   {palettePresent&&<CommandPalette open={palette} onClose={()=>setPalette(false)} onExited={()=>setPalettePresent(false)} entries={commands} storage={preferences} onSearchAll={searchAll} initialQuery={query?.kind==='search'?query.text:""} searchSource={paletteSource} searchVersion={reading||readError?undefined:snapshot?.viewVersion} onSelectHit={selectPaletteHit}/>}
   {catalogDialog&&<EditCatalog dialog={catalogDialog} folders={folders} busy={busy||reading} stale={snapshot?.viewVersion!==catalogDialog.version} onSave={saveCatalog} onClose={()=>setCatalogDialog(null)}/>}
   {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onClose={()=>{detailMotion.prepare("close",currentDetail.task.id,false);setSelected(null);setDetailUnavailable(false);setDetail(null)}} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
- </div>;
+ </WorkspaceFrame>;
 }

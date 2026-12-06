@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {inspectCoreImports,inspectV3UIImports,checkAgentContracts} from '../scripts/check-agent-contracts.mjs';
+import {inspectCoreImports,inspectV3UIImports,inspectSharedBoardAdapter,checkAgentContracts} from '../scripts/check-agent-contracts.mjs';
 const path=fileURLToPath(new URL('../src/core/fixture.js',import.meta.url));
 test('domain core has no dependencies on UI, native, or external adapters',()=>assert.deepEqual(checkAgentContracts(),[]));
 test('import policy parses syntax, not comments, and guards reexports and dynamic imports',()=>{
@@ -19,4 +19,12 @@ test('V3 UI imports only shared presentation and typed application ports, never 
  const path=fileURLToPath(new URL('../src/features/tasks/v3/fixture.tsx',import.meta.url));
  assert.deepEqual(inspectV3UIImports("import {useState} from 'react'; import type {V3Application} from '../../../services/v3/web-session.ts'; import {ActionButton} from '../../../ui.jsx';",path),[]);
  for(const source of ["import {openV3IndexedDB} from '../../../services/v3/indexeddb.ts';","import {useWorkspaceEdit} from '../../../core/workspace-edit.ts';","window.localStorage.setItem('snapshot','{}')","fetch('/sync')","setData(d=>d)","import(path)","require('../../../native.js')"])assert.ok(inspectV3UIImports(source,path).length>0,source);
+});
+
+test('migrated V3 board has one original view, not a second UI tree',()=>{
+ const file=fileURLToPath(new URL('../src/features/tasks/v3/BoardWorkspace.tsx',import.meta.url));
+ const prefix="import {BoardView} from '../../../components/BoardView.jsx'; const OriginalBoard=BoardView;";
+ assert.deepEqual(inspectSharedBoardAdapter(prefix+'export const View=()=> <OriginalBoard/>;',file),[]);
+ assert.ok(inspectSharedBoardAdapter(prefix+'export const View=()=> <div><OriginalBoard/></div>;',file).length);
+ assert.ok(inspectSharedBoardAdapter('export const View=()=> <OriginalBoard/>;',file).length);
 });
