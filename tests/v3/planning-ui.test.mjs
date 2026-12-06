@@ -25,12 +25,14 @@ const locked={...task,id:id(3),title:'Locked fixture',dependsOn:[task.id],plan:{
 const future={...task,id:id(4),title:'Future fixture',start:{kind:'date',date:'2027-03-12'},manualProgress:25};
 const checklist=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(1000+i),workspaceId:w,revision:'1',taskId:future.id,text:'Window check '+String(i).padStart(3,'0'),done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
 const moveList={...list,id:id(900),name:'Move destination'},moveSection={kind:'section',id:id(901),workspaceId:w,revision:'1',listId:moveList.id,name:'Destination group'};
+const groupFixture=new URLSearchParams(location.search).has('groups');
+const groupA={kind:'section',id:id(910),workspaceId:w,revision:'1',listId:list.id,name:'Group A'},groupB={...groupA,id:id(911),name:'Empty group'};
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,moveList,moveSection,...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
 })().catch(e=>window.fixtureError=String(e));
@@ -297,6 +299,31 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.equal((await presetPage.evaluate(()=>window.fixture.app.syncState())).pendingCount,0);
     console.log('V3_LAYOUT_PRESETS_UI_OK '+engine.name());
    }finally{await presetPage.close()}
+   for(const target of ['empty','row']){
+    const groupPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});groupPage.setDefaultTimeout(10000);
+    try{
+     await groupPage.goto('http://127.0.0.1:'+server.address().port+'/?groups');
+     await groupPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await groupPage.evaluate(()=>window.fixtureError),undefined);
+     await groupPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+     const empty=groupPage.getByRole('button',{name:'折叠分组 Empty group',exact:true});await empty.waitFor();
+     const source=groupPage.getByRole('button',{name:'拖动 Calendar drag fixture',exact:true});await source.waitFor();
+     const dest=target==='empty'?empty:groupPage.locator('.task-body').filter({hasText:'Locked fixture'});
+     await source.scrollIntoViewIfNeeded();await dest.scrollIntoViewIfNeeded();
+     const from=await source.boundingBox(),to=await dest.boundingBox();assert.ok(from&&to);
+     await groupPage.mouse.move(from.x+from.width/2,from.y+from.height/2);await groupPage.mouse.down();await groupPage.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await groupPage.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:18});await groupPage.mouse.up();
+     await waitForState(groupPage,async target=>{const a=window.fixture.app,r=await a.find(window.fixture.taskId);return r.sectionId?.endsWith(target==='empty'?'000000000911':'000000000910')},target);
+     const data=await groupPage.evaluate(async()=>({task:await window.fixture.app.find(window.fixture.taskId),locked:await window.fixture.app.find(window.fixture.lockedId),pending:(await window.fixture.app.syncState()).pendingCount}));
+     assert.equal(data.pending,1);assert.deepEqual(data.task.deadline,{kind:'date',date:'2026-12-09'});assert.deepEqual(data.locked.plan,{minutes:30,segments:[],locked:true});
+     if(target==='row')assert.ok(data.task.sortKey<data.locked.sortKey);
+     await groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
+     const create=groupPage.getByRole('dialog',{name:'新建分组'});await create.getByLabel('分类名称').fill('New group');await create.getByRole('button',{name:'保存分类'}).click();
+     await groupPage.getByRole('button',{name:'分组操作 New group',exact:true}).click();await groupPage.getByRole('menuitem',{name:'编辑分组',exact:true}).click();
+     const rename=groupPage.getByRole('dialog',{name:'重命名分组'});await rename.getByLabel('分类名称').fill('Renamed group');await rename.getByRole('button',{name:'保存分类'}).click();
+     await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor();
+     await waitForState(groupPage,async()=>{const r=await window.fixture.app.listCatalog('section');return r.some(s=>s.name==='Renamed group')&&!r.some(s=>s.name==='New group')});
+     console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
+    }finally{await groupPage.close()}
+   }
    // Separate origin storage context with a confirmed cycle due shortly after
    // mount. The host timer must advance even before the focus panel is opened.
    const cyclePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});cyclePage.setDefaultTimeout(10000);

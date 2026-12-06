@@ -2194,3 +2194,27 @@ test('named list layouts are local, normalized, bounded and explicitly replace o
  assert.throws(()=>saveListPreset([],' ',layout),/60/);
  store.setItem(LIST_PRESETS_KEY,JSON.stringify([]));assert.deepEqual(readListPresets(store),[]);
 });
+
+test('section drag preserves identity and relations, supports empty destinations and rejects partial or foreign snapshots',()=>use(async(repo,store)=>{
+ const {sectionDropCommand,canDragSectionRows}=await import('../../src/features/tasks/v3/row-presentation.ts');
+ const {layoutRows,defaultListLayout}=await import('../../src/features/tasks/v3/list-layout.ts');
+ const a={kind:'section',id:id(15201),workspaceId:w,revision:'1',listId:list.id,name:'A'},b={...a,id:id(15202),name:'B'};
+ const peer={...task,id:id(15203),sectionId:a.id,title:'Peer',dependsOn:[task.id],plan:{minutes:30,segments:[],locked:true}},other={...task,id:id(15204),sectionId:a.id,title:'Other'};
+ const done={...task,id:id(15205),sectionId:b.id,status:'completed',completedAt:at};
+ const rows=[task,peer,other,done],sections=[a,b];
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,a,b,...rows]});
+ assert.equal(canDragSectionRows(list,rows,sections,false),false);assert.equal(canDragSectionRows(list,rows,[b],true),false);
+ assert.throws(()=>sectionDropCommand(list,rows,sections,false,task.id,peer.id),/完整/);
+ assert.equal(sectionDropCommand(list,rows,sections,true,task.id,'section-drop:foreign'),null);
+ assert.equal(sectionDropCommand(list,rows,sections,true,task.id,done.id),null);
+ const buckets=layoutRows(rows,[list],sections,{},defaultListLayout(),true,list,'UTC');assert.deepEqual(buckets.map(x=>x.id),['unassigned',a.id,b.id,'history:completed']);assert.equal(buckets[2].items.length,0);
+ const move=sectionDropCommand(list,rows,sections,true,task.id,peer.id);
+ assert.equal(move.type,'transaction.apply');assert.deepEqual(move.commands.map(c=>c.id),[task.id,peer.id,other.id]);assert.ok(move.commands.every(c=>c.sectionId===a.id));
+ store.failNext();await assert.rejects(repo.execute(op(15201),move,at),/injected/);assert.deepEqual(await repo.find(task.id),task);
+ const request=await repo.execute(op(15201),move,at);
+ const changed=await Promise.all([task,peer,other].map(r=>repo.find(r.id)));assert.ok(changed[0].sortKey<changed[1].sortKey&&changed[1].sortKey<changed[2].sortKey);assert.deepEqual(changed[1].plan,peer.plan);assert.deepEqual(changed[1].dependsOn,peer.dependsOn);
+ await repo.receiveReceipt(ack(request,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:changed});
+ const empty=sectionDropCommand(list,[...changed,done],sections,true,peer.id,'section-drop:'+b.id);
+ assert.equal(empty.type,'task.organize');await repo.execute(op(15202),empty,at);
+ const moved=await repo.find(peer.id);assert.equal(moved.sectionId,b.id);assert.deepEqual(moved.plan,peer.plan);assert.deepEqual(await repo.find(done.id),done);
+}));

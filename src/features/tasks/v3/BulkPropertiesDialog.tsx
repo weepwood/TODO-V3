@@ -20,6 +20,17 @@ export async function readMoveCatalog(app:Pick<V3Application,'listCatalog'|'cata
  if(await app.catalogVersion()!==version)throw Error('view-changed');
  return {lists,sections};
 }
+export async function readListSections(app:Pick<V3Application,'listCatalog'|'catalogVersion'>,listId:EntityId,version:Cursor,signal?:AbortSignal){
+ const sections:CatalogRow[]=[];let after:EntityId|undefined;
+ for(let n=0;n<100;n++){
+  if(signal?.aborted)throw Error('section read cancelled');
+  const rows=await app.listCatalog('section',100,after);
+  for(const r of rows){if(r.kind!=='section')throw Error('目录类型不一致');if(r.listId===listId)sections.push(r)}
+  if(rows.length<100)break;if(n===99)throw Error('分组目录超过读取预算');after=rows.at(-1)!.id;
+ }
+ if(signal?.aborted||await app.catalogVersion()!==version)throw Error('view-changed');
+ return sections;
+}
 type Props={app:V3Application;selection:BulkSelection;blocked:boolean;onClose:()=>void;run:(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;onSaved:()=>void};
 export function BulkPropertiesDialog({app,selection,blocked,onClose,run,onSaved}:Props){
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof readMoveCatalog>>|null>(null),[error,setError]=useState('');

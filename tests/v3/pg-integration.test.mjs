@@ -456,6 +456,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.deepEqual(movedBulk[1].plan,block);assert.deepEqual(movedBulk[1].tagIds,[richTag]);assert.equal(movedBulk[1].points,9);assert.equal(movedBulk[1].notes,'Keep B');
   for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(bulkB),movedBulk[1])}
   console.log('V3_BULK_PROPERTY_FIVE_DEVICE_OK');
+  const {sectionDropCommand}=await import('../../src/features/tasks/v3/row-presentation.ts');
+  const secondSection=id(15200);
+  await stage(15200,{type:'section.create',id:secondSection,listId:bulkList,name:'Empty destination'});
+  const groupList=await repos[0].find(bulkList),groupSections=[...bulkSections,await repos[0].find(secondSection)];
+  const groupRows=await currentBulk();
+  await stage(15201,sectionDropCommand(groupList,groupRows,groupSections,true,bulkA,'section-drop:'+secondSection));
+  const separated=await currentBulk();assert.equal(separated[0].sectionId,secondSection);
+  const groupCommand=sectionDropCommand(groupList,separated,groupSections,true,bulkA,bulkB);
+  assert.equal(groupCommand.type,'transaction.apply');
+  await stage(15202,groupCommand);
+  const regrouped=await currentBulk();assert.ok(regrouped.every(r=>r.sectionId===bulkSection));assert.ok(regrouped[0].sortKey<regrouped[1].sortKey);assert.deepEqual(regrouped[1].plan,block);
+  for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(bulkA),regrouped[0]);assert.deepEqual(await repos[i].find(bulkB),regrouped[1])}
+  console.log('V3_SECTION_DRAG_FIVE_DEVICE_OK');
+
 
 
   // Stable option identities and order, including supplementary Unicode.

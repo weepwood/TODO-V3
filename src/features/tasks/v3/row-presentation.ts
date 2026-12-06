@@ -1,4 +1,6 @@
-import type {TaskRow,Command,ListRow,EntityId} from '../../../core/v3/contracts.ts';
+import {initialRanks} from '../../../core/v3/group-order.ts';
+import {transactionCommand,validateCommand} from '../../../core/v3/contracts.ts';
+import type {TaskRow,Command,ListRow,EntityId,CatalogRow,TransactionMember} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
 import {temporalLabel,scheduleTask,reorderList} from './task-intents.ts';
 export function rowPresentation(row:TaskRow,today:string,now=Date.now()){
@@ -29,4 +31,29 @@ export function rowReorderCommand(list:ListRow,rows:readonly TaskRow[],complete:
  const from=rows.findIndex(r=>r.id===active),to=rows.findIndex(r=>r.id===over);
  if(from<0||to<0||from===to||rows[from].status!=='pending'||rows[to].status!=='pending')return null;
  const next=[...rows];next.splice(to,0,...next.splice(from,1));return reorderList(list,next);
+}
+
+// Destination order is reconstructed only from a complete unfiltered snapshot.
+// All destination pending members participate in the strict transaction.
+export function canDragSectionRows(list:ListRow|null,rows:readonly TaskRow[],sections:readonly CatalogRow[],complete:boolean){
+ return !!list&&complete&&rows.length<=50&&rows.some(r=>r.status==='pending')&&rows.every(r=>r.listId===list.id&&r.status!=='deleted'&&(r.sectionId===null||sections.some(s=>s.kind==='section'&&s.id===r.sectionId&&s.listId===list.id)));
+}
+export function sectionDropCommand(list:ListRow,rows:readonly TaskRow[],sections:readonly CatalogRow[],complete:boolean,activeId:string,overId:string):Command|null{
+ if(!canDragSectionRows(list,rows,sections,complete))throw Error('跨分组拖拽需要完整清单及分组目录');
+ const active=rows.find(r=>r.id===activeId);if(!active||active.status!=='pending'||activeId===overId)return null;
+ const header=overId.startsWith('section-drop:'),key=header?overId.slice('section-drop:'.length):null;
+ const over=header?null:rows.find(r=>r.id===overId);
+ if(!header&&(!over||over.status!=='pending'))return null;
+ if(header&&key!=='unassigned'&&!sections.some(s=>s.kind==='section'&&s.id===key&&s.listId===list.id))return null;
+ const sectionId=header?(key==='unassigned'?null:key as EntityId):over!.sectionId;
+ const destination=rows.filter(r=>r.status==='pending'&&r.sectionId===sectionId);
+ const same=active.sectionId===sectionId,from=destination.findIndex(r=>r.id===activeId),to=over?destination.findIndex(r=>r.id===overId):destination.length;
+ if(same&&(from===to||header&&from===destination.length-1))return null;
+ const next=destination.filter(r=>r.id!==activeId);
+ const insert=header?next.length:Math.min(to,next.length);
+ next.splice(insert,0,active);
+ const ranks=initialRanks(next.length);
+ const commands:TransactionMember[]=next.map((r,i)=>({type:'task.organize',id:r.id,baseRevision:r.revision,listId:list.id,sectionId,parentId:r.parentId,tagIds:r.tagIds,dependsOn:r.dependsOn,sortKey:ranks[i]}));
+ if(commands.length===1){validateCommand(commands[0]);return commands[0]}
+ return transactionCommand(commands);
 }

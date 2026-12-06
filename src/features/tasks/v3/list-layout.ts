@@ -27,7 +27,7 @@ export const TASK_PINS_KEY='todo-v3-task-pins-v1';
 export function readTaskPins(storage:UiPreferences):EntityId[]{try{const v=JSON.parse(storage.getItem(TASK_PINS_KEY)??'[]');return Array.isArray(v)?[...new Set<EntityId>(v.filter((id:unknown)=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id)))].slice(-300):[]}catch{return []}}
 export function toggleTaskPin(pins:EntityId[],id:EntityId):EntityId[]{return pins.includes(id)?pins.filter(x=>x!==id):[...pins,id].slice(-300)}
 type Summary={done:number;total:number}|null;
-export type TaskBucket={id:string;name:string;items:TaskRow[];completed?:boolean};
+export type TaskBucket={id:string;name:string;items:TaskRow[];completed?:boolean;section?:boolean};
 export function layoutRows(rows:readonly TaskRow[],lists:readonly ListRow[],sections:readonly CatalogRow[],checklist:Record<string,Summary>,layout:ListLayout,complete:boolean,selectedList:ListRow|null,zone:string,pins:readonly EntityId[]=[]):TaskBucket[]{
  const day=dayProjector(zone),visible=rows.filter(r=>layout.completed!=='hide'||!selectedList||r.status!=='completed'),progress=(r:TaskRow)=>r.status==='completed'?100:r.manualProgress??(checklist[r.id]?.total?Math.floor(100*checklist[r.id]!.done/checklist[r.id]!.total):null);
  const sort=complete?layout.sort:'manual',group=complete?layout.group:'none',dir=layout.order==='desc'?-1:1;
@@ -49,6 +49,14 @@ export function layoutRows(rows:readonly TaskRow[],lists:readonly ListRow[],sect
  }
  const pinSet=new Set(pins);for(const b of map.values())b.items.sort((a,b)=>Number(b.status==='pending'&&pinSet.has(b.id))-Number(a.status==='pending'&&pinSet.has(a.id)));
  const buckets=[...map.values()],active=buckets.filter(b=>!b.completed),history=buckets.filter(b=>b.completed);
+ if(group==='section'&&selectedList&&complete){
+  const owned=sections.filter(s=>s.kind==='section'&&s.listId===selectedList.id);
+  const known=new Set(owned.map(s=>s.id));
+  for(const b of active)if(known.has(b.id as EntityId))b.section=true;
+  for(const s of owned)if(!map.has(s.id))active.push({id:s.id,name:s.name,items:[],section:true});
+  if(owned.length&&!map.has('unassigned'))active.unshift({id:'unassigned',name:'未分组',items:[]});
+  if(owned.length){const order=new Map<string,number>([['unassigned',-1],...owned.map((s,i)=>[s.id,i] as [string,number])]);active.sort((a,b)=>(order.get(a.id)??Number.MAX_SAFE_INTEGER)-(order.get(b.id)??Number.MAX_SAFE_INTEGER))}
+ }
  if(group==='date')active.sort((a,b)=>a.id==='date:none'?1:b.id==='date:none'?-1:a.id.localeCompare(b.id));
  return [...active,...history];
 }
