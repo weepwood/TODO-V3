@@ -1,3 +1,4 @@
+import {BoardWorkspace} from './BoardWorkspace.tsx';
 import {SmartPlanningDialog} from './SmartPlanningDialog.tsx';
 import WeeklyPlanner from '../../../components/WeeklyPlanner.jsx';
 import type {WeeklyQuery,Move} from '../../../core/v3/weekly-planning.ts';
@@ -72,7 +73,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button>}
   {smartPlan&&<SmartPlanningDialog app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
   {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
-  <p className="muted">{mode==='board'?'按待办/已完成分组；每列仅显示当前读取批次。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
+  <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；每列仅显示当前读取批次。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}
   {data&&<>
@@ -81,7 +82,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
     {blocks.omitted>0&&<p role="status">有 {blocks.omitted} 个时间块未投影至可编辑时间轴。</p>}
     <TimeBlocks segments={blocks.segments} start={0} end={24} date={anchor} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} today={browseQuery().day} onDateChange={undefined}/>
    </section>}
-   {mode==='board'||mode==='matrix'?<div className="v3-plan-groups">{groups.map(([key,name])=><section key={key}><h3>{name}</h3>{data.tasks.filter(t=>(mode==='board'?t.status:matrixGroup(t,anchor,day))===key).map(card)}</section>)}</div>:mode==='timeline'?<div className="v3-timeline">
+   {mode==='board'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={listId} version={data.viewVersion} busy={locked} partial={tokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences}/>:mode==='matrix'?<div className="v3-plan-groups">{groups.map(([key,name])=><section key={key}><h3>{name}</h3>{data.tasks.filter(t=>matrixGroup(t,anchor,day)===key).map(card)}</section>)}</div>:mode==='timeline'?<div className="v3-timeline">
     <div className="v3-timeline-scale">{days.map(d=><span key={d}>{d.slice(8)}</span>)}</div>
     {data.tasks.map(t=>{const {start,deadline,span}=taskSpan(t,day);const points=span?days.map((d,i)=>d>=span.from&&d<=span.to?i:-1).filter(i=>i>=0):days.map((d,i)=>d===start||d===deadline?i:-1).filter(i=>i>=0);const segments=t.status==='pending'?planSegments(t,timeZone):[];const main=t.status==='pending'&&t.start&&t.start.kind!=='date'?blockSpan(t.start,t.plan?.minutes??t.durationMinutes,timeZone):null;const occupied=days.map((d,i)=>segments.some(s=>d>=s.from&&d<=s.to)||main&&d>=main.from&&d<=main.to?i:-1).filter(i=>i>=0);return <div key={t.id} className="v3-timeline-row">{taskButton(t)}<div className="v3-timeline-track">{[...new Set([...points,...occupied])].map(i=><span className="v3-timeline-cell" key={i} style={{gridColumn:i+1}}/>)}</div><small>{start??'未安排开始'} → {deadline??'未设截止'}</small></div>})}
     {data.events.map(r=>{const s=calendarSpan(r,day);return <div className="v3-timeline-row" key={r.id}>{eventButton(r)}<div className="v3-timeline-track">{days.map((d,i)=>d>=s.from&&d<=s.to?<span key={d} className="v3-timeline-cell event" style={{gridColumn:i+1}}/>:null)}</div></div>})}

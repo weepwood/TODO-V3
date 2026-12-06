@@ -1,3 +1,4 @@
+import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
@@ -865,7 +866,15 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   const a=await stream<TaskRow>(taskPrefix,token?.taskAfter??null,token?.tasksDone??false,'task',match.task);
   const b=await stream<CalendarRow>(eventPrefix,token?.eventAfter??null,['board','matrix'].includes(query.mode)||!!token?.eventsDone,'calendar',match.event);
-  return {status:'ok' as const,viewVersion:m.viewVersion,tasks:a.rows,events:b.rows,examinedTasks:a.examined,examinedEvents:b.examined,next:a.done&&b.done?null:{viewVersion:m.viewVersion,query,taskAfter:a.after,eventAfter:b.after,tasksDone:a.done,eventsDone:b.done} satisfies PlanningToken};
+  const boardLists:ListRow[]=[],boardTags:CatalogRow[]=[];
+  if(query.mode==='board'){
+   for(const id of new Set([...a.rows.map(r=>r.listId),...(query.listId?[query.listId]:[])])){
+    const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='list')throw Error('invalid board list');boardLists.push(r);
+   }
+   const ids=new Set(a.rows.flatMap(r=>r.tagIds));
+   for(const id of ids){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='tag')throw Error('invalid board tag');boardTags.push(r)}
+  }
+  return {status:'ok' as const,viewVersion:m.viewVersion,tasks:a.rows,events:b.rows,boardLists,boardTags,examinedTasks:a.examined,examinedEvents:b.examined,next:a.done&&b.done?null:{viewVersion:m.viewVersion,query,taskAfter:a.after,eventAfter:b.after,tasksDone:a.done,eventsDone:b.done} satisfies PlanningToken};
  });
  const smartLists=(after?:EntityId)=>read(async t=>{
   const m=await meta(t),rows=await queryIndex(t,'view-kind:smart-list:',51,after),tags=await queryIndex(t,'view-kind:tag:',101),lists=await queryIndex(t,'view-kind:list:',101);

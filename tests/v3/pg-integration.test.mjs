@@ -904,7 +904,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await timeline.locator('.v3-timeline-row').filter({hasText:'Atomic UI first'}).locator('.v3-timeline-cell').count(),3);
     const board=await selectModule('看板');
     await board.getByLabel('规划清单').selectOption(mixedProject.id);
-    await board.getByRole('button',{name:'完成 Atomic UI first',exact:true}).waitFor();
+    await board.getByRole('combobox',{name:'状态 Atomic UI first',exact:true}).waitFor();
     const matrix=await selectModule('四象限');
     await matrix.getByLabel('规划日期').fill('2026-12-08');
     await matrix.getByLabel('规划清单').selectOption(mixedProject.id);
@@ -1317,6 +1317,52 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(smartAuthority.find(r=>r.id===smartFixture.b).start,null);
     assert.equal(smartAuthority.find(r=>r.id===smartFixture.fixed).start.dateTime,smartFixture.monday+'T09:00');
     console.log('V3_REACT_SMART_PLANNING_OK '+engine.name());
+    const boardFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,listId=crypto.randomUUID(),other=crypto.randomUUID(),taskId=crypto.randomUUID(),tag=crypto.randomUUID(),status='custom:'+crypto.randomUUID();
+     await app.execute({type:'list.create',id:listId,name:'Board source'});
+     await app.execute({type:'list.create',id:other,name:'Board target'});
+     await app.execute({type:'tag.create',id:tag,name:'Board tag'});
+     await app.execute({type:'task.create',id:taskId,listId,title:'Board move fixture',notes:'',priority:0});
+     return {listId,other,taskId,status,tag};
+    });
+    await syncUi();
+    await page.evaluate(async({listId,taskId,status,tag})=>{
+     const app=window.ui.app;
+     await app.execute({type:'list.statusConfig',id:listId,baseRevision:'1',config:{rows:[{id:status,name:'Board review',stage:'doing',color:'#6784da'}],defaultId:null},members:[]});
+     const t=(await app.listActiveTasks(listId)).find(t=>t.id===taskId);
+     await app.execute({type:'task.organize',id:taskId,baseRevision:'1',listId,sectionId:null,parentId:null,tagIds:[tag],dependsOn:[],sortKey:t.sortKey});
+    },boardFixture);
+    await syncUi();
+    const kanban=await selectModule('看板');
+    await kanban.getByLabel('规划清单').selectOption(boardFixture.listId);
+    const boardCard=kanban.locator('[data-board-task="'+boardFixture.taskId+'"]');
+    const reviewLane=kanban.locator('[data-lane-key="'+boardFixture.status+'"]');
+    await boardCard.waitFor();await reviewLane.waitFor();
+    await boardCard.dragTo(reviewLane);
+    await reviewLane.locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
+    await syncUi();
+    let boardRow=(await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId);
+    assert.equal(boardRow.customStage.id,boardFixture.status);assert.equal(boardRow.stage,'doing');assert.equal(boardRow.status,'pending');
+    const grouping=kanban.getByRole('combobox',{name:'看板分组',exact:true});
+    await grouping.click();await page.getByRole('option',{name:'优先级',exact:true}).click();
+    await boardCard.getByRole('combobox',{name:'分组 Board move fixture',exact:true}).click();await page.getByRole('option',{name:'高优先级',exact:true}).click();
+    await kanban.locator('[data-lane-key="priority:3"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
+    await syncUi();assert.equal((await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId).priority,3);
+    await kanban.getByLabel('规划清单').selectOption('');
+    await grouping.click();await page.getByRole('option',{name:'所属清单',exact:true}).click();
+    await boardCard.getByRole('combobox',{name:'分组 Board move fixture',exact:true}).click();await page.getByRole('option',{name:'Board target',exact:true}).click();
+    await kanban.locator('[data-lane-key="list:'+boardFixture.other+'"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
+    await syncUi();boardRow=(await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId);
+    assert.equal(boardRow.listId,boardFixture.other);assert.equal(boardRow.customStage,undefined);assert.deepEqual(boardRow.tagIds,[boardFixture.tag]);
+    await grouping.click();await page.getByRole('option',{name:'标签',exact:true}).click();
+    await kanban.locator('[data-lane-key="tag:'+boardFixture.tag+'"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
+    assert.equal(await boardCard.getAttribute('draggable'),'false');
+    await grouping.click();await page.getByRole('option',{name:'任务状态',exact:true}).click();
+    await boardCard.getByRole('combobox',{name:'状态 Board move fixture',exact:true}).click();await page.getByRole('option',{name:'完成',exact:true}).click();
+    await kanban.locator('[data-lane-key="done"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
+    await syncUi();assert.equal((await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId).status,'completed');
+    console.log('V3_REACT_ORIGINAL_BOARD_OK '+engine.name());
+
 
 
     }
