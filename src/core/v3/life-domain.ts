@@ -1,3 +1,4 @@
+import {inheritedPeriod,periodFields} from './period-inheritance.ts';
 import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusDurationValid} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
@@ -60,12 +61,12 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const {listId,frequency,interval,startsOn,endsOn,title,notes,priority}=c;
   if(get(listId)?.kind!=='list')return reject('list-not-found');
   const fields={listId,frequency,interval,startsOn,endsOn,title,notes,priority,...(c.options?{options:structuredClone(c.options)}:{})};
-  if(c.type==='series.create')return row?conflict('identity-reserved'):ok({...base,kind:'series',...fields,archived:false});
+  if(c.type==='series.create')return row?conflict('identity-reserved'):ok({...base,kind:'series',...fields,...periodFields(c.periodDays),archived:false});
   if(row?.kind!=='series')return reject('series-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   if((row.frequency==='completion')!==(c.frequency==='completion'))return reject('series-mode-immutable');
-  const {options:_priorOptions,...previous}=row;
-  const next:SeriesRow={...previous,...fields,archived:c.archived};
+  const {options:_priorOptions,periodDays:priorPeriod,...previous}=row;
+  const next:SeriesRow={...previous,...fields,...periodFields(c.periodDays,priorPeriod),archived:c.archived};
   return canonical(row)===canonical(next)?ok():ok({...next,revision:version(row)});
  }
  case 'series.materialize':{
@@ -75,7 +76,8 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(series.revision!==c.seriesRevision)return conflict('series-revision-conflict');
   if(!occursOn(series,c.day))return reject('invalid-occurrence-date');
   if(get(series.listId)?.kind!=='list')return reject('list-not-found');
-  const task:TaskRow={...base,kind:'task',...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:c.day},title:series.title,notes:series.notes,priority:series.priority,points:0,occurrence:{seriesId:series.id,day:c.day,ruleRevision:series.revision,mode:series.frequency==='completion'?'completion':'fixed',previousId:null,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
+  const period=inheritedPeriod(series.periodDays,c.day);if(period===undefined)return reject('period-out-of-range');
+  const task:TaskRow={...base,kind:'task',...(period?{taskPeriod:period}:{}),...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:c.day},title:series.title,notes:series.notes,priority:series.priority,points:0,occurrence:{seriesId:series.id,day:c.day,ruleRevision:series.revision,mode:series.frequency==='completion'?'completion':'fixed',previousId:null,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
   return ok(task);
  }
  case 'series.advance':{
@@ -92,7 +94,8 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const finished:TaskRow={...row,revision:version(row),updatedAt:completedAt,status:'completed',completedAt,occurrence:{...row.occurrence,completedOn:c.completedOn}};
   if(!c.nextId||!day)return ok(finished);
   if(get(series.listId)?.kind!=='list')return reject('list-not-found');
-  const successor:TaskRow={id:c.nextId,workspaceId:space,revision:counter('1','revision'),kind:'task',...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:day},title:series.title,notes:series.notes,priority:series.priority,points:0,...(row.manualProgress!==undefined?{manualProgress:0}:{}),occurrence:{seriesId:series.id,day,ruleRevision:series.revision,mode:'completion',previousId:row.id,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
+  const period=inheritedPeriod(series.periodDays,day);if(period===undefined)return reject('period-out-of-range');
+  const successor:TaskRow={...(period?{taskPeriod:period}:{}),id:c.nextId,workspaceId:space,revision:counter('1','revision'),kind:'task',...emptyOrganization(series.listId),...emptyTiming,start:{kind:'date',date:day},title:series.title,notes:series.notes,priority:series.priority,points:0,...(row.manualProgress!==undefined?{manualProgress:0}:{}),occurrence:{seriesId:series.id,day,ruleRevision:series.revision,mode:'completion',previousId:row.id,completedOn:null},status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
   return ok(finished,successor);
  }
  case 'task.points':

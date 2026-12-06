@@ -1,3 +1,4 @@
+import {inheritedPeriod,periodFields} from './period-inheritance.ts';
 import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,validFieldValue} from './contracts.ts';
 import type {Command,EntityRow,WorkspaceId,TaskRow,FieldRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
@@ -29,17 +30,18 @@ export function extensionDecision(c:Command,space:WorkspaceId,get:Lookup,at:stri
   const {name,listId,title,notes,priority,durationMinutes,points}=c;
   if(get(listId)?.kind!=='list')return reject('list-not-found');
   const fields={name,listId,title,notes,priority,durationMinutes,points};
-  if(c.type==='template.create')return row?conflict('identity-reserved'):ok({...base,kind:'template',...fields,archived:false});
+  if(c.type==='template.create')return row?conflict('identity-reserved'):ok({...base,kind:'template',...fields,...periodFields(c.periodDays),archived:false});
   if(row?.kind!=='template')return reject('template-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
-  return changed(row,{...row,...fields,archived:c.archived});
+  const {periodDays:priorPeriod,...previous}=row;return changed(row,{...previous,...fields,...periodFields(c.periodDays,priorPeriod),archived:c.archived});
  }
  case 'template.instantiate':{
   if(row)return conflict('identity-reserved');
   const t=get(c.templateId);if(t?.kind!=='template'||t.archived)return reject('template-not-active');
   if(t.revision!==c.templateRevision)return conflict('template-revision-conflict');
   if(get(t.listId)?.kind!=='list')return reject('list-not-found');
-  const task:TaskRow={...base,kind:'task',...emptyOrganization(t.listId),...emptyTiming,title:t.title,notes:t.notes,priority:t.priority,durationMinutes:t.durationMinutes,points:t.points,occurrence:null,status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
+  const period=inheritedPeriod(t.periodDays,c.anchorDay);if(period===undefined)return reject(c.anchorDay===undefined?'period-anchor-required':'period-out-of-range');
+  const task:TaskRow={...base,kind:'task',...(period?{taskPeriod:period}:{}),...emptyOrganization(t.listId),...emptyTiming,title:t.title,notes:t.notes,priority:t.priority,durationMinutes:t.durationMinutes,points:t.points,occurrence:null,status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
   return ok(task);
  }
  case 'field.create':

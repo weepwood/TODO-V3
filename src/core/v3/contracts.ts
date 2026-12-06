@@ -55,6 +55,8 @@ export function validateTaskPlan(v:unknown):asserts v is TaskPlan{
  }
 }
 export type ExecutionPeriod={start:string;end:string};
+export const validPeriodDays=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=3660;
+const optionalPeriodDays=(v:Record<string,unknown>,clear:boolean)=>!Object.hasOwn(v,'periodDays')||validPeriodDays(v.periodDays)||clear&&v.periodDays===null;
 export function validExecutionPeriod(v:unknown):v is ExecutionPeriod{
  return exact(v,['start','end'])&&civilDay(v.start)&&civilDay(v.end)&&v.start<=v.end&&(Date.parse(v.end+'T00:00:00Z')-Date.parse(v.start+'T00:00:00Z'))/86400000<3660;
 }
@@ -71,7 +73,7 @@ export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalVa
 export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean};
 export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number};
 export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled'};
-export type SeriesRow=BaseRow&FixedRule&TaskFields&{kind:'series';listId:EntityId;archived:boolean};
+export type SeriesRow=BaseRow&FixedRule&TaskFields&{kind:'series';listId:EntityId;archived:boolean;periodDays?:number};
 export type RewardRow=BaseRow&{kind:'reward';name:string;cost:number;archived:boolean};
 export type RedemptionRow=BaseRow&{kind:'redemption';rewardId:EntityId;name:string;cost:number;createdAt:string;refundedAt:string|null};
 export type FieldType='text'|'number'|'select'|'multi'|'date'|'boolean'|'url';
@@ -84,7 +86,7 @@ export function validateSmartFilter(v:unknown):asserts v is SmartFilter{
 }
 export type SmartListRow=BaseRow&{kind:'smart-list';name:string;filter:SmartFilter;archived:boolean};
 export type CalendarRow=BaseRow&{kind:'calendar';title:string;start:TemporalValue;end:TemporalValue;archived:boolean};
-export type TemplateRow=BaseRow&TaskFields&{kind:'template';name:string;listId:EntityId;durationMinutes:number;points:number;archived:boolean};
+export type TemplateRow=BaseRow&TaskFields&{kind:'template';name:string;listId:EntityId;durationMinutes:number;points:number;archived:boolean;periodDays?:number};
 export type FieldRow=BaseRow&{kind:'field';listId:EntityId;name:string;fieldType:FieldType;options:string[];archived:boolean};
 export type FieldValueRow=BaseRow&{kind:'field-value';taskId:EntityId;fieldId:EntityId;value:FieldValue};
 export type AttachmentRow=BaseRow&{kind:'attachment';taskId:EntityId;name:string;size:number;sha256:string;archived:boolean};
@@ -144,9 +146,9 @@ export type LeafCommand=
  |{type:'smart-list.edit';id:EntityId;baseRevision:Revision;name:string;filter:SmartFilter;archived:boolean}
  |{type:'calendar.create';id:EntityId;title:string;start:TemporalValue;end:TemporalValue}
  |{type:'calendar.edit';id:EntityId;baseRevision:Revision;title:string;start:TemporalValue;end:TemporalValue;archived:boolean}
- |({type:'template.create';id:EntityId;name:string;listId:EntityId;durationMinutes:number;points:number}&TaskFields)
- |({type:'template.edit';id:EntityId;baseRevision:Revision;name:string;listId:EntityId;durationMinutes:number;points:number;archived:boolean}&TaskFields)
- |{type:'template.instantiate';id:EntityId;templateId:EntityId;templateRevision:Revision}
+ |({type:'template.create';id:EntityId;name:string;listId:EntityId;durationMinutes:number;points:number;periodDays?:number|null}&TaskFields)
+ |({type:'template.edit';id:EntityId;baseRevision:Revision;name:string;listId:EntityId;durationMinutes:number;points:number;archived:boolean;periodDays?:number|null}&TaskFields)
+ |{type:'template.instantiate';id:EntityId;templateId:EntityId;templateRevision:Revision;anchorDay?:string}
  |{type:'field.create';id:EntityId;listId:EntityId;name:string;fieldType:FieldType;options:string[]}
  |{type:'field.edit';id:EntityId;baseRevision:Revision;name:string;options:string[];archived:boolean}
  |{type:'field-value.create';id:EntityId;taskId:EntityId;fieldId:EntityId;fieldRevision:Revision;value:FieldValue}
@@ -160,8 +162,8 @@ export type LeafCommand=
  |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string}
  |{type:'focus.finish'|'focus.cancel';id:EntityId;baseRevision:Revision;endedAt:string}
  |{type:'focus.takeover';id:EntityId;baseRevision:Revision}
- |({type:'series.create';id:EntityId;listId:EntityId}&FixedRule&TaskFields)
- |({type:'series.edit';id:EntityId;baseRevision:Revision;listId:EntityId;archived:boolean}&FixedRule&TaskFields)
+ |({type:'series.create';id:EntityId;listId:EntityId;periodDays?:number|null}&FixedRule&TaskFields)
+ |({type:'series.edit';id:EntityId;baseRevision:Revision;listId:EntityId;archived:boolean;periodDays?:number|null}&FixedRule&TaskFields)
  |{type:'series.advance';id:EntityId;baseRevision:Revision;seriesRevision:Revision;completedOn:string;nextId:EntityId|null}
  |{type:'series.materialize';id:EntityId;seriesId:EntityId;seriesRevision:Revision;day:string}
  |{type:'task.points';id:EntityId;baseRevision:Revision;points:number}
@@ -261,10 +263,10 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','title','start','end',...(c.type==='calendar.edit'?['baseRevision','archived']:[])])||!validText(c.title,1000,true)||c.type==='calendar.edit'&&typeof c.archived!=='boolean')throw Error('invalid calendar');
   validateCalendarRange(c.start,c.end);if(c.type==='calendar.edit')counter(c.baseRevision,'revision');return;
  case 'template.create':case 'template.edit':
-  if(!exact(c,['type','id','name','listId','title','notes','priority','durationMinutes','points',...(c.type==='template.edit'?['baseRevision','archived']:[])])||!templateFields(c)||c.type==='template.edit'&&typeof c.archived!=='boolean')throw Error('invalid template');
+  if(!exact(c,['type','id','name','listId','title','notes','priority','durationMinutes','points',...(Object.hasOwn(c,'periodDays')?['periodDays']:[]),...(c.type==='template.edit'?['baseRevision','archived']:[])])||!templateFields(c)||!optionalPeriodDays(c,true)||c.type==='template.edit'&&typeof c.archived!=='boolean')throw Error('invalid template');
   uuid(c.listId,'entity');if(c.type==='template.edit')counter(c.baseRevision,'revision');return;
  case 'template.instantiate':
-  if(!exact(c,['type','id','templateId','templateRevision']))throw Error('invalid template instance');uuid(c.templateId,'entity');counter(c.templateRevision,'revision');return;
+  if(!exact(c,['type','id','templateId','templateRevision',...(Object.hasOwn(c,'anchorDay')?['anchorDay']:[])])||Object.hasOwn(c,'anchorDay')&&!civilDay(c.anchorDay))throw Error('invalid template instance');uuid(c.templateId,'entity');counter(c.templateRevision,'revision');return;
  case 'field.create':
   if(!exact(c,['type','id','listId','name','fieldType','options'])||!fieldDefinition(c))throw Error('invalid field');uuid(c.listId,'entity');return;
  case 'field.edit':
@@ -291,7 +293,7 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'focus.takeover':case 'reward.refund':
   if(!exact(c,['type','id','baseRevision']))throw Error('invalid command');counter(c.baseRevision,'revision');return;
  case 'series.create':case 'series.edit':
-  if(!exact(c,['type','id','listId','frequency','interval','startsOn','endsOn','title','notes','priority',...(Object.hasOwn(c,'options')?['options']:[]),...(c.type==='series.edit'?['baseRevision','archived']:[])])||!seriesFields(c)||c.type==='series.edit'&&typeof c.archived!=='boolean')throw Error('invalid series');
+  if(!exact(c,['type','id','listId','frequency','interval','startsOn','endsOn','title','notes','priority',...(Object.hasOwn(c,'periodDays')?['periodDays']:[]),...(Object.hasOwn(c,'options')?['options']:[]),...(c.type==='series.edit'?['baseRevision','archived']:[])])||!seriesFields(c)||!optionalPeriodDays(c,true)||c.type==='series.edit'&&typeof c.archived!=='boolean')throw Error('invalid series');
   uuid(c.listId,'entity');if(c.type==='series.edit')counter(c.baseRevision,'revision');return;
  case 'series.advance':
   if(!exact(c,['type','id','baseRevision','seriesRevision','completedOn','nextId'])||!civilDay(c.completedOn)||c.nextId===c.id)throw Error('invalid advance');counter(c.baseRevision,'revision');counter(c.seriesRevision,'revision');nullableId(c.nextId);return;
@@ -377,7 +379,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','title','start','end','archived'])||!validText(v.title,1000,true)||typeof v.archived!=='boolean')throw Error('invalid calendar row');validateCalendarRange(v.start,v.end);return;
  }
  if(v.kind==='template'){
-  if(!exact(v,['kind','id','workspaceId','revision','name','listId','title','notes','priority','durationMinutes','points','archived'])||!templateFields(v)||typeof v.archived!=='boolean')throw Error('invalid template row');uuid(v.listId,'entity');return;
+  if(!exact(v,['kind','id','workspaceId','revision','name','listId','title','notes','priority','durationMinutes','points','archived',...(Object.hasOwn(v,'periodDays')?['periodDays']:[])])||!templateFields(v)||!optionalPeriodDays(v,false)||typeof v.archived!=='boolean')throw Error('invalid template row');uuid(v.listId,'entity');return;
  }
  if(v.kind==='field'){
   if(!exact(v,['kind','id','workspaceId','revision','listId','name','fieldType','options','archived'])||!fieldDefinition(v)||typeof v.archived!=='boolean')throw Error('invalid field row');uuid(v.listId,'entity');return;
@@ -400,7 +402,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(v.status==='running'?v.endedAt!==null:!instant(v.endedAt)||!civilDay(v.endedAt.slice(0,10))||v.endedAt<v.startedAt||v.status==='finished'&&!durationValid(v.startedAt,v.endedAt))throw Error('invalid focus duration');return;
  }
  if(v.kind==='series'){
-  if(!exact(v,['kind','id','workspaceId','revision','listId','frequency','interval','startsOn','endsOn','title','notes','priority','archived',...(Object.hasOwn(v,'options')?['options']:[])])||!seriesFields(v)||typeof v.archived!=='boolean')throw Error('invalid series row');uuid(v.listId,'entity');return;
+  if(!exact(v,['kind','id','workspaceId','revision','listId','frequency','interval','startsOn','endsOn','title','notes','priority','archived',...(Object.hasOwn(v,'periodDays')?['periodDays']:[]),...(Object.hasOwn(v,'options')?['options']:[])])||!seriesFields(v)||!optionalPeriodDays(v,false)||typeof v.archived!=='boolean')throw Error('invalid series row');uuid(v.listId,'entity');return;
  }
  if(v.kind==='reward'){
   if(!exact(v,['kind','id','workspaceId','revision','name','cost','archived'])||!validText(v.name,100,true)||!positivePoints(v.cost)||typeof v.archived!=='boolean')throw Error('invalid reward row');return;

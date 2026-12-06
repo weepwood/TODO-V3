@@ -1884,3 +1884,43 @@ test('epoch2 client never falls back to legacy routes and retains unsent operati
   assert.equal(response.status,426);assert.deepEqual(await response.json(),{error:'client-upgrade-required'});
  }
 }));
+
+test('period inheritance uses civil dates, stable rule revisions and explicit template anchors',()=>use(async repo=>{
+ const {inheritedPeriod}=await import('../../src/core/v3/period-inheritance.ts');
+ assert.deepEqual(inheritedPeriod(3,'2024-02-28'),{start:'2024-02-28',end:'2024-03-01'});
+ assert.deepEqual(inheritedPeriod(1,'9998-12-31'),{start:'9998-12-31',end:'9998-12-31'});
+ assert.equal(inheritedPeriod(2,'9998-12-31'),undefined);
+ const rule={listId:list.id,frequency:'monthly',interval:1,startsOn:'2024-01-31',endsOn:null,title:'Monthly',notes:'',priority:0};
+ const sid=id(13500),tid=id(13501),tpl=id(13502);
+ await repo.execute(op(13500),{type:'series.create',id:sid,...rule,periodDays:3},at);
+ await repo.execute(op(13501),{type:'series.materialize',id:tid,seriesId:sid,seriesRevision:'1',day:'2024-02-29'},at);
+ assert.deepEqual((await repo.find(tid)).taskPeriod,{start:'2024-02-29',end:'2024-03-02'});
+ const template={name:'Period template',listId:list.id,title:'Template task',notes:'',priority:1,durationMinutes:45,points:5};
+ await repo.execute(op(13502),{type:'template.create',id:tpl,...template,periodDays:4},at);
+ await assert.rejects(repo.execute(op(13503),{type:'template.instantiate',id:id(13503),templateId:tpl,templateRevision:'1'},at),/period-anchor-required/);
+ await assert.rejects(repo.execute(op(13504),{type:'template.instantiate',id:id(13504),templateId:tpl,templateRevision:'1',anchorDay:'9998-12-31'},at),/period-out-of-range/);
+ await repo.execute(op(13505),{type:'template.instantiate',id:id(13505),templateId:tpl,templateRevision:'1',anchorDay:'2026-12-30'},at);
+ const instance=await repo.find(id(13505));assert.deepEqual(instance.taskPeriod,{start:'2026-12-30',end:'2027-01-02'});assert.equal(instance.start,null);assert.equal(instance.deadline,null);assert.equal(instance.durationMinutes,45);
+ for(const periodDays of [0,-1,3661,1.5,'3'])assert.throws(()=>validateCommand({type:'series.create',id:sid,...rule,periodDays}),/invalid series/);
+}));
+test('period rule edit preserves omission, clears explicitly and completion successor is atomic',()=>use(async repo=>{
+ const sid=id(13600),first=id(13601),next=id(13602),tpl=id(13603);
+ const rule={listId:list.id,frequency:'completion',interval:2,startsOn:'2026-12-01',endsOn:null,title:'Completion',notes:'',priority:1};
+ const series={kind:'series',id:sid,workspaceId:w,revision:'1',...rule,archived:false,periodDays:3};
+ const parent={...task,id:first,title:rule.title,start:{kind:'date',date:rule.startsOn},taskPeriod:{start:'2026-12-01',end:'2026-12-03'},occurrence:{seriesId:sid,day:rule.startsOn,ruleRevision:'1',mode:'completion',previousId:null,completedOn:null}};
+ const template={kind:'template',id:tpl,workspaceId:w,revision:'1',name:'Template',listId:list.id,title:'Template task',notes:'',priority:1,durationMinutes:45,points:0,archived:false,periodDays:5};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,series,parent,template]});
+ await assert.rejects(repo.execute(op(13600),{type:'series.advance',id:first,baseRevision:'1',seriesRevision:'1',completedOn:'9998-12-28',nextId:next},at),/period-out-of-range/);
+ assert.deepEqual(await repo.find(first),parent);assert.equal(await repo.find(next),undefined);
+ const advance={type:'series.advance',id:first,baseRevision:'1',seriesRevision:'1',completedOn:'2026-12-29',nextId:next};
+ const request=await repo.execute(op(13601),advance,at),finished=await repo.find(first),successor=await repo.find(next);
+ assert.deepEqual(finished.taskPeriod,parent.taskPeriod);assert.deepEqual(successor.taskPeriod,{start:'2026-12-31',end:'2027-01-02'});assert.equal(finished.status,'completed');
+ await repo.receiveReceipt(ack(request,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[finished,successor]});
+ const edit={type:'series.edit',id:sid,baseRevision:'1',...rule,title:'Updated',archived:false};
+ await repo.execute(op(13602),edit,at);assert.equal((await repo.find(sid)).periodDays,3);
+ await repo.execute(op(13603),{...edit,baseRevision:'2',periodDays:null},at);assert.equal(Object.hasOwn(await repo.find(sid),'periodDays'),false);
+ const {kind,workspaceId,revision,periodDays:priorPeriod,...fields}=template;
+ await repo.execute(op(13604),{type:'template.edit',...fields,baseRevision:'1',title:'Updated template'},at);assert.equal((await repo.find(tpl)).periodDays,5);
+ await repo.execute(op(13605),{type:'template.edit',...fields,baseRevision:'2',title:'Updated template',periodDays:null},at);assert.equal(Object.hasOwn(await repo.find(tpl),'periodDays'),false);
+ assert.deepEqual(await repo.find(next),successor);
+}));

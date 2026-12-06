@@ -1,3 +1,4 @@
+import {shiftDay} from '../../src/core/civil-date.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,execFile} from 'node:child_process';
@@ -234,7 +235,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.throws(()=>sql('INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount) VALUES('+[w,id(999),habit,'binary','2026-12-05'].map(q).join(',')+',1)'),/foreign key|duplicate key/);
   await stage(307,{type:'habit.edit',id:quantity,baseRevision:'1',name:'Drink water',target:2500,archived:true});
   assert.equal((await direct(308,{type:'habit.checkin',id:id(308),habitId:quantity,day:'2026-12-06',amount:1000})).reason,'habit-not-active');
-  const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1};
+  const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1,periodDays:3};
   await stage(310,{type:'series.create',id:series,...rule});
   for(let i=1;i<5;i++)await engines[i].sync();
   const materialize=(n,day='2026-02-28')=>({type:'series.materialize',id:id(n),seriesId:series,seriesRevision:'1',day});
@@ -243,14 +244,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await engines[0].sync();await engines[1].sync();
   assert.equal((await repos[1].status()).pending[0].receipt.reason,'occurrence-exists');
   assert.equal((await repos[1].find(id(311))).occurrence.day,'2026-02-28');
+  assert.deepEqual((await repos[1].find(id(311))).taskPeriod,{start:'2026-02-28',end:'2026-03-02'});
   assert.equal(await repos[1].find(id(312)),undefined);await repos[1].discardRejected();
   assert.equal((await direct(313,materialize(313,'2026-03-28'))).reason,'invalid-occurrence-date');
   await stage(314,materialize(314,'2026-03-31'));
-  await stage(315,{type:'series.edit',id:series,baseRevision:'1',...rule,title:'New title',archived:false});
+  await stage(315,{type:'series.edit',id:series,baseRevision:'1',...rule,title:'New title',archived:false,periodDays:5});
   assert.equal((await repos[0].find(id(311))).title,'Monthly review');
   assert.equal((await direct(316,materialize(316,'2026-04-30'))).reason,'series-revision-conflict');
   await stage(317,{...materialize(317,'2026-04-30'),seriesRevision:'2'});
   assert.equal((await repos[0].find(id(317))).title,'New title');
+  assert.deepEqual((await repos[0].find(id(317))).taskPeriod,{start:'2026-04-30',end:'2026-05-04'});
+  assert.deepEqual((await repos[0].find(id(311))).taskPeriod,{start:'2026-02-28',end:'2026-03-02'});
   for(let i=1;i<5;i++)await engines[i].sync();
   // Completion-relative chain: completion and successor are indivisible.
   const completionSeries=id(350),completionRule={...rule,frequency:'completion',interval:2,startsOn:'2026-12-01',endsOn:'2026-12-07',title:'Follow up'};
@@ -273,6 +277,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   }finally{sql("DROP TRIGGER inject_advance_failure ON todo_v3.tasks; DROP FUNCTION todo_v3.inject_advance_failure()")}
   await engines[0].sync();await engines[1].sync();
   const advanceFrame=await transports[0].pull(prevCursor,1);assert.equal(advanceFrame.commits[0].changes.length,2);
+  assert.deepEqual((await repos[0].find(id(354))).taskPeriod,{start:'2026-12-07',end:'2026-12-09'});
+  assert.deepEqual((await repos[0].find(id(351))).taskPeriod,{start:'2026-12-01',end:'2026-12-03'});
   assert.equal((await repos[1].status()).pending[0].receipt.status,'conflict');await repos[1].discardRejected();
   assert.equal((await repos[1].find(id(354))).manualProgress,0);assert.equal((await repos[1].find(id(351))).manualProgress,100);assert.equal((await repos[1].find(id(354))).occurrence.previousId,id(351));assert.equal((await repos[1].find(id(354))).occurrence.day,'2026-12-07');
   assert.equal(await repos[1].find(id(355)),undefined);
@@ -348,12 +354,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const rawCal={protocolVersion:1,...ident(1),operationId:op(599),predecessor:null,command:badCalendar};
   assert.equal((await fetch(url.href+'/epoch2-push',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify(rawCal)})).status,400);
   assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(rawCal))+'::jsonb)',true),/invalid calendar range/);
-  const templateFields={name:'Review',listId:id(1),title:'Draft review',notes:'Check details',priority:2,durationMinutes:45,points:0};
+  const templateFields={name:'Review',listId:id(1),title:'Draft review',notes:'Check details',priority:2,durationMinutes:45,points:0,periodDays:4};
   await stage(502,{type:'template.create',id:template,...templateFields});
-  await stage(503,{type:'template.instantiate',id:id(503),templateId:template,templateRevision:'1'});
+  assert.equal((await direct(13500,{type:'template.instantiate',id:id(13500),templateId:template,templateRevision:'1'})).reason,'period-anchor-required');
+  assert.equal((await direct(13501,{type:'template.instantiate',id:id(13501),templateId:template,templateRevision:'1',anchorDay:'9998-12-31'})).reason,'period-out-of-range');
+  await stage(503,{type:'template.instantiate',id:id(503),templateId:template,templateRevision:'1',anchorDay:'2026-12-30'});
   await stage(504,{type:'template.edit',id:template,baseRevision:'1',...templateFields,title:'Updated template',archived:false});
   assert.equal((await repos[0].find(id(503))).title,'Draft review');
   assert.equal((await repos[0].find(id(503))).durationMinutes,45);
+  assert.deepEqual((await repos[0].find(id(503))).taskPeriod,{start:'2026-12-30',end:'2027-01-02'});
+  assert.equal((await repos[0].find(id(503))).start,null);
   assert.equal((await direct(505,{type:'template.instantiate',id:id(599),templateId:template,templateRevision:'1'})).reason,'template-revision-conflict');
   // Stable option identities and order, including supplementary Unicode.
   await stage(506,{type:'field.create',id:field,listId:id(1),name:'Category',fieldType:'multi',options:['😀','中','A']});
@@ -790,9 +800,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await templatePanel.getByLabel('模板任务标题').fill('Task from template UI');
     await templatePanel.getByLabel('模板时长').fill('45');
     await templatePanel.getByLabel('模板积分').fill('9');
+    await templatePanel.getByLabel('执行周期天数',{exact:true}).fill('3');
     await templatePanel.getByRole('button',{name:'创建模板',exact:true}).click();
+    await templatePanel.getByRole('button',{name:'编辑模板周期 Template UI',exact:true}).click();
+    await templatePanel.getByLabel('编辑模板执行周期天数',{exact:true}).fill('4');
+    await templatePanel.getByRole('button',{name:'保存模板周期',exact:true}).click();
+    await templatePanel.getByLabel('模板周期基准日 Template UI',{exact:true}).fill('2026-12-30');
     await templatePanel.getByRole('button',{name:'从模板创建 Template UI',exact:true}).click();
     await syncUi();
+    const periodTemplateRows=(await remote.bootstrap()).rows;
+    assert.equal(periodTemplateRows.find(r=>r.kind==='template'&&r.name==='Template UI').periodDays,4);
+    assert.deepEqual(periodTemplateRows.find(r=>r.kind==='task'&&r.title==='Task from template UI').taskPeriod,{start:'2026-12-30',end:'2027-01-02'});
+    console.log('V3_TEMPLATE_PERIOD_UI_OK '+engine.name());
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Task from template UI'}).press('Enter');
     await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
@@ -971,6 +990,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await recurrencePanel.getByLabel('月度规则',{exact:true}).selectOption('weekday');
     await recurrencePanel.getByLabel('月度序号').fill('5');
     await recurrencePanel.getByLabel('月度星期').selectOption('1');
+    await recurrencePanel.getByLabel('执行周期天数',{exact:true}).fill('3');
     await recurrencePanel.getByRole('button',{name:'创建重复规则',exact:true}).click();
     await recurrencePanel.getByLabel('实例日期 Advanced repeat UI').fill('2024-02-26');
     assert.ok(await recurrencePanel.getByRole('button',{name:'生成实例 Advanced repeat UI',exact:true}).isDisabled());
@@ -979,13 +999,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     let recurrenceRows=(await remote.bootstrap()).rows;
     const rule=recurrenceRows.find(r=>r.kind==='series'&&r.title==='Advanced repeat UI');
     const original=recurrenceRows.find(r=>r.kind==='task'&&r.occurrence?.seriesId===rule.id);
-    assert.equal(original.occurrence.day,'2024-01-29');
+    assert.equal(original.occurrence.day,'2024-01-29');assert.deepEqual(original.taskPeriod,{start:'2024-01-29',end:'2024-01-31'});
     const today=sql("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date");
     await recurrencePanel.getByRole('button',{name:'编辑规则 Advanced repeat UI',exact:true}).click();
     await recurrencePanel.getByLabel('编辑重复频率').selectOption('daily');
     await recurrencePanel.getByLabel('编辑重复开始日期').fill(today);
     // The page also contains the create form. Scope to the active edit form.
     const editForm=recurrencePanel.locator('form').filter({has:page.getByLabel('编辑规则标题')});
+    await editForm.getByLabel('编辑规则执行周期天数',{exact:true}).fill('5');
     await editForm.getByLabel('自动生成重复实例').check();
     await editForm.getByLabel('重复时区').fill('UTC');
     await editForm.getByLabel('重复漏执行策略').selectOption('skip');
@@ -998,6 +1019,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const instances=recurrenceRows.filter(r=>r.kind==='task'&&r.occurrence?.seriesId===rule.id);
     assert.equal(instances.length,2);assert.deepEqual(instances.find(r=>r.id===original.id),original);
     assert.ok(instances.some(r=>r.occurrence.day===today&&r.occurrence.ruleRevision===advanced.revision));
+    assert.equal(advanced.periodDays,5);assert.deepEqual(instances.find(r=>r.occurrence.day===today).taskPeriod,{start:today,end:shiftDay(today,4)});
     await syncUi();assert.equal((await remote.bootstrap()).rows.filter(r=>r.kind==='task'&&r.occurrence?.seriesId===rule.id).length,2);
     console.log('V3_REACT_ADVANCED_RECURRENCE_OK '+engine.name());
 
@@ -1970,6 +1992,11 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const matches=JSON.parse(sql("SELECT jsonb_agg(todo_v3.occurs_on("+[q(rule.frequency),rule.interval,q(rule.startsOn)+'::date',rule.endsOn?q(rule.endsOn)+'::date':'NULL',"day::date",opts].join(',')+") ORDER BY day) FROM generate_series(DATE '2024-01-01',DATE '2024-05-29',interval '1 day') day"));
     assert.deepEqual(matches,dates.map(c=>occursOn(rule,c.day)));
    }
+   const {inheritedPeriod}=await import('../../src/core/v3/period-inheritance.ts');
+   for(const [length,anchor] of [[3,'2024-02-28'],[3660,'2026-01-01'],[1,'9998-12-31'],[2,'9998-12-31'],[4,'2026-12-30']]){
+    const actual=sql(`SELECT coalesce(todo_v3.inherited_period(${length},${q(anchor)}::date),'null'::jsonb)`);
+    assert.deepEqual(JSON.parse(actual),inheritedPeriod(length,anchor)??null);
+   }
    for(const [stamp,zone,reset] of [['2026-12-05T18:59:00Z','Asia/Tokyo','04:00'],['2026-12-05T19:00:00Z','Asia/Tokyo','04:00'],['2026-03-08T06:59:00Z','America/New_York','02:30'],['2026-03-08T07:00:00Z','America/New_York','02:30'],['2026-11-01T06:45:00Z','America/New_York','02:30']]){
     const options={timeZone:zone,reset};
     assert.equal(sql('SELECT todo_v3.effective_series_day('+q(stamp)+'::timestamptz,'+q(JSON.stringify(options))+'::jsonb)'),effectiveRecurrenceDay(new Date(stamp),options));
@@ -1982,9 +2009,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const ls=(await repo.listCatalog('list'))[0].id,day=sql("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date");
     const start=shiftDay(day,-32),last=shiftDay(day,-1),exclude=shiftDay(start,1);
     const base={type:'series.create',listId:ls,frequency:'daily',interval:1,startsOn:start,endsOn:last,title:'Backlog fixture',notes:'',priority:0};
-    const keep={...base,id:id(15001),options:{...defaults,automatic:true,excludedDays:[exclude]}};
-    const skip={...base,id:id(15002),title:'Skip fixture',endsOn:shiftDay(day,3),options:{...defaults,automatic:true,miss:'skip'}};
-    const chain={...base,id:id(15003),title:'Completion initial fixture',frequency:'completion',startsOn:shiftDay(day,-3),endsOn:shiftDay(day,3),options:{...defaults,automatic:true}};
+    const keep={...base,id:id(15001),periodDays:3,options:{...defaults,automatic:true,excludedDays:[exclude]}};
+    const skip={...base,id:id(15002),periodDays:1,title:'Skip fixture',endsOn:shiftDay(day,3),options:{...defaults,automatic:true,miss:'skip'}};
+    const chain={...base,id:id(15003),periodDays:4,title:'Completion initial fixture',frequency:'completion',startsOn:shiftDay(day,-3),endsOn:shiftDay(day,3),options:{...defaults,automatic:true}};
     for(const [i,c] of [keep,skip,chain].entries())assert.equal((await t.push({protocolVersion:1,...a,operationId:op(15000+i),predecessor:null,command:c})).status,'accepted');
     const invalid={...keep,id:id(15004),options:{...keep.options,weekdays:[1]}};
     const malformed={protocolVersion:1,...a,operationId:op(15004),predecessor:null,command:invalid};
@@ -2012,6 +2039,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.deepEqual(tasks.filter(r=>r.occurrence?.seriesId===keep.id).map(r=>r.occurrence.day).sort(),Array.from({length:32},(_,i)=>shiftDay(start,i)).filter(d=>d!==exclude));
     assert.deepEqual(tasks.filter(r=>r.occurrence?.seriesId===skip.id).map(r=>r.occurrence.day),[day]);
     assert.deepEqual(tasks.filter(r=>r.occurrence?.seriesId===chain.id).map(r=>r.occurrence.day),[chain.startsOn]);
+    for(const r of tasks){const length=r.occurrence.seriesId===keep.id?3:r.occurrence.seriesId===skip.id?1:4;assert.deepEqual(r.taskPeriod,{start:r.occurrence.day,end:shiftDay(r.occurrence.day,length-1)})}
     assert.equal(new Set(tasks.map(r=>r.id)).size,tasks.length);
     assert.deepEqual(sorted(await repo.list()),sorted(image.rows));
     const quiet=await t.schedule();assert.deepEqual(quiet,{created:0,examined:0});assert.equal((await t.bootstrap()).cursor,image.cursor);
