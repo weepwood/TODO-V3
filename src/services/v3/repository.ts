@@ -1,3 +1,6 @@
+import {invalidStatusBinding} from '../../core/v3/task-status.ts';
+import {validateStatusConfig} from '../../core/v3/contracts.ts';
+import type {StatusConfig} from '../../core/v3/contracts.ts';
 import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumulator,workflowCommand,validateWorkflowJournal,workflowCanUndo,workflowLogChanges,WORKFLOW_RUN_LIMIT} from '../../core/v3/workflow.ts';
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
@@ -146,6 +149,19 @@ async function readPrediction(t:RecordTransaction,p:Pending,r:Prediction):Promis
  if(row.id!==r.id||row.kind!==r.kind||row.revision!==r.revision)throw Error('prediction evidence mismatch');
  return row;
 }
+ async function affectedStatusTasks(t:RecordTransaction,space:WorkspaceId,listId:EntityId,config:StatusConfig){
+  const prefix='view-list:'+listId+':',affected:TaskRow[]=[];let after:string|undefined,examined=0;
+  for(;;){
+   const keys=await t.scan(prefix,201,after);
+   for(const [k,raw] of keys.slice(0,200)){
+    if(++examined>10000)return null;
+    const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(raw),'entity')));validateRow(row,space);
+    if(row.kind!=='task'||listIndex(row)!==k)throw Error('invalid status list index');
+    if(invalidStatusBinding(row,config)){affected.push(row);if(affected.length>100)return null}
+   }
+   if(keys.length<=200)return affected;after=keys[199][0];
+  }
+ }
 async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const found=new Map<EntityId,EntityRow>();
  const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
@@ -170,6 +186,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='task.complete'||c.type==='task.completeBatch')for(const id of commandTargets(c)){
   const r=found.get(id);if(r?.kind==='task')for(const d of r.dependsOn)await load(d);
  }
+ if(c.type==='task.stage'){const r=found.get(c.id);if(r?.kind==='task')await load(r.listId)}
  if(c.type==='task.organize'){
   for(const id of [c.listId,...(c.sectionId?[c.sectionId]:[]),...c.tagIds])await load(id);
   const queue=[...(c.parentId?[c.parentId]:[]),...c.dependsOn],seen=new Set<EntityId>([c.id]);
@@ -178,6 +195,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const business=new Map<string,EntityRow>(),k=requestedBusinessKey(c,id=>found.get(id));
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
+ if(c.type==='list.statusConfig'){listMembers=(await affectedStatusTasks(t,space,c.id,c.config))?.map(r=>r.id)}
  if(c.type==='list.reorder'){
   const prefix='view-active:'+c.id+':';
   listMembers=[];
@@ -383,6 +401,22 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      if(target){validateRow(target,space);context.set(id,target);queue.push(...refs(target))}
     }
     const issue=relationshipError(row,id=>context.get(id));if(issue)throw Error(issue);
+   }
+   const changedConfigs=new Map<EntityId,ListRow>();
+   for(const row of commit.changes)if(row.kind==='list'){
+    const old=await get<EntityRow>(t,key('confirmed:',row.id));
+    if(old?.kind==='list'&&canonical(old.statusConfig??null)!==canonical(row.statusConfig??null))changedConfigs.set(row.id,row);
+   }
+   if(changedConfigs.size){
+    let after:string|undefined;
+    for(;;){
+     const page=await t.scan('confirmed:',201,after);
+     for(const [k,raw] of page.slice(0,200)){
+      const prior:EntityRow=JSON.parse(raw),row=rows.get(prior.id)??prior;
+      if(row.kind==='task'&&changedConfigs.has(row.listId)&&invalidStatusBinding(row,changedConfigs.get(row.listId)!.statusConfig))throw Error('status migration leaves invalid task binding');
+     }
+     if(page.length<=200)break;after=page[199][0];
+    }
    }
    const retired=new Set(commit.changes.filter(r=>r.kind==='task-tombstone').map(r=>r.id));
    if(retired.size){
@@ -815,6 +849,14 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    after=rows[199].id;
   }
  };
+ const statusMigration=(listId:EntityId,config:StatusConfig,expected:Cursor)=>read(async t=>{
+  uuid(listId,'entity');validateStatusConfig(config);counter(expected,'cursor');
+  if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+  const list=await get<EntityRow>(t,key('view:',listId));validateRow(list,space);if(list.kind!=='list')throw Error('list-not-found');
+  const tasks=await affectedStatusTasks(t,space,listId,config);
+  if(!tasks)throw Error('状态迁移超过100个受影响任务或10000项扫描预算');
+  return {type:'list.statusConfig' as const,id:listId,baseRevision:list.revision,config:structuredClone(config),members:tasks.map(r=>({id:r.id,baseRevision:r.revision}))};
+ });
  const taskDetail=(id:EntityId,checklistAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t);
   const task=await get<EntityRow>(t,key('view:',id));if(task===undefined||task.kind==='task-tombstone')return null;
@@ -1001,5 +1043,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,smartLists,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -1,3 +1,4 @@
+import {statusOptions,invalidStatusBinding} from './task-status.ts';
 import {initialRanks} from '../data/record-order.ts';
 import {counter,nextCounter,validateCommand,validateRow,instant,emptyOrganization,emptyTiming,canonical} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,TaskRow,DeviceId} from './contracts.ts';
@@ -8,8 +9,8 @@ import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
 const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
-export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='list.reorder'?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
-export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder';
+export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
+export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder'||c.type==='list.statusConfig';
 /** Check references and both relation kinds together, including deleted rows.
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
@@ -29,6 +30,7 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  if(row.kind==='checklist'||row.kind==='reminder')return !kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind!=='task')return null;
  if(!kind(row.listId,'list'))return 'list-not-found';
+ const list=lookup(row.listId);if(list?.kind==='list'&&invalidStatusBinding(row,list.statusConfig))return 'invalid custom status binding';
  if(row.occurrence){const series=lookup(row.occurrence.seriesId);if(series?.kind!=='series'||series.workspaceId!==row.workspaceId||BigInt(series.revision)<BigInt(row.occurrence.ruleRevision))return 'invalid-occurrence-reference';if((series.frequency==='completion')!==(row.occurrence.mode==='completion'))return 'invalid-occurrence-mode';if(row.occurrence.previousId){const prev=lookup(row.occurrence.previousId);if(prev?.kind!=='task'||prev.workspaceId!==row.workspaceId||prev.occurrence?.seriesId!==row.occurrence.seriesId||prev.occurrence.mode!=='completion'||prev.occurrence.completedOn===null)return 'invalid-occurrence-predecessor'}}
  if(row.sectionId){const section=lookup(row.sectionId);if(section?.kind!=='section'||section.listId!==row.listId||section.workspaceId!==row.workspaceId)return 'section-not-found'}
  if(row.tagIds.some(id=>!kind(id,'tag')))return 'tag-not-found';
@@ -61,6 +63,34 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  const base={id:c.id,workspaceId:space,revision:one};
  const dependenciesDone=(r:TaskRow,completing=new Set<EntityId>())=>r.dependsOn.every(id=>{const d=get(id);return d?.kind==='task'&&(d.status==='completed'||completing.has(id)&&d.status==='pending')});
  switch(c.type){
+ case 'list.statusConfig':{
+  if(row?.kind!=='list')return rejected('list-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const ids=new Set(c.members.map(m=>m.id));
+  if(!listMembers||listMembers.length!==ids.size||listMembers.some(id=>!ids.has(id)))return conflict('status-membership-conflict');
+  const rows:EntityRow[]=[];
+  for(const m of c.members){
+   const r=get(m.id);
+   if(r?.kind!=='task'||r.listId!==row.id||!invalidStatusBinding(r,c.config)||r.revision!==m.baseRevision)return conflict('status-membership-conflict');
+   const n=next(r);delete n.customStage;rows.push(n);
+  }
+  if(canonical(row.statusConfig??{rows:[],defaultId:null})!==canonical(c.config)){
+   const n={...row,revision:nextCounter(row.revision,'revision')};if(c.config.rows.length)n.statusConfig=c.config;else delete n.statusConfig;rows.unshift(n);
+  }
+  return accepted(...rows);
+ }
+ case 'task.stage':{
+  if(row?.kind!=='task')return rejected('task-not-found');
+  if(row.status!=='pending'||row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const list=get(row.listId);
+  if(list?.kind!=='list'||list.revision!==c.listRevision)return conflict('status-config-conflict');
+  const option=statusOptions(list).find(r=>r.id===c.value);
+  if(!option)return rejected('invalid-task-stage');
+  const n=next(row);
+  if(option.stage==='doing')n.stage='doing';else delete n.stage;
+  if(option.id.startsWith('custom:'))n.customStage={listId:row.listId,id:option.id};else delete n.customStage;
+  return canonical(row.customStage??null)===canonical(n.customStage??null)&&row.stage===n.stage?accepted():accepted(n);
+ }
  case 'list.reorder':{
   if(row?.kind!=='list')return rejected('list-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
@@ -161,7 +191,7 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   }
   const fields={listId,sectionId,parentId,tagIds:[...tagIds].sort(),dependsOn:[...dependsOn].sort(),sortKey};
   if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v)))return accepted();
-  Object.assign(n,fields);const issue=relationshipError(n,get);if(issue)return rejected(issue);break;
+  Object.assign(n,fields);if(row.listId!==listId)delete n.customStage;const issue=relationshipError(n,get);if(issue)return rejected(issue);break;
  }
  case 'task.complete':if(!dependenciesDone(row))return rejected('dependency-blocked');n.status='completed';n.completedAt=n.updatedAt;break;
  case 'task.reopen':n.status='pending';n.completedAt=null;break;

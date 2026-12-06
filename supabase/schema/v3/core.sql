@@ -47,7 +47,8 @@ CREATE TABLE todo_v3.lists(
  name text NOT NULL CHECK(char_length(name) BETWEEN 1 AND 200 AND name ~ '[^[:space:]]'),
  revision bigint NOT NULL DEFAULT 1 CHECK(revision>0),
  PRIMARY KEY(workspace_id,id),
- FOREIGN KEY(workspace_id,id,kind) REFERENCES todo_v3.entity_ids(workspace_id,id,kind)
+ FOREIGN KEY(workspace_id,id,kind) REFERENCES todo_v3.entity_ids(workspace_id,id,kind),
+ status_config jsonb CHECK(status_config IS NULL OR jsonb_typeof(status_config)='object')
 );
 CREATE TABLE todo_v3.sections(
  workspace_id uuid NOT NULL,id uuid NOT NULL,kind text GENERATED ALWAYS AS ('section'::text) STORED,list_id uuid NOT NULL,
@@ -98,7 +99,9 @@ CREATE TABLE todo_v3.tasks(
  CHECK(occurrence_mode IS DISTINCT FROM 'completion' OR status='deleted' OR (status='completed')=(occurrence_completed_on IS NOT NULL)),
  CHECK(updated_at>=created_at AND (completed_at IS NULL OR completed_at BETWEEN created_at AND updated_at) AND (deleted_at IS NULL OR deleted_at BETWEEN created_at AND updated_at)),
  CHECK((status='pending' AND completed_at IS NULL AND deleted_at IS NULL) OR (status='completed' AND completed_at IS NOT NULL AND deleted_at IS NULL) OR (status='deleted' AND deleted_at IS NOT NULL)),
- manual_progress integer CHECK(manual_progress BETWEEN 0 AND 100)
+ manual_progress integer CHECK(manual_progress BETWEEN 0 AND 100),
+ pending_stage text NOT NULL DEFAULT 'todo' CHECK(pending_stage IN('todo','doing')),
+ custom_stage_id text CHECK(custom_stage_id ~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 );
 CREATE UNIQUE INDEX fixed_occurrence_identity ON todo_v3.tasks(workspace_id,series_id,occurrence_day) WHERE occurrence_mode='fixed';
 CREATE UNIQUE INDEX completion_initial_identity ON todo_v3.tasks(workspace_id,series_id) WHERE occurrence_mode='completion' AND previous_id IS NULL;
@@ -343,7 +346,7 @@ CREATE FUNCTION todo_v3.iso(v timestamptz) RETURNS text LANGUAGE sql IMMUTABLE S
  SELECT to_char(v AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 $$;
 CREATE FUNCTION todo_v3.list_json(r todo_v3.lists) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
- SELECT jsonb_build_object('kind','list','id',r.id,'workspaceId',r.workspace_id,'revision',r.revision::text,'name',r.name,'folderId',r.folder_id)
+ SELECT jsonb_build_object('kind','list','id',r.id,'workspaceId',r.workspace_id,'revision',r.revision::text,'name',r.name,'folderId',r.folder_id)||CASE WHEN r.status_config IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('statusConfig',r.status_config) END
 $$;
 CREATE FUNCTION todo_v3.catalog_json(w uuid,target uuid) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT body FROM (
@@ -377,7 +380,7 @@ $$;
 CREATE FUNCTION todo_v3.task_json(r todo_v3.tasks) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT jsonb_build_object('kind','task','id',r.id,'workspaceId',r.workspace_id,'listId',r.list_id,'sectionId',r.section_id,'parentId',r.parent_id,'sortKey',r.sort_key,'start',r.start_value,'deadline',r.deadline_value,'durationMinutes',r.duration_minutes,'points',r.points,'occurrence',CASE WHEN r.series_id IS NULL THEN NULL ELSE jsonb_build_object('seriesId',r.series_id,'day',r.occurrence_day,'ruleRevision',r.rule_revision::text,'mode',r.occurrence_mode,'previousId',r.previous_id,'completedOn',r.occurrence_completed_on) END,
  'tagIds',coalesce((SELECT jsonb_agg(tag_id ORDER BY tag_id) FROM todo_v3.task_tags WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),
- 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END
+ 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END || CASE WHEN r.pending_stage='doing' THEN jsonb_build_object('stage','doing') ELSE '{}'::jsonb END || CASE WHEN r.custom_stage_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customStage',jsonb_build_object('listId',r.list_id,'id',r.custom_stage_id)) END
 $$;
 CREATE FUNCTION todo_v3.authorize(actor uuid,w uuid,d uuid,g bigint,writing boolean) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
@@ -821,8 +824,21 @@ BEGIN
  RETURN todo_v3.life_result('accepted',NULL,body,rev);
 END $$;
 
+CREATE FUNCTION todo_v3.valid_status_config(v jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
+DECLARE item jsonb; ids text[]:='{}'; names text[]:='{}'; n text; k text;
+BEGIN
+ IF NOT coalesce(todo_v3.exact(v,ARRAY['rows','defaultId']),false) OR jsonb_typeof(v->'rows') IS DISTINCT FROM 'array' THEN RETURN false;END IF;
+ IF jsonb_array_length(v->'rows')>12 THEN RETURN false;END IF;
+ FOR item IN SELECT value FROM jsonb_array_elements(v->'rows') LOOP
+  IF NOT coalesce(todo_v3.exact(item,ARRAY['id','name','stage','color']),false) OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string' OR jsonb_typeof(item->'name') IS DISTINCT FROM 'string' OR jsonb_typeof(item->'stage') IS DISTINCT FROM 'string' OR jsonb_typeof(item->'color') IS DISTINCT FROM 'string' THEN RETURN false;END IF;
+  n:=item->>'name';k:=item->>'id';
+  IF k !~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR k=ANY(ids) OR n=ANY(names) OR char_length(n) NOT BETWEEN 1 AND 30 OR n<>btrim(n,U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF') OR n IN('待处理','进行中','已完成','完成') OR item->>'stage' NOT IN('todo','doing') OR item->>'color' NOT IN('#778396','#6784da','#9279bb','#c18f48','#47a58d','#c46f78') THEN RETURN false;END IF;
+  ids:=array_append(ids,k);names:=array_append(names,n);
+ END LOOP;
+ RETURN v->'defaultId'='null'::jsonb OR (jsonb_typeof(v->'defaultId')='string' AND EXISTS(SELECT 1 FROM jsonb_array_elements(v->'rows') x WHERE x->>'id'=v->>'defaultId' AND x->>'stage'='todo'));
+END $$;
 CREATE FUNCTION todo_v3.push(actor uuid,op jsonb,internal_member boolean DEFAULT false) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
-DECLARE w uuid;d uuid;o uuid;g bigint;h bigint;now_at timestamptz; c jsonb; typ text;target uuid; parent_list uuid; p jsonb; r todo_v3.tasks%ROWTYPE; l todo_v3.lists%ROWTYPE; prior todo_v3.receipts%ROWTYPE; status text:='accepted'; reason text; change jsonb; result jsonb; br bigint; entity_revision bigint; dep jsonb; dep_row todo_v3.receipts%ROWTYPE; life jsonb; catalog_kind text; catalog jsonb; ck todo_v3.checklist_items%ROWTYPE; rem todo_v3.reminders%ROWTYPE; sec uuid; par uuid; tag_ids uuid[]; dependency_ids uuid[]; folder uuid; batch_ids uuid[]; batch jsonb; member jsonb; member_id uuid; member_rev bigint; undo_patch jsonb; undo_row todo_v3.receipts%ROWTYPE; tx_member jsonb; tx_result jsonb; tx_changes jsonb; tx_ids uuid[]; tx_id uuid;
+DECLARE w uuid;d uuid;o uuid;g bigint;h bigint;now_at timestamptz; c jsonb; typ text;target uuid; parent_list uuid; p jsonb; r todo_v3.tasks%ROWTYPE; l todo_v3.lists%ROWTYPE; prior todo_v3.receipts%ROWTYPE; status text:='accepted'; reason text; change jsonb; result jsonb; br bigint; entity_revision bigint; dep jsonb; dep_row todo_v3.receipts%ROWTYPE; life jsonb; catalog_kind text; catalog jsonb; ck todo_v3.checklist_items%ROWTYPE; rem todo_v3.reminders%ROWTYPE; sec uuid; par uuid; tag_ids uuid[]; dependency_ids uuid[]; folder uuid; batch_ids uuid[]; batch jsonb; member jsonb; member_id uuid; member_rev bigint; undo_patch jsonb; undo_row todo_v3.receipts%ROWTYPE; tx_member jsonb; tx_result jsonb; tx_changes jsonb; tx_ids uuid[]; tx_id uuid; config jsonb; affected uuid[]; stage_value text; custom_value text; status_option jsonb;
 BEGIN
  IF NOT coalesce(todo_v3.exact(op,ARRAY['protocolVersion','workspaceId','deviceId','generation','operationId','predecessor','command']),false) OR op->'protocolVersion' IS DISTINCT FROM '1'::jsonb OR jsonb_typeof(op->'generation') IS DISTINCT FROM 'string' OR (op->>'generation') !~ '^[1-9][0-9]{0,18}$' THEN RAISE EXCEPTION 'invalid protocol' USING ERRCODE='22023'; END IF;
  w:=(op->>'workspaceId')::uuid;d:=(op->>'deviceId')::uuid;o:=(op->>'operationId')::uuid;g:=(op->>'generation')::bigint;
@@ -838,10 +854,10 @@ BEGIN
  END IF;
  c:=op->'command';typ:=c->>'type';target:=(c->>'id')::uuid;
  IF target IS NULL OR c->>'id' IS DISTINCT FROM target::text THEN RAISE EXCEPTION 'invalid entity identity'; END IF;
- IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','task.completeBatch','series.advance','task.undoEdit') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+ IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
  dep:=op->'predecessor';
  IF dep IS DISTINCT FROM 'null'::jsonb THEN
-  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','task.undoEdit') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
+  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
   IF NOT coalesce(todo_v3.exact(dep,ARRAY['operationId','entityRevision']),false) OR jsonb_typeof(dep->'entityRevision') IS DISTINCT FROM 'string' OR dep->>'entityRevision' !~ '^[1-9][0-9]{0,18}$' OR dep->>'operationId'=o::text OR c->>'baseRevision' IS DISTINCT FROM dep->>'entityRevision' THEN RAISE EXCEPTION 'invalid predecessor';END IF;
   SELECT * INTO dep_row FROM todo_v3.receipts WHERE workspace_id=w AND operation_id=(dep->>'operationId')::uuid;
   IF NOT FOUND OR dep_row.device_id<>d OR dep_row.generation<>g OR dep_row.request->'command'->>'id' IS DISTINCT FROM target::text OR dep_row.receipt->>'status' IS DISTINCT FROM 'accepted' OR dep_row.receipt->>'entityRevision' IS DISTINCT FROM dep->>'entityRevision' THEN status:='conflict';reason:='predecessor-conflict';END IF;
@@ -856,7 +872,7 @@ BEGIN
   tx_ids:='{}'::uuid[];
   FOR tx_member IN SELECT value FROM jsonb_array_elements(c->'commands') LOOP
    tx_id:=todo_v3.wire_id(tx_member->'id');
-   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','task.completeBatch','series.advance','task.undoEdit') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
    tx_ids:=array_append(tx_ids,tx_id);
   END LOOP;
   tx_changes:='[]'::jsonb;
@@ -902,6 +918,57 @@ BEGIN
    ELSIF catalog_kind='tag' THEN INSERT INTO todo_v3.tags(workspace_id,id,name) VALUES(w,target,c->>'name');
    ELSE INSERT INTO todo_v3.sections(workspace_id,id,list_id,name) VALUES(w,target,parent_list,c->>'name');END IF;
    change:=todo_v3.catalog_json(w,target);entity_revision:=1;
+  END IF;
+ ELSIF typ='list.statusConfig' THEN
+  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','config','members']) OR NOT coalesce(todo_v3.valid_status_config(c->'config'),false) OR jsonb_typeof(c->'members') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'invalid status migration' USING ERRCODE='22023';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');config:=c->'config';
+  IF jsonb_array_length(c->'members')>100 THEN RAISE EXCEPTION 'invalid status migration size' USING ERRCODE='22023';END IF;
+  batch_ids:='{}'::uuid[];
+  FOR member IN SELECT value FROM jsonb_array_elements(c->'members') LOOP
+   IF NOT todo_v3.exact(member,ARRAY['id','baseRevision']) THEN RAISE EXCEPTION 'invalid status member' USING ERRCODE='22023';END IF;
+   member_id:=todo_v3.wire_id(member->'id');member_rev:=todo_v3.wire_revision(member->'baseRevision');
+   IF member_id=target OR member_id=ANY(batch_ids) THEN RAISE EXCEPTION 'duplicate status member' USING ERRCODE='22023';END IF;
+   batch_ids:=array_append(batch_ids,member_id);
+  END LOOP;
+  SELECT * INTO l FROM todo_v3.lists WHERE workspace_id=w AND id=target;
+  IF NOT FOUND THEN status:='rejected';reason:='list-not-found';
+  ELSIF l.revision<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSE
+   SELECT coalesce(array_agg(id ORDER BY id),'{}'::uuid[]) INTO affected FROM (SELECT t.id FROM todo_v3.tasks t WHERE t.workspace_id=w AND t.list_id=target AND t.custom_stage_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(config->'rows') x WHERE x->>'id'=t.custom_stage_id AND x->>'stage'=t.pending_stage) LIMIT 101) z;
+   IF affected IS DISTINCT FROM ARRAY(SELECT unnest(batch_ids) ORDER BY 1) OR EXISTS(SELECT 1 FROM jsonb_array_elements(c->'members') m JOIN todo_v3.tasks t ON t.workspace_id=w AND t.id=(m->>'id')::uuid WHERE t.revision<>(m->>'baseRevision')::bigint) THEN status:='conflict';reason:='status-membership-conflict';
+   ELSE
+    entity_revision:=br;tx_changes:='[]'::jsonb;
+    IF coalesce(l.status_config,'{"rows":[],"defaultId":null}'::jsonb) IS DISTINCT FROM config THEN
+     UPDATE todo_v3.lists SET status_config=CASE WHEN jsonb_array_length(config->'rows')=0 THEN NULL ELSE config END,revision=revision+1 WHERE workspace_id=w AND id=target RETURNING * INTO l;
+     entity_revision:=l.revision;tx_changes:=jsonb_build_array(todo_v3.list_json(l));
+    END IF;
+    FOR r IN UPDATE todo_v3.tasks SET custom_stage_id=NULL,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=ANY(affected) RETURNING * LOOP
+     tx_changes:=tx_changes||jsonb_build_array(todo_v3.task_json(r));
+    END LOOP;
+    IF jsonb_array_length(tx_changes)>0 THEN change:=tx_changes;END IF;
+   END IF;
+  END IF;
+ ELSIF typ='task.stage' THEN
+  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','listRevision','value']) OR jsonb_typeof(c->'value') IS DISTINCT FROM 'string' OR (c->>'value' NOT IN('todo','doing') AND c->>'value' !~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN RAISE EXCEPTION 'invalid task stage' USING ERRCODE='22023';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');member_rev:=todo_v3.wire_revision(c->'listRevision');
+  SELECT * INTO r FROM todo_v3.tasks WHERE workspace_id=w AND id=target;
+  IF NOT FOUND THEN status:='rejected';reason:='task-not-found';
+  ELSIF r.status<>'pending' OR r.revision<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSE
+   SELECT * INTO l FROM todo_v3.lists WHERE workspace_id=w AND id=r.list_id;
+   IF NOT FOUND OR l.revision<>member_rev THEN status:='conflict';reason:='status-config-conflict';
+   ELSE
+    stage_value:=NULL;custom_value:=NULL;
+    IF c->>'value'='doing' THEN stage_value:='doing';
+    ELSIF c->>'value'='todo' AND l.status_config->>'defaultId' IS NULL THEN stage_value:='todo';
+    ELSE SELECT x INTO status_option FROM jsonb_array_elements(coalesce(l.status_config->'rows','[]'::jsonb)) x WHERE x->>'id'=c->>'value';IF FOUND THEN stage_value:=status_option->>'stage';custom_value:=status_option->>'id';END IF;
+    END IF;
+    IF stage_value IS NULL THEN status:='rejected';reason:='invalid-task-stage';
+    ELSIF (r.pending_stage,r.custom_stage_id) IS DISTINCT FROM (stage_value,custom_value) THEN
+     UPDATE todo_v3.tasks SET pending_stage=stage_value,custom_stage_id=custom_value,revision=revision+1,updated_at=greatest(now_at,updated_at) WHERE workspace_id=w AND id=target RETURNING * INTO r;
+     change:=todo_v3.task_json(r);
+    END IF;
+   END IF;
   END IF;
  ELSIF typ IN('catalog.rename','list.organize') THEN
   IF jsonb_typeof(c->'baseRevision') IS DISTINCT FROM 'string' OR c->>'baseRevision' !~ '^[1-9][0-9]{0,18}$' THEN RAISE EXCEPTION 'invalid base revision';END IF;
@@ -1116,7 +1183,7 @@ BEGIN
      ) SELECT 1 FROM reachable WHERE id=target) THEN status:='rejected';reason:='relationship-cycle';
     ELSE
      IF (r.list_id,r.section_id,r.parent_id,r.sort_key) IS DISTINCT FROM (parent_list,sec,par,c->>'sortKey') OR tag_ids IS DISTINCT FROM ARRAY(SELECT tag_id FROM todo_v3.task_tags WHERE workspace_id=w AND task_id=target ORDER BY tag_id) OR dependency_ids IS DISTINCT FROM ARRAY(SELECT dependency_id FROM todo_v3.task_dependencies WHERE workspace_id=w AND task_id=target ORDER BY dependency_id) THEN
-      UPDATE todo_v3.tasks SET list_id=parent_list,section_id=sec,parent_id=par,sort_key=c->>'sortKey',revision=revision+1,updated_at=now_at WHERE workspace_id=w AND id=target RETURNING * INTO r;
+      UPDATE todo_v3.tasks SET list_id=parent_list,section_id=sec,parent_id=par,sort_key=c->>'sortKey',custom_stage_id=CASE WHEN list_id<>parent_list THEN NULL ELSE custom_stage_id END,revision=revision+1,updated_at=now_at WHERE workspace_id=w AND id=target RETURNING * INTO r;
       DELETE FROM todo_v3.task_tags WHERE workspace_id=w AND task_id=target AND NOT(tag_id=ANY(tag_ids)); INSERT INTO todo_v3.task_tags SELECT w,target,unnest(tag_ids) ON CONFLICT DO NOTHING;
       DELETE FROM todo_v3.task_dependencies WHERE workspace_id=w AND task_id=target AND NOT(dependency_id=ANY(dependency_ids)); INSERT INTO todo_v3.task_dependencies SELECT w,target,unnest(dependency_ids) ON CONFLICT DO NOTHING;
       change:=todo_v3.task_json(r);

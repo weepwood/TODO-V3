@@ -1178,6 +1178,38 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await workflow.getByText(/ · 已撤销/).waitFor();
     console.log('V3_REACT_ORIGINAL_WORKFLOW_OK '+engine.name());
 
+    // Original status configuration and detail selector against authority.
+    await page.getByRole('button',{name:'UI Project',exact:true}).click();
+    await page.getByRole('button',{name:'编辑清单状态',exact:true}).click();
+    const statusDialog=page.getByRole('dialog',{name:'UI Project · 自定义状态',exact:true});
+    await statusDialog.getByRole('button',{name:'添加状态',exact:true}).click();
+    await statusDialog.getByLabel('状态名称 1',{exact:true}).fill('V3 reviewing');
+    await statusDialog.getByRole('button',{name:'保存状态配置',exact:true}).click();
+    await statusDialog.waitFor({state:'hidden'});
+    await syncUi();
+    const statusFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,list=(await app.listCatalog('list')).find(l=>l.name==='UI Project'),taskId=crypto.randomUUID();
+     await app.execute({type:'task.create',id:taskId,listId:list.id,title:'V3 custom status fixture',notes:'',priority:0});
+     return {taskId,listId:list.id,id:list.statusConfig.rows[0].id};
+    });
+    await syncUi();
+    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).click();
+    await page.getByRole('combobox',{name:'状态',exact:true}).click();
+    await page.getByRole('option',{name:'V3 reviewing',exact:true}).click();
+    await syncUi();
+    let statusRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);
+    assert.equal(statusRow.status,'pending');assert.equal(statusRow.customStage.id,statusFixture.id);
+    await page.getByRole('button',{name:'编辑清单状态',exact:true}).click();
+    await statusDialog.getByRole('button',{name:'删除状态 1',exact:true}).click();
+    page.once('dialog',d=>d.accept());await statusDialog.getByRole('button',{name:'保存状态配置',exact:true}).click();
+    await statusDialog.waitFor({state:'hidden'});
+    await syncUi();
+    statusRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);
+    assert.equal(statusRow.stage,'doing');assert.equal(statusRow.customStage,undefined);assert.equal(statusRow.status,'pending');
+    assert.match(await page.getByRole('combobox',{name:'状态',exact:true}).innerText(),/进行中/);
+    await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    console.log('V3_REACT_ORIGINAL_CUSTOM_STATUS_OK '+engine.name());
+
     // Once the first application closes, another tab can acquire its lease.
     await page.evaluate(()=>window.ui.close());const replacement=await context.newPage();await init(replacement);await mount(replacement);
     await replacement.getByRole('button',{name:'UI Project',exact:true}).waitFor();
@@ -1534,6 +1566,19 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal((await t.push(request(13018,{type:'task.reopen',id:task,baseRevision:'7'}))).entityRevision,'8');
     const clearedProgress=await t.push(request(13019,{type:'task.patch',id:task,baseRevision:'8',patch:{manualProgress:null}}));assert.equal(clearedProgress.entityRevision,'9');
     assert.equal(Object.hasOwn((await t.bootstrap()).rows.find(r=>r.id===task),'manualProgress'),false);
+    {
+    const custom={id:'custom:'+id(13020),name:'Reviewing',stage:'doing',color:'#6784da'},config={rows:[custom],defaultId:null};
+    const configure=await t.push(request(13020,{type:'list.statusConfig',id:ls,baseRevision:'1',config,members:[]}));assert.equal(configure.entityRevision,'2');
+    const bind=await t.push(request(13021,{type:'task.stage',id:task,baseRevision:'9',listRevision:'2',value:custom.id}));assert.equal(bind.entityRevision,'10');
+    const bound=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(bound.status,'pending');assert.equal(bound.stage,'doing');assert.equal(bound.customStage.id,custom.id);
+    const rejected=await t.push(request(13022,{type:'list.statusConfig',id:ls,baseRevision:'2',config:{rows:[],defaultId:null},members:[]}));assert.equal(rejected.status,'conflict');assert.equal(rejected.cursor,bind.cursor);
+    const migration=request(13023,{type:'list.statusConfig',id:ls,baseRevision:'2',config:{rows:[],defaultId:null},members:[{id:task,baseRevision:'10'}]});
+    const migrated=await t.push(migration);assert.equal(migrated.entityRevision,'3');
+    const frame=(await t.pull(bind.cursor,1)).commits[0];assert.equal(frame.changes.length,2);
+    const reverted=frame.changes.find(r=>r.id===task);assert.equal(reverted.customStage,undefined);assert.equal(reverted.stage,'doing');assert.equal(reverted.revision,'11');assert.equal(reverted.status,'pending');
+    assert.deepEqual(await t.push(migration),migrated);
+    console.log('V3_CUSTOM_STATUS_MIGRATION_OK');
+    }
     console.log('V3_MANUAL_PROGRESS_OK');
     console.log('V3_STRICT_TASK_PATCH_OK');
     console.log('V3_MIXED_TRANSACTION_OK');

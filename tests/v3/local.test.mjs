@@ -1171,3 +1171,53 @@ test('V3 checklist progress uses all pages, not the currently displayed 100 rows
  await repo.execute(op(2305),{type:'checklist.edit',id:children[0].id,baseRevision:'1',text:children[0].text,done:true,sortKey:children[0].sortKey},at);
  assert.deepEqual((await repo.taskDetail(task.id)).checklistSummary,{total:205,done:106});
 }));
+
+test('V3 list statuses use stable identity and atomic fallback for pending, completed and deleted tasks',()=>use(async(repo,store)=>{
+ const {effectiveStatus}=await import('../../src/core/v3/task-status.ts');
+ const custom={id:'custom:'+id(2500),name:'Review',stage:'doing',color:'#6784da'},config={rows:[custom],defaultId:null};
+ let version=(await repo.taskWorkspace(null)).viewVersion;
+ const create=await repo.statusMigration(list.id,config,version);
+ assert.deepEqual(create.members,[]);
+ const configured=await repo.execute(op(2500),create,at,'application',version);
+ const configuredList=await repo.find(list.id);
+ await repo.receiveReceipt(ack(configured,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configuredList]});
+ const stage={type:'task.stage',id:task.id,baseRevision:'1',listRevision:'2',value:custom.id};
+ await assert.rejects(repo.execute(op(2501),{...stage,listRevision:'1'},at),/status-config-conflict/);
+ const change=await repo.execute(op(2501),stage,at),bound=await repo.find(task.id);
+ assert.equal(bound.status,'pending');assert.equal(bound.stage,'doing');assert.equal(effectiveStatus(bound,configuredList).name,'Review');assert.equal(await repo.pointsBalance(),0);
+ await repo.receiveReceipt(ack(change,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[bound]});
+ const completed={...bound,id:id(2501),status:'completed',completedAt:at},deleted={...bound,id:id(2502),status:'deleted',deletedAt:at};
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...completed,revision:'1'},{...deleted,revision:'1'}]});
+ version=(await repo.taskWorkspace(null)).viewVersion;
+ const migration=await repo.statusMigration(list.id,{rows:[],defaultId:null},version);
+ assert.equal(migration.members.length,3);
+ await assert.rejects(repo.execute(op(2502),{...migration,members:migration.members.slice(1)},at),/status-membership-conflict/);
+ store.failNext();await assert.rejects(repo.execute(op(2502),migration,at),/injected/);
+ assert.equal((await repo.find(task.id)).customStage.id,custom.id);
+ const invalidList={...configuredList,revision:'3'};delete invalidList.statusConfig;
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[invalidList]}),/invalid task binding/);
+ const applied=await repo.execute(op(2502),migration,at),rows=await Promise.all([list.id,task.id,completed.id,deleted.id].map(id=>repo.find(id)));
+ assert.equal(rows[0].statusConfig,undefined);for(const r of rows.slice(1)){assert.equal(r.customStage,undefined);assert.equal(r.stage,'doing')}
+ assert.equal(rows[2].status,'completed');assert.equal(rows[3].status,'deleted');
+ await repo.receiveReceipt(ack(applied,'4','3'));await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:rows});
+ assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 custom status default, rename, cross-list move and invalid values preserve lifecycle',()=>use(async repo=>{
+ const {effectiveStatus}=await import('../../src/core/v3/task-status.ts');
+ const custom={id:'custom:'+id(2510),name:'Queued',stage:'todo',color:'#778396'};
+ const config={rows:[custom],defaultId:custom.id};
+ const list2={...list,id:id(2511),name:'Other'};
+ const configured={...list,revision:'2',statusConfig:config};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configured,list2]});
+ assert.equal(effectiveStatus(task,configured).id,custom.id);
+ const cmd={type:'task.stage',id:task.id,baseRevision:'1',listRevision:'2',value:custom.id};
+ const stage=await repo.execute(op(2510),cmd,at),bound=await repo.find(task.id);
+ await repo.receiveReceipt(ack(stage,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[bound]});
+ const renamed={...configured,revision:'3',statusConfig:{...config,rows:[{...custom,name:'Ready'}]}};
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[renamed]});
+ assert.equal(effectiveStatus(bound,renamed).name,'Ready');
+ await repo.execute(op(2511),{type:'task.organize',id:task.id,baseRevision:'2',listId:list2.id,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:task.sortKey},at);
+ const moved=await repo.find(task.id);assert.equal(moved.customStage,undefined);assert.equal(effectiveStatus(moved,list2).id,'todo');assert.equal(moved.status,'pending');
+ for(const invalid of [{rows:[{...custom,name:'已完成'}],defaultId:null},{rows:[custom,custom],defaultId:null},{rows:[{...custom,stage:'doing'}],defaultId:custom.id}])assert.throws(()=>validateCommand({type:'list.statusConfig',id:list.id,baseRevision:'3',config:invalid,members:[]}));
+}));

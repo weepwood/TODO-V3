@@ -313,3 +313,12 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 待授权数据库升级源码 supabase/schema/v3/task-progress-upgrade.sql 在上一 task-patch-upgrade.sql 后执行，新增 nullable manual_progress 列及约束，替换既有 task_json、life_apply、push；不增加角色权限、RLS 策略、公开端点。已部署基线依次应用三个本地升级脚本后与全新 schema 的相关函数逐字比较一致。旧 V3 客户端严格校验任务行，收到新 manualProgress 字段将拒绝；正式发布前必须协调客户端、Edge Function 与 SQL 版本，禁止未经验证混用。本轮未部署 Supabase；changelog.md 无法读取，参考现有 RLS 官方文档，未宣称完成最新版变更核对或云端 advisor 验收。
 - 新增2项 SQLite 测试：进度取值与回滚、100%生命周期/积分隔离、完成后拒绝编辑、重开/清除和无变化；205项检查项跨页与编辑后的完整汇总。首次测试同游标不同快照被正确拒绝，修正合成 fixture 的游标，未修改验证约束。实际 PostgreSQL/HTTP 验证进度设置、非法值、完成状态围栏、重开清空，完成后重复重置与五设备收敛；Chromium/WebKit 验证原版进度弹层、八属性离线原子保存、重载及同步。
 - 完整 sh tests/v3/check-all.sh exit 0（150.10s）：537/537常规、71/71 V3本地及容量、1/1 PostgreSQL/HTTP 综合、五设备 cursor90/40行、39/39 Rust已执行（6项既有 ignored）、1/1双浏览器 Pages 恢复隔离；TS、架构、Deno cached-only、Web 构建均通过。既有构建资源块警告不影响通过。未运行独立原版进度 E2E、真实 OAuth、原生真机或云端。门禁仍0/15完整、15部分接入；本地提交，不推送、不合并、不发布。
+
+## V3 清单自定义状态与原子回退迁移
+
+- 清单可选 statusConfig，最多12个状态；稳定 custom:UUID 身份、唯一名称、固定颜色、todo/doing 分类与默认待处理状态。任务可选 stage（doing，缺省 todo）及 customStage（清单ID和状态ID）。task.stage 校验任务和清单双版本，仅待处理任务可改阶段；完成/积分/依赖和重复任务合同独立，阶段不会替代完成。移动清单清除旧自定义绑定，保留基础阶段。新任务与重复实例默认基础待处理，展示按所在清单默认配置解析。
+- list.statusConfig 是独立多实体命令，明确列出失效绑定任务及其 revision，最多100个受影响任务；本机预览扫描最多10000项（包含完成和回收站任务），超限拒绝，不分批偷偷应用。所有成员须确认、无未决操作，提交时重算完整成员并核对版本。PostgreSQL 在工作空间锁下比较权威成员及版本后写入清单和任务，同一提交帧清除失效绑定并保留各自基础阶段；失败不进行部分迁移。跨页本地扫描保持有界内存，接收配置变更的提交时另行分批检查完整已确认工作空间，拒绝留下悬空绑定；大工作区配置修改性能尚待专项验证。
+- 复用原版 TaskStatusSettings、SmartSelect 与状态标签，通过注入 V3 预览/执行端口保留现有 V2 默认行为。V3 在清单工作台编辑配置、迁移前显示受影响数并确认，详情选择状态，列表按已读取的清单配置展示；其他清单未加载时不猜测标签。尚未接入完整原版看板、自动化状态条件/动作、模块开关、独立规划时间块和计划锁定。
+- 待部署 task-status-upgrade.sql 在 task-progress-upgrade.sql 后执行，新增 lists.status_config、tasks.pending_stage、tasks.custom_stage_id，更新私有序列化及 push，私有校验函数撤销 PUBLIC 执行，仅授予既有后端角色；未扩大表权限、RLS 或公开端点。隔离已部署基线加四个升级与全新安装相关函数逐字一致。旧 V3 客户端严格校验新增字段，正式发布需协同 SQL、Edge Function、客户端版本；未操作真实 Supabase。官方 RLS 文档可读取，changelog.md 未能获取，未进行真实云端 advisor 验收。
+- 新增2项本地专项：稳定状态身份与全部生命周期回退、成员遗漏及故障回滚、拒绝非法权威配置帧、默认值/重命名/跨清单移动、非法配置。实际 Chromium/WebKit 原版配置弹窗与详情状态选择、权威同步、删除状态及回退均通过；PostgreSQL 校验成员遗漏、单帧迁移与幂等重试。首次集成测试变量重名导致未启动，修正局部作用域；原版 V2 QA 首次因缺少隔离参数未启用功能，补齐合成环境后通过，重新恢复标准构建。
+- 回归分步完成：537/537常规、73/73 V3本地及容量、1/1 PostgreSQL/HTTP综合（五设备cursor90/40行、双浏览器）、39/39 Rust已执行（6项既有ignored）、1/1 Pages恢复隔离、1/1原版V2状态及看板QA专项；TypeScript、架构、Deno cached-only、标准Web构建通过。既有大资源块警告保留。未进行真实 OAuth、原生真机或云端验收。0/15完整、15部分接入；不推送、不合并、不发布。

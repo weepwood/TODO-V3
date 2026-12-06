@@ -48,6 +48,7 @@ CREATE POLICY backend_receipts ON todo_v3.receipts TO todo_v3_backend USING(true
 CREATE POLICY backend_commits ON todo_v3.commits TO todo_v3_backend USING(true) WITH CHECK(true);
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA todo_v3 TO todo_v3_backend;
 REVOKE EXECUTE ON FUNCTION todo_v3.compact(uuid,bigint),todo_v3.purge_task(uuid,uuid,bigint),todo_v3.redact_revoked_receipts(uuid,uuid,integer),todo_v3.retire_attachment(uuid,uuid,bigint),todo_v3.pending_attachment_gc(uuid,integer),todo_v3.complete_attachment_gc(uuid,uuid,text) FROM todo_v3_backend;
+REVOKE EXECUTE ON FUNCTION todo_v3.valid_status_config(jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer) TO todo_v3_backend;
 COMMIT;
