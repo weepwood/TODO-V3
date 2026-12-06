@@ -914,6 +914,7 @@ test('V3 local goal preferences are account-scoped and cannot read legacy task s
  const a=accountUiPreferences(id(1),storage),b=accountUiPreferences(id(2),storage);
  a.setItem('todo-period-goals-v1','{}');assert.equal(b.getItem('todo-period-goals-v1'),null);
  assert.equal(values.has('todo-period-goals-v1'),false);
+ a.setItem('todo-weekly-hours-v1','[]');assert.equal(a.getItem('todo-weekly-hours-v1'),'[]');assert.equal(b.getItem('todo-weekly-hours-v1'),null);assert.equal(values.has('todo-weekly-hours-v1'),false);
  assert.throws(()=>a.getItem('todo-data-v2'),/unsupported UI preference/);
 });
 
@@ -1267,4 +1268,49 @@ test('V3 supplemental time blocks are queried across midnight and keyboard/gestu
  assert.throws(()=>blockCommand({...r,plan:{...plan,locked:true}},expected,{planMinutes:105},page.viewVersion),/已锁定/);
  const carry=await repo.planningPage({...query,day:'2026-12-05'});assert.equal(carry.tasks[0].id,task.id);
  const other=await repo.planningPage({...query,day:'2026-12-09'});assert.equal(other.tasks.length,0);
+}));
+
+test('V3 weekly capacity reads all lists, events, segments and exact instants; merges overlap across pages',()=>use(async(repo)=>{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const other={...list,id:id(2700),name:'Other'};
+ const filler=Array.from({length:205},(_,i)=>({...task,id:id(2800+i),title:'Unscheduled '+i}));
+ const scheduled={...task,revision:'2',start:{kind:'floating',dateTime:'2026-12-07T09:00'},plan:{minutes:60,segments:[{id:id(2701),dateTime:'2026-12-07T13:00',minutes:30}],locked:true}};
+ const busy={...task,id:id(2702),listId:other.id,start:{kind:'floating',dateTime:'2026-12-07T09:30'},durationMinutes:60,stage:'doing'};
+ const start=new Date('2026-12-07T10:00').toISOString(),end=new Date('2026-12-07T11:00').toISOString();
+ const event={kind:'calendar',id:id(2703),workspaceId:w,revision:'1',title:'Busy event',start:{kind:'instant',timestamp:start},end:{kind:'instant',timestamp:end},archived:false};
+ const allDay={...event,id:id(2704),start:{kind:'date',date:'2026-12-07'},end:{kind:'date',date:'2026-12-08'}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,other,scheduled,busy,event,allDay,...filler]});
+ const version=(await repo.taskWorkspace(null)).viewVersion,q={date:'2026-12-07',days:3,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,week:defaultWeek()};
+ const result=await repo.weeklyPlanning(q,version,+new Date('2026-12-07T08:00'));
+ assert.equal(result.examined,210);assert.equal(result.unresolved,0);
+ assert.equal(result.budgets[0].budget.capacity,540);assert.equal(result.budgets[0].budget.occupied,150);assert.equal(result.budgets[0].budget.remaining,390);
+ assert.equal(result.proposal.length,0);
+ const abort=new AbortController();abort.abort();await assert.rejects(repo.weeklyPlanning(q,version,Date.now(),abort.signal),/abort/i);
+ await repo.execute(op(2700),{type:'task.edit',id:task.id,baseRevision:'2',patch:{title:'Pending'}},at);
+ await assert.rejects(repo.weeklyPlanning(q,version,Date.now()),/view-changed/);
+ assert.match((await repo.weeklyPlanning(q,(await repo.taskWorkspace(null)).viewVersion,Date.now())).blocked,/先同步/);
+}));
+
+test('V3 weekly reflow keeps fixed intervals, checks deadline and revalidates an atomic proposal',()=>use(async(repo,store)=>{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const fixed={...task,id:id(2750),start:{kind:'floating',dateTime:'2026-12-07T09:00'},plan:{minutes:60,segments:[],locked:true}};
+ const a={...task,revision:'2',title:'A',priority:3,start:{kind:'floating',dateTime:'2026-12-07T09:00'},deadline:{kind:'floating',dateTime:'2026-12-07T12:00'}};
+ const b={...task,id:id(2751),title:'B',start:{kind:'floating',dateTime:'2026-12-07T09:00'},deadline:{kind:'date',date:'2026-12-07'}};
+ const impossible={...task,id:id(2752),title:'Keep original',start:{kind:'floating',dateTime:'2026-12-07T09:00'},deadline:{kind:'floating',dateTime:'2026-12-07T09:15'}};
+ const linked={...task,id:id(2753),start:{kind:'floating',dateTime:'2026-12-07T09:30'},dependsOn:[fixed.id]};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,a,b,fixed,impossible,linked]});
+ const q={date:'2026-12-07',days:3,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,week:defaultWeek()},version=(await repo.taskWorkspace(null)).viewVersion,clock=new Date('2026-12-07T08:00').toISOString();
+ const model=await repo.weeklyPlanning(q,version,Date.parse(clock));
+ assert.deepEqual(model.proposal.map(r=>[r.id,r.to]),[[a.id,'10:00'],[b.id,'10:30']]);
+ await assert.rejects(repo.executeWeeklyReflow(q,[{...model.proposal[0],to:'09:00'},model.proposal[1]],version,op(2750),clock),/预览已变化/);
+ store.failNext();await assert.rejects(repo.executeWeeklyReflow(q,model.proposal,version,op(2750),clock),/injected/);
+ assert.deepEqual(await repo.find(a.id),a);
+ const request=await repo.executeWeeklyReflow(q,model.proposal,version,op(2750),clock);
+ assert.equal(request.command.type,'transaction.apply');assert.equal(request.command.commands.length,2);
+ const changed=[await repo.find(a.id),await repo.find(b.id)];
+ assert.equal(changed[0].start.dateTime,'2026-12-07T10:00');assert.equal(changed[1].start.dateTime,'2026-12-07T10:30');
+ for(const row of [fixed,impossible,linked])assert.deepEqual(await repo.find(row.id),row);
+ await repo.receiveReceipt(ack(request,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:changed});
+ assert.equal((await repo.status()).pending.length,0);
+ await assert.rejects(repo.executeWeeklyReflow(q,model.proposal,version,op(2751),clock),/view-changed/);
 }));

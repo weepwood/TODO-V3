@@ -1,3 +1,6 @@
+import WeeklyPlanner from '../../../components/WeeklyPlanner.jsx';
+import type {WeeklyQuery,Move} from '../../../core/v3/weekly-planning.ts';
+import type {UiPreferences} from './ui-preferences.ts';
 import TimeBlocks from '../../../time-blocks.jsx';
 import {blockProjection,blockCommand} from '../../../core/v3/plan-blocks.ts';
 import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
@@ -21,12 +24,14 @@ function EventEditor({row,disabled,save,cancel}:{row:CalendarRow;disabled:boolea
   <div className="v3-actions"><button className="primary" disabled={disabled||!title.trim()||title.trim()===row.title}>保存事件标题</button><button type="button" className="secondary" onClick={cancel}>取消</button></div>
  </form>;
 }
-export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirty}:{app:V3Application;mode:PlanningMode;version:Cursor;lists:ListRow[];busy:boolean;run:Run;onOpen:(id:EntityId)=>void;onDirty:(dirty:boolean)=>void}){
+export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirty,preferences}:{app:V3Application;mode:PlanningMode;version:Cursor;lists:ListRow[];busy:boolean;run:Run;onOpen:(id:EntityId)=>void;onDirty:(dirty:boolean)=>void;preferences:UiPreferences}){
  const [anchor,setAnchor]=useState(()=>browseQuery().day),[listId,setListId]=useState<EntityId|null>(null);
  const [timeZone,setZone]=useState(()=>browseQuery().timeZone);
  const [tokens,setTokens]=useState<(PlanningToken|null)[]>([null]),[data,setPageResult]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const [editEvent,setEditEvent]=useState<CalendarRow|null>(null),[eventTitle,setEventTitle]=useState(''),[eventStart,setEventStart]=useState(anchor),[eventEnd,setEventEnd]=useState(()=>shiftDay(anchor,1));
- const dirty=!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
+ const [weekly,setWeekly]=useState(false);
+ const weeklyLoad=useMemo(()=>(q:WeeklyQuery,v:string,now:number,signal:AbortSignal)=>app.weeklyPlanning(q,v as Cursor,now,signal),[app]);
+ const dirty=weekly||!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty,onDirty]);
  const query=useMemo<PlanningQuery>(()=>({mode,day:anchor,timeZone,listId}),[mode,anchor,timeZone,listId]);
  const days=useMemo(()=>planningDays(query),[query]),day=useMemo(()=>dayProjector(timeZone),[timeZone]);
@@ -62,6 +67,8 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   <div className="v3-actions"><button className="secondary" onClick={()=>move(-1)} aria-label="上一时间范围">‹</button><input type="date" aria-label="规划日期" value={anchor} onChange={e=>jump(e.target.value)}/><button className="secondary" onClick={()=>move(1)} aria-label="下一时间范围">›</button><button className="secondary" onClick={()=>jump(browseQuery().day)}>回到今天</button>
    <select aria-label="规划清单" value={listId??''} onChange={e=>{if(!permitEvent())return;setEditEvent(null);setPageResult(null);setListId((e.target.value||null) as EntityId|null);setTokens([null])}}><option value="">所有清单</option>{listId&&!lists.some(l=>l.id===listId)&&<option value={listId}>当前清单</option>}{lists.map(l=><option value={l.id} key={l.id}>{l.name}</option>)}</select>
   </div>
+  {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button>}
+  {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
   <p className="muted">{mode==='board'?'按待办/已完成分组；每列仅显示当前读取批次。':mode==='matrix'?'重要：中、高优先级；紧急：截止日期不晚于所选日期。未设截止视为不紧急。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}

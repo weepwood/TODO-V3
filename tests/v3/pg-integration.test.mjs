@@ -1242,6 +1242,48 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await timeline.getByRole('button',{name:'移动时间 V3 custom status fixture · 补充段 10:15',exact:true}).count(),0);
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     console.log('V3_REACT_ORIGINAL_TIME_BLOCKS_OK '+engine.name());
+    // The full planner ignores the selected list filter for occupancy.
+    // Use a future Friday far outside all other synthetic fixtures.
+    const weeklyFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,d=new Date('2090-01-01T12:00');while(d.getDay()!==5)d.setDate(d.getDate()+1);
+     const civil=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+     const friday=civil(d);d.setDate(d.getDate()+3);const monday=civil(d);
+     const listId=crypto.randomUUID(),other=crypto.randomUUID(),fixed=crypto.randomUUID(),a=crypto.randomUUID(),b=crypto.randomUUID(),event=crypto.randomUUID();
+     await app.execute({type:'list.create',id:listId,name:'Weekly candidates'});
+     await app.execute({type:'list.create',id:other,name:'Weekly blockers'});
+     for(const [id,l,title,priority] of [[fixed,other,'Weekly fixed',0],[a,listId,'Weekly priority',3],[b,listId,'Weekly normal',0]]){
+      await app.execute({type:'task.create',id,listId:l,title,notes:'',priority});
+      await app.execute({type:'task.schedule',id,baseRevision:'1',start:{kind:'floating',dateTime:friday+'T09:00'},deadline:null,durationMinutes:30});
+     }
+     await app.execute({type:'task.plan',id:fixed,baseRevision:'2',plan:{minutes:540,segments:[],locked:true}});
+     await app.execute({type:'calendar.create',id:event,title:'Weekly appointment',start:{kind:'instant',timestamp:new Date(monday+'T09:00').toISOString()},end:{kind:'instant',timestamp:new Date(monday+'T10:00').toISOString()}});
+     return {friday,monday,listId,fixed,a,b};
+    });
+    await syncUi();
+    await daily.getByLabel('规划日期').fill(weeklyFixture.friday);
+    await daily.getByLabel('规划清单').selectOption(weeklyFixture.listId);
+    await daily.getByRole('button',{name:'工作周与多日重排',exact:true}).click();
+    const weekDialog=page.getByRole('dialog',{name:'工作周与多日重排',exact:true});
+    const capacity=weekDialog.getByLabel('多日容量',{exact:true});
+    await capacity.getByText('剩余 0 / 540 分钟',{exact:true}).waitFor();
+    assert.ok(await capacity.getByText('剩余 480 / 540 分钟',{exact:true}).isVisible());
+    assert.equal(await capacity.getByText('休息日',{exact:true}).count(),2);
+    await weekDialog.getByRole('button',{name:'保存工作周',exact:true}).click();
+    await weekDialog.getByText('工作周已保存',{exact:true}).waitFor();
+    await weekDialog.getByRole('button',{name:'预览多日重排',exact:true}).click();
+    const proposal=weekDialog.getByLabel('多日重排预览',{exact:true});
+    await proposal.getByText('Weekly priority',{exact:true}).waitFor();
+    assert.match(await proposal.innerText(),new RegExp(weeklyFixture.monday+' 10:00'));
+    assert.match(await proposal.innerText(),new RegExp(weeklyFixture.monday+' 10:30'));
+    await weekDialog.getByRole('button',{name:'确认多日重排',exact:true}).click();await weekDialog.waitFor({state:'hidden'});
+    await syncUi();
+    const weeklyAuthority=(await remote.bootstrap()).rows;
+    assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.a).start.dateTime,weeklyFixture.monday+'T10:00');
+    assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.b).start.dateTime,weeklyFixture.monday+'T10:30');
+    assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.fixed).start.dateTime,weeklyFixture.friday+'T09:00');
+    assert.equal(weeklyAuthority.find(r=>r.id===weeklyFixture.fixed).plan.minutes,540);
+    console.log('V3_REACT_ORIGINAL_WEEKLY_PLANNING_OK '+engine.name());
+
     }
 
 
