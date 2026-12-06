@@ -16,22 +16,40 @@ psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE v3_untrusted NOLOGIN NOBYPASSRLS; CRE
 # Validate the actual deployed migration plus the pending additive upgrade.
 # This never connects to the cloud and does not alter migration history.
 psql -X -1 -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/migrations/20261205192020_todo_v3_initial_cloud_schema.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/device-management-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-patch-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-progress-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-status-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-plan-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-plan-start-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/task-period-child-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/checklist-lifecycle-upgrade.sql"
-psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/checklist-window-upgrade.sql"
+psql -X -qAt -v ON_ERROR_STOP=1 -v gateway=todo_v3_sync -f "$(dirname "$0")/epoch2-legacy-seed.sql" > "$base/legacy-seed"
+psql -X -qAt -v ON_ERROR_STOP=1 -v gateway=todo_v3_sync -f "$(dirname "$0")/epoch2-legacy-probe.sql" > "$base/legacy-probe"
+grep -q 'Legacy confirmed task' "$base/legacy-probe"
+node "$(dirname "$0")/../../scripts/build-v3-epoch2-upgrade.mjs" > "$base/epoch2.sql"
+# Applying the upgrade without a committed maintenance fence must fail closed.
+if psql -X -v ON_ERROR_STOP=1 -f "$base/epoch2.sql" > "$base/no-fence.log" 2>&1; then echo 'upgrade accepted without fence' >&2; exit 1; fi
+grep -q 'maintenance fence or initial schema required' "$base/no-fence.log"
+psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/sync-epoch2-maintenance.sql"
+if psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/device-management-upgrade.sql" > "$base/standalone.log" 2>&1; then echo 'standalone upgrade accepted' >&2; exit 1; fi
+grep -q 'use the fenced epoch2 upgrade bundle' "$base/standalone.log"
+if psql -X -qAt -v ON_ERROR_STOP=1 -v gateway=todo_v3_sync -f "$(dirname "$0")/epoch2-legacy-probe.sql" > "$base/old-fenced.log" 2>&1; then echo 'legacy RPC accepted in maintenance' >&2; exit 1; fi
+grep -q 'permission denied' "$base/old-fenced.log"
+
+# Inject a late failure after every upgrade step, before commit. The initial
+# schema and previously committed maintenance fence must survive rollback.
+sed '$i\
+SELECT 1/0;\
+' "$base/epoch2.sql" > "$base/epoch2-failure.sql"
+if psql -X -v ON_ERROR_STOP=1 -f "$base/epoch2-failure.sql" > "$base/rollback.log" 2>&1; then echo 'injected failure did not abort' >&2; exit 1; fi
+grep -q 'division by zero' "$base/rollback.log"
+test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT NOT has_function_privilege('service_role','public.todo_v3_sync(uuid,text,jsonb)','EXECUTE') AND to_regprocedure('public.todo_v3_sync_epoch2(uuid,text,jsonb)') IS NULL AND NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='todo_v3' AND table_name='tasks' AND column_name='task_period')")" = t
+echo V3_EPOCH2_MAINTENANCE_ROLLBACK_OK
+psql -X -v ON_ERROR_STOP=1 -f "$base/epoch2.sql"
+psql -X -qAt -v ON_ERROR_STOP=1 -v gateway=todo_v3_sync_epoch2 -f "$(dirname "$0")/epoch2-legacy-probe.sql" > "$base/epoch2-probe"
+cmp "$base/legacy-probe" "$base/epoch2-probe"
+echo V3_EPOCH2_EXISTING_DATA_RECEIPT_OK
 # Fresh installations must expose exactly the same new gateway and roster.
 psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE v3_fresh"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/core.sql"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/backend-role.sql"
 PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/edge-gateway.sql"
+PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/sync-epoch2-gateway.sql"
 for db in postgres v3_fresh; do
- PGDATABASE="$db" psql -X -At -v ON_ERROR_STOP=1 -c "SELECT pg_get_functiondef('todo_v3.valid_execution_period(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_task_plan(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_status_config(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.list_json(todo_v3.lists)'::regprocedure); SELECT pg_get_functiondef('todo_v3.life_apply(uuid,uuid,jsonb,timestamp with time zone)'::regprocedure); SELECT pg_get_functiondef('todo_v3.task_json(todo_v3.tasks)'::regprocedure); SELECT pg_get_functiondef('todo_v3.push(uuid,jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync(uuid,text,jsonb)'::regprocedure);" > "$base/$db.functions"
+ PGDATABASE="$db" psql -X -At -v ON_ERROR_STOP=1 -c "SELECT pg_get_functiondef('todo_v3.valid_execution_period(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_task_plan(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_status_config(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.list_json(todo_v3.lists)'::regprocedure); SELECT pg_get_functiondef('todo_v3.life_apply(uuid,uuid,jsonb,timestamp with time zone)'::regprocedure); SELECT pg_get_functiondef('todo_v3.task_json(todo_v3.tasks)'::regprocedure); SELECT pg_get_functiondef('todo_v3.push(uuid,jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync(uuid,text,jsonb)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync_epoch2(uuid,text,jsonb)'::regprocedure);" > "$base/$db.functions"
 done
 cmp "$base/postgres.functions" "$base/v3_fresh.functions"
 echo V3_DEPLOYED_SCHEMA_UPGRADE_PARITY_OK

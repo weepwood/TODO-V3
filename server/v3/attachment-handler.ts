@@ -1,3 +1,4 @@
+import {readSyncEpochRoute,SYNC_UPGRADE_REQUIRED} from '../../src/core/v3/sync-epoch.ts';
 import {canonical,uuid,validateRow} from '../../src/core/v3/contracts.ts';
 import type {AttachmentRow,EntityId} from '../../src/core/v3/contracts.ts';
 import {checkScope} from '../../src/services/v3/transport.ts';
@@ -25,7 +26,8 @@ export function createAttachmentHandler(objects:PrivateAttachmentObjects,authori
   if(!actor)return json(401,'unauthorized');
   let scope:Scope,id:EntityId,writing:boolean;
   try{
-   const u=new URL(req.url),route=u.pathname.split('/').at(-1),q=u.searchParams;
+   const u=new URL(req.url),route=readSyncEpochRoute(u.pathname),q=u.searchParams;
+   if(route===null)return json(426,SYNC_UPGRADE_REQUIRED);
    if(route!=='attachment-upload'&&route!=='attachment-download')return json(404,'not-found');
    if([...q.keys()].sort().join(',')!=='attachmentId,deviceId,generation,workspaceId')throw Error('invalid query');
    const s={workspaceId:q.get('workspaceId'),deviceId:q.get('deviceId'),generation:q.get('generation')};checkScope(s);scope=s;id=uuid(q.get('attachmentId'),'entity');writing=route==='attachment-upload';

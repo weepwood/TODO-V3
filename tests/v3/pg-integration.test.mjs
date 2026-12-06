@@ -31,17 +31,18 @@ function sql(statement,backend=false){
  try{return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',(backend?'SET ROLE todo_v3_backend; ':'')+statement],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}catch(e){if(/device or membership unauthorized|unknown workspace|permission denied|attachment unavailable/.test(String(e.stderr)))throw new AccessDenied('forbidden');if(/\b22023\b/.test(String(e.stderr)))throw new InvalidDatabaseRequest(String(e.stderr));throw Error(String(e.stderr))}
 }
 const pgJson=(statement)=>JSON.parse(sql(statement,true));
+const gateway=(actor,action,payload)=>JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_sync_epoch2('+[actor,action,JSON.stringify(payload)].map(q).join(',')+'::jsonb)'));
 const db={
- async devices(actor,s,after,limit){return pgJson('SELECT todo_v3.device_page('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+(after===null?'NULL':q(after)+'::uuid')+','+limit+')')},
- async schedule(actor,s){return pgJson('SELECT todo_v3.schedule_due('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint)')},
- async connectAccount(actor,d){return pgJson('SELECT todo_v3.connect_account('+[actor,d].map(q).join(',')+')')},
- async handshake(actor,input){return pgJson('SELECT todo_v3.handshake('+[actor,input.workspaceId,input.deviceId].map(q).join(',')+','+(input.createWorkspace?'true':'false')+')')},
- async revoke(actor,s,target){sql('SELECT todo_v3.revoke_device('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+q(target)+')',true)},
- async bootstrapPage(actor,s,expected,afterId,limit){return pgJson('SELECT todo_v3.bootstrap_page('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+(expected===null?'NULL':q(expected)+'::bigint')+','+(afterId===null?'NULL':q(afterId)+'::uuid')+','+limit+')')},
- async bootstrap(actor,s){return pgJson('SELECT todo_v3.bootstrap('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint)')},
- async push(actor,o){try{return pgJson('SELECT todo_v3.push('+q(actor)+','+q(JSON.stringify(o))+'::jsonb)')}catch(e){if(!(e instanceof AccessDenied))console.error('synthetic command error',o.command.type,String(e.message));throw e}},
- async ack(actor,s,cursor){sql('SELECT todo_v3.ack('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+q(cursor)+'::bigint)',true)},
- async pull(actor,s,cursor,limit){return pgJson('SELECT todo_v3.pull('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+q(cursor)+'::bigint,'+limit+')')}
+ async devices(actor,s,afterId,limit){return gateway(actor,'devices',{...s,afterId,limit})},
+ async schedule(actor,s){return gateway(actor,'schedule',s)},
+ async connectAccount(actor,deviceId){return gateway(actor,'connect-account',{protocolVersion:1,deviceId})},
+ async handshake(actor,input){return gateway(actor,'handshake',input)},
+ async revoke(actor,s,targetDeviceId){gateway(actor,'revoke',{...s,targetDeviceId})},
+ async bootstrapPage(actor,s,expected,afterId,limit){return gateway(actor,'bootstrap-page',{...s,expected,afterId,limit})},
+ async bootstrap(actor,s){return gateway(actor,'bootstrap',s)},
+ async push(actor,o){try{return gateway(actor,'push',o)}catch(e){if(!(e instanceof AccessDenied))console.error('synthetic command error',o.command.type,String(e.message));throw e}},
+ async ack(actor,s,cursor){gateway(actor,'ack',{...s,cursor})},
+ async pull(actor,s,cursor,limit){return gateway(actor,'pull',{...s,cursor,limit})}
 };
 const ident=(n,space=w)=>({workspaceId:space,deviceId:dev(n),generation:'1'});
 test('real PostgreSQL, HTTP transport and five persistent SQLite devices converge',async()=>{
@@ -62,9 +63,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
  const binaryHandler=createAttachmentHandler({
   async get(key){const bytes=objectFixture.get(key)?.slice(0)??null;if(afterObjectRead){const hook=afterObjectRead;afterObjectRead=null;hook()}return bytes},
   async putIfAbsent(key,bytes){if(!objectFixture.has(key))objectFixture.set(key,bytes.slice(0));if(afterObjectWrite){const hook=afterObjectWrite;afterObjectWrite=null;await hook()}}
- },async(actor,scope,attachment,writing)=>pgJson('SELECT todo_v3.attachment_authorize('+[actor,scope.workspaceId,scope.deviceId].map(q).join(',')+','+q(scope.generation)+'::bigint,'+q(attachment)+','+writing+')'),verify,{
-  async begin(actor,s,target,token){return pgJson('SELECT todo_v3.begin_attachment_upload('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+[target,token].map(q).join(',')+')')},
-  async finish(actor,s,target,token){sql('SELECT todo_v3.finish_attachment_upload('+[actor,s.workspaceId,s.deviceId].map(q).join(',')+','+q(s.generation)+'::bigint,'+[target,token].map(q).join(',')+')',true)}
+ },async(actor,scope,attachmentId,writing)=>gateway(actor,'attachment-authorize',{...scope,attachmentId,writing}),verify,{
+  async begin(actor,s,attachmentId,reservation){return gateway(actor,'attachment-upload-begin',{...s,attachmentId,reservation})},
+  async finish(actor,s,attachmentId,reservation){gateway(actor,'attachment-upload-finish',{...s,attachmentId,reservation})}
  });
  let appDist=null;
  const authUser={id:user(20),aud:'authenticated',role:'authenticated',email:'v3-fixture@example.invalid',app_metadata:{provider:'email',providers:['email']},user_metadata:{},created_at:iso};
@@ -91,7 +92,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
    if(path==='/auth/v1/logout'){res.writeHead(204);res.end();return}
    if(req.method==='GET'&&req.url==='/'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><title>Isolated V3 test</title>');return}
    const body=Readable.toWeb(req),request=new Request('http://127.0.0.1'+req.url,{method:req.method,headers:req.headers,body,duplex:'half'});
-   const reply=await (path.startsWith('/functions/v1/todo-v3-sync/')?fixtureHandler(request):new URL(request.url).pathname.split('/').at(-1).startsWith('attachment-')?binaryHandler(request):handler(request));res.writeHead(reply.status,Object.fromEntries(reply.headers));res.end(Buffer.from(await reply.arrayBuffer()));
+   const reply=await (path.startsWith('/functions/v1/todo-v3-sync/')?fixtureHandler(request):new URL(request.url).pathname.split('/').at(-1).startsWith('epoch2-attachment-')?binaryHandler(request):handler(request));res.writeHead(reply.status,Object.fromEntries(reply.headers));res.end(Buffer.from(await reply.arrayBuffer()));
   }catch{res.writeHead(500);res.end()}
  });
  await new Promise(r=>http.listen(0,'127.0.0.1',r));
@@ -345,7 +346,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const badCalendar={type:'calendar.create',id:id(599),title:'invalid',start:day('2026-12-05'),end:day('2026-12-05')};
   assert.throws(()=>direct(599,badCalendar),/calendar end/);
   const rawCal={protocolVersion:1,...ident(1),operationId:op(599),predecessor:null,command:badCalendar};
-  assert.equal((await fetch(url.href+'/push',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify(rawCal)})).status,400);
+  assert.equal((await fetch(url.href+'/epoch2-push',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify(rawCal)})).status,400);
   assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(rawCal))+'::jsonb)',true),/invalid calendar range/);
   const templateFields={name:'Review',listId:id(1),title:'Draft review',notes:'Check details',priority:2,durationMinutes:45,points:0};
   await stage(502,{type:'template.create',id:template,...templateFields});
@@ -390,7 +391,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const remoteFiles=createV3AttachmentTransport(url,ident(2),async()=>'one');
   await assert.rejects(files.download(manifest),/404/);
   await assert.rejects(files.upload(manifest,new Blob(['wrong'])),/integrity/);
-  const uploadUrl=new URL(url.href+'/attachment-upload');
+  const uploadUrl=new URL(url.href+'/epoch2-attachment-upload');
   for(const [k,v] of Object.entries({...ident(1),attachmentId:attachment}))uploadUrl.searchParams.set(k,v);
   const rawUpload=(url,body)=>fetch(url,{method:'POST',headers:{authorization:'Bearer one','content-type':'application/octet-stream'},body});
   assert.equal((await rawUpload(uploadUrl,'wrong')).status,400);
@@ -494,7 +495,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   let pages=0,restarts=0,changed=false;
   const paged=createV3Transport(url,pageIdentity,async()=>'one',async(input,init)=>{
    const r=await fetch(input,init);
-   if(new URL(input).pathname.endsWith('/bootstrap-page')){
+   if(new URL(input).pathname.endsWith('/epoch2-bootstrap-page')){
     pages++;const body=await r.clone().json();if(body.status==='restart')restarts++;
     if(!changed&&body.status==='ok'&&body.next!==null){
      changed=true;
@@ -1596,9 +1597,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await assert.rejects(reader.push({protocolVersion:1,...ident(7),operationId:op(40),predecessor:null,command:{type:'list.create',id:id(40),name:'forbidden'}}),/403/);
   await assert.rejects(createV3Transport(url,ident(1),async()=>'bad').bootstrap(),/401/);
   assert.throws(()=>sql("SET ROLE v3_untrusted; SELECT * FROM todo_v3.tasks"),/forbidden|permission denied/);
-  const gateway='SELECT public.todo_v3_sync('+q(user(1))+",'bootstrap',"+q(JSON.stringify(ident(1)))+'::jsonb)';
-  assert.throws(()=>sql('SET ROLE authenticated; '+gateway),/forbidden|permission denied/);
-  assert.deepEqual(JSON.parse(sql('SET ROLE service_role; '+gateway)),final);
+  const legacyGateway='SELECT public.todo_v3_sync('+q(user(1))+",'bootstrap',"+q(JSON.stringify(ident(1)))+'::jsonb)';
+  const epochGateway=legacyGateway.replace('todo_v3_sync(','todo_v3_sync_epoch2(');
+  for(const role of ['anon','authenticated'])assert.throws(()=>sql('SET ROLE '+role+'; '+epochGateway),/forbidden|permission denied/);
+  assert.throws(()=>sql('SET ROLE service_role; '+legacyGateway),/forbidden|permission denied/);
+  assert.deepEqual(JSON.parse(sql('SET ROLE service_role; '+epochGateway)),final);
+  for(const route of ['connect-account','handshake','devices','revoke','push','schedule','bootstrap','bootstrap-page','pull','ack','attachment-upload','attachment-download','epoch3-push']){
+   const response=await fetch(url.href+'/'+route,{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify({...ident(1),cursor:final.cursor})});
+   assert.equal(response.status,426,route);assert.deepEqual(await response.json(),{error:'client-upgrade-required'});
+  }
+  assert.deepEqual(await transports[0].bootstrap(),final);
+  console.log('V3_EPOCH2_LEGACY_FENCE_OK');
   // Rollback and old-generation fence. Admin changes here are isolated fixture setup.
   sql("BEGIN; UPDATE todo_v3.devices SET revoked=true WHERE workspace_id="+q(w)+" AND device_id="+q(dev(5))+"; ROLLBACK");
   await transports[4].bootstrap();
@@ -1862,7 +1871,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // Malformed/nested payload fails closed at HTTP and database boundaries.
     const malformed=request(13005,{type:'transaction.apply',id:ls,commands:[members[0],members[0]]});
     assert.throws(()=>t.push(malformed),/duplicate transaction target/);
-    const raw=await fetch(url.href+'/push',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify(malformed)});
+    const raw=await fetch(url.href+'/epoch2-push',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify(malformed)});
     assert.equal(raw.status,400);
     assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(malformed))+'::jsonb)',true),/invalid transaction member/);
     assert.equal((await t.bootstrap()).cursor,head);
@@ -2018,7 +2027,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(updated.length,32);assert.equal(updated.find(r=>r.id===removed.id).status,'deleted');assert.equal(updated.filter(r=>r.occurrence.day===exclude).length,1);
     // Scheduler uses verified member/device scope; no client clock or target.
     await assert.rejects(createV3Transport(url,a,async()=>'two').schedule(),/403/);
-    const raw=await fetch(url.href+'/schedule',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify({...a,day:'2099-01-01'})});assert.equal(raw.status,400);
+    const raw=await fetch(url.href+'/epoch2-schedule',{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify({...a,day:'2099-01-01'})});assert.equal(raw.status,400);
     assert.throws(()=>sql('SET ROLE authenticated; SELECT * FROM todo_v3.series'),/forbidden|permission denied/);
     await t.revoke(b.deviceId);await assert.rejects(otherDevice.schedule(),/403/);
     console.log('V3_AUTOMATIC_RECURRENCE_OK parity=1200 created='+tasks.length+' bounded-retry-rollback-concurrency');
@@ -2169,7 +2178,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const submit=restorePanel.getByRole('button',{name:'恢复所选属性',exact:true});
     assert.equal(await submit.isDisabled(),true);
     await row.getByRole('checkbox',{name:'恢复备注 '+title,exact:true}).check();
-    const idlePull=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/pull')&&r.ok());
+    const idlePull=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/epoch2-pull')&&r.ok());
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await idlePull;
     await settings.getByText('同步：idle',{exact:true}).waitFor();

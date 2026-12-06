@@ -1,3 +1,4 @@
+import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
 import {exact,validateRow} from '../../core/v3/contracts.ts';
 import type {AttachmentRow} from '../../core/v3/contracts.ts';
 import {checkScope} from './transport.ts';
@@ -12,9 +13,9 @@ export function createV3AttachmentTransport(base:URL,scope:Scope,token:()=>Promi
  async function call(row:AttachmentRow,route:string,body?:ArrayBuffer){
   validateRow(row,scope.workspaceId);if(row.kind!=='attachment'||row.archived)throw Error('attachment unavailable');
   const access=await token();if(!access||/[\r\n]/.test(access))throw Error('authentication required');
-  const url=new URL(endpoint+'/'+route);for(const [k,v] of Object.entries({...scope,attachmentId:row.id}))url.searchParams.set(k,v);
+  const url=new URL(endpoint+'/'+syncEpochRoute(route));for(const [k,v] of Object.entries({...scope,attachmentId:row.id}))url.searchParams.set(k,v);
   const r=await fetcher(url,{method:'POST',redirect:'error',headers:{authorization:'Bearer '+access,'content-type':'application/octet-stream',...(publishableKey?{apikey:publishableKey}:{})},body,signal:AbortSignal.timeout(30000)});
-  if(!r.ok)throw Error('attachment HTTP '+r.status);
+  if(!r.ok)throw Error('attachment HTTP '+r.status+(r.status===426?'：请升级客户端与同步服务':''));
   return r;
  }
  return {

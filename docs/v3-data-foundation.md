@@ -475,3 +475,10 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 应用层再次校验归档SHA-256及完整结构；仓库先在事务外计算确定映射（避免WebCrypto挂起IndexedDB事务），再在同一写事务核对viewVersion、无待同步/冲突、真实目标清单和全部来源/新身份，走既有 task.create/transaction.apply。服务器重复身份保护保证竞争导入不会部分写入；不新增SQL、同步协议或表。未操作生产数据。
 - 本地专项覆盖跨空间同ID隔离、确定映射、同空间退役源复制、复制后原记录不变、重复/已退役副本保护、错误清单/选择/过期/待同步拒绝、归档篡改、容量与故障回滚。真实PWA合成跨空间归档验证目标清单、选择确认、两任务复制、权威记录字段与重新比较去重；两个浏览器采用独立来源空间，避免测试数据本身重复。
 - 最终验收：538/538常规、106/106 V3本地与容量、6/6 V2设置及快捷键回归、1/1隔离PostgreSQL/HTTP五设备综合。Chromium/WebKit均通过两任务跨空间复制、目标清单选择、权威字段核对、重复身份批次回滚及再次比较去重。首次综合复测因两浏览器共用来源ID被去重保护拦截，修正夹具后通过；类型、架构、生产构建、数据库升级一致性与diff检查通过。未新增SQL协议，保留既有大资源块警告；未重新执行Rust/Pages独立专项、原生真机或真实账号验收。15模块仍partial，不解除发布门禁。
+
+## V3 同步 Epoch 2 与数据库升级围栏（2026-12-06）
+
+- 所有同步/账号/设备/附件 HTTP 入口统一 epoch2- 前缀，服务端在鉴权后对旧或未知 epoch 拒绝（426），新版连接旧服务端 404 终止且不 fallback，保留既有操作队列；Edge 使用新的 public.todo_v3_sync_epoch2 RPC。操作 envelope protocolVersion:1、绑定、scope/generation 不变。权限仍为 SECURITY INVOKER 及原认证/RLS。
+- 本机新宿主持有既有账号/session lease 后，在同一存储事务验证旧 format 3 元数据/待同步队列/余额，仅更新 format 4 标记，旧 JS 宿主无法按旧格式开启升级后的工作空间；未来/非法格式拒绝、写失败回滚，不重建缓存或重写旧操作。旧版本尚未升级的离线设备仍可本机编辑；低层原生/CLI 并非远程隔离。
+- 新增审核用生成器与两阶段 SQL：先独立封禁 legacy RPC（拒绝桩、撤销执行权限），再把九项待部署升级及新 RPC 放入同一事务，组件禁止单独执行，旧入口不被重新开放。升级最后一步失败仍保留维护围栏，已确认任务、操作回执及旧操作 ID 不变。参见 docs/v3-epoch2-rollout.md。上线前仍需核验真实基线、备份、停流排空（包括附件外部写入）、审批、真实 PostgREST schema cache 与新客户端/Edge 协调，不能声称已经生产部署或自动停止所有在途请求。
+- 最终统一验收 `sh tests/v3/check-all.sh` 完整退出0：538/538常规、108/108 V3本地与容量、1/1独立IndexedDB双浏览器、1/1隔离PostgreSQL/HTTP五设备综合（真实新RPC代理、V3_EPOCH2_MAINTENANCE_ROLLBACK_OK、V3_EPOCH2_EXISTING_DATA_RECEIPT_OK、V3_EPOCH2_LEGACY_FENCE_OK、fresh/upgrade一致性）、Rust 39通过/6原有ignored、Pages离线隔离1/1（Chromium/WebKit）、Deno Edge cached-only类型检查、TS、架构、构建及diff检查通过。合计688项通过、6项忽略；保留既有bundle警告。未使用真实Supabase或PostgREST服务、未演练实际停流/备份恢复/真机版本分发。官方权限与缓存刷新文档已核对，changelog Markdown无法读取。未生成正式云迁移或部署；15模块partial门禁不变。

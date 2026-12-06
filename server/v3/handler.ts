@@ -1,3 +1,4 @@
+import {readSyncEpochRoute,SYNC_UPGRADE_REQUIRED} from '../../src/core/v3/sync-epoch.ts';
 // Transport-neutral HTTP handler for a verified-auth server. Never trust an
 // actor in the request body. Backend credentials must not reach the browser.
 import {exact,uuid,counter,validateOperation} from '../../src/core/v3/contracts.ts';
@@ -27,6 +28,8 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
   let actor:string|null;
   try{actor=await verify(token);if(actor!==null)uuid(actor,'user')}catch{return json({error:'authentication-unavailable'},503)}
   if(!actor)return json({error:'unauthorized'},401);
+  const route=readSyncEpochRoute(new URL(req.url).pathname);
+  if(route===null)return json({error:SYNC_UPGRADE_REQUIRED},426);
   // Read bounded bytes even when Content-Length is absent or dishonest.
   let input:unknown;
   try{
@@ -36,7 +39,6 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
    const bytes=new Uint8Array(size);let i=0;for(const c of chunks){bytes.set(c,i);i+=c.length}
    input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   }catch{return json({error:'invalid-json'},400)}
-  const route=new URL(req.url).pathname.split('/').at(-1);
   let call:()=>Promise<unknown>;
   try{
    if(route==='connect-account'){

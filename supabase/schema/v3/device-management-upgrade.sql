@@ -1,5 +1,11 @@
 -- Pending additive V3 upgrade: apply only after explicit cloud deployment authorization.
 BEGIN;
+-- Do not execute this component as an independent migration.
+DO $$ BEGIN
+ IF current_setting('todo_v3.upgrade_epoch',true) IS DISTINCT FROM '2'
+ OR has_function_privilege('service_role','public.todo_v3_sync(uuid,text,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'use the fenced epoch2 upgrade bundle';END IF;
+END $$;
 CREATE FUNCTION todo_v3.device_page(actor uuid,w uuid,d uuid,g bigint,after_id uuid,page_size integer) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE own todo_v3.devices%ROWTYPE;rows jsonb;next_id uuid;can_revoke boolean;
 BEGIN
@@ -41,6 +47,6 @@ BEGIN
  END CASE;
 END $$;
 REVOKE EXECUTE ON FUNCTION public.todo_v3_sync(uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.todo_v3_sync(uuid,text,jsonb) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.todo_v3_sync(uuid,text,jsonb) FROM service_role,todo_v3_backend;
 NOTIFY pgrst, 'reload schema';
 COMMIT;

@@ -1,5 +1,11 @@
 -- Pending additive V3 upgrade; do not deploy without coordinated client rollout.
 BEGIN;
+-- Do not execute this component as an independent migration.
+DO $$ BEGIN
+ IF current_setting('todo_v3.upgrade_epoch',true) IS DISTINCT FROM '2'
+ OR has_function_privilege('service_role','public.todo_v3_sync(uuid,text,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'use the fenced epoch2 upgrade bundle';END IF;
+END $$;
 CREATE FUNCTION todo_v3.valid_execution_period(v jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
 DECLARE a date;b date;
 BEGIN

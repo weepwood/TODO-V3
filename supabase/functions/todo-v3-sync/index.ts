@@ -1,3 +1,4 @@
+import {readSyncEpochRoute} from '../../../src/core/v3/sync-epoch.ts';
 // V3 Edge entry; schema provisioning and deployment are intentionally separate.
 import {createClient} from 'npm:@supabase/supabase-js@2.119.2';
 import {createSyncHandler,AccessDenied,InvalidDatabaseRequest} from '../../../server/v3/handler.ts';
@@ -13,7 +14,7 @@ const key=(supplied?JSON.parse(supplied).default:undefined)??Deno.env.get('SUPAB
 if(!url||!key)throw Error('server credentials unavailable');
 const client=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
 async function rpc<T>(actor:string,action:string,payload:unknown):Promise<T>{
- const {data,error}=await client.rpc('todo_v3_sync',{p_actor:actor,p_action:action,p_payload:payload});
+ const {data,error}=await client.rpc('todo_v3_sync_epoch2',{p_actor:actor,p_action:action,p_payload:payload});
  if(error){if(error.code==='42501')throw new AccessDenied('forbidden');if(error.code==='22023')throw new InvalidDatabaseRequest('invalid request');throw Error('database request failed')}
  return data as T;
 }
@@ -73,7 +74,7 @@ Deno.serve(async req=>{
  if(origin!==null&&!allowed)return new Response(null,{status:403});
  const cors=allowed?{'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,content-type,apikey,x-client-info','access-control-allow-methods':'POST,OPTIONS','vary':'Origin'}:undefined;
  if(req.method==='OPTIONS')return new Response(null,{status:allowed?204:403,headers:cors});
- const route=new URL(req.url).pathname.split('/').at(-1);
+ const route=readSyncEpochRoute(new URL(req.url).pathname);
  const binary=route==='attachment-upload'||route==='attachment-download';
  const reply=binary?(attachmentHandler?await attachmentHandler(req):new Response(null,{status:404})):await handler(req);
  if(!cors)return reply;

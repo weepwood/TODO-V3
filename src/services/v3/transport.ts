@@ -1,3 +1,4 @@
+import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
 import {counter,exact,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,EntityId,EntityRow,Commit,Cursor,DeviceId,Operation,Receipt,WorkspaceId} from '../../core/v3/contracts.ts';
 export type Scope={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
@@ -30,13 +31,13 @@ function requester(base:URL,token:()=>Promise<string>,fetcher:typeof fetch,publi
  if(base.protocol!=='https:'&&!(base.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(base.hostname)))throw Error('secure transport required');
  const call=async<T>(route:string,payload:unknown):Promise<T>=>{
   const access=await token();if(!access||/[\r\n]/.test(access))throw Error('authentication required');
-  const url=new URL(base.href.replace(/\/$/,'')+'/'+route);
+  const url=new URL(base.href.replace(/\/$/,'')+'/'+syncEpochRoute(route));
   let r:Response;
   try{r=await fetcher(url,{method:'POST',redirect:'error',headers:{'content-type':'application/json',authorization:'Bearer '+access,...(publishableKey?{apikey:publishableKey}:{})},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)})}
   catch(e){if(e instanceof TypeError||e instanceof DOMException&&['TimeoutError','NetworkError'].includes(e.name))throw new SyncTransportError('sync network failure',true);throw e}
   if(!r.ok){
    const value=r.headers.get('retry-after');const seconds=value!==null&&/^[0-9]+$/.test(value)?Number(value):null;
-   throw new SyncTransportError('sync HTTP '+r.status,[408,429,502,503,504].includes(r.status),r.status,seconds===null?undefined:seconds*1000);
+   throw new SyncTransportError('sync HTTP '+r.status+([404,426].includes(r.status)?'：客户端与同步服务版本不兼容，请升级后重试（本机数据及待同步操作保留）':''),[408,429,502,503,504].includes(r.status),r.status,seconds===null?undefined:seconds*1000);
   }
   return await r.json() as T;
  };

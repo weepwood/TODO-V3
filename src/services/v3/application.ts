@@ -12,7 +12,7 @@ import {createSyncEngine} from './sync-engine.ts';
 // credentials; a returning device can open offline without a network probe.
 export async function openV3Application(store:RecordStore,scope:Scope,transport:Transport,clock=()=>new Date().toISOString()){
  const repository=createV3Repository(store,scope);
- if(!await repository.isInitialized())await repository.bootstrap(await transport.bootstrap());
+ if(!await repository.openLocalFormat())await repository.bootstrap(await transport.bootstrap());
  const engine=createSyncEngine(repository,transport);
  const listeners=new Set<()=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();

@@ -1,5 +1,11 @@
 -- Pending additive V3 upgrade; apply only after authorized server upgrade.
 BEGIN;
+-- Do not execute this component as an independent migration.
+DO $$ BEGIN
+ IF current_setting('todo_v3.upgrade_epoch',true) IS DISTINCT FROM '2'
+ OR has_function_privilege('service_role','public.todo_v3_sync(uuid,text,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'use the fenced epoch2 upgrade bundle';END IF;
+END $$;
 ALTER TABLE todo_v3.tasks ADD COLUMN manual_progress integer CHECK(manual_progress BETWEEN 0 AND 100);
 CREATE OR REPLACE FUNCTION todo_v3.task_json(r todo_v3.tasks) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT jsonb_build_object('kind','task','id',r.id,'workspaceId',r.workspace_id,'listId',r.list_id,'sectionId',r.section_id,'parentId',r.parent_id,'sortKey',r.sort_key,'start',r.start_value,'deadline',r.deadline_value,'durationMinutes',r.duration_minutes,'points',r.points,'occurrence',CASE WHEN r.series_id IS NULL THEN NULL ELSE jsonb_build_object('seriesId',r.series_id,'day',r.occurrence_day,'ruleRevision',r.rule_revision::text,'mode',r.occurrence_mode,'previousId',r.previous_id,'completedOn',r.occurrence_completed_on) END,

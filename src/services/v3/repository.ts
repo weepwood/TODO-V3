@@ -29,7 +29,7 @@ import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operati
 import {businessKey,requestedBusinessKey,walletContribution} from '../../core/v3/life-domain.ts';
 import {decide,relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
-type Meta={format:3;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
+type Meta={format:4;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
 type Prediction=Pick<EntityRow,'id'|'kind'|'revision'>;
@@ -104,8 +104,13 @@ async function removeView(t:RecordTransaction,id:EntityId){
  const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
  await t.remove(key('view:',id));
 }
+function validateMeta(m:unknown,format:3|4):asserts m is Omit<Meta,'format'>&{format:3|4}{
+ if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==format)throw Error('unsupported V3 local format; preserve existing records');
+ counter(m.cursor,'cursor');counter(m.sequence,'cursor');counter(m.viewVersion,'cursor');
+ if(typeof m.pendingCount!=='number'||!Number.isSafeInteger(m.pendingCount)||m.pendingCount<0||BigInt(m.pendingCount)>BigInt(m.sequence as string))throw Error('invalid outbox count');
+}
 const meta=async(t:RecordTransaction):Promise<Meta>=>{
- const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==3)throw Error('unsupported V3 local format; preserve existing records');counter(m.cursor,'cursor');counter(m.sequence,'cursor');counter(m.viewVersion,'cursor');if(!Number.isSafeInteger(m.pendingCount)||m.pendingCount<0||BigInt(m.pendingCount)>BigInt(m.sequence))throw Error('invalid outbox count');return m;
+ const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');validateMeta(m,4);return m;
 };
 const entries=async<T>(t:RecordTransaction,prefix:string)=> (await t.scan(prefix)).map(([k,v])=>[k,JSON.parse(v) as T] as const);
 function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
@@ -340,7 +345,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-active:','view-trash:','view-business:','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   const m:Meta={format:3,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
+   const m:Meta={format:4,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
   });
  }
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
@@ -470,6 +475,19 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const [entry]=await t.scan('view-auto-series:',1);if(!entry)return false;
   const [k,raw]=entry,id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
   if(autoSeriesIndex(row)!==k)throw Error('invalid automatic series index');return true;
+ });
+ // The account/session lease is held by the host. Upgrade only the metadata
+ // fence: existing outbox envelopes, receipts, entity IDs and indexes are
+ // immutable. Future/unknown formats fail closed, never initialize over them.
+ const openLocalFormat=()=>write(async t=>{
+  const raw=await t.get('meta');if(raw===undefined){await requireEmpty(t);return false}
+  const old:unknown=JSON.parse(raw);
+  if(exact(old,['format','cursor','sequence','viewVersion','pendingCount'])&&old.format===3){
+   validateMeta(old,3);const upgraded:Meta={...old,format:4};
+   await wallet(t);await checkedPending(t,identity,upgraded);
+   await put(t,'meta',upgraded);return true;
+  }
+  const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true;
  });
  const isInitialized=()=>read(async t=>{const raw=await t.get('meta');if(raw!==undefined){const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true}await requireEmpty(t);return false});
  const find=(id:EntityId)=>read(async t=>{uuid(id,'entity');const r=await get<EntityRow>(t,key('view:',id));if(r)validateRow(r,space);return r});
@@ -1268,7 +1286,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   return command;
  });
  // Bounded traversal of existing child index; no migration required for
- // deployed local format 3. The anchor is the last examined index key.
+ // deployed index format (unchanged by metadata epoch 4). The anchor is the last examined index key.
  const reminderPage=(now:number,after?:string)=>read(async t=>{
   if(!Number.isFinite(now)||after!==undefined&&!after.startsWith('view-child:'))throw Error('invalid reminder scan');
   await meta(t);const items=await t.scan('view-child:',201,after),rows:{reminder:ReminderRow;task:TaskRow}[]=[];
@@ -1342,5 +1360,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

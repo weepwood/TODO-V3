@@ -1,5 +1,11 @@
 -- Pending additive upgrade after task-progress-upgrade.sql; local validation only.
 BEGIN;
+-- Do not execute this component as an independent migration.
+DO $$ BEGIN
+ IF current_setting('todo_v3.upgrade_epoch',true) IS DISTINCT FROM '2'
+ OR has_function_privilege('service_role','public.todo_v3_sync(uuid,text,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'use the fenced epoch2 upgrade bundle';END IF;
+END $$;
 ALTER TABLE todo_v3.lists ADD COLUMN status_config jsonb CHECK(status_config IS NULL OR jsonb_typeof(status_config)='object');
 ALTER TABLE todo_v3.tasks ADD COLUMN pending_stage text NOT NULL DEFAULT 'todo' CHECK(pending_stage IN('todo','doing')), ADD COLUMN custom_stage_id text CHECK(custom_stage_id ~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
 CREATE OR REPLACE FUNCTION todo_v3.list_json(r todo_v3.lists) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$

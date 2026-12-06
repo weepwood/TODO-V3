@@ -1847,3 +1847,40 @@ test('application archive import revalidates checksum, transaction capacity and 
  assert.deepEqual(await repo.contentImage(),current);assert.equal(await repo.find(await archiveImportId(w,source,tasks[0].id)),undefined);
  await app.dispose();
 }));
+
+test('local epoch upgrade preserves exact outbox, identities and cursor, refuses invalid future formats',()=>use(async(repo,store)=>{
+ const key=canonical([w,d,'1']);
+ const request=await repo.execute(op(13400),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Offline legacy intent'}},at);
+ await store.transact(key,'readwrite',async tx=>{const m=JSON.parse(await tx.get('meta'));await tx.put('meta',canonical({...m,format:3}))});
+ const snapshot=()=>store.transact(key,'readonly',tx=>tx.scan(''));
+ const prior=await snapshot(),priorMeta=JSON.parse(prior.find(([k])=>k==='meta')[1]);
+ const offline={bootstrap(){throw Error('must not fetch bootstrap')},push(){throw Error('offline')},pull(){throw Error('offline')},ack(){throw Error('offline')}};
+ store.failNext();await assert.rejects(openV3Application(store,scope,offline,()=>at),/injected/);assert.deepEqual(await snapshot(),prior);
+ const app=await openV3Application(store,scope,offline,()=>at);
+ const upgraded=await snapshot(),nextMeta=JSON.parse(upgraded.find(([k])=>k==='meta')[1]);
+ assert.deepEqual(nextMeta,{...priorMeta,format:4});assert.deepEqual(upgraded.filter(([k])=>k!=='meta'),prior.filter(([k])=>k!=='meta'));
+ assert.equal((await app.find(task.id)).title,'Offline legacy intent');assert.deepEqual(await repo.nextPush(),request);
+ await app.dispose();
+ await store.transact(key,'readwrite',tx=>tx.put('meta',canonical({...nextMeta,format:5})));
+ const future=await snapshot();await assert.rejects(openV3Application(store,scope,offline,()=>at),/unsupported V3 local format/);assert.deepEqual(await snapshot(),future);
+}));
+test('epoch2 client never falls back to legacy routes and retains unsent operations on upgrade refusal',()=>use(async(repo)=>{
+ const {createV3Transport,handshakeV3,SyncTransportError}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const calls=[],url=new URL('https://fixture.invalid/v3/sync');
+ const oldServer=async(input,init)=>{calls.push(new URL(input).pathname);assert.equal(init.method,'POST');return new Response(JSON.stringify({error:'not-found'}),{status:404})};
+ const transport=createV3Transport(url,scope,async()=>'fixture',oldServer);
+ const request=await repo.execute(op(13401),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Waiting for upgrade'}},at);
+ const before=await repo.status();
+ await assert.rejects(createSyncEngine(repo,transport,{sleep:async()=>{throw Error('unexpected retry')}}).sync(),e=>e instanceof SyncTransportError&&e.status===404&&!e.retryable);
+ assert.deepEqual(calls,['/v3/sync/epoch2-push']);assert.deepEqual(await repo.nextPush(),request);assert.deepEqual(await repo.status(),before);
+ await assert.rejects(handshakeV3(url,{protocolVersion:1,workspaceId:w,deviceId:d,createWorkspace:false},async()=>'fixture',oldServer),/404/);
+ await assert.rejects(transport.bootstrap(),/404/);
+ assert.deepEqual(calls,['/v3/sync/epoch2-push','/v3/sync/epoch2-handshake','/v3/sync/epoch2-bootstrap-page']);
+ const {createSyncHandler}=await import('../../server/v3/handler.ts');
+ const handler=createSyncHandler(new Proxy({}, {get(){throw Error('legacy request reached DB')}}),async()=>id(1));
+ for(const action of ['push','pull','bootstrap-page','connect-account','attachment-upload','epoch3-push']){
+  const response=await handler(new Request(url.href+'/'+action,{method:'POST',headers:{authorization:'Bearer fixture'},body:'{}'}));
+  assert.equal(response.status,426);assert.deepEqual(await response.json(),{error:'client-upgrade-required'});
+ }
+}));
