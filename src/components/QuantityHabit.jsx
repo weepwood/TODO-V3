@@ -1,3 +1,4 @@
+import {HabitQuantityProgress} from '../features/workspaces/LifeSurfaces.jsx';
 import {useDialogPresence} from '../design-system/useDialogPresence.js';
 import {habitActive} from '../core/habit-lifecycle.ts';
 import React,{useState,useMemo} from 'react';
@@ -21,7 +22,7 @@ export function QuantityHabit({habit,date,today,update,sessions=[],compact=false
  const sources=useMemo(()=>new Map(sessions.map(s=>[s.id,s])),[sessions]);
  const rows=q.records.filter(r=>r.date===selected),active=habitActive(habit,today),canAdd=active&&habitActive(habit,selected)&&selected>=q.startedOn&&selected<=today&&q.records.length<MAX_HABIT_LOGS;
  return <div className={'quantity-habit'+(compact?' compact':'')}>
-  <div className="quantity-habit-summary"><span>{total} / {target} {q.unit}</span><progress aria-label={habit.name+' 当日目标'} max={target} value={Math.min(total,target)}/></div>
+  <HabitQuantityProgress name={habit.name} total={total} target={target} unit={q.unit}/>
   <div className="quantity-habit-actions"><button type="button" className="secondary compact" aria-label={habit.name+' 增加 '+q.step+' '+q.unit} disabled={!active||!habitActive(habit,date)||date<q.startedOn||date>today||q.records.length>=MAX_HABIT_LOGS} onClick={()=>add(date,q.step)}><Plus size={14}/> {q.step} {q.unit}</button><button type="button" className="text-link" onClick={()=>show(date)}>记录详情</button></div>
   {presence.present&&<Modal open={open} onExited={presence.onExited} onClose={()=>setOpen(false)} title={habit.name+' · 定量记录'}>
    <div className="quantity-month-nav"><button className="icon-button" aria-label="上一月" disabled={month<=q.startedOn.slice(0,7)} onClick={()=>moveMonth(-1)}><ChevronLeft size={18}/></button><strong>{month}</strong><button className="icon-button" aria-label="下一月" disabled={month>=today.slice(0,7)} onClick={()=>moveMonth(1)}><ChevronRight size={18}/></button></div>

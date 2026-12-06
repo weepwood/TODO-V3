@@ -1,3 +1,4 @@
+import {StatisticsWorkspace} from './StatisticsWorkspace.tsx';
 import {TimelineWorkspace} from './TimelineWorkspace.tsx';
 import {TaskPlanEditor} from './TaskPlanEditor.tsx';
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
@@ -110,7 +111,7 @@ const SharedListGroups=TaskListGroups as unknown as ComponentType<Record<string,
 const SharedViewMenu=TaskViewMenu as unknown as ComponentType<Record<string,unknown>>;
 const viewIcons={today:Sun,upcoming:CalendarRange,all:ListTodo,overdue:AlertCircle,recurring:Repeat,someday:Clock,completed:CheckCircle2};
 const planningIcons={month:CalendarDays,week:CalendarRange,day:CalendarClock,timeline:ChartNoAxesGantt,board:Kanban,matrix:Grid2X2};
-const moduleIcons={series:Repeat,habit:CheckCircle2,focus:Timer,reward:Gift,redemption:Receipt,calendar:CalendarPlus,template:Bookmark,field:List};
+const moduleIcons={series:Repeat,habit:CheckCircle2,focus:Timer,reward:Gift,redemption:Receipt,calendar:CalendarPlus,template:Bookmark,stats:ChartNoAxesCombined,field:List};
 
 const views:readonly [TaskView,string][]=[['today','今天'],['upcoming','最近七天'],['all','所有任务'],['overdue','已过期'],['recurring','重复任务'],['someday','随时'],['completed','已完成']];
 const localDay=()=>{const now=new Date();return String(now.getFullYear()).padStart(4,'0')+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0')};
@@ -413,7 +414,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   setPlanning(key.startsWith('planning:')?key.slice(9) as PlanningMode:null);
   setModule(key.startsWith('module:')?key.slice(7) as ModuleKind:null);setSmart(key==='smart');setGoals(key==='goals');setReport(key==='report');setWorkflow(key==='workflow');if(key==='report')setReportDate(date);if(key==='goals'||key==='report'||key==='workflow')setTokens([null]);setMobileNav(false);setChecked([]);setReorder(null);return true;
  };
- const railModules=[['tasks','任务',ListTodo],['planning:month','日历',CalendarDays],['planning:board','看板',Kanban],['planning:matrix','四象限',Grid2X2],['planning:timeline','项目时间线',ChartNoAxesGantt],['planning:day','每日规划',Clock],['module:focus','专注',Timer],['module:habit','习惯',CheckCircle2],['goals','目标',Target],['report','回顾',ChartNoAxesCombined],['workflow','自动化工作台',Workflow]];
+ const railModules=[['tasks','任务',ListTodo],['planning:month','日历',CalendarDays],['planning:board','看板',Kanban],['planning:matrix','四象限',Grid2X2],['planning:timeline','项目时间线',ChartNoAxesGantt],['planning:day','每日规划',Clock],['module:focus','专注',Timer],['module:habit','习惯',CheckCircle2],['module:stats','统计',ChartNoAxesCombined],['goals','目标',Target],['report','回顾',ChartNoAxesCombined],['workflow','自动化工作台',Workflow]];
  const showPalette=()=>{if(!gate.current){setPalettePresent(true);setPalette(true)}};
  const searchAll=(text:string)=>{
   if(gate.current||!permitModuleExit())return false;
@@ -488,7 +489,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {error&&<div role="alert" className="v3-notice">{error}</div>}
     {notice&&<p role="status" className="v3-notice">{notice}</p>}
     {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy} onClick={()=>{if(window.confirm('将当前待同步队列全部移入冲突记录？原始操作和预测内容将保留。'))void run(()=>app.discardRejected(),()=>setConflictOpen(true))}}>保留冲突并恢复权威数据</Button></div>}
-    {module&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
+    {module==='stats'&&snapshot&&<StatisticsWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} busy={busy||reading||!!readError} onOpen={open} navigate={navigate}/>}
+    {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
     {planning==='timeline'&&snapshot&&<TimelineWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} lists={snapshot.lists} busy={busy||reading||!!readError} onOpen={open} preferences={preferences}/>}
     {planning&&planning!=='timeline'&&snapshot&&<PlanningWorkspace key={planning} app={app} mode={planning} preferences={preferences} version={snapshot.viewVersion} lists={snapshot.lists} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onOpen={open} onDirty={onModuleDirty}/>}
     {smart&&snapshot&&<SmartLists app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onChoose={row=>{const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}/>}

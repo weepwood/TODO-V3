@@ -755,6 +755,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await habitPanel.getByLabel('数量 Drink water UI').inputValue(),'4');
     await habitPanel.getByLabel('打卡日期').fill('2026-12-06');
     await page.waitForFunction(()=>document.querySelector('input[aria-label="数量 Drink water UI"]')?.value==='0');
+    await habitPanel.getByRole('button',{name:'月度记录',exact:true}).click();
+    const monthHabit=page.getByRole('dialog',{name:'Drink water UI · 月度记录',exact:true});
+    await monthHabit.getByRole('button',{name:'2026-12-05 4 cup',exact:true}).waitFor();
+    assert.equal(await monthHabit.getByRole('button',{name:'2026-12-05 4 cup',exact:true}).getAttribute('data-level'),'partial');
+    await monthHabit.getByRole('button',{name:'2026-12-05 4 cup',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('input[aria-label="数量 Drink water UI"]')?.value==='4');
+
 
     const rewardPanel=await selectModule('奖励');
     await rewardPanel.getByLabel('业务名称').fill('Tea UI');
@@ -828,7 +835,19 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     page.once('dialog',d=>d.accept());await focusPanel.getByRole('button',{name:'接管专注',exact:true}).click();
     await focusPanel.getByRole('button',{name:'结束并保存专注',exact:true}).click();await syncUi();
     authoritative=(await remote.bootstrap()).rows;assert.equal(authoritative.find(r=>r.id===id(n*100+20)).status,'finished');
+    await focusPanel.locator('.focus-history-day .focus-record').first().waitFor();
+    assert.ok(await focusPanel.locator('.timer-ring').count());
+
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+    const stats=await selectModule('统计');
+    await stats.getByRole('heading',{name:'任务概览',exact:true}).waitFor();
+    await stats.getByRole('region',{name:'积分统计',exact:true}).waitFor();
+    const wallet=stats.getByRole('region',{name:'积分兑换',exact:true});
+    assert.equal(await wallet.locator('.wallet-grid strong').textContent(),String(await page.evaluate(()=>window.ui.app.pointsBalance())));
+    await stats.getByRole('group',{name:'热力图指标',exact:true}).getByRole('button',{name:'专注时间',exact:true}).click();
+    await stats.getByRole('region',{name:'最近52周专注热力图，可横向滚动',exact:true}).waitFor();
+    assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
+    console.log('V3_REACT_ORIGINAL_LIFE_STATS_OK '+engine.name());
     console.log('V3_REACT_BUSINESS_MODULES_OK '+engine.name());
     // Maintenance retirement while another device holds a dirty editor:
     // the list must converge, but the memory draft must not be silently lost.
@@ -847,6 +866,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('alert').filter({hasText:'所选任务已不可用'}).waitFor();
     assert.equal(await page.getByLabel('任务标题').inputValue(),'Unsaved before retirement');
     assert.ok(await page.getByRole('button',{name:'保存任务',exact:true}).isDisabled());
+    // Detail invalidation can render before the separately refreshed list.
+    await page.locator('.task-body').filter({hasText:'Retire UI leaf'}).waitFor({state:'detached'});
     assert.equal(await page.locator('.task-body').filter({hasText:'Retire UI leaf'}).count(),0);
     page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     assert.equal(await page.getByLabel('任务标题').inputValue(),'Unsaved before retirement');

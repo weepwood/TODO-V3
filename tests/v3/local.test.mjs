@@ -466,12 +466,16 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   await repo.bootstrap({...initial,rows:[list,task,...habits,checkin,...sessions]});
   scans.length=0;
   const first=await repo.modulePage('habit','2026-12-05');
-  assert.equal(first.rows.length,50);assert.deepEqual(first.checkins,[checkin]);assert.ok(first.next);
-  assert.equal((await repo.modulePage('habit','2026-12-06')).checkins.length,0);
+  assert.equal(first.rows.length,50);assert.deepEqual(first.checkins,[checkin]);assert.deepEqual(first.habitWeek,[checkin]);assert.ok(first.next);
+  const nextDay=await repo.modulePage('habit','2026-12-06');assert.equal(nextDay.checkins.length,0);assert.deepEqual(nextDay.habitWeek,[checkin]);
   assert.equal((await repo.modulePage('habit','2026-12-05',first.next)).rows[0].id,habits[50].id);
   const focus=await repo.modulePage('focus','2026-12-05');
   assert.equal(focus.running.id,sessions[50].id);assert.ok(!focus.rows.some(r=>r.id===focus.running.id));
   assert.ok(scans.every(([prefix,limit])=>prefix.startsWith('view-kind:')&&limit<=101));
+  const month=await repo.habitMonth(habits[0].id,'2026-12',first.viewVersion);assert.equal(month.status,'ok');assert.equal(month.month,'2026-12');assert.deepEqual(month.records,[checkin]);
+  assert.deepEqual((await repo.habitMonth(habits[0].id,'2026-11',first.viewVersion)).records,[]);
+  assert.equal((await repo.habitMonth(habits[0].id,'2026-12','999')).status,'restart');
+  await assert.rejects(repo.habitMonth(habits[0].id,'2026-13',first.viewVersion),/invalid habit month/);
   await assert.rejects(repo.modulePage('habit','2026-02-30'),/invalid module query/);
   await assert.rejects(repo.modulePage('habit','2026-12-05',sessions[0].id),/invalid page anchor/);
   await repo.execute(op(1),{type:'habit.correct',id:checkin.id,baseRevision:'1',amount:0},at,'application',first.viewVersion);
@@ -1540,4 +1544,19 @@ test('V3 timeline bounds the global population and never labels truncated progre
  await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...large,...checks]});
  const v=(await repo.planningPage({mode:'board',day:'2026-12-06',timeZone:'UTC',listId:null})).viewVersion;
  const result=await repo.timelineWorkspace(v);assert.equal(result.tasks.length,1000);assert.equal(result.complete,false);assert.equal(result.progressComplete,false);assert.equal(result.progress[task.id],null);
+}));
+
+test('V3 original statistics projection uses full fenced current facts and authority wallet, without cancelled focus or stale data',()=>use(async repo=>{
+ const habit={kind:'habit',id:id(9100),workspaceId:w,revision:'1',name:'Water',mode:'quantity',target:8,unit:'cup',archived:false};
+ const done={...task,revision:'2',status:'completed',completedAt:'2026-12-06T01:00:00.000Z',updatedAt:'2026-12-06T01:00:00.000Z',points:20};
+ const focus={kind:'focus',id:id(9101),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2026-12-06T01:00:00.000Z',endedAt:'2026-12-06T01:02:30.000Z',status:'finished'};
+ const cancelled={...focus,id:id(9102),status:'cancelled'};
+ const checkin={kind:'checkin',id:id(9103),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-05',amount:8};
+ const partial={...checkin,id:id(9104),day:'2026-12-06',amount:4};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,done,habit,focus,cancelled,checkin,partial]});
+ const version=(await repo.modulePage('habit','2026-12-06')).viewVersion,zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const r=await repo.statisticsWorkspace('2026-12-06',zone,version);
+ assert.equal(r.balance,20);assert.equal(r.data.tasks.length,1);assert.deepEqual(r.data.habits[0].days,['2026-12-05']);assert.equal(r.data.sessions.length,1);assert.equal(r.data.sessions[0].seconds,150);
+ await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,'999'),/view-changed/);
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,version,controller.signal),{name:'AbortError'});
 }));

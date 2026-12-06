@@ -1,3 +1,4 @@
+import {statisticsAccumulator} from '../../core/v3/statistics.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
@@ -7,7 +8,7 @@ import type {StatusConfig} from '../../core/v3/contracts.ts';
 import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumulator,workflowCommand,validateWorkflowJournal,workflowCanUndo,workflowLogChanges,WORKFLOW_RUN_LIMIT} from '../../core/v3/workflow.ts';
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
-import {dayProjector} from '../../core/v3/planning.ts';
+import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
 import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
@@ -639,6 +640,15 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   await checkReportVersion(expectedVersion);
   return aggregate.result(expectedVersion);
  }
+ async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
+  counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
+  for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
+   signal?.throwIfAborted();
+   switch(row.kind){case 'task':aggregate.task(row);break;case 'focus':aggregate.focus(row);break;case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
+  }
+  signal?.throwIfAborted();
+  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return aggregate.result(expectedVersion,await wallet(t))});
+ }
  // Complete ranked palette search with bounded memory (top 60 only).
  // Cancellation is checked between reads and within each page. No partial
  // results are returned if the view changes or the request is cancelled.
@@ -1022,22 +1032,42 @@ export function createV3Repository(store:RecordStore,identity:Identity){
  });
  // All module pages read their data and view fence in a single transaction.
  // Explicit catalog kind and page anchor prevent unbounded workspace scans.
+ const habitMonth=(id:EntityId,month:string,expected:Cursor)=>read(async t=>{
+  uuid(id,'entity');counter(expected,'cursor');if(!/^\d{4}-\d{2}$/.test(month)||!civilDay(month+'-01'))throw Error('invalid habit month');
+  const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const habit=await get<EntityRow>(t,key('view:',id));validateRow(habit,space);if(habit.kind!=='habit')throw Error('invalid habit');
+  const records:CheckinRow[]=[];
+  for(const [k,raw] of await t.scan('view-checkin:'+id+':'+month+'-',32)){
+   const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(raw),'entity')));validateRow(row,space);
+   if(row.kind!=='checkin'||row.habitId!==id||!row.day.startsWith(month+'-')||viewIndex(row)!==k)throw Error('invalid habit month index');
+   records.push(row);
+  }
+  if(records.length>31||new Set(records.map(r=>r.day)).size!==records.length)throw Error('duplicate habit day');
+  return {status:'ok' as const,viewVersion:m.viewVersion,habit,month,records};
+ });
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t),rows=await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
   const lists=await queryIndex(t,'view-kind:list:',101);
-  const checkins:CheckinRow[]=[];
+  const checkins:CheckinRow[]=[],habitWeek:CheckinRow[]=[];
   if(kind==='habit')for(const h of page){
    if(h.kind!=='habit')throw Error('invalid habit index');
-   const id=await get<EntityId>(t,'view-business:checkin:'+h.id+':'+day);
-   if(id!==undefined){
+   for(let i=0;i<7;i++){
+    const date=shiftDay(day,-i);if(!civilDay(date))continue;
+    const id=await get<EntityId>(t,'view-business:checkin:'+h.id+':'+date);
+    if(id===undefined)continue;
     const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-    if(row.kind!=='checkin'||row.habitId!==h.id||row.day!==day)throw Error('invalid checkin index');checkins.push(row);
+    if(row.kind!=='checkin'||row.habitId!==h.id||row.day!==date)throw Error('invalid checkin index');
+    habitWeek.push(row);if(i===0)checkins.push(row);
    }
   }
   const runningId=await get<EntityId>(t,'view-business:focus:running');let running:FocusRow|null=null;
   if(runningId!==undefined){const r=await get<EntityRow>(t,key('view:',runningId));validateRow(r,space);if(r.kind!=='focus'||r.status!=='running')throw Error('invalid running focus index');running=r}
-  return {viewVersion:m.viewVersion,kind,day,rows:page,next:rows.length>50?page.at(-1)!.id:null,lists:lists.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),listsTruncated:lists.length>100,checkins,running,deviceId:device,balance:await wallet(t)};
+  const focusTasks:TaskRow[]=[];
+  if(kind==='focus')for(const id of new Set([...page,...(running?[running]:[])].flatMap(r=>r.kind==='focus'&&r.taskId?[r.taskId]:[]))){
+   const row=await get<EntityRow>(t,key('view:',id));if(row?.kind==='task'){validateRow(row,space);focusTasks.push(row)}
+  }
+  return {viewVersion:m.viewVersion,kind,day,rows:page,next:rows.length>50?page.at(-1)!.id:null,lists:lists.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),listsTruncated:lists.length>100,checkins,habitWeek,focusTasks,running,deviceId:device,balance:await wallet(t)};
  });
  const taskExtensions=(id:EntityId,reminderAfter?:EntityId,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);if(task.kind!=='task')throw Error('invalid task detail');
@@ -1183,5 +1213,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

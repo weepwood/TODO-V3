@@ -28,6 +28,7 @@ import '../../src/clean-rows.css';
 import '../../src/desktop-list-interaction.css';
 import '../../src/detail-sections.css';
 import '../../src/focus-appearance.css';
+import '../../src/components/quantity-habit.css';
 import '../../src/design-system/controls.css';
 import '../../src/design-system/glisse-theme.css';
 import '../../src/design-system/native-appearance.css';
