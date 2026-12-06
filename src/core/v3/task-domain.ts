@@ -9,8 +9,8 @@ import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
 const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
-export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
-export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder'||c.type==='list.statusConfig';
+export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:c.type==='series.advance'&&c.nextId?[c.id,c.nextId]:[c.id];
+export const multiEntityCommand=(c:Command)=>c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow';
 /** Check references and both relation kinds together, including deleted rows.
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
@@ -99,6 +99,15 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   if(option.stage==='doing')n.stage='doing';else delete n.stage;
   if(option.id.startsWith('custom:'))n.customStage={listId:row.listId,id:option.id};else delete n.customStage;
   return canonical(row.customStage??null)===canonical(n.customStage??null)&&row.stage===n.stage?accepted():accepted(n);
+ }
+ case 'checklist.reorderWindow':{
+  if(row?.kind!=='task'||row.status==='deleted'||row.revision!==c.baseRevision)return conflict('checklist-window-conflict');
+  const ids=new Set(c.members.map(m=>m.id));
+  if(!listMembers||listMembers.length!==ids.size||listMembers.some(id=>!ids.has(id)))return conflict('checklist-window-conflict');
+  for(const m of [c.left,c.right])if(m){const r=get(m.id);if(r?.kind!=='checklist'||r.taskId!==c.id||r.revision!==m.baseRevision||r.sortKey!==m.sortKey)return conflict('checklist-window-conflict')}
+  const changes:EntityRow[]=[];
+  for(const m of c.members){const r=get(m.id);if(r?.kind!=='checklist'||r.taskId!==c.id||r.revision!==m.baseRevision)return conflict('checklist-window-conflict');if(r.sortKey!==m.sortKey)changes.push({...r,sortKey:m.sortKey,revision:nextCounter(r.revision,'revision')})}
+  return accepted(...changes);
  }
  case 'list.reorder':{
   if(row?.kind!=='list')return rejected('list-not-found');

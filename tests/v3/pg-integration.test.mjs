@@ -1717,6 +1717,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
    assert.deepEqual(tomb,{kind:'checklist-tombstone',id:aCheck,workspaceId:space,revision:'2'});
    assert.equal((await send(11984,{type:'checklist.create',id:aCheck,taskId:parent,text:'resurrect',sortKey:rank})).reason,'identity-reserved');
    console.log('V3_CHECKLIST_LIFECYCLE_OK');
+   const orderA=id(12401),orderB=id(12402),orderC=id(12403);
+   await accepted(12401,{type:'checklist.create',id:orderA,taskId:parent,text:'A',sortKey:'8000000100000000'});
+   await accepted(12402,{type:'checklist.create',id:orderB,taskId:parent,text:'B',sortKey:'8000000200000000'});
+   const window={type:'checklist.reorderWindow',id:parent,baseRevision:'1',left:{id:check,baseRevision:'1',sortKey:'7fffffffffffffff'},right:null,members:[{id:orderB,baseRevision:'1',sortKey:'9000000000000000'},{id:orderA,baseRevision:'1',sortKey:'a000000000000000'}]};
+   await accepted(12403,{type:'checklist.create',id:orderC,taskId:parent,text:'C',sortKey:'8000000300000000'});
+   assert.equal((await send(12404,window)).reason,'checklist-window-conflict');
+   const validWindow={...window,right:{id:orderC,baseRevision:'1',sortKey:'8000000300000000'},members:[{id:orderB,baseRevision:'1',sortKey:'8000000000000000'},{id:orderA,baseRevision:'1',sortKey:'8000000100000001'}]};
+   const windowReceipt=await accepted(12405,validWindow);
+   assert.deepEqual(await send(12405,validWindow),windowReceipt);
+   const reordered=(await t.bootstrap()).rows.filter(r=>r.kind==='checklist'&&r.taskId===parent).sort((a,b)=>a.sortKey.localeCompare(b.sortKey));
+   assert.deepEqual(reordered.map(r=>r.id),[check,orderB,orderA,orderC]);
+   for(const [n,target,revision] of [[12406,orderA,'2'],[12407,orderB,'2'],[12408,orderC,'1']])await accepted(n,{type:'checklist.delete',id:target,taskId:parent,baseRevision:revision});
+   console.log('V3_CHECKLIST_WINDOW_OK');
+
 
    await accepted(11003,{type:'reminder.create',id:rem,taskId:parent,when:{kind:'floating',dateTime:'2026-12-06T09:00'}});
    await accepted(11004,{type:'field.create',id:field,listId,name:'Field',fieldType:'text',options:[]});

@@ -878,10 +878,10 @@ BEGIN
  END IF;
  c:=op->'command';typ:=c->>'type';target:=(c->>'id')::uuid;
  IF target IS NULL OR c->>'id' IS DISTINCT FROM target::text THEN RAISE EXCEPTION 'invalid entity identity'; END IF;
- IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+ IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append','checklist.reorderWindow') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
  dep:=op->'predecessor';
  IF dep IS DISTINCT FROM 'null'::jsonb THEN
-  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
+  IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit','checklist.reorderWindow') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
   IF NOT coalesce(todo_v3.exact(dep,ARRAY['operationId','entityRevision']),false) OR jsonb_typeof(dep->'entityRevision') IS DISTINCT FROM 'string' OR dep->>'entityRevision' !~ '^[1-9][0-9]{0,18}$' OR dep->>'operationId'=o::text OR c->>'baseRevision' IS DISTINCT FROM dep->>'entityRevision' THEN RAISE EXCEPTION 'invalid predecessor';END IF;
   SELECT * INTO dep_row FROM todo_v3.receipts WHERE workspace_id=w AND operation_id=(dep->>'operationId')::uuid;
   IF NOT FOUND OR dep_row.device_id<>d OR dep_row.generation<>g OR dep_row.request->'command'->>'id' IS DISTINCT FROM target::text OR dep_row.receipt->>'status' IS DISTINCT FROM 'accepted' OR dep_row.receipt->>'entityRevision' IS DISTINCT FROM dep->>'entityRevision' THEN status:='conflict';reason:='predecessor-conflict';END IF;
@@ -896,7 +896,7 @@ BEGIN
   tx_ids:='{}'::uuid[];
   FOR tx_member IN SELECT value FROM jsonb_array_elements(c->'commands') LOOP
    tx_id:=todo_v3.wire_id(tx_member->'id');
-   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','task.undoEdit','checklist.append','checklist.reorderWindow') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
    tx_ids:=array_append(tx_ids,tx_id);
   END LOOP;
   tx_changes:='[]'::jsonb;
@@ -1035,6 +1035,46 @@ BEGIN
     UPDATE todo_v3.lists SET folder_id=folder,revision=revision+1 WHERE workspace_id=w AND id=target;
     change:=todo_v3.catalog_json(w,target);entity_revision:=br+1;
    END IF;
+  END IF;
+ ELSIF typ='checklist.reorderWindow' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision','left','right','members']),false) OR jsonb_typeof(c->'members') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'invalid checklist window';END IF;
+  IF jsonb_array_length(c->'members') NOT BETWEEN 1 AND 50 THEN RAISE EXCEPTION 'invalid checklist window budget';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');
+  SELECT * INTO r FROM todo_v3.tasks WHERE workspace_id=w AND id=target;
+  IF NOT FOUND OR r.status='deleted' OR r.revision<>br THEN status:='conflict';reason:='checklist-window-conflict';END IF;
+  batch_ids:='{}'::uuid[];par:=NULL;sec:=NULL;
+  -- Boundary snapshots are checked against real rows under the workspace lock.
+  FOR member IN SELECT value FROM jsonb_array_elements(jsonb_build_array(c->'left',c->'right')) LOOP
+   IF member='null'::jsonb THEN CONTINUE;END IF;
+   IF NOT coalesce(todo_v3.exact(member,ARRAY['id','baseRevision','sortKey']),false) OR NOT coalesce(todo_v3.valid_rank(member->'sortKey'),false) THEN RAISE EXCEPTION 'invalid checklist boundary';END IF;
+   member_id:=todo_v3.wire_id(member->'id');member_rev:=todo_v3.wire_revision(member->'baseRevision');
+   IF member_id=target OR member_id=ANY(batch_ids) THEN RAISE EXCEPTION 'duplicate checklist boundary';END IF;
+   batch_ids:=array_append(batch_ids,member_id);
+   SELECT * INTO ck FROM todo_v3.checklist_items WHERE workspace_id=w AND id=member_id;
+   IF NOT FOUND OR ck.task_id<>target OR ck.revision<>member_rev OR ck.sort_key<>member->>'sortKey' THEN status:='conflict';reason:='checklist-window-conflict';END IF;
+  END LOOP;
+  IF c->'left'<>'null'::jsonb THEN par:=todo_v3.wire_id(c->'left'->'id');END IF;
+  IF c->'right'<>'null'::jsonb THEN sec:=todo_v3.wire_id(c->'right'->'id');END IF;
+  stage_value:=coalesce(c->'left'->>'sortKey','0000000000000000');
+  affected:='{}'::uuid[];
+  FOR member IN SELECT value FROM jsonb_array_elements(c->'members') LOOP
+   IF NOT coalesce(todo_v3.exact(member,ARRAY['id','baseRevision','sortKey']),false) OR NOT coalesce(todo_v3.valid_rank(member->'sortKey'),false) OR member->>'sortKey'<=stage_value THEN RAISE EXCEPTION 'invalid checklist window rank';END IF;
+   stage_value:=member->>'sortKey';member_id:=todo_v3.wire_id(member->'id');member_rev:=todo_v3.wire_revision(member->'baseRevision');
+   IF member_id=target OR member_id=ANY(batch_ids) OR member_id=ANY(affected) THEN RAISE EXCEPTION 'duplicate checklist window member';END IF;
+   affected:=array_append(affected,member_id);
+   SELECT * INTO ck FROM todo_v3.checklist_items WHERE workspace_id=w AND id=member_id;
+   IF NOT FOUND OR ck.task_id<>target OR ck.revision<>member_rev THEN status:='conflict';reason:='checklist-window-conflict';END IF;
+  END LOOP;
+  IF stage_value>=coalesce(c->'right'->>'sortKey','ffffffffffffffff') THEN RAISE EXCEPTION 'invalid checklist window boundary';END IF;
+  IF reason IS NULL THEN
+   SELECT array_agg(ci.id) INTO batch_ids FROM (SELECT ci.id FROM todo_v3.checklist_items ci WHERE ci.workspace_id=w AND ci.task_id=target AND (par IS NULL OR (ci.sort_key,ci.id)>(c->'left'->>'sortKey',par)) AND (sec IS NULL OR (ci.sort_key,ci.id)<(c->'right'->>'sortKey',sec)) ORDER BY ci.sort_key,ci.id LIMIT 51) ci;
+   IF coalesce(cardinality(batch_ids),0)<>cardinality(affected) OR NOT affected<@batch_ids THEN status:='conflict';reason:='checklist-window-conflict';END IF;
+  END IF;
+  IF reason IS NULL THEN
+   WITH desired AS (SELECT (v->>'id')::uuid AS id,v->>'sortKey' AS rank FROM jsonb_array_elements(c->'members') v),
+   updated AS (UPDATE todo_v3.checklist_items ci SET sort_key=desired.rank,revision=ci.revision+1 FROM desired WHERE ci.workspace_id=w AND ci.id=desired.id AND ci.sort_key<>desired.rank RETURNING ci.*)
+   SELECT jsonb_agg(todo_v3.checklist_json(u) ORDER BY u.id) INTO change FROM updated u;
+   entity_revision:=r.revision;
   END IF;
  ELSIF typ='checklist.delete' THEN
   IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','taskId','baseRevision']),false) THEN RAISE EXCEPTION 'invalid checklist delete';END IF;

@@ -1698,3 +1698,45 @@ test('checklist delete independently retires identity, updates progress, and con
  await assert.rejects(repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...child,revision:'3'}]}),/invalid entity revision/);
  const store=sqliteFixture();try{const second=createV3Repository(store,{...scope,deviceId:id(9499)});await second.bootstrap(image);await second.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[marker]});assert.deepEqual(await second.find(child.id),marker);assert.deepEqual((await second.taskDetail(task.id)).checklistSummary,{total:1,done:0})}finally{store.destroy()}
 }));
+
+test('bounded checklist window moves across pages, preserves untouched order and rebalance frees exhausted tail',()=>use(async repo=>{
+ const {checklistWindowPlan}=await import('../../src/core/v3/checklist-order.ts');
+ const rows=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(12000+i),workspaceId:w,revision:'1',taskId:task.id,text:'Check '+i,done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...rows]});
+ const detail=await repo.taskDetail(task.id);assert.equal(detail.checklistOrderReady,true);assert.equal(detail.followingChecklist,rows[100].id);
+ const page2=await repo.taskDetail(task.id,detail.nextChecklist);assert.equal(page2.previousChecklist,rows[99].id);
+ const c=await repo.prepareChecklistOrder(task.id,rows[99].id,rows[100].id,detail.viewVersion);
+ assert.equal(c.type,'checklist.reorderWindow');assert.equal(c.members.length,2);assert.equal(c.left.id,rows[98].id);assert.equal(c.right.id,rows[101].id);
+ await repo.execute(op(12000),c,at,'application',detail.viewVersion);
+ const next=await repo.listChildren(task.id,'checklist',500),expected=[...rows];[expected[99],expected[100]]=[expected[100],expected[99]];
+ assert.deepEqual(next.map(r=>[r.id,r.text,r.done]),expected.map(r=>[r.id,r.text,r.done]));
+ assert.deepEqual(next[98],rows[98]);assert.deepEqual(next[101],rows[101]);
+ assert.equal((await repo.syncState()).pendingCount,1);assert.equal((await repo.taskDetail(task.id)).checklistOrderReady,false);
+ assert.throws(()=>checklistWindowPlan(task,rows,rows[0].id,rows[100].id),/超过50项/);
+ const dense=rows.slice(0,3).map((r,i)=>({...r,sortKey:(0xfffffffffffffffcn+BigInt(i)).toString(16)}));
+ const tail=checklistWindowPlan(task,dense,null,null);assert.ok(tail.members.length<=3);assert.equal(tail.right,null);assert.ok(tail.members.at(-1).sortKey<'fffffffffffffffe');
+ const tied=rows.slice(0,51).map(r=>({...r,sortKey:'7fffffffffffffff'}));
+ assert.ok(checklistWindowPlan(task,tied,tied[0].id,tied[1].id));
+ const middle=rows.map(r=>({...r,sortKey:'7fffffffffffffff'}));
+ assert.throws(()=>checklistWindowPlan(task,middle,middle[60].id,middle[61].id),/空间不足/);
+}));
+test('checklist window rejects concurrent insertion and changed boundary, commits one bounded atomic frame',async()=>{
+ const store=sqliteFixture();try{
+ const repo=createV3Repository(store,scope);
+ const rows=Array.from({length:4},(_,i)=>({kind:'checklist',id:id(12200+i),workspaceId:w,revision:'1',taskId:task.id,text:'Item '+i,done:false,sortKey:(100n+BigInt(i)*100n).toString(16).padStart(16,'0')}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...rows]});
+ const v=(await repo.taskDetail(task.id)).viewVersion,c=await repo.prepareChecklistOrder(task.id,rows[1].id,rows[2].id,v);
+ const extra={...rows[0],id:id(12210),sortKey:'00000000000000fa'};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[extra]});
+ await assert.rejects(repo.execute(op(12200),c,at),/checklist-window-conflict/);
+ const v2=(await repo.taskDetail(task.id)).viewVersion,c2=await repo.prepareChecklistOrder(task.id,rows[1].id,rows[2].id,v2);
+ const boundary={...rows[0],revision:'2',text:'Remote'};
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[boundary]});
+ await assert.rejects(repo.execute(op(12201),c2,at),/checklist-window-conflict/);
+ const v3=(await repo.taskDetail(task.id)).viewVersion,c3=await repo.prepareChecklistOrder(task.id,rows[1].id,rows[2].id,v3);
+ const request=await repo.execute(op(12202),c3,at,'application',v3);
+ const projected=await repo.listChildren(task.id,'checklist',500),changed=projected.filter(r=>r.revision==='2'&&r.id!==boundary.id);
+ await repo.receiveReceipt(ack(request,'4','1'));await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:changed});
+ assert.equal((await repo.syncState()).pendingCount,0);assert.equal((await repo.find(task.id)).revision,'1');
+ }finally{store.destroy()}
+});

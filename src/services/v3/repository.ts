@@ -1,4 +1,4 @@
-import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
+import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
 import type {ContentImage} from '../../core/v3/content-archive.ts';
 import {statisticsAccumulator} from '../../core/v3/statistics.ts';
@@ -216,6 +216,22 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
  if(c.type==='list.statusConfig'){listMembers=(await affectedStatusTasks(t,space,c.id,c.config))?.map(r=>r.id)}
+ if(c.type==='checklist.reorderWindow'){
+  const prefix='view-child:'+c.id+':checklist:',left=c.left?found.get(c.left.id):null;
+  const after=left?childIndex(left):undefined;
+  if(!c.left||after?.startsWith(prefix)){
+   const scanned=await t.scan(prefix,51,after??undefined);
+   const right=c.right?found.get(c.right.id):null;
+   const rightKey=right?childIndex(right):null;
+   const boundary=scanned.findIndex(([k])=>k===rightKey);
+   if(c.right?boundary>=0:scanned.length<=50){
+    listMembers=[];
+    for(const [k,raw] of c.right?scanned.slice(0,boundary):scanned){
+     const id=uuid(JSON.parse(raw),'entity'),r=await load(id);if(!r||childIndex(r)!==k)throw Error('invalid checklist window index');listMembers.push(id);
+    }
+   }
+  }
+ }
  if(c.type==='list.reorder'){
   const prefix='view-active:'+c.id+':';
   listMembers=[];
@@ -1042,6 +1058,19 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(!tasks)throw Error('状态迁移超过100个受影响任务或10000项扫描预算');
   return {type:'list.statusConfig' as const,id:listId,baseRevision:list.revision,config:structuredClone(config),members:tasks.map(r=>({id:r.id,baseRevision:r.revision}))};
  });
+ const prepareChecklistOrder=(id:EntityId,from:EntityId|null,to:EntityId|null,expected:Cursor)=>read(async t=>{
+  uuid(id,'entity');if(from)uuid(from,'entity');if(to)uuid(to,'entity');counter(expected,'cursor');
+  if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+  const task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);if(task.kind!=='task')throw Error('invalid checklist parent');
+  const prefix='view-child:'+id+':checklist:',rows:ChecklistRow[]=[];let after:EntityId|undefined;
+  for(;;){const page=await queryIndex(t,prefix,201,after);
+   for(const row of page.slice(0,200)){if(row.kind!=='checklist')throw Error('invalid checklist');rows.push(row);if(rows.length>10000)throw Error('检查清单超过10000项排序预算')}
+   if(page.length<=200)break;after=page[199].id;
+  }
+  const command=checklistWindowPlan(task,rows,from,to);
+  if(command)for(const target of commandTargets(command))if(await t.get(key('tail:',target))!==undefined||await t.get(key('batch-lock:',target))!==undefined)throw Error('检查项或边界尚有待确认修改，请先同步');
+  return command;
+ });
  const prepareChecklistAppend=(taskId:EntityId,id:EntityId,text:string,expected:Cursor)=>read(async t=>{
   uuid(taskId,'entity');uuid(id,'entity');counter(expected,'cursor');
   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
@@ -1060,9 +1089,9 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
   const summary=await checklistSummary(t,id);
-  let checklistOrderReady=summary?.total===checklist.length&&checklist.length<=50&&!checklistAfter&&all.length<=100;
+  let checklistOrderReady=summary!==null&&task.status!=='deleted'&&await t.get(key('tail:',task.id))===undefined&&await t.get(key('batch-lock:',task.id))===undefined;
   if(checklistOrderReady)for(const r of checklist)if(await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined){checklistOrderReady=false;break}
-  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:summary,checklistOrderReady,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:summary,checklistOrderReady,previousChecklist:checklistAfter??null,followingChecklist:all.length>100?all[100].id:null,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
  });
  const taskChildrenPage=(id:EntityId,expected:Cursor,after?:EntityId)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');const m=await meta(t);
@@ -1282,5 +1311,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

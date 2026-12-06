@@ -17,10 +17,11 @@ const scope={workspaceId:w,deviceId:d,generation:'1'},list={kind:'list',id:id(1)
 const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:{kind:'date',date:'2026-12-06'},deadline:{kind:'date',date:'2026-12-09'},durationMinutes:30,points:0,occurrence:null,title:'Calendar drag fixture',notes:'',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at};
 const locked={...task,id:id(3),title:'Locked fixture',dependsOn:[task.id],plan:{minutes:30,segments:[],locked:true}};
 const future={...task,id:id(4),title:'Future fixture',start:{kind:'date',date:'2027-03-12'},manualProgress:25};
+const checklist=Array.from({length:125},(_,i)=>({kind:'checklist',id:id(1000+i),workspaceId:w,revision:'1',taskId:future.id,text:'Window check '+String(i).padStart(3,'0'),done:i%2===0,sortKey:(1000n+BigInt(i)*10n).toString(16).padStart(16,'0')}));
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future]}),push:offline,pull:offline,ack:offline});
- window.fixture={app:session.app,taskId:task.id,lockedId:locked.id};
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,locked,future,...checklist]}),push:offline,pull:offline,ack:offline});
+ window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
@@ -124,6 +125,22 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
    await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
    console.log('V3_TIMELINE_PERIOD_POINTER_AND_CALENDAR_OK '+engine.name());
+   await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+   await page.locator('.task-body').filter({hasText:'Future fixture'}).click();
+   const checks=page.locator('[data-detail-section=checklist]');
+   const expand=checks.getByRole('button',{name:'展开检查清单',exact:true});
+   if(await expand.count())await expand.click();
+   await checks.getByRole('textbox',{name:'编辑检查项 Window check 099',exact:true}).waitFor();
+   await checks.getByRole('button',{name:'下一页检查项',exact:true}).click();
+   await checks.getByRole('textbox',{name:'编辑检查项 Window check 100',exact:true}).waitFor();
+   await checks.getByRole('button',{name:'上移检查项 Window check 100',exact:true}).click();
+   await page.waitForFunction(async()=>{const rows=await window.fixture.app.listChildren(window.fixture.futureId,'checklist',500);return rows[99].text==='Window check 100'&&rows[100].text==='Window check 099'});
+   await checks.getByRole('textbox',{name:'编辑检查项 Window check 100',exact:true}).waitFor();
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,5);
+   const ordered=await page.evaluate(()=>window.fixture.app.listChildren(window.fixture.futureId,'checklist',500));
+   assert.equal(ordered.length,125);assert.equal(ordered[98].revision,'1');assert.equal(ordered[101].revision,'1');assert.equal(ordered[99].done,true);assert.equal(ordered[100].done,false);
+   console.log('V3_CHECKLIST_CROSS_PAGE_UI_OK '+engine.name());
+
 
 
   }finally{await browser.close()}
