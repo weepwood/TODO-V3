@@ -251,6 +251,25 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const business=new Map<string,EntityRow>(),k=requestedBusinessKey(c,id=>found.get(id));
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
+ if(c.type==='section.delete'){
+  const section=found.get(c.id);
+  if(section?.kind==='section'){
+   const prefix='view-list:'+section.listId+':';
+   let after:string|undefined,examined=0;
+   for(;;){
+    const page=await t.scan(prefix,201,after);
+    for(const [k,raw] of page.slice(0,200)){
+     if(++examined>10000)break;
+     const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+     if(r.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
+     if(r.sectionId===section.id){listMembers=[r.id];break}
+    }
+    if(listMembers||examined>10000)break;
+    if(page.length<=200){listMembers=[];break}
+    after=page[199][0];
+   }
+  }
+ }
  if(c.type==='list.statusConfig'){listMembers=(await affectedStatusTasks(t,space,c.id,c.config))?.map(r=>r.id)}
  if(c.type==='checklist.reorderWindow'){
   const prefix='view-child:'+c.id+':checklist:',left=c.left?found.get(c.left.id):null;
@@ -491,11 +510,11 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      if(page.length<=200)break;after=page[199][0];
     }
    }
-   const retired=new Set(commit.changes.filter(r=>r.kind==='task-tombstone').map(r=>r.id));
+   const retired=new Set(commit.changes.filter(r=>r.kind==='task-tombstone'||r.kind==='section-tombstone').map(r=>r.id));
    if(retired.size){
     for(const [,prior] of await entries<EntityRow>(t,'confirmed:')){
      const r=rows.get(prior.id)??prior;
-     const references=r.kind==='task'?[r.parentId,...r.dependsOn,r.occurrence?.previousId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='field-value'||r.kind==='attachment'||r.kind==='focus'?[r.taskId]:[];
+     const references=r.kind==='task'?[r.sectionId,r.parentId,...r.dependsOn,r.occurrence?.previousId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='field-value'||r.kind==='attachment'||r.kind==='focus'?[r.taskId]:[];
      if(references.some(id=>id!=null&&retired.has(id)))throw Error('retirement leaves live reference');
     }
    }

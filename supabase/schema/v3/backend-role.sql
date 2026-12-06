@@ -7,6 +7,7 @@ GRANT SELECT,INSERT ON todo_v3.members,todo_v3.devices,todo_v3.personal_workspac
 GRANT UPDATE(ack_cursor,revoked) ON todo_v3.devices TO todo_v3_backend;
 GRANT SELECT,INSERT,DELETE ON todo_v3.attachment_uploads TO todo_v3_backend;
 GRANT INSERT ON todo_v3.child_tombstones TO todo_v3_backend;
+GRANT DELETE ON todo_v3.sections TO todo_v3_backend;
 GRANT DELETE ON todo_v3.checklist_items TO todo_v3_backend;
 GRANT SELECT ON todo_v3.child_tombstones,todo_v3.attachment_gc,todo_v3.task_tombstones TO todo_v3_backend;
 GRANT SELECT,INSERT ON todo_v3.entity_ids,todo_v3.lists,todo_v3.receipts,todo_v3.commits TO todo_v3_backend;
@@ -43,6 +44,7 @@ CREATE POLICY backend_field_values ON todo_v3.field_values TO todo_v3_backend US
 CREATE POLICY backend_attachment_manifests ON todo_v3.attachment_manifests TO todo_v3_backend USING(true) WITH CHECK(true);
 CREATE POLICY backend_tasks ON todo_v3.tasks TO todo_v3_backend USING(true) WITH CHECK(true);
 CREATE POLICY backend_child_tombstones ON todo_v3.child_tombstones FOR SELECT TO todo_v3_backend USING(true);
+CREATE POLICY backend_section_tombstone_insert ON todo_v3.child_tombstones FOR INSERT TO todo_v3_backend WITH CHECK(kind='section');
 CREATE POLICY backend_checklist_tombstone_insert ON todo_v3.child_tombstones FOR INSERT TO todo_v3_backend WITH CHECK(kind='checklist');
 CREATE POLICY backend_gc ON todo_v3.attachment_gc TO todo_v3_backend USING(true);
 CREATE POLICY backend_uploads ON todo_v3.attachment_uploads TO todo_v3_backend USING(true) WITH CHECK(true);

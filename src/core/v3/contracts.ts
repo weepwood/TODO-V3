@@ -146,7 +146,7 @@ const templateInstance=(v:unknown):v is TemplateInstance=>{
 };
 const templateFields=(v:Record<string,unknown>)=>validText(v.name,200,true)&&validText(v.title,1000,true)&&validText(v.notes,100000)&&validPriority(v.priority)&&Number.isInteger(v.durationMinutes)&&Number(v.durationMinutes)>=1&&Number(v.durationMinutes)<=10080&&pointsValue(v.points);
 export type TaskTombstone=BaseRow&{kind:'task-tombstone'};
-export const childTombstoneKinds=['checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone'] as const;
+export const childTombstoneKinds=['checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone','section-tombstone'] as const;
 export type ChildTombstone=BaseRow&{kind:typeof childTombstoneKinds[number]};
 export const retiredKind=(kind:string):string|null=>kind==='task-tombstone'?'task':childTombstoneKinds.some(k=>k===kind)?kind.slice(0,-10):null;
 export type EntityRow=SmartListRow|TaskTombstone|ChildTombstone|CalendarRow|TemplateRow|FieldRow|FieldValueRow|AttachmentRow|TaskRow|ListRow|CatalogRow|ChecklistRow|ReminderRow|HabitRow|CheckinRow|FocusRow|SeriesRow|RewardRow|RedemptionRow;
@@ -224,6 +224,7 @@ export type LeafCommand=
  |{type:'folder.create'|'tag.create';id:EntityId;name:string;color?:string}
  |{type:'catalog.color';id:EntityId;baseRevision:Revision;color:string|null}
  |{type:'section.create';id:EntityId;listId:EntityId;name:string}
+ |{type:'section.delete';id:EntityId;baseRevision:Revision}
  |{type:'catalog.rename';id:EntityId;baseRevision:Revision;name:string}
  |{type:'list.statusConfig';id:EntityId;baseRevision:Revision;config:StatusConfig;members:BatchMember[]}
  |{type:'task.plan';id:EntityId;baseRevision:Revision;plan:TaskPlan|null;start?:Extract<TemporalValue,{kind:'floating'}>}
@@ -244,7 +245,7 @@ export type LeafCommand=
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
  |{type:'task.complete'|'task.delete'|'task.restore'|'task.reopen';id:EntityId;baseRevision:Revision};
-export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'focus.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'}>;
+export type TransactionMember=Exclude<LeafCommand,{type:'list.reorder'|'list.statusConfig'|'task.completeBatch'|'series.advance'|'focus.advance'|'task.undoEdit'|'checklist.append'|'checklist.reorderWindow'|'section.delete'}>;
 export type TransactionCommand={type:'transaction.apply';id:EntityId;commands:TransactionMember[]};
 export type Command=LeafCommand|TransactionCommand;
 export const TRANSACTION_LIMIT=50,TRANSACTION_BYTES=384*1024;
@@ -275,7 +276,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','commands'])||!Array.isArray(c.commands)||c.commands.length<2||c.commands.length>TRANSACTION_LIMIT)throw Error('invalid transaction');
   const seen=new Set<string>();
   for(const member of c.commands){
-   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow'].includes(String(member.type)))throw Error('unsupported transaction member');
+   if(!isRecord(member)||['transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete'].includes(String(member.type)))throw Error('unsupported transaction member');
    validateCommand(member);if(member.type==='template.instantiate'&&member.checklistIds)throw Error('unsupported transaction member');if(seen.has(member.id))throw Error('duplicate transaction target');seen.add(member.id);
   }
   if(c.commands[0].id!==c.id||new TextEncoder().encode(canonical(c)).length>TRANSACTION_BYTES)throw Error('invalid transaction budget or anchor');
@@ -368,6 +369,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','baseRevision','color'])||c.color!==null&&!validCatalogColor(c.color))throw Error('invalid catalog color');counter(c.baseRevision,'revision');return;
  case 'list.appearance':
   if(!exact(c,['type','id','baseRevision','appearance'])||c.appearance!==null&&!validListAppearance(c.appearance))throw Error('invalid list appearance');counter(c.baseRevision,'revision');return;
+ case 'section.delete':
+  if(!exact(c,['type','id','baseRevision']))throw Error('invalid section delete');counter(c.baseRevision,'revision');return;
  case 'section.create':
   if(!exact(c,['type','id','listId','name'])||!validText(c.name,200,true))throw Error('invalid section');uuid(c.listId,'entity');return;
  case 'catalog.rename':

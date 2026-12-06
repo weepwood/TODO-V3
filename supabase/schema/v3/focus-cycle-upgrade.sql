@@ -12,6 +12,28 @@ CREATE FUNCTION todo_v3.valid_list_appearance(v jsonb) RETURNS boolean LANGUAGE 
  SELECT coalesce(todo_v3.exact(v,ARRAY['color','icon']) AND jsonb_typeof(v->'color')='string' AND char_length(v->>'color')=7 AND v->>'color' ~ '^#[0-9a-f]{6}$' AND jsonb_typeof(v->'icon')='string' AND v->>'icon' IN('','icon:inbox','icon:layers','icon:briefcase','icon:home','icon:book','icon:game','icon:star','icon:heart','icon:calendar','icon:code','icon:coffee','icon:shopping','icon:music','icon:travel','icon:fitness','icon:leaf','icon:target','icon:folder','emoji:📥','emoji:💼','emoji:🏠','emoji:📚','emoji:🎮','emoji:⭐','emoji:❤️','emoji:📅','emoji:💻','emoji:☕','emoji:🛒','emoji:🎵','emoji:✈️','emoji:🏃','emoji:🌿','emoji:🎯','emoji:📁','emoji:💡','emoji:🎨','emoji:💰','emoji:🧘','emoji:📝','emoji:🍀','emoji:🐱'),false)
 $$;
 ALTER TABLE todo_v3.lists ADD COLUMN appearance jsonb CHECK(appearance IS NULL OR todo_v3.valid_list_appearance(appearance));
+ALTER TABLE todo_v3.child_tombstones DROP CONSTRAINT child_tombstones_kind_check;
+ALTER TABLE todo_v3.child_tombstones ADD CONSTRAINT child_tombstones_kind_check CHECK(kind IN('checklist','reminder','field-value','attachment','section'));
+GRANT DELETE ON todo_v3.sections TO todo_v3_backend;
+CREATE POLICY backend_section_tombstone_insert ON todo_v3.child_tombstones FOR INSERT TO todo_v3_backend WITH CHECK(kind='section');
+CREATE OR REPLACE FUNCTION todo_v3.bootstrap(actor uuid,w uuid,d uuid,g bigint) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE h bigint; rows jsonb;
+BEGIN
+ SELECT head INTO h FROM todo_v3.workspaces WHERE id=w FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'unknown workspace' USING ERRCODE='42501';END IF;
+ PERFORM todo_v3.authorize(actor,w,d,g,false);
+ SELECT coalesce(jsonb_agg(body ORDER BY id),'[]'::jsonb) INTO rows FROM (
+ SELECT id,todo_v3.list_json(l) body FROM todo_v3.lists l WHERE workspace_id=w
+ UNION ALL SELECT id,todo_v3.task_json(t) FROM todo_v3.tasks t WHERE workspace_id=w
+ UNION ALL SELECT id,jsonb_build_object('kind','task-tombstone','workspaceId',w,'id',id,'revision',revision::text) FROM todo_v3.task_tombstones WHERE workspace_id=w
+ UNION ALL SELECT id,jsonb_build_object('kind',kind||'-tombstone','workspaceId',w,'id',id,'revision',revision::text) FROM todo_v3.child_tombstones WHERE workspace_id=w
+ UNION ALL SELECT id,todo_v3.catalog_json(w,id) FROM todo_v3.entity_ids WHERE workspace_id=w AND kind IN('folder','tag','section') AND NOT EXISTS(SELECT 1 FROM todo_v3.child_tombstones c WHERE c.workspace_id=w AND c.id=entity_ids.id)
+ UNION ALL SELECT id,todo_v3.checklist_json(ck) FROM todo_v3.checklist_items ck WHERE workspace_id=w
+ UNION ALL SELECT id,todo_v3.reminder_json(rem) FROM todo_v3.reminders rem WHERE workspace_id=w
+ UNION ALL SELECT id,todo_v3.life_json(w,id) FROM todo_v3.entity_ids WHERE workspace_id=w AND kind IN('habit','checkin','focus','series','reward','redemption')
+ UNION ALL SELECT id,todo_v3.extension_json(w,id) FROM todo_v3.entity_ids WHERE workspace_id=w AND kind IN('calendar','template','field','field-value','attachment','smart-list') AND NOT EXISTS(SELECT 1 FROM todo_v3.child_tombstones c WHERE c.workspace_id=w AND c.id=entity_ids.id)) q;
+ RETURN jsonb_build_object('workspaceId',w,'cursor',h::text,'rows',rows);
+END $$;
 ALTER TABLE todo_v3.folders ADD COLUMN color text CHECK(color IS NULL OR (char_length(color)=7 AND color ~ '^#[0-9a-f]{6}$'));
 ALTER TABLE todo_v3.tags ADD COLUMN color text CHECK(color IS NULL OR (char_length(color)=7 AND color ~ '^#[0-9a-f]{6}$'));
 CREATE OR REPLACE FUNCTION todo_v3.catalog_json(w uuid,target uuid) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
@@ -285,7 +307,7 @@ BEGIN
  END IF;
  c:=op->'command';typ:=c->>'type';target:=(c->>'id')::uuid;
  IF target IS NULL OR c->>'id' IS DISTINCT FROM target::text THEN RAISE EXCEPTION 'invalid entity identity'; END IF;
- IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+ IF internal_member IS NULL OR internal_member AND (typ IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete') OR op->'predecessor' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
  dep:=op->'predecessor';
  IF dep IS DISTINCT FROM 'null'::jsonb THEN
   IF typ IN('transaction.apply','task.completeBatch','series.advance','list.reorder','list.statusConfig','task.undoEdit','checklist.reorderWindow') THEN RAISE EXCEPTION 'batch requires confirmed inputs';END IF;
@@ -303,7 +325,7 @@ BEGIN
   tx_ids:='{}'::uuid[];
   FOR tx_member IN SELECT value FROM jsonb_array_elements(c->'commands') LOOP
    tx_id:=todo_v3.wire_id(tx_member->'id');
-   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow') OR (tx_member->>'type'='template.instantiate' AND tx_member?'checklistIds') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
+   IF tx_member->>'type' IS NULL OR tx_member->>'type' IN('transaction.apply','list.reorder','list.statusConfig','task.completeBatch','series.advance','focus.advance','task.undoEdit','checklist.append','checklist.reorderWindow','section.delete') OR (tx_member->>'type'='template.instantiate' AND tx_member?'checklistIds') OR tx_id=ANY(tx_ids) THEN RAISE EXCEPTION 'invalid transaction member' USING ERRCODE='22023';END IF;
    tx_ids:=array_append(tx_ids,tx_id);
   END LOOP;
   tx_changes:='[]'::jsonb;
@@ -413,6 +435,18 @@ BEGIN
      change:=todo_v3.task_json(r);
     END IF;
    END IF;
+  END IF;
+ ELSIF typ='section.delete' THEN
+  IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision']),false) THEN RAISE EXCEPTION 'invalid section delete';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');catalog:=todo_v3.catalog_json(w,target);
+  IF catalog IS NULL OR catalog->>'kind'<>'section' THEN status:='rejected';reason:='section-not-found';
+  ELSIF (catalog->>'revision')::bigint<>br THEN status:='conflict';reason:='revision-conflict';
+  ELSIF EXISTS(SELECT 1 FROM todo_v3.tasks WHERE workspace_id=w AND list_id=(catalog->>'listId')::uuid AND section_id=target) THEN status:='rejected';reason:='section-not-empty';
+  ELSE
+   entity_revision:=br+1;
+   INSERT INTO todo_v3.child_tombstones(workspace_id,id,kind,revision) VALUES(w,target,'section',entity_revision);
+   DELETE FROM todo_v3.sections WHERE workspace_id=w AND id=target;
+   change:=jsonb_build_object('kind','section-tombstone','id',target,'workspaceId',w,'revision',entity_revision::text);
   END IF;
  ELSIF typ='catalog.color' THEN
   IF NOT coalesce(todo_v3.exact(c,ARRAY['type','id','baseRevision','color']),false) OR c->'color' IS DISTINCT FROM 'null'::jsonb AND (jsonb_typeof(c->'color') IS DISTINCT FROM 'string' OR char_length(c->>'color')<>7 OR c->>'color' !~ '^#[0-9a-f]{6}$') THEN RAISE EXCEPTION 'invalid catalog color';END IF;

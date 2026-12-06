@@ -321,6 +321,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      const rename=groupPage.getByRole('dialog',{name:'重命名分组'});await rename.getByLabel('分类名称').fill('Renamed group');await rename.getByRole('button',{name:'保存分类'}).click();
      await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor();
      await waitForState(groupPage,async()=>{const r=await window.fixture.app.listCatalog('section');return r.some(s=>s.name==='Renamed group')&&!r.some(s=>s.name==='New group')});
+     const sectionId=await groupPage.evaluate(async()=>{const r=await window.fixture.app.listCatalog('section');return r.find(s=>s.name==='Renamed group').id});
+     const remove=async name=>{await groupPage.getByRole('button',{name:'分组操作 '+name,exact:true}).click();groupPage.once('dialog',d=>d.accept());await groupPage.getByRole('menuitem',{name:'删除空分组',exact:true}).click()};
+     await remove('Group A');
+     await groupPage.getByText('分组仍有任务引用（包括已完成和回收站），请先迁移任务',{exact:true}).waitFor();
+     await remove('Renamed group');
+     await waitForState(groupPage,async id=>(await window.fixture.app.find(id))?.kind==='section-tombstone',sectionId);
+     await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor({state:'detached'});
+     console.log('V3_SECTION_DELETE_UI_OK '+target+' '+engine.name());
      console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
     }finally{await groupPage.close()}
    }

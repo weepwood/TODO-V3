@@ -2260,3 +2260,41 @@ test('folder and tag colors preserve references, reset without null fields and r
  assert.equal((await repo.find(id(15405))).color,'#d45b5b');
  await assert.rejects(repo.execute(op(15406),{type:'catalog.color',id:list.id,baseRevision:'2',color:'#6784da'},at),/invalid catalog/);
 }));
+
+test('empty section deletion reserves identity, rejects every referenced lifecycle and survives replay',()=>use(async(repo,store)=>{
+ const empty={kind:'section',id:id(15501),workspaceId:w,revision:'1',listId:list.id,name:'Empty'},used={...empty,id:id(15502),name:'Used'};
+ const active={...task,revision:'2',sectionId:used.id},completed={...active,id:id(15503),revision:'1',status:'completed',completedAt:at},deleted={...active,id:id(15504),revision:'1',status:'deleted',deletedAt:at};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,empty,used,active,completed,deleted]});
+ const cmd={type:'section.delete',id:empty.id,baseRevision:'1'};
+ await assert.rejects(repo.execute(op(15501),{...cmd,id:used.id},at),/section-not-empty/);
+ await assert.rejects(repo.execute(op(15502),{...cmd,baseRevision:'2'},at),/revision-conflict/);
+ assert.throws(()=>validateCommand({type:'transaction.apply',id:empty.id,commands:[cmd,{type:'catalog.rename',id:list.id,baseRevision:'1',name:'Changed'}]}),/unsupported transaction member/);
+ store.failNext();await assert.rejects(repo.execute(op(15503),cmd,at),/injected/);assert.deepEqual(await repo.find(empty.id),empty);
+ const req=await repo.execute(op(15503),cmd,at),tomb={kind:'section-tombstone',id:empty.id,workspaceId:w,revision:'2'};
+ assert.deepEqual(await repo.find(empty.id),tomb);
+ store.close();store.reopen();assert.deepEqual(await repo.find(empty.id),tomb);
+ await repo.receiveReceipt(ack(req,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[tomb]});
+ await assert.rejects(repo.execute(op(15504),{type:'section.create',id:empty.id,listId:list.id,name:'Reused'},at),/identity-reserved/);
+ await assert.rejects(repo.execute(op(15505),{type:'task.create',id:id(15505),listId:list.id,title:'Invalid target',notes:'',priority:0,initial:{durationMinutes:30,points:0,startDate:null,sectionId:empty.id}},at),/section-not-found/);
+ const bad={kind:'section-tombstone',id:used.id,workspaceId:w,revision:'2'};
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[bad]}),/retirement leaves live reference/);
+ assert.deepEqual(await repo.find(used.id),used);assert.deepEqual(await repo.find(deleted.id),deleted);
+ // Leave only a deleted reference: this must still block deletion.
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...active,sectionId:null,revision:'3'},{...completed,sectionId:null,revision:'2'}]});
+ await assert.rejects(repo.execute(op(15506),{...cmd,id:used.id},at),/section-not-empty/);
+}));
+
+test('pending empty section retirement yields to an incoming confirmed task reference',()=>use(async(repo)=>{
+ const section={kind:'section',id:id(15510),workspaceId:w,revision:'1',listId:list.id,name:'Race'};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[section]});
+ const request=await repo.execute(op(15510),{type:'section.delete',id:section.id,baseRevision:'1'},at);
+ assert.equal((await repo.find(section.id)).kind,'section-tombstone');
+ const remote={...task,id:id(15511),sectionId:section.id,title:'Remote task'};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[remote]});
+ assert.deepEqual(await repo.find(section.id),section);assert.deepEqual(await repo.find(remote.id),remote);
+ assert.deepEqual(await repo.nextPush(),request);
+ await repo.receiveReceipt({...ack(request,'2',null),status:'rejected',reason:'section-not-empty'});
+ assert.deepEqual(await repo.find(section.id),section);assert.deepEqual(await repo.find(remote.id),remote);
+ assert.equal((await repo.status()).pending[0].receipt.reason,'section-not-empty');
+ await repo.discardRejected();assert.equal((await repo.status()).pending.length,0);
+}));

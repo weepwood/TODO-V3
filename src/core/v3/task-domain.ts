@@ -63,6 +63,12 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  const base={id:c.id,workspaceId:space,revision:one};
  const dependenciesDone=(r:TaskRow,completing=new Set<EntityId>())=>r.dependsOn.every(id=>{const d=get(id);return d?.kind==='task'&&(d.status==='completed'||completing.has(id)&&d.status==='pending')});
  switch(c.type){
+ case 'section.delete':
+  if(row?.kind!=='section')return rejected('section-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  if(!listMembers)return rejected('section-read-budget');
+  if(listMembers.length)return rejected('section-not-empty');
+  return accepted({kind:'section-tombstone',id:row.id,workspaceId:space,revision:nextCounter(row.revision,'revision')});
  case 'list.statusConfig':{
   if(row?.kind!=='list')return rejected('list-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');

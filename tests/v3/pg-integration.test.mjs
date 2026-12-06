@@ -498,6 +498,22 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
    assert.equal((await direct(15405,{type:'catalog.color',id:folder,baseRevision:'1',color:null})).status,'conflict');
    for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(folder),f);assert.deepEqual(await repos[i].find(tag),t)}
    console.log('V3_CATALOG_COLOR_FIVE_DEVICE_OK');
+   const empty=id(15501),occupied=id(15502),member=id(15503);
+   await stage(15501,{type:'section.create',id:empty,listId:id(1),name:'Retire empty'});
+   await stage(15502,{type:'section.create',id:occupied,listId:id(1),name:'Occupied'});
+   await stage(15503,{type:'task.create',id:member,listId:id(1),title:'Section reference',notes:'Preserve',priority:0,initial:{durationMinutes:30,points:0,startDate:null,sectionId:occupied}});
+   const remove={type:'section.delete',id:empty,baseRevision:'1'};
+   assert.equal((await direct(15504,{...remove,id:occupied})).reason,'section-not-empty');
+   await stage(15505,{type:'task.delete',id:member,baseRevision:'1'});
+   assert.equal((await direct(15506,{...remove,id:occupied})).reason,'section-not-empty');
+   await stage(15507,remove);
+   const tomb=await repos[0].find(empty);assert.equal(tomb.kind,'section-tombstone');assert.equal(tomb.revision,'2');
+   for(let i=1;i<5;i++){await engines[i].sync();assert.deepEqual(await repos[i].find(empty),tomb)}
+   assert.equal((await direct(15508,{type:'section.create',id:empty,listId:id(1),name:'Reuse'})).reason,'identity-reserved');
+   assert.equal((await direct(15509,{type:'task.create',id:id(15509),listId:id(1),title:'Invalid',notes:'',priority:0,initial:{durationMinutes:30,points:0,startDate:null,sectionId:empty}})).reason,'section-not-found');
+   const image=await transports[0].bootstrap();assert.deepEqual(image.rows.filter(r=>r.id===empty),[tomb]);assert.equal(image.rows.find(r=>r.id===member).sectionId,occupied);
+   console.log('V3_EMPTY_SECTION_RETIREMENT_FIVE_DEVICE_OK');
+
   }
 
   }
