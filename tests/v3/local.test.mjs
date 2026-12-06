@@ -1416,3 +1416,33 @@ test('V3 board window aggregates complete local pages and never reports a trunca
  const p=await repo.planningPage(q),limited=await repo.boardWindow(q,p.viewVersion);
  assert.deepEqual(limited,p);assert.ok(limited.next);
 }));
+
+test('original row reads referenced labels outside catalog page and bounded checklist facts in same fence',()=>use(async repo=>{
+ const catalogs=Array.from({length:101},(_,i)=>({kind:'list',id:id(7000+i),workspaceId:w,revision:'1',name:'List '+i,folderId:null}));
+ const tags=Array.from({length:101},(_,i)=>({kind:'tag',id:id(8000+i),workspaceId:w,revision:'1',name:'Tag '+i}));
+ const row={...task,id:id(9000),listId:catalogs.at(-1).id,tagIds:[tags.at(-1).id]};
+ const many={...row,id:id(9001),title:'Large checklist'};
+ const children=[{kind:'checklist',id:id(10000),workspaceId:w,revision:'1',taskId:row.id,text:'done',done:true,sortKey:'7fffffffffffffff'},...Array.from({length:101},(_,i)=>({kind:'checklist',id:id(10100+i),workspaceId:w,revision:'1',taskId:many.id,text:'check '+i,done:false,sortKey:'7fffffffffffffff'}))];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...catalogs,...tags,row,many,...children]});
+ const view=await repo.taskWorkspace({kind:'list',listId:row.listId});
+ assert.equal(view.lists.some(r=>r.id===row.listId),false);
+ assert.equal(view.rowLists.find(r=>r.id===row.listId).name,catalogs.at(-1).name);
+ assert.equal(view.rowTags.find(r=>r.id===tags.at(-1).id).name,tags.at(-1).name);
+ assert.deepEqual(view.rowChecklist[row.id],{total:1,done:1});assert.equal(view.rowChecklist[many.id],null);
+ assert.equal(view.page.viewVersion,view.viewVersion);
+}));
+test('original row intent preserves floating time and blocks lossy scheduling and incomplete reorder',async()=>{
+ const {rowPresentation,rowScheduleCommand,rowReorderCommand,canReorderRows}=await import('../../src/features/tasks/v3/row-presentation.ts');
+ const deadline={kind:'instant',timestamp:'2026-12-08T12:00:00.000Z'},floating={...task,start:{kind:'floating',dateTime:'2026-12-06T09:30'},deadline};
+ assert.equal(rowPresentation(floating,'2026-12-06',0).task.time,'09:30');
+ assert.deepEqual(rowScheduleCommand(floating,'2026-12-07').start,{kind:'floating',dateTime:'2026-12-07T09:30'});
+ assert.deepEqual(rowScheduleCommand(floating,'2026-12-07').deadline,deadline);
+ assert.equal(rowScheduleCommand(floating,'2026-12-06'),null);
+ assert.throws(()=>rowScheduleCommand({...task,start:deadline},'2026-12-07'),/详情/);
+ assert.throws(()=>rowScheduleCommand({...task,plan:{minutes:30,locked:true,segments:[]}},'2026-12-07'),/详情/);
+ const other={...task,id:id(3)};
+ assert.equal(canReorderRows(list,[task,other],false),false);
+ assert.throws(()=>rowReorderCommand(list,[task,other],false,task.id,other.id),/完整/);
+ assert.deepEqual(rowReorderCommand(list,[task,other],true,task.id,other.id).members.map(r=>r.id),[other.id,task.id]);
+ assert.equal(canReorderRows(list,[task,{...other,sectionId:id(10)}],true),false);
+});

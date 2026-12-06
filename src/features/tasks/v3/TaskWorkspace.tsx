@@ -12,7 +12,10 @@ import {DetailSurface} from '../../../components/DetailSurface.jsx';
 import {TaskTitle} from '../../../components/TaskTitle.jsx';
 import {useCompactLayout} from '../../../components/useCompactLayout.js';
 import {useTaskListMotion} from '../../../components/useTaskListMotion.js';
-import {TaskCompletionButton,TaskRowTitle} from '../TaskRowParts.jsx';
+import {TaskRow as OriginalTaskRow} from '../TaskRow.jsx';
+import {desktopSelection} from '../../../core/task-list-interaction.js';
+import {defaults as shortcutDefaults} from '../../../core/shortcuts.js';
+import {rowPresentation,rowScheduleCommand,canReorderRows,rowReorderCommand} from './row-presentation.ts';
 import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
 import {TaskReview} from '../../workspaces/TaskReview.jsx';
 import {WorkflowWorkspace} from './WorkflowWorkspace.tsx';
@@ -50,7 +53,7 @@ import type {ModuleKind} from './BusinessWorkspace.tsx';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
 import {TaskOrganizationEditor,browseQuery} from './TaskOrganization.tsx';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
-import {newEntityId,editTask,patchTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList} from './task-intents.ts';
+import {newEntityId,editTask,patchTask,organizeTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList} from './task-intents.ts';
 import './task-workspace.css';
 
 type CatalogDialog={kind:'list'|'folder'|'tag';mode:'create'|'rename'|'move';row?:ListRow|CatalogRow;version:Cursor};
@@ -80,6 +83,18 @@ type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
 type HistoryRows=Awaited<ReturnType<V3Application['history']>>;
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 const PAGE_SIZE=50;
+type RowSelectionEvent={shiftKey?:boolean;ctrlKey?:boolean;metaKey?:boolean};
+type RowProps={
+ task:ReturnType<typeof rowPresentation>['task'];lists:ListRow[];tags:CatalogRow[];selected:boolean;checked:boolean;
+ toggle:(range:boolean)=>void;select:()=>void;chooseRow:(e:RowSelectionEvent)=>void;onHold?:()=>void;
+ finish:()=>void;reopen:()=>void;remove:()=>void;restore:()=>void;today:string;showCustomStatuses:boolean;onStatusChange:(value:string)=>void;
+ manual:boolean;blockedTask:boolean;pinned:boolean;conflict:boolean;schedule:(date:string)=>void;updateFields:(patch:{priority?:Priority;date?:string;stage?:string})=>void;
+ toggleTag:(id:EntityId)=>void;compactLayout:boolean;shortcuts:ReturnType<typeof shortcutDefaults>;navigate:(key:string,range:boolean)=>void;
+ inlineEdit:boolean;beginInline:()=>void;endInline:(restoreFocus:boolean)=>void;saveInline:(title:string,previous:string,restoreFocus:boolean)=>void;
+ source:ReturnType<typeof rowPresentation>['source']&{busy:boolean;completionDisabled:boolean;selectionDisabled:boolean;checklist:{total:number;done:number}|null;actionTags:CatalogRow[]};
+};
+const SharedTaskRow=OriginalTaskRow as unknown as ComponentType<RowProps>;
+const rowShortcuts=shortcutDefaults();
 const viewIcons={today:Sun,upcoming:CalendarRange,all:ListTodo,overdue:AlertCircle,recurring:Repeat,someday:Clock,completed:CheckCircle2};
 const planningIcons={month:CalendarDays,week:CalendarRange,day:CalendarClock,timeline:ChartNoAxesGantt,board:Kanban,matrix:Grid2X2};
 const moduleIcons={series:Repeat,habit:CheckCircle2,focus:Timer,reward:Gift,redemption:Receipt,calendar:CalendarPlus,template:Bookmark,field:List};
@@ -299,15 +314,33 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [inlineBase,setInlineBase]=useState<TaskRow|null>(null);
  const inlineId=inlineBase?.id??null;
  const setInlineId=(id:EntityId|null)=>setInlineBase(id===null?null:activePage?.rows.find(r=>r.id===id)??null);
- const updateRow=(t:TaskRow,c:Command)=>{
-  if(busy||reading||readError||selected===t.id&&draftDirty.current){setError('请先保存草稿或等待当前操作完成');return}
-  void run(()=>execute(c),()=>setInlineId(null));
+ const updateRow=async(t:TaskRow,c:Command)=>{
+  if(busy||reading||readError||selected===t.id&&draftDirty.current){setError('请先保存草稿或等待当前操作完成');return false}
+  return run(()=>execute(c),()=>setInlineId(null));
  };
- const rowItems=(t:TaskRow)=>t.status==='deleted'?[{label:'恢复任务',icon:Undo2,run:()=>updateRow(t,{type:'task.restore',id:t.id,baseRevision:t.revision})}]:[
-  ...(t.status==='pending'?[{label:'编辑标题',icon:Pencil,run:()=>{if(selected!==t.id||!draftDirty.current)setInlineId(t.id);else setError('请先保存详情草稿')}},{group:'优先级',quick:true,items:[3,2,1,0].map(p=>({label:['无优先级','低优先级','中优先级','高优先级'][p],icon:Flag,priority:p,checked:t.priority===p,run:()=>updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{priority:p as Priority}})}))},{separator:true}]:[]),
-  {label:'打开任务详情',icon:FileText,run:()=>open(t.id)},
-  {label:'移入回收站',icon:Trash2,danger:true,run:()=>updateRow(t,{type:'task.delete',id:t.id,baseRevision:t.revision})}
- ];
+ const selectionAnchor=useRef<EntityId|null>(null);
+ const selectableIds=()=>activePage?.rows.filter(r=>r.status==='pending'&&r.occurrence?.mode!=='completion').map(r=>r.id)??[];
+ const chooseRow=(t:TaskRow,e:RowSelectionEvent)=>{
+  if(busy||reading||readError)return;
+  if(compact&&checked.length){toggleRow(t,!!e.shiftKey);return}
+  if(!compact&&(e.shiftKey||e.ctrlKey||e.metaKey)){
+   const ids=selectableIds();if(!ids.includes(t.id))return;
+   const result=desktopSelection({ids,checked,selected,anchor:selectionAnchor.current,clicked:t.id,range:!!e.shiftKey,toggle:!!(e.ctrlKey||e.metaKey)});
+   selectionAnchor.current=result.anchor;setChecked(result.checked);return;
+  }
+  selectionAnchor.current=t.id;setChecked([]);open(t.id);
+ };
+ function toggleRow(t:TaskRow,range=false){
+  const ids=selectableIds();if(busy||reading||readError||!ids.includes(t.id))return;
+  if(range&&selectionAnchor.current&&ids.includes(selectionAnchor.current)){const a=ids.indexOf(selectionAnchor.current),b=ids.indexOf(t.id);setChecked(c=>[...new Set([...c,...ids.slice(Math.min(a,b),Math.max(a,b)+1)])]);return}
+  selectionAnchor.current=t.id;setChecked(c=>c.includes(t.id)?c.filter(id=>id!==t.id):[...c,t.id]);
+ }
+ const focusRow=(id:EntityId)=>{const node=[...contentRef.current?.querySelectorAll<HTMLButtonElement>('.task-body[data-task-id]')??[]].find(n=>n.dataset.taskId===id);node?.focus({preventScroll:true});node?.scrollIntoView({block:'nearest'})};
+ const endRowEdit=(id:EntityId,restoreFocus=true)=>{setInlineId(null);if(restoreFocus)requestAnimationFrame(()=>focusRow(id))};
+ const navigateRow=(t:TaskRow,key:string,range=false)=>{
+  const rows=activePage?.rows??[],index=rows.findIndex(r=>r.id===t.id),next=key==='Home'?0:key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(key==='ArrowUp'?-1:1))),target=rows[next];if(!target)return;
+  chooseRow(target,{shiftKey:range});focusRow(target.id);
+ };
  const selectedRows=activePage?.rows.filter(r=>checked.includes(r.id))??[];
  const heading=query?.kind==='search'?'全局搜索':snapshot?.selectedSmart?.name??(snapshot?.query?.kind==='browse'?(views.find(([v])=>v===(snapshot.query as BrowseQuery).view)?.[1]??'搜索'):snapshot?.selectedList?.name??'任务');
  const filtered=query?.kind==='search'||!!(query?.kind==='browse'&&(query.text||query.priority!==null||query.tagId!==null||query.listId!==null));
@@ -317,12 +350,21 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const loadOrder=()=>{const l=snapshot?.selectedList;if(!l)return;void run(async()=>{const context=await app.reorderContext(l.id);if(!context.complete)throw Error('当前清单超过 100 个未删除任务，暂不支持整组重排');setReorder(context);setOrderRows(context.rows)})};
  const changeOrder=(i:number,delta:number)=>setOrderRows(rows=>{const n=i+delta;if(n<0||n>=rows.length)return rows;const next=[...rows];[next[i],next[n]]=[next[n],next[i]];return next});
  const submitOrder=()=>{if(!reorder||draftDirty.current){setError('请先保存或放弃详情草稿');return}void run(()=>app.executeFromView(reorderList(reorder.list,orderRows),reorder.viewVersion),()=>setReorder(null))};
- useEffect(()=>{setChecked([])},[tokens]);
+ useEffect(()=>{setChecked([]);selectionAnchor.current=null},[tokens]);
  // Update relative-date views at midnight or local time-zone change.
  useEffect(()=>{if(query?.kind!=='browse'&&query?.kind!=='smart')return;const update=()=>{const current=browseQuery(query.kind==='browse'?query.view:'all');if(current.day!==query.day||current.timeZone!==query.timeZone){setQuery({...query,day:current.day,timeZone:current.timeZone});setTokens([null]);setChecked([])}};const timer=window.setInterval(update,60000);window.addEventListener('focus',update);return()=>{window.clearInterval(timer);window.removeEventListener('focus',update)}},[query]);
 
  const rowIds=activePage?.rows.map(r=>r.id)??[];
- useTaskListMotion(contentRef,{scope:canonical([query,tokens.at(-1)??null]),order:canonical(rowIds),enabled:!!activePage&&!module&&!planning&&!smart,layoutKey:compact?'compact':'desktop',visibleIds:rowIds});
+ const completeList=query?.kind==='list'&&tokens.length===1&&!!activePage&&!activePage.next;
+ const canDrag=!!activePage&&canReorderRows(snapshot?.selectedList??null,activePage.rows,completeList)&&!reorder&&!busy&&!reading&&!readError;
+ const dragFence=useRef<{version:Cursor;listId:EntityId}|null>(null),[sortingRows,setSortingRows]=useState(false);
+ const finishDrag=(activeId:string,overId:string|null)=>{
+  const fence=dragFence.current;dragFence.current=null;setSortingRows(false);
+  if(!overId||!fence||!canDrag||!activePage||!snapshot?.selectedList||draftDirty.current||snapshot.viewVersion!==fence.version||snapshot.selectedList.id!==fence.listId)return;
+  const command=rowReorderCommand(snapshot.selectedList,activePage.rows,completeList,activeId as EntityId,overId as EntityId);
+  if(command)void run(()=>app.executeFromView(command,fence.version));
+ };
+ useTaskListMotion(contentRef,{scope:canonical([query,tokens.at(-1)??null]),order:canonical(rowIds),enabled:!!activePage&&!module&&!planning&&!smart&&!sortingRows,layoutKey:compact?'compact':'desktop',visibleIds:rowIds});
  const trash=snapshot?.query?.kind==='trash';
  const navigate=(key:string,date?:string)=>{
   if(busy)return false;
@@ -367,6 +409,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const filters=views.map(([v,name])=>({id:'view:'+v,label:name,render:()=> <SidebarRow viewKey={v} label={name} icon={viewIcons[v]} active={query?.kind==='browse'&&query.view===v&&!filtered&&!planning&&!smart&&!module&&!goals&&!report&&!workflow} pressed={query?.kind==='browse'&&query.view===v&&!filtered&&!planning&&!smart&&!module&&!goals&&!report&&!workflow} disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(browseQuery(v))}}/>}));
  const listItems=(lists:ListRow[])=>(lists).map(l=>({id:'list:'+l.id,label:l.name,render:()=> <SidebarRow viewKey={l.id} label={l.name} icon={l.name==='Inbox'?Inbox:List} active={snapshot?.selectedList?.id===l.id&&!planning&&!smart&&!module&&!goals&&!report&&!workflow} pressed={snapshot?.selectedList?.id===l.id&&!planning&&!smart&&!module&&!goals&&!report&&!workflow} disabled={busy} items={[{label:'重命名清单',run:()=>openCatalog('list','rename',l)},{label:'移动到文件夹',run:()=>openCatalog('list','move',l)}]} actionLabel={'清单操作 '+l.name} onClick={()=>{setSearch('');setPriority(null);choose({kind:'list',listId:l.id})}}/>}));
  const folders=(snapshot?.folders??[]).filter((r):r is CatalogRow=>r.kind==='folder'),tags=(snapshot?.tags??[]).filter((r):r is CatalogRow=>r.kind==='tag');
+ const rowTagMap=useMemo(()=>new Map((snapshot?.rowTags??[]).map(t=>[t.id,t])),[snapshot?.rowTags]);
  const folderItems=folders.map(f=>({id:'folder:'+f.id,label:f.name,render:()=> <><SidebarRow label={f.name} viewKey={'folder:'+f.id} icon={Folder} active={false} expanded={!sidebarPrefs.collapsed.includes(f.id)} controls={'folder-content-'+f.id} leading={<BreadcrumbArrow className="disclosure-chevron" size={14}/>} onClick={()=>toggleSection(f.id)} items={[{label:'重命名文件夹',run:()=>openCatalog('folder','rename',f)}]} actionLabel={'文件夹操作 '+f.name}/><Disclosure open={!sidebarPrefs.collapsed.includes(f.id)} id={'folder-content-'+f.id}><div className="nested"><SidebarSortable scope={'folder:'+f.id} items={listItems((snapshot?.lists??[]).filter(l=>l.folderId===f.id))} order={sidebarPrefs.order} onOrder={orderSection} label={f.name}/></div></Disclosure></>}));
  const tagItems=tags.map(t=>({id:'tag:'+t.id,label:t.name,render:()=> <SidebarRow viewKey={'tag:'+t.id} label={t.name} icon={Tag} active={query?.kind==='browse'&&query.tagId===t.id&&!module&&!planning&&!smart&&!goals&&!report&&!workflow} disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:t.id})}} items={[{label:'重命名标签',run:()=>openCatalog('tag','rename',t)}]} actionLabel={'标签操作 '+t.name}/>}));
  const sections=[
@@ -412,12 +455,25 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {!trash&&activePage&&<div className="v3-actions"><Button disabled={busy||reading} onClick={()=>setChecked(activePage.rows.filter(r=>r.status==='pending'&&r.occurrence?.mode!=='completion').map(r=>r.id))}>选择本页待办</Button><Button disabled={busy||checked.length===0} onClick={()=>setChecked([])}>清除选择</Button><Button disabled={busy||reading||checked.length===0} onClick={bulk}>批量完成（{checked.length}）</Button></div>}
     {!snapshot&&!readError&&<p role="status">正在读取任务…</p>}
     {activePage&&activePage.rows.length===0&&<Empty action={undefined} Icon={ListTodo} title={trash?'回收站为空':activePage.next?'本批无匹配，请继续搜索':query?.kind==='browse'?'本页暂无匹配任务':'暂无任务'} hint={trash||activePage.next?'':'添加一项任务开始吧。'}/>}
-    {activePage&&<div aria-label="任务列表">{activePage.rows.map(t=><ContextMenu key={t.id} items={rowItems(t)} disabled={compact||busy||reading} className="task-action-menu"><div data-row-id={t.id} className={'task-row '+(selected===t.id?'selected ':'')+(t.status!=='pending'?'historical':'')}>
-     {!trash&&t.status==='pending'&&t.occurrence?.mode!=='completion'&&<Checkbox aria-label={'选择 '+t.title} checked={checked.includes(t.id)} disabled={busy||reading} onChange={e=>setChecked(ids=>e.target.checked?[...ids,t.id]:ids.filter(id=>id!==t.id))}/>}
-     <TaskCompletionButton priority={t.priority} taskTitle={t.title} status={t.status} title={undefined} disabled={busy||reading||!!readError||t.status==='deleted'||t.occurrence?.mode==='completion'} onClick={()=>{if(selected===t.id&&draftDirty.current){setError('请先保存或放弃详情中的草稿');return}void run(()=>execute({type:t.status==='completed'?'task.reopen':'task.complete',id:t.id,baseRevision:t.revision}))}}/>
-     {inlineId===t.id?<InlineTitle caret={null} value={t.title} onCommit={(title:string)=>{if(inlineBase?.revision!==t.revision){setError('任务版本已变化，请重新打开标题编辑。');setInlineId(null);return}if(title.trim()&&title!==t.title)updateRow(t,{type:'task.edit',id:t.id,baseRevision:inlineBase.revision,patch:{title:title.trim()}});else setInlineId(null)}} onClose={()=>setInlineId(null)}/>:<button type="button" className="task-body" data-task-id={t.id} aria-pressed={selected===t.id} onDoubleClick={()=>{if(t.status==='pending'&&!busy&&!reading&&!(selected===t.id&&draftDirty.current))setInlineId(t.id)}} onClick={()=>{if(selected!==t.id)open(t.id)}}><span><TaskRowTitle title={t.title} editable={t.status==='pending'}/></span></button>}<div className="task-row-meta">{t.status==='pending'&&(()=>{const list=snapshot?.lists.find(l=>l.id===t.listId)??(snapshot?.selectedList?.id===t.listId?snapshot.selectedList:undefined);const r=list?effectiveStatus(t,list):null;return r&&(r.id!=='todo')?<span className="custom-status-label">{r.color&&<i style={{background:r.color}}/>}{r.name}</span>:null})()}{t.start&&<span className="task-date">{temporalLabel(t.start)}</span>}{t.manualProgress!==undefined&&<ProgressValue task={t} compact/>}{t.points!==0&&<span className="task-points">{t.points} 分</span>}</div><Menu items={rowItems(t)} trigger={<button className="icon-button task-more" aria-label={'任务操作 '+t.title} disabled={busy||reading}><MoreHorizontal size={18}/></button>} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined} className="task-action-menu"/>
-     {t.status==='deleted'?<Button compact disabled={busy} onClick={()=>void run(()=>execute({type:'task.restore',id:t.id,baseRevision:t.revision}))}>恢复</Button>:<button className="icon-button" disabled={busy||reading||!!readError} aria-label={'移入回收站 '+t.title} onClick={()=>{if(selected===t.id&&draftDirty.current){setError('请先保存或放弃详情中的草稿');return}void run(()=>execute({type:'task.delete',id:t.id,baseRevision:t.revision}))}}><Trash2 size={15}/></button>}
-    </div></ContextMenu>)}</div>}
+    {activePage&&<DndContext sensors={reorderSensors} collisionDetection={closestCenter} onDragStart={()=>{if(canDrag&&snapshot?.selectedList){dragFence.current={version:snapshot.viewVersion,listId:snapshot.selectedList.id};setSortingRows(true)}}} onDragCancel={()=>{dragFence.current=null;setSortingRows(false)}} onDragEnd={({active,over})=>finishDrag(String(active.id),over?String(over.id):null)}><SortableContext items={rowIds} strategy={verticalListSortingStrategy}><div aria-label="任务列表">{activePage.rows.map(t=>{
+     const rowBusy=busy||reading||!!readError,selectable=t.status==='pending'&&t.occurrence?.mode!=='completion';
+     const list=snapshot?.rowLists.find(l=>l.id===t.listId),presentation=rowPresentation(t,localDay());
+     const actionTags=[...new Map([...tags,...t.tagIds.flatMap(id=>{const tag=rowTagMap.get(id);return tag?[tag]:[]})].map(tag=>[tag.id,tag])).values()];
+     const changeStatus=(value:string)=>{if(list)updateRow(t,{type:'task.stage',id:t.id,baseRevision:t.revision,listRevision:list.revision,value})};
+     const setSchedule=(date:string|null)=>{try{const command=rowScheduleCommand(t,date);if(command)updateRow(t,command)}catch(e){setError(message(e))}};
+     return <SharedTaskRow key={t.id} task={presentation.task} lists={snapshot?.rowLists??[]} tags={actionTags} selected={selected===t.id} checked={checked.includes(t.id)}
+      toggle={(range:boolean)=>toggleRow(t,range)} select={()=>open(t.id)} chooseRow={(e:RowSelectionEvent)=>chooseRow(t,e)} onHold={selectable?()=>{setChecked(ids=>ids.includes(t.id)?ids:[...ids,t.id]);selectionAnchor.current=t.id}:undefined}
+      finish={()=>updateRow(t,{type:'task.complete',id:t.id,baseRevision:t.revision})} reopen={()=>updateRow(t,{type:'task.reopen',id:t.id,baseRevision:t.revision})}
+      remove={()=>updateRow(t,{type:'task.delete',id:t.id,baseRevision:t.revision})} restore={()=>updateRow(t,{type:'task.restore',id:t.id,baseRevision:t.revision})}
+      today={localDay()} showCustomStatuses={!!list} onStatusChange={changeStatus} manual={canDrag} blockedTask={false} pinned={false} conflict={false}
+      schedule={(date:string)=>setSchedule(date)} updateFields={(patch:{priority?:Priority;date?:string;stage?:string})=>{if(patch.priority!==undefined)updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{priority:patch.priority}});else if(patch.date==='')setSchedule(null);else if(patch.stage)changeStatus(patch.stage)}}
+      toggleTag={(id:EntityId)=>{try{const command=organizeTask(t,{tagIds:t.tagIds.includes(id)?t.tagIds.filter(x=>x!==id):[...t.tagIds,id]});if(command)updateRow(t,command)}catch(e){setError(message(e))}}}
+      compactLayout={compact} shortcuts={rowShortcuts} navigate={(key:string,range:boolean)=>navigateRow(t,key,range)} inlineEdit={inlineId===t.id}
+      beginInline={()=>{if(!rowBusy&&(selected!==t.id||!draftDirty.current))setInlineId(t.id);else setError('请先保存详情草稿')}}
+      endInline={(restoreFocus:boolean)=>endRowEdit(t.id,restoreFocus)}
+      saveInline={(title:string,previous:string,restoreFocus:boolean)=>{if(!inlineBase||taskEditFingerprint(inlineBase)!==taskEditFingerprint(t)||t.title!==previous){setError('任务已变化，请重新打开标题编辑');endRowEdit(t.id,restoreFocus);return}if(title.trim()&&title!==t.title)void updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{title:title.trim()}}).then(()=>endRowEdit(t.id,restoreFocus));else endRowEdit(t.id,restoreFocus)}}
+      source={{...presentation.source,busy:rowBusy,completionDisabled:t.occurrence?.mode==='completion',selectionDisabled:!selectable,checklist:snapshot?.rowChecklist[t.id]??null,actionTags}}/>;
+    })}</div></SortableContext></DndContext>}
     {activePage&&<div className="v3-actions"><Button disabled={busy||reading||tokens.length===1} onClick={()=>setTokens(t=>t.slice(0,-1))}><ChevronLeft size={14}/>上一页</Button><small>第 {tokens.length} 页{(query?.kind==='browse'||query?.kind==='smart'||query?.kind==='search')?' · 检查 '+activePage.examined+' 条':''}</small><Button disabled={busy||reading||!activePage.next} onClick={()=>setTokens(t=>[...t,activePage.next!])}>下一页<ChevronRight size={14}/></Button></div>}
     </>}
     {historyOpen&&<section className="v3-form" aria-label="操作历史"><h2>操作历史</h2>{history.map(h=><div className="v3-history-row" key={h.sequence}><span>{h.operation.command.type} · {h.outcome==='confirmed'?'已确认':'冲突'}</span><small>{h.at}</small>{h.outcome==='confirmed'&&h.beforeEdit&&<Button compact disabled={busy} onClick={()=>void run(()=>app.undoEdit(h.sequence))}><Undo2 size={14}/>撤销编辑</Button>}</div>)}<div className="v3-actions"><Button disabled={busy||historyAfter===undefined} onClick={()=>setHistoryAfter(undefined)}>首页</Button><Button disabled={busy||history.length<50} onClick={()=>setHistoryAfter(history.at(-1)?.sequence)}>下一页历史</Button></div></section>}

@@ -563,7 +563,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'sync network failure'}).waitFor();
     await page.evaluate(()=>window.ui.close());await init(page);await mount(page);
-    await page.getByRole('button',{name:'UI Project',exact:true}).click();await page.locator('.task-body').filter({hasText:'Offline edited'}).click();
+    await page.getByRole('button',{name:'UI Project',exact:true}).click();await page.locator('.task-body').filter({hasText:'Offline edited'}).press('Enter');
     assert.equal(await page.getByLabel('备注',{exact:true}).inputValue(),'Persistent notes');
     assert.equal(await page.getByLabel('开始',{exact:true}).inputValue(),'2026-12-06');
     assert.equal(await page.getByLabel('积分',{exact:true}).inputValue(),'20');assert.ok(await page.getByLabel('检查项 Review').isChecked());
@@ -607,16 +607,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     await page.getByRole('button',{name:'完成 Authority winner',exact:true}).click();
     await page.getByRole('button',{name:'取消完成 Authority winner',exact:true}).waitFor();
-    await page.getByRole('button',{name:'移入回收站 Authority winner',exact:true}).click();
+    await page.getByRole('button',{name:'任务操作 Authority winner',exact:true}).click();
+    await page.getByRole('menuitem',{name:'移入回收站',exact:true}).click();
     await page.getByRole('button',{name:'回收站',exact:true}).click();
-    await page.getByRole('button',{name:'恢复',exact:true}).click();
+    await page.getByRole('button',{name:'任务操作 Authority winner',exact:true}).click();
+    await page.getByRole('menuitem',{name:'恢复任务',exact:true}).click();
     await page.getByRole('heading',{name:'回收站为空',exact:true}).waitFor();
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     authority=(await remote.bootstrap()).rows.find(r=>r.id===localId);assert.equal(authority.title,'Authority winner');assert.equal(authority.status,'completed');
     assert.equal(await page.evaluate(()=>window.ui.app.pointsBalance()),20);
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
-    await page.locator('.task-body').filter({hasText:'Authority winner'}).click();
+    await page.locator('.task-body').filter({hasText:'Authority winner'}).press('Enter');
     await page.getByLabel('备注',{exact:true}).fill('Temporary note');await page.getByRole('button',{name:'保存任务',exact:true}).click();
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -713,7 +715,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await seriesPanel.getByRole('button',{name:'生成实例 Completion chain UI',exact:true}).click();
     await syncUi();
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
-    await page.locator('.task-body').filter({hasText:'Completion chain UI'}).click();
+    await page.locator('.task-body').filter({hasText:'Completion chain UI'}).press('Enter');
     await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
     const ext=page.getByRole('region',{name:'高级任务属性',exact:true});
     await ext.getByLabel('重复完成日期').fill('2026-12-06');
@@ -784,7 +786,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await templatePanel.getByRole('button',{name:'从模板创建 Template UI',exact:true}).click();
     await syncUi();
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
-    await page.locator('.task-body').filter({hasText:'Task from template UI'}).click();
+    await page.locator('.task-body').filter({hasText:'Task from template UI'}).press('Enter');
     await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
     await ext.getByLabel('新提醒时间').fill('2026-12-06T10:30');
     await ext.getByRole('button',{name:'添加提醒',exact:true}).click();
@@ -1193,7 +1195,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      return {taskId,listId:list.id,id:list.statusConfig.rows[0].id};
     });
     await syncUi();
-    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).click();
+    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).press('Enter');
     await page.getByRole('combobox',{name:'状态',exact:true}).click();
     await page.getByRole('option',{name:'V3 reviewing',exact:true}).click();
     await syncUi();
@@ -1210,7 +1212,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     console.log('V3_REACT_ORIGINAL_CUSTOM_STATUS_OK '+engine.name());
     {
-    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).click();
+    await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).press('Enter');
     await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
     const planDialog=page.getByRole('dialog',{name:'规划时间块',exact:true});
     await planDialog.getByLabel('主时间块长度',{exact:true}).fill('75');
@@ -1362,6 +1364,45 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await kanban.locator('[data-lane-key="done"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
     await syncUi();assert.equal((await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId).status,'completed');
     console.log('V3_REACT_ORIGINAL_BOARD_OK '+engine.name());
+    const rowFixture=await page.evaluate(async()=>{
+     const app=window.ui.app,listId=crypto.randomUUID(),first=crypto.randomUUID(),second=crypto.randomUUID(),check=crypto.randomUUID();
+     await app.execute({type:'list.create',id:listId,name:'Original row fixture'});
+     await app.execute({type:'task.create',id:first,listId,title:'Original row first',notes:'',priority:0});
+     await app.execute({type:'task.create',id:second,listId,title:'Original row second',notes:'',priority:0});
+     await app.execute({type:'checklist.create',id:check,taskId:first,text:'Row checklist',sortKey:'7fffffffffffffff'});
+     return {listId,first,second};
+    });
+    await syncUi();
+    await page.getByRole('button',{name:'Original row fixture',exact:true}).click();
+    const firstRow=page.locator('[data-row-id="'+rowFixture.first+'"]'),secondRow=page.locator('[data-row-id="'+rowFixture.second+'"]');
+    await firstRow.getByText('0/1 子任务',{exact:true}).waitFor();
+    await firstRow.locator('.task-body').press('F2');
+    const inline=page.getByRole('textbox',{name:'行内任务标题',exact:true});
+    await inline.fill('Original row edited');await inline.press('Enter');
+    await firstRow.getByText('Original row edited',{exact:true}).waitFor();
+    await firstRow.locator('.task-body').press('t');
+    await page.waitForFunction(async id=>(await window.ui.app.find(id)).start?.kind==='date',rowFixture.first);
+    await syncUi();
+    await firstRow.getByRole('button',{name:'拖动 Original row edited',exact:true}).waitFor();
+    const before=await page.evaluate(async id=>(await window.ui.app.listActiveTasks(id)).map(r=>r.id),rowFixture.listId);
+    assert.equal(before.length,2);
+    const from=page.locator('[data-row-id="'+before[0]+'"] .drag-handle'),to=page.locator('[data-row-id="'+before[1]+'"]');
+    const fb=await from.boundingBox(),tb=await to.boundingBox();assert.ok(fb&&tb);
+    await page.mouse.move(fb.x+fb.width/2,fb.y+fb.height/2);await page.mouse.down();
+    await page.mouse.move(fb.x+fb.width/2+8,fb.y+fb.height/2,{steps:4});
+    await page.mouse.move(tb.x+tb.width/2,tb.y+tb.height/2,{steps:12});await page.mouse.up();
+    await page.waitForFunction(async ({listId,expected})=>(await window.ui.app.listActiveTasks(listId)).map(r=>r.id).join(',')===expected,{listId:rowFixture.listId,expected:before.slice().reverse().join(',')});
+    // dnd-kit deliberately suppresses the release click for 50ms. Wait for
+    // the persisted pending state and allow that documented cleanup window.
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 1 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
+    await page.waitForTimeout(80);
+    try{await syncUi()}catch(error){console.error('ROW_REORDER_SYNC_DIAGNOSTIC',await page.evaluate(async()=>({footer:document.querySelector('footer')?.textContent,alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),state:await window.ui.app.syncState()})));throw error}
+    const verifiedRows=(await remote.bootstrap()).rows.filter(r=>r.kind==='task'&&r.listId===rowFixture.listId).sort((a,b)=>a.sortKey.localeCompare(b.sortKey));
+    assert.deepEqual(verifiedRows.map(r=>r.id),before.slice().reverse());
+    assert.equal(verifiedRows.find(r=>r.id===rowFixture.first).title,'Original row edited');
+    assert.equal(verifiedRows.find(r=>r.id===rowFixture.first).start.kind,'date');
+    console.log('V3_REACT_ORIGINAL_TASK_ROW_OK '+engine.name());
+
 
 
 
