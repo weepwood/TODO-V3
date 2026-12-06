@@ -1,5 +1,5 @@
 import {canonical,uuid,validateCommand} from '../../../core/v3/contracts.ts';
-import type {Command,TaskRow,TaskFields,TaskTiming,EntityId,Priority,ListRow} from '../../../core/v3/contracts.ts';
+import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
 export function newEntityId(){return uuid(crypto.randomUUID(),'entity')}
 export function editTask(base:TaskRow,draft:TaskFields):Command|null{
@@ -57,5 +57,14 @@ export function completeSelected(rows:readonly TaskRow[]):Command{
 export function reorderList(list:ListRow,rows:readonly TaskRow[]):Command{
  if(!rows.length||rows.length>100||rows.some(r=>r.listId!==list.id||r.status==='deleted'))throw Error('仅支持完整清单内最多 100 个未删除任务');
  const command:Command={type:'list.reorder',id:list.id,baseRevision:list.revision,members:rows.map(r=>({id:r.id,baseRevision:r.revision}))};
+ validateCommand(command);return command;
+}
+
+// Only include changed attributes; unedited times retain their exact kind.
+export function patchTask(base:TaskRow,fields:TaskFields,timing:TaskTiming,points:number):Command|null{
+ const draft={...fields,...timing,points};
+ const patch=Object.fromEntries(Object.entries(draft).filter(([k,v])=>canonical(base[k as keyof TaskRow])!==canonical(v))) as TaskPatch;
+ if(!Object.keys(patch).length)return null;
+ const command:Command={type:'task.patch',id:base.id,baseRevision:base.revision,patch};
  validateCommand(command);return command;
 }

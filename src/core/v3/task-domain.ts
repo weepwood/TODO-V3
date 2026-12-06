@@ -129,15 +129,18 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
   return accepted(...rows);
  }
  }
- if(c.type!=='task.edit'&&c.type!=='task.undoEdit'&&c.type!=='task.organize'&&c.type!=='task.schedule'&&c.type!=='task.complete'&&c.type!=='task.reopen'&&c.type!=='task.delete'&&c.type!=='task.restore')return rejected('unsupported command');
+ if(c.type!=='task.patch'&&c.type!=='task.edit'&&c.type!=='task.undoEdit'&&c.type!=='task.organize'&&c.type!=='task.schedule'&&c.type!=='task.complete'&&c.type!=='task.reopen'&&c.type!=='task.delete'&&c.type!=='task.restore')return rejected('unsupported command');
  if(!row||row.kind!=='task'||row.workspaceId!==space)return rejected('task-not-found');
  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
  if(row.occurrence?.mode==='completion'&&(c.type==='task.complete'||c.type==='task.reopen'))return rejected('series-advance-required');
- if((c.type==='task.edit'||c.type==='task.undoEdit'||c.type==='task.organize'||c.type==='task.schedule')&&row.status==='deleted')return conflict('lifecycle-conflict');
+ if((c.type==='task.patch'||c.type==='task.edit'||c.type==='task.undoEdit'||c.type==='task.organize'||c.type==='task.schedule')&&row.status==='deleted')return conflict('lifecycle-conflict');
  if(c.type==='task.complete'&&row.status==='completed'||c.type==='task.delete'&&row.status==='deleted'||c.type==='task.reopen'&&row.status==='pending')return accepted();
  if(c.type==='task.complete'&&row.status!=='pending'||c.type==='task.reopen'&&row.status!=='completed'||c.type==='task.restore'&&row.status!=='deleted')return conflict('lifecycle-conflict');
  const n=next(row);
  switch(c.type){
+ case 'task.patch':
+  if(Object.entries(c.patch).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v)))return accepted();
+  Object.assign(n,c.patch);break;
  case 'task.edit':case 'task.undoEdit':
   if(Object.entries(c.patch).every(([k,v])=>row[k as keyof typeof row]===v))return accepted();
   Object.assign(n,c.patch);break;

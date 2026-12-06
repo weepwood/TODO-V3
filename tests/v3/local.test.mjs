@@ -1017,7 +1017,7 @@ test('V3 workflow rules use bounded real task facts and reject unsupported or am
   await assert.rejects(repo.saveWorkflow([rule(907,{action:'doing'})],version),/unsupported V3/);
   await assert.rejects(repo.saveWorkflow([rule(907,{trigger:'created'})],version),/unsupported V3/);
   const mixed=await repo.previewWorkflow([...rules,rule(909,{action:'high'})],today,zone,version);
-  assert.match(mixed.blocked,/同一任务/);
+  assert.equal(mixed.blocked,null);assert.equal(mixed.changes[0].kind,'combined');
   assert.match((await repo.previewWorkflow([rule(910,{condition:'any',action:'clear-date'})],today,zone,version)).blocked,/不能安全/);
   await repo.saveWorkflow(rules,version);
   await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(903),at),/view-changed/);
@@ -1093,3 +1093,44 @@ test('V3 workflow rejects over-limit previews without creating partial operation
   assert.equal((await repo.find(id(2000))).priority,0);
  }finally{store.destroy()}
 });
+
+test('V3 task.patch updates seven permitted attributes atomically with one exact revision and preserves unrelated facts',()=>use(async(repo,store)=>{
+ const change={type:'task.patch',id:task.id,baseRevision:'1',patch:{title:'Updated',notes:'Notes',priority:3,start:{kind:'date',date:'2026-12-06'},deadline:{kind:'instant',timestamp:at},durationMinutes:90,points:12}};
+ for(const patch of [{},{status:'completed'},{priority:null},{durationMinutes:0},{points:100000},{start:{kind:'date',date:'2026-02-30'}},{title:' '},{notes:null}])assert.throws(()=>validateCommand({...change,patch}));
+ store.failNext();await assert.rejects(repo.execute(op(2201),change,at),/injected/);
+ assert.deepEqual(await repo.find(task.id),task);
+ assert.equal((await repo.status()).pending.length,0);
+ const request=await repo.execute(op(2201),change,at);
+ const result=await repo.find(task.id);
+ assert.deepEqual(result,{...task,...change.patch,revision:'2'});
+ assert.equal((await repo.status()).pending.length,1);
+ await repo.receiveReceipt(ack(request,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[result]});
+ await assert.rejects(repo.execute(op(2202),change,at),/revision-conflict/);
+ const clear=await repo.execute(op(2202),{type:'task.patch',id:task.id,baseRevision:'2',patch:{start:null}},at);
+ const cleared=await repo.find(task.id);assert.equal(cleared.start,null);assert.deepEqual(cleared.deadline,change.patch.deadline);assert.equal(cleared.revision,'3');
+ await repo.receiveReceipt(ack(clear,'2','3'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[cleared]});
+ const noop=await repo.execute(op(2203),{type:'task.patch',id:task.id,baseRevision:'3',patch:{start:null,points:12}},at);
+ assert.deepEqual(await repo.find(task.id),cleared);
+ await repo.receiveReceipt(ack(noop,'2','3'));assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 workflow combines date and priority in one task revision and supports previously persisted legacy journal commands',()=>use(async(repo)=>{
+ const {workflowCommand,validateWorkflowJournal}=await import('../../src/core/v3/workflow.ts');
+ const rule=(n,action)=>({id:id(n),name:action,list:'all',condition:'any',action,enabled:true,trigger:'manual'});
+ const rules=[rule(2201,'tomorrow'),rule(2202,'high')],today='2026-12-05';
+ await repo.saveWorkflow(rules,(await repo.workflowWorkspace()).viewVersion);
+ const version=(await repo.workflowWorkspace()).viewVersion;
+ const preview=await repo.previewWorkflow(rules,today,'UTC',version);
+ assert.equal(preview.matched,1);assert.equal(preview.blocked,null);assert.equal(preview.changes[0].kind,'combined');
+ const o=await repo.executeWorkflow(rules,today,'UTC',version,op(2204),at);
+ assert.deepEqual(o.command,{type:'task.patch',id:task.id,baseRevision:'1',patch:{start:{kind:'date',date:'2026-12-06'},priority:3}});
+ const result=await repo.find(task.id);assert.equal(result.revision,'2');
+ await repo.receiveReceipt(ack(o,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[result]});
+ const inverse=await repo.undoWorkflow(o.operationId,(await repo.workflowWorkspace()).viewVersion,op(2205),at);
+ assert.deepEqual(inverse.command,{type:'task.patch',id:task.id,baseRevision:'2',patch:{start:null,priority:0}});
+ const restored=await repo.find(task.id);assert.equal(restored.revision,'3');assert.equal(restored.start,null);assert.equal(restored.priority,0);
+ const changes=[{kind:'priority',id:task.id,title:task.title,baseRevision:'1',before:0,after:3}];
+ const legacy={sequence:'1',operation:{...o,command:workflowCommand(changes,false,true)},at,changes,undo:{sequence:'2',operation:{...inverse,command:workflowCommand(changes,true,true)},at}};
+ assert.doesNotThrow(()=>validateWorkflowJournal(legacy));
+ assert.throws(()=>validateWorkflowJournal({...legacy,operation:{...legacy.operation,command:{...legacy.operation.command,patch:{priority:2}}}}),/journal command mismatch/);
+}));

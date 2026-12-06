@@ -44,7 +44,7 @@ import type {ModuleKind} from './BusinessWorkspace.tsx';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
 import {TaskOrganizationEditor,browseQuery} from './TaskOrganization.tsx';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
-import {newEntityId,editTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList} from './task-intents.ts';
+import {newEntityId,editTask,patchTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList} from './task-intents.ts';
 import './task-workspace.css';
 
 type CatalogDialog={kind:'list'|'folder'|'tag';mode:'create'|'rename'|'move';row?:ListRow|CatalogRow;version:Cursor};
@@ -107,21 +107,26 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
  const blocked=busy||waiting||stale||task.status==='deleted';
  // Forms can be saved individually without losing the other draft sections.
- const commit=async(kind:'fields'|'timing'|'points')=>{
+ const commit=async(kind:'fields'|'timing'|'points'|'all')=>{
   await run(async()=>{
    let command:Command|null=null;
    if(kind==='fields')command=editTask(base,fields);
    if(kind==='timing')command=scheduleTask(base,timing);
    if(kind==='points'){const n=Number(points);if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');if(n!==base.points)command={type:'task.points',id:base.id,baseRevision:base.revision,points:n}}
+   if(kind==='all'){
+    const n=Number(points);
+    if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');
+    command=patchTask(base,fields,timing,n);
+   }
    if(!command)return;
    await execute(command);
    // Only advance to our predicted revision. Do not silently rebase other
    // unsaved sections onto a newer remote row. The next read validates it.
-   const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='fields'?fields:kind==='timing'?timing:{points:Number(points)})};
+   const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='all'?{...fields,...timing,points:Number(points)}:kind==='fields'?fields:kind==='timing'?timing:{points:Number(points)})};
    setAwaitView(detail.viewVersion);setBase(expected);
-   if(kind==='fields')setFields(taskFields(expected));
-   if(kind==='timing')setTiming(taskTiming(expected));
-   if(kind==='points')setPoints(String(expected.points));
+   if(kind==='fields'||kind==='all')setFields(taskFields(expected));
+   if(kind==='timing'||kind==='all')setTiming(taskTiming(expected));
+   if(kind==='points'||kind==='all')setPoints(String(expected.points));
   });
  };
  const guardClose=()=>{if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))onClose()};
@@ -144,6 +149,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     <Button type="submit" disabled={blocked||canonical(timing)===canonical(taskTiming(base))}>保存计划</Button>
    </form>
    <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
+   <div className="v3-actions"><Button variant="primary" disabled={blocked||notesExpanded||!dirty||!fields.title.trim()} onClick={()=>void commit('all')}>保存全部任务属性</Button></div>
    <div className="v3-form">
     <label>所属清单<select aria-label="移动任务" disabled={blocked||dirty} value={task.listId} onChange={e=>{const target=lists.find(l=>l.id===e.target.value);if(target){const c=moveTask(task,target.id);if(c)void run(()=>execute(c))}}}>{!lists.some(l=>l.id===task.listId)&&<option value={task.listId}>{detail.list.name}</option>}{lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
     {task.occurrence&&<p className="muted">重复实例 · {task.occurrence.day}（完成后重复需专用操作）</p>}

@@ -542,15 +542,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('新任务名称').fill('Offline original');await page.getByRole('button',{name:'创建任务',exact:true}).click();
     await page.getByLabel('任务标题').waitFor();await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
     await page.getByLabel('优先级',{exact:true}).selectOption('2');
-    await page.getByRole('button',{name:'保存任务',exact:true}).click();
-    await page.getByRole('button',{name:'Offline edited',exact:true}).waitFor();
     await page.getByLabel('开始类型').selectOption('date');await page.getByLabel('开始',{exact:true}).fill('2026-12-06');
-    await page.getByRole('button',{name:'保存计划',exact:true}).click();
-    await page.getByLabel('积分',{exact:true}).fill('20');await page.getByRole('button',{name:'保存积分',exact:true}).click();
+    await page.getByLabel('积分',{exact:true}).fill('20');
+    await page.getByRole('button',{name:'保存全部任务属性',exact:true}).click();
+    await page.getByRole('button',{name:'Offline edited',exact:true}).waitFor();
+    const atomicDraft=await page.evaluate(async()=>{const app=window.ui.app,l=(await app.listCatalog('list')).find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0]});
+    assert.equal(atomicDraft.revision,'2');assert.equal(atomicDraft.priority,2);assert.equal(atomicDraft.points,20);assert.equal(atomicDraft.start.date,'2026-12-06');
     await page.getByLabel('新检查项').fill('Review');await page.getByRole('button',{name:'添加',exact:true}).click();
     await page.getByLabel('检查项 Review').click();
     await page.waitForFunction(()=>document.querySelector('input[aria-label="检查项 Review"]')?.checked===true);
-    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 7 项'));
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 5 项'));
     const localId=await page.evaluate(async()=>{const app=window.ui.app;const lists=await app.listCatalog('list');const l=lists.find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0].id});
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'sync network failure'}).waitFor();
@@ -1130,7 +1131,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await workflow.getByRole('button',{name:'添加规则',exact:true}).click();
     await workflow.getByLabel('规则名称 2',{exact:true}).fill('Priority fixture');
     await pick('规则清单 2','Workflow isolated fixture');
-    await pick('触发条件 2','没有日期');await pick('规则操作 2','设置高优先级');
+    await pick('触发条件 2','不限日期');await pick('规则操作 2','设置高优先级');
     await workflow.getByRole('button',{name:'保存规则',exact:true}).click();
     await workflow.getByText('规则已保存',{exact:true}).waitFor();
     await workflow.getByRole('button',{name:'执行预览',exact:true}).click();
@@ -1148,6 +1149,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).durationMinutes,45);
     assert.deepEqual(authorityRows.find(r=>r.id===workflowFixture.a).deadline,{kind:'date',date:workflowFixture.today});
     assert.equal(authorityRows.find(r=>r.id===workflowFixture.b).priority,3);
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).priority,3);
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).revision,'3');
     page.once('dialog',d=>d.accept());await workflow.getByRole('button',{name:'撤销',exact:true}).click();
     await workflow.getByText(/撤销待确认/).waitFor();
     await syncUi();
@@ -1155,6 +1158,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     authorityRows=(await remote.bootstrap()).rows;
     assert.deepEqual(authorityRows.find(r=>r.id===workflowFixture.a).start,{kind:'date',date:workflowFixture.yesterday});
     assert.equal(authorityRows.find(r=>r.id===workflowFixture.b).priority,0);
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).priority,0);
+    assert.equal(authorityRows.find(r=>r.id===workflowFixture.a).revision,'4');
     await workflow.getByRole('button',{name:'规则编排',exact:true}).click();
     await workflow.getByLabel('规则名称 1',{exact:true}).fill('Unsaved workflow name');
     page.once('dialog',d=>d.dismiss());await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
@@ -1492,6 +1497,26 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal((await t.bootstrap()).cursor,head);
     const unauthorized=createV3Transport(url,a,async()=>'two');
     await assert.rejects(unauthorized.push(request(13006,command)),/403/);
+    // One-row strict composite patch: stale unrelated remote notes must
+    // conflict, instead of field-merging part of the user's transaction.
+    const exactPatch=request(13007,{type:'task.patch',id:task,baseRevision:'2',patch:{title:'Composite',priority:3,start:{kind:'date',date:'2026-12-07'},deadline:{kind:'date',date:'2026-12-08'},durationMinutes:80,points:11}});
+    const patchReceipt=await t.push(exactPatch);assert.equal(patchReceipt.status,'accepted');assert.equal(patchReceipt.entityRevision,'3');
+    assert.deepEqual(await t.push(exactPatch),patchReceipt);
+    const patchFrame=(await t.pull(head,1)).commits[0];assert.equal(patchFrame.changes.length,1);const row=patchFrame.changes[0];
+    assert.deepEqual(row.start,exactPatch.command.patch.start);assert.equal(row.points,11);assert.equal(row.priority,3);assert.equal(row.durationMinutes,80);
+    const afterRemote=await remote.push(request(13008,{type:'task.edit',id:task,baseRevision:'3',patch:{notes:'Remote note'}},b));assert.equal(afterRemote.entityRevision,'4');
+    const stale=await t.push(request(13009,{type:'task.patch',id:task,baseRevision:'3',patch:{priority:1,start:null}}));assert.equal(stale.status,'conflict');assert.equal(stale.cursor,afterRemote.cursor);
+    const unchanged=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(unchanged.priority,3);assert.deepEqual(unchanged.start,row.start);assert.equal(unchanged.notes,'Remote note');
+    const clear=await t.push(request(13010,{type:'task.patch',id:task,baseRevision:'4',patch:{start:null,deadline:null}}));assert.equal(clear.entityRevision,'5');
+    const cleared=(await t.bootstrap()).rows.find(r=>r.id===task);assert.equal(cleared.start,null);assert.equal(cleared.deadline,null);assert.equal(cleared.notes,'Remote note');
+    const noChange=await t.push(request(13011,{type:'task.patch',id:task,baseRevision:'5',patch:{start:null,priority:3}}));assert.equal(noChange.cursor,clear.cursor);assert.equal(noChange.entityRevision,'5');
+    // Field-level edit remains supported, but stamps must reflect the
+    // earlier composite update.
+    const oldPriority=await t.push(request(13012,{type:'task.edit',id:task,baseRevision:'2',patch:{priority:1}}));assert.equal(oldPriority.status,'conflict');
+    const malformedPatch=request(13013,{type:'task.patch',id:task,baseRevision:'5',patch:{status:'completed'}});
+    assert.throws(()=>sql('SELECT todo_v3.push('+q(user(1))+','+q(JSON.stringify(malformedPatch))+'::jsonb)',true),/invalid task patch/);
+    assert.equal((await t.bootstrap()).cursor,clear.cursor);
+    console.log('V3_STRICT_TASK_PATCH_OK');
     console.log('V3_MIXED_TRANSACTION_OK');
    }finally{store.destroy()}
   }

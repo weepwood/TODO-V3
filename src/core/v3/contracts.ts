@@ -29,6 +29,7 @@ export type TaskStatus='pending'|'completed'|'deleted';
 export type TaskFields={title:string;notes:string;priority:Priority};
 export type TaskOrganization={listId:EntityId;sectionId:EntityId|null;parentId:EntityId|null;tagIds:EntityId[];dependsOn:EntityId[];sortKey:string};
 export type TaskTiming={start:TemporalValue|null;deadline:TemporalValue|null;durationMinutes:number};
+export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number}>;
 export const emptyTiming:TaskTiming={start:null,deadline:null,durationMinutes:30};
 const timing=(v:Record<string,unknown>)=>{nullableTemporal(v.start);nullableTemporal(v.deadline);if(!Number.isInteger(v.durationMinutes)||Number(v.durationMinutes)<1||Number(v.durationMinutes)>10080)throw Error('invalid duration')};
 export type Occurrence={seriesId:EntityId;day:string;ruleRevision:Revision;mode:'fixed'|'completion';previousId:EntityId|null;completedOn:string|null};
@@ -150,6 +151,7 @@ export type LeafCommand=
  |{type:'task.completeBatch';id:EntityId;baseRevision:Revision;others:BatchMember[]}
 
  |{type:'task.create';id:EntityId;listId:EntityId;title:string;notes:string;priority:Priority}
+ |{type:'task.patch';id:EntityId;baseRevision:Revision;patch:TaskPatch}
  |{type:'task.edit';id:EntityId;baseRevision:Revision;patch:Partial<TaskFields>}
  |{type:'task.undoEdit';id:EntityId;baseRevision:Revision;originalOperationId:OperationId;patch:Partial<TaskFields>}
  |{type:'task.complete'|'task.delete'|'task.restore'|'task.reopen';id:EntityId;baseRevision:Revision};
@@ -272,6 +274,21 @@ export function validateCommand(value:unknown):asserts value is Command{
  }
  case 'task.create':
   if(!exact(c,['type','id','listId','title','notes','priority'])||!validText(c.title,1000,true)||!validText(c.notes,100000)||!validPriority(c.priority))throw Error('invalid task');uuid(c.listId,'entity');return;
+ case 'task.patch':
+  if(!exact(c,['type','id','baseRevision','patch'])||!isRecord(c.patch)||Object.keys(c.patch).length===0)throw Error('invalid task patch');
+  counter(c.baseRevision,'revision');
+  for(const [k,v] of Object.entries(c.patch)){
+   switch(k){
+    case 'title':if(!validText(v,1000,true))throw Error('invalid task patch title');break;
+    case 'notes':if(!validText(v,100000))throw Error('invalid task patch notes');break;
+    case 'priority':if(!validPriority(v))throw Error('invalid task patch priority');break;
+    case 'start':case 'deadline':nullableTemporal(v);break;
+    case 'durationMinutes':if(typeof v!=='number'||!Number.isInteger(v)||v<1||v>10080)throw Error('invalid task patch duration');break;
+    case 'points':if(!pointsValue(v))throw Error('invalid task patch points');break;
+    default:throw Error('invalid task patch field');
+   }
+  }
+  return;
  case 'task.edit':case 'task.undoEdit':
   if(!exact(c,['type','id','baseRevision','patch',...(c.type==='task.undoEdit'?['originalOperationId']:[])])||!isRecord(c.patch)||Object.keys(c.patch).length===0||Object.entries(c.patch).some(([k,v])=>k==='title'?!validText(v,1000,true):k==='notes'?!validText(v,100000):k==='priority'?!validPriority(v):true))throw Error('invalid edit');
   counter(c.baseRevision,'revision');if(c.type==='task.undoEdit')uuid(c.originalOperationId,'operation');return;

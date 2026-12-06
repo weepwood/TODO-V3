@@ -1,5 +1,5 @@
 import {canonical,counter,exact,nextCounter,uuid,validText,validPriority,validateCommand,validateOperation,transactionCommand,TRANSACTION_LIMIT,instant} from './contracts.ts';
-import type {Cursor,EntityId,Operation,Priority,TaskRow,TaskTiming,Revision,TransactionMember} from './contracts.ts';
+import type {Cursor,EntityId,Operation,Priority,TaskRow,TaskTiming,Revision,TransactionMember,TaskPatch} from './contracts.ts';
 import {nullableTemporal} from './temporal.ts';
 import type {TemporalValue} from './temporal.ts';
 import {civilDay} from './recurrence.ts';
@@ -16,7 +16,8 @@ type Label={id:EntityId;name:string};
 type TaskFact=Pick<TaskRow,'id'|'title'|'listId'|'tagIds'|'dependsOn'|'revision'|'priority'|'start'|'deadline'|'durationMinutes'|'status'|'occurrence'>;
 type PriorityChange={kind:'priority';id:EntityId;title:string;baseRevision:Revision;before:Priority;after:Priority};
 type ScheduleChange={kind:'schedule';id:EntityId;title:string;baseRevision:Revision;before:TaskTiming;after:TaskTiming};
-export type WorkflowChange=PriorityChange|ScheduleChange;
+type CombinedChange={kind:'combined';id:EntityId;title:string;baseRevision:Revision;before:TaskTiming&{priority:Priority};after:TaskTiming&{priority:Priority}};
+export type WorkflowChange=PriorityChange|ScheduleChange|CombinedChange;
 export type WorkflowPreviewRow={id:EntityId;title:string;date:string;priority:Priority;listId:EntityId;patch:{date?:string;priority?:Priority};rules:string[]};
 export type WorkflowPreview={viewVersion:Cursor;day:string;timeZone:string;rows:WorkflowPreviewRow[];changes:WorkflowChange[];matched:number;issues:RuleDiagnostic[];blocked:string|null};
 export type WorkflowJournal={sequence:Cursor;operation:Operation;at:string;changes:WorkflowChange[];undo:{sequence:Cursor;operation:Operation;at:string}|null};
@@ -104,14 +105,12 @@ export function workflowAccumulator(rules:WorkflowRule[],today:string,timeZone:s
     const priorityChanged=priority!==undefined&&priority!==t.priority,dateChanged=start!==undefined&&canonical(start)!==canonical(t.start);
     if(!priorityChanged&&!dateChanged)continue;
     matched++;
-    // Existing wire transaction permits one command per entity. Never split
-    // a preview into separate writes or silently omit one of the fields.
-    if(priorityChanged&&dateChanged){blocked='同一任务同时需要改期及优先级变更；当前原子事务协议不支持，请拆分规则';issue(active.find(r=>r.name===startOwner)??active[0],t,blocked)}
     if(rows.length<TRANSACTION_LIMIT){
      const patch:WorkflowPreviewRow['patch']={};
      if(priorityChanged)patch.priority=priority!;
      if(dateChanged)patch.date=label(start!);
      rows.push({id:t.id,title:t.title,date:label(t.start),priority:t.priority,listId:t.listId,patch,rules:used});
+     if(priorityChanged&&dateChanged)changes.push({kind:'combined',id:t.id,title:t.title,baseRevision:t.revision,before:{...timing(t),priority:t.priority},after:{...timing(t),start:start!,priority:priority!}});
      if(priorityChanged&&!dateChanged)changes.push({kind:'priority',id:t.id,title:t.title,baseRevision:t.revision,before:t.priority,after:priority!});
      if(dateChanged&&!priorityChanged)changes.push({kind:'schedule',id:t.id,title:t.title,baseRevision:t.revision,before:timing(t),after:{...timing(t),start:start!}});
     }
@@ -129,16 +128,31 @@ export function validateWorkflowChange(v:unknown):asserts v is WorkflowChange{
  if(!exact(v,['kind','id','title','baseRevision','before','after'])||!validText(v.title,1000,true))throw Error('invalid workflow change');
  uuid(v.id,'entity');counter(v.baseRevision,'revision');
  if(v.kind==='priority'){if(!validPriority(v.before)||!validPriority(v.after)||v.before===v.after)throw Error('invalid priority change')}
- else if(v.kind==='schedule'){validTiming(v.before);validTiming(v.after);if(canonical(v.before.start)===canonical(v.after.start)||canonical(v.before.deadline)!==canonical(v.after.deadline)||v.before.durationMinutes!==v.after.durationMinutes||[v.before.start?.kind,v.after.start?.kind].some(k=>k==='instant'||k==='zoned'))throw Error('invalid schedule change')}
+ else if(v.kind==='schedule'||v.kind==='combined'){
+  let before:unknown=v.before,after:unknown=v.after;
+  if(v.kind==='combined'){
+   if(!exact(before,['start','deadline','durationMinutes','priority'])||!exact(after,['start','deadline','durationMinutes','priority'])||!validPriority(before.priority)||!validPriority(after.priority)||before.priority===after.priority)throw Error('invalid combined workflow change');
+   before={start:before.start,deadline:before.deadline,durationMinutes:before.durationMinutes};after={start:after.start,deadline:after.deadline,durationMinutes:after.durationMinutes};
+  }
+  validTiming(before);validTiming(after);
+  if(canonical(before.start)===canonical(after.start)||canonical(before.deadline)!==canonical(after.deadline)||before.durationMinutes!==after.durationMinutes||[before.start?.kind,after.start?.kind].some(k=>k==='instant'||k==='zoned'))throw Error('invalid schedule change');
+ }
  else throw Error('invalid workflow change');
 }
-export function workflowCommand(changes:WorkflowChange[],undo=false){
+export function workflowCommand(changes:WorkflowChange[],undo=false,legacy=false){
  if(!Array.isArray(changes)||changes.length<1||changes.length>TRANSACTION_LIMIT)throw Error('invalid workflow changes');
  const ids=new Set<string>();
  const commands=changes.map(c=>{
   validateWorkflowChange(c);if(ids.has(c.id))throw Error('duplicate workflow target');ids.add(c.id);
   const baseRevision=undo?nextCounter(c.baseRevision,'revision'):c.baseRevision;
-  const cmd:TransactionMember=c.kind==='priority'?{type:'task.edit',id:c.id,baseRevision,patch:{priority:undo?c.before:c.after}}:{type:'task.schedule',id:c.id,baseRevision,...(undo?c.before:c.after)};
+  let cmd:TransactionMember;
+  if(legacy){
+   if(c.kind==='combined')throw Error('combined changes require task.patch');
+   cmd=c.kind==='priority'?{type:'task.edit',id:c.id,baseRevision,patch:{priority:undo?c.before:c.after}}:{type:'task.schedule',id:c.id,baseRevision,...(undo?c.before:c.after)};
+  }else{
+   const patch:TaskPatch=c.kind==='priority'?{priority:undo?c.before:c.after}:c.kind==='schedule'?{start:(undo?c.before:c.after).start}:{start:(undo?c.before:c.after).start,priority:(undo?c.before:c.after).priority};
+   cmd={type:'task.patch',id:c.id,baseRevision,patch};
+  }
   validateCommand(cmd);return cmd;
  });
  return commands.length===1?commands[0]:transactionCommand(commands);
@@ -146,17 +160,18 @@ export function workflowCommand(changes:WorkflowChange[],undo=false){
 export function validateWorkflowJournal(v:unknown):asserts v is WorkflowJournal{
  if(!exact(v,['sequence','operation','at','changes','undo'])||!instant(v.at)||!Array.isArray(v.changes))throw Error('invalid workflow journal');
  counter(v.sequence,'cursor');validateOperation(v.operation);
- const command=workflowCommand(v.changes);
- if(v.operation.predecessor!==null||canonical(v.operation.command)!==canonical(command))throw Error('workflow journal command mismatch');
+ const changes=v.changes;
+ const matches=(command:Operation['command'],undo=false)=>canonical(command)===canonical(workflowCommand(changes,undo))||!changes.some(c=>c.kind==='combined')&&canonical(command)===canonical(workflowCommand(changes,undo,true));
+ if(v.operation.predecessor!==null||!matches(v.operation.command))throw Error('workflow journal command mismatch');
  if(v.undo!==null){
   if(!exact(v.undo,['sequence','operation','at'])||!instant(v.undo.at)||counter(v.undo.sequence,'cursor')===v.sequence)throw Error('invalid workflow undo');
   validateOperation(v.undo.operation);
-  if(BigInt(v.undo.sequence as string)<=BigInt(v.sequence as string)||v.undo.operation.predecessor!==null||canonical(v.undo.operation.command)!==canonical(workflowCommand(v.changes,true)))throw Error('workflow undo command mismatch');
+  if(BigInt(v.undo.sequence as string)<=BigInt(v.sequence as string)||v.undo.operation.predecessor!==null||!matches(v.undo.operation.command,true))throw Error('workflow undo command mismatch');
  }
 }
 export function workflowCanUndo(c:WorkflowChange,row:TaskRow){
- return ordinary(row)&&row.id===c.id&&row.revision===nextCounter(c.baseRevision,'revision')&&(c.kind==='priority'?row.priority===c.after:canonical(timing(row))===canonical(c.after));
+ return ordinary(row)&&row.id===c.id&&row.revision===nextCounter(c.baseRevision,'revision')&&(c.kind==='priority'?row.priority===c.after:c.kind==='schedule'?canonical(timing(row))===canonical(c.after):canonical({...timing(row),priority:row.priority})===canonical(c.after));
 }
 export function workflowLogChanges(changes:WorkflowChange[]):WorkflowLog['changes']{
- return changes.map(c=>({id:c.id,title:c.title,before:c.kind==='priority'?{priority:c.before}:{date:label(c.before.start)},after:c.kind==='priority'?{priority:c.after}:{date:label(c.after.start)}}));
+ return changes.map(c=>({id:c.id,title:c.title,before:c.kind==='priority'?{priority:c.before}:c.kind==='schedule'?{date:label(c.before.start)}:{date:label(c.before.start),priority:c.before.priority},after:c.kind==='priority'?{priority:c.after}:c.kind==='schedule'?{date:label(c.after.start)}:{date:label(c.after.start),priority:c.after.priority}}));
 }

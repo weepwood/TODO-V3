@@ -297,3 +297,11 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 新增3项本地专项：规则条件/失效与混合字段拒绝/未确认、故障回滚/重启/确认后撤销/远端修改/隔离、超50拒绝及冲突证据。新增真实 Chromium/WebKit 原版工作台端到端场景：规则创建保存、两任务跨字段原子执行、PostgreSQL 权威确认、撤销与草稿保护、重启记录。首次测试发现目录查询501超过既有500上限，修正为500加探测下一条；浏览器首次断言同时匹配两条状态提示，收紧选择器，未降低验收条件。
 - 完整回归 sh tests/v3/check-all.sh exit 0（146.60s）：537/537 常规、67/67 V3 本地及容量、1/1 PostgreSQL/HTTP 综合（含双浏览器工作台）、39/39 Rust 已执行（6项既有 ignored）、1/1 双浏览器 Pages 隔离；TS、架构、Deno cached-only、Web 构建通过。原版 V2 Chromium 5/5 自动化专项回归，保留事件、定时、规则及草稿语义。未实测 V3 原生真机、全部移动布局、真实 OAuth 或云端。
 - 严格发布门禁：0/15 verified、15 partial、0 blocked；原版正式入口保持不变。本地提交，不推送、不合并、不发布、不操作真实数据库。
+
+## 同一任务多属性原子修改
+
+- 新增严格验证的 task.patch 命令，支持 title、notes、priority、start、deadline、durationMinutes、points 的非空子集；拒绝未知字段、非法值及直接更改生命周期。未改属性保持原值，明确传 null 清空时间；单次更新只增加一次 revision，无变化不分配新提交帧。原 task.edit 的字段级合并语义及普通编辑撤销不变。
+- 任务详情新增“保存全部任务属性”，保留原独立分区保存。自动化在同一任务同时改变计划日期和优先级时生成一个 task.patch；执行和撤销均使用严格版本 CAS，不再允许旧优先级编辑跨版本合并。最多50任务的事务边界不变；只修改命中的属性。既有本机 workflow journal 的旧命令仍可验证，新撤销使用严格命令。
+- Supabase 待部署升级源码 supabase/schema/v3/task-patch-upgrade.sql 使用 CREATE OR REPLACE FUNCTION 替换原有私有 push 函数；不改变表结构、角色、ACL、正式迁移历史或云端数据。隔离数据库从已部署基线和设备管理升级执行该脚本，并与全新安装的 push、device_page、public gateway 定义比较一致。正式发布须先升级服务端函数与 Edge Function，不能将新客户端直接指向尚未升级的旧云端。
+- 验收：537/537 常规、69/69 V3 本地及容量（新增2项原子命令与兼容日志测试）；TypeScript、架构约束、Deno cached-only、Web 构建通过；真实隔离 PostgreSQL / HTTP 综合测试 exit 0，包含严格版本冲突、空值、幂等、字段版本戳、Chromium/WebKit 离线详情一键保存及自动化同任务双属性执行/撤销；Rust 39/39 已执行（6项既有 ignored）；Pages 双浏览器隔离 1/1。回归分别运行，汇总日志打印命令有 zsh 等号扩展错误，已单独复核各实际测试日志均成功。构建仍有既有大 chunk 警告。
+- 限制：一般任务 patch 未新增通用历史撤销接口；自定义状态、手工进度和独立规划时间块仍未迁移。自动化仍只支持本机手动执行，跨设备记录与触发规则待完成；未实测原生真机、真实 OAuth、云端。门禁仍为0/15完整、15部分接入。不推送、不合并、不发布。

@@ -61,7 +61,7 @@ export function WorkflowRules({state,data,today,localOnly,onSave,onRun,onUndo,on
  <div className="workflow-overview"><div><small>启用规则</small><strong>{draft.filter(r=>r.enabled).length}<span> / {draft.length}</span></strong></div><div><small>本次匹配</small><strong>{ready?matched:"—"}<span> 项</span></strong></div><div><small>执行记录</small><strong>{runs.length}<span> 次</span></strong></div></div>
  {page&&<Segmented className="studio-tabs" label="自动化工作台视图" value={tab} onValueChange={setTab} options={[{value:'rules',label:'规则编排'},{value:'preview',label:'执行预览'},{value:'logs',label:'执行记录'},{value:'issues',label:'异常报告 '+(diagnostics.length+invalidRuns.length+(error?1:0)+(v3?conflicts.length+(previewError?1:0):0))}]}/>}
  {error&&<p role="alert" className="workflow-notice"><AlertCircle size={16}/>{error}</p>}
- {v3&&<p className="muted small">本机规则与最近30次执行记录不跨设备同步；任务变更经 V3 同步。仅手动执行，最多50项原子变更；未确认任务不能执行或撤销。容量、自定义状态和同任务多字段组合暂不支持。</p>}
+ {v3&&<p className="muted small">本机规则与最近30次执行记录不跨设备同步；任务变更经 V3 同步。仅手动执行，最多50项原子变更；未确认任务不能执行或撤销。容量和自定义状态暂不支持；同一任务的优先级与计划日期可原子变更。</p>}
  {v3&&previewError&&<p role="alert" className="workflow-notice">{previewError}<button className="secondary compact" onClick={()=>retry(n=>n+1)}>重试预览</button></p>}
  {v3&&preview?.blocked&&<p role="alert" className="workflow-notice">{preview.blocked}</p>}
  <div hidden={!shown('rules')} className="workflow-rule-pane">{!v3&&<><label className="compact-checkbox"><CheckInput checked={auto&&localOnly} disabled={!localOnly||!!error} onChange={e=>setAuto(e.target.checked)}/> 每天首次打开本地访客工作区时自动执行（含事件和定时规则）</label>
