@@ -1,0 +1,53 @@
+import {useEffect,useRef,useState} from 'react';
+import type {ComponentType} from 'react';
+import {ActivityTimeline} from '../../../components/ActivityTimeline.jsx';
+import {ChildTasks} from '../../../components/ChildTasks.jsx';
+import {DndContext,closestCenter,PointerSensor,KeyboardSensor,useSensor,useSensors} from '@dnd-kit/core';
+import {SortableContext,verticalListSortingStrategy,sortableKeyboardCoordinates} from '@dnd-kit/sortable';
+import {ChecklistRow} from '../../../components/ChecklistRow.jsx';
+import {EditableText} from '../../../components/EditableProperty.jsx';
+import {CheckInput} from '../../../design-system/Controls.jsx';
+import {Plus} from 'lucide-react';
+import {canonical} from '../../../core/v3/contracts.ts';
+import type {ChecklistRow as CheckRow,TaskRow,EntityId,Cursor} from '../../../core/v3/contracts.ts';
+import {checklistReorder} from '../../../core/v3/checklist-order.ts';
+import type {V3Application} from '../../../services/v3/web-session.ts';
+import type {Run} from './TaskOrganization.tsx';
+import {newEntityId} from './task-intents.ts';
+const Children=ChildTasks as unknown as ComponentType<Record<string,unknown>>,Timeline=ActivityTimeline as unknown as ComponentType<Record<string,unknown>>,Row=ChecklistRow as unknown as ComponentType<Record<string,unknown>>,Text=EditableText as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
+type ChildPage=Extract<Awaited<ReturnType<V3Application['taskChildrenPage']>>,{status:'ok'}>;
+type ActivityPage=Extract<Awaited<ReturnType<V3Application['taskActivityPage']>>,{status:'ok'}>;
+export function ChildSection({app,task,version,onOpen}:{app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void}){
+ const [anchor,setAnchor]=useState<{version:Cursor;id:EntityId}|null>(null),[data,setPageResult]=useState<ChildPage|null>(null),[error,setError]=useState('');
+ const after=anchor?.version===version?anchor.id:undefined;
+ useEffect(()=>{let live=true;setPageResult(null);setError('');app.taskChildrenPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('任务数据已更新，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after]);
+ const current=data?.viewVersion===version?data:null;
+ return <>{error?<p role="alert">{error}</p>:!current?<p role="status">正在读取子任务…</p>:<>
+ {current.children.length?<Children task={task} children={current.children} select={onOpen} locked/>:<p className="muted small">本批无直接子任务</p>}
+ <p className="muted small">本批匹配 {current.children.length} 项 · 已检查 {current.examined} 项任务。{current.next?'还有其他任务待检查。':'当前扫描已到末尾。'}仅显示未删除的直接子任务。</p>
+ <div className="v3-actions">{after&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor(null)}}>回到首批</button>}{current.next&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor({version,id:current.next!})}}>继续查找子任务</button>}</div></>}
+ <p className="muted small">可在其他任务的组织关系中指定此任务为父任务；原子新建子任务尚未接入。</p></>;
+}
+const names:Record<string,string>={'task.create':'创建任务','task.edit':'修改任务','task.patch':'修改任务属性','task.undoEdit':'撤销任务编辑','task.organize':'调整任务关系','task.schedule':'调整计划','task.plan':'调整时间块','task.stage':'变更状态','task.points':'调整积分','task.complete':'完成任务','task.completeBatch':'批量完成','task.reopen':'取消完成','task.delete':'移入回收站','task.restore':'恢复任务','checklist.create':'添加检查项','reminder.create':'添加提醒','list.reorder':'调整清单顺序','series.advance':'推进重复实例','list.statusConfig':'迁移状态'};
+function entry(id:string,at:string,label:string,detail:string,kind='neutral'){const date=new Date(at);return {id,day:[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-'),time:date.toTimeString().slice(0,5),dateTime:date.toISOString(),label,detail,kind,order:date.getTime()}}
+export function ActivitySection({app,task,version}:{app:V3Application;task:TaskRow;version:Cursor}){
+ const [anchor,setAnchor]=useState<{version:Cursor;id:Cursor}|null>(null),[data,setPageResult]=useState<ActivityPage|null>(null),[error,setError]=useState('');
+ const after=anchor?.version===version?anchor.id:undefined;
+ useEffect(()=>{let live=true;setPageResult(null);setError('');app.taskActivityPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('记录已变化，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after]);
+ const current=data?.viewVersion===version?data:null;
+ const facts=[entry('created',task.createdAt,'创建时间','当前任务记录','created'),...(task.completedAt?[entry('completed',task.completedAt,'完成时间','当前任务记录','completed')]:[]),...(task.deletedAt?[entry('deleted',task.deletedAt,'移入回收站时间','当前任务记录','deleted')]:[])].sort((a,b)=>b.order-a.order);
+ const operations=(current?.items??[]).map(h=>entry(h.sequence,h.at,h.types.map(t=>names[t]??t).join('、'),h.outcome==='confirmed'?'本机提交，已确认':'本机提交，冲突')).sort((a,b)=>b.order-a.order);
+ return <><h3>任务记录</h3><Timeline entries={facts} label="任务已知时间"/>
+ <h3>本机操作历史</h3><p className="muted small">仅包含本设备保留的已确认或冲突操作；不代表所有设备、历史删除项或完整审计日志。按操作序列从早到晚分页，每批按时间倒序显示。</p>
+ {error?<p role="alert">{error}</p>:!current?<p role="status">正在读取操作历史…</p>:<><Timeline entries={operations} label="任务活动时间线" empty="本批无匹配操作"/><small>本批检查 {current.examined} 条操作</small><div className="v3-actions">{after&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor(null)}}>回到首批历史</button>}{current.next&&<button className="secondary" onClick={()=>{setPageResult(null);setAnchor({version,id:current.next!})}}>继续读取任务历史</button>}</div></>}</>;
+}
+export function ChecklistSection({app,task,rows,version,complete,orderReady,disabled,run,item,onItem,onCreated}:{app:V3Application;task:TaskRow;rows:CheckRow[];version:Cursor;complete:boolean;orderReady:boolean;disabled:boolean;run:Run;item:string;onItem:(v:string)=>void;onCreated:()=>void}){
+ const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:sortableKeyboardCoordinates}));
+ const fence=useRef<{version:Cursor;rows:CheckRow[]}|null>(null);
+ const canOrder=complete&&rows.length<=50&&rows.length>=2&&orderReady&&!disabled;
+ const edit=(r:CheckRow,patch:Partial<Pick<CheckRow,'text'|'done'>>)=>{if(!disabled)void run(()=>app.executeFromView({type:'checklist.edit',id:r.id,baseRevision:r.revision,text:r.text,done:r.done,sortKey:r.sortKey,...patch},version))};
+ const move=(from:EntityId,to:EntityId)=>{if(canOrder)void run(async()=>{const c=checklistReorder(rows,from,to,complete);if(c)await app.executeFromView(c,version)})};
+ return <div className="inspector-checklist"><DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={()=>{fence.current={version,rows:structuredClone(rows)}}} onDragCancel={()=>{fence.current=null}} onDragEnd={({active,over})=>{const previous=fence.current;fence.current=null;if(previous&&over&&canOrder&&previous.version===version&&canonical(previous.rows)===canonical(rows))move(String(active.id) as EntityId,String(over.id) as EntityId)}}><SortableContext items={rows.map(r=>r.id)} strategy={verticalListSortingStrategy}>{rows.map((r,i)=><Row key={r.id} id={r.id} disabled={!canOrder}><div className="check-item" data-done={r.done}><Check aria-label={'检查项 '+r.text} checked={r.done} disabled={disabled} onChange={(e:React.ChangeEvent<HTMLInputElement>)=>edit(r,{done:e.target.checked})}/>{disabled?<span className="inspector-check-text">{r.text}</span>:<Text value={r.text} label={'编辑检查项 '+r.text} onCommit={(text:string)=>edit(r,{text})}/>}<button type="button" className="icon-button checklist-order" aria-label={'上移检查项 '+r.text} disabled={!canOrder||i===0} onClick={()=>move(r.id,rows[i-1].id)}>↑</button><button type="button" className="icon-button checklist-order" aria-label={'下移检查项 '+r.text} disabled={!canOrder||i===rows.length-1} onClick={()=>move(r.id,rows[i+1].id)}>↓</button></div></Row>)}</SortableContext></DndContext>
+ {!complete||rows.length>50?<p className="muted small">只在完整且不超过50项的清单中启用排序。</p>:!orderReady?<p className="muted small">检查项尚有待确认的修改，同步后可排序。</p>:null}
+ <form className="check-add" onSubmit={e=>{e.preventDefault();if(!disabled&&item.trim())void run(()=>app.executeFromView({type:'checklist.create',id:newEntityId(),taskId:task.id,text:item.trim(),sortKey:'7fffffffffffffff'},version),onCreated)}}><Plus size={16}/><input aria-label="新检查项" placeholder="添加检查项" maxLength={1000} value={item} disabled={disabled} onChange={e=>onItem(e.target.value)}/><button className="secondary compact" type="submit" disabled={disabled||!item.trim()}>添加</button></form></div>;
+}

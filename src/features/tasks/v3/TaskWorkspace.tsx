@@ -1,3 +1,4 @@
+import {ChildSection,ActivitySection,ChecklistSection} from './DetailSupplement.tsx';
 import {StatisticsWorkspace} from './StatisticsWorkspace.tsx';
 import {TimelineWorkspace} from './TimelineWorkspace.tsx';
 import {TaskPlanEditor} from './TaskPlanEditor.tsx';
@@ -7,7 +8,7 @@ import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {TaskProgressEditor,ProgressValue} from '../TaskProgress.jsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
-import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical,ListChecks,Link2,Paperclip} from 'lucide-react';
+import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical,ListChecks,Link2,Paperclip,ListTree} from 'lucide-react';
 import {ActionButton,Empty,Menu,ContextMenu,InlineTitle,Modal} from '../../../ui.jsx';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
@@ -127,7 +128,7 @@ function TemporalInput({label,value,onChange,disabled}:{label:string;value:Tempo
  {value&&<input aria-label={label} disabled={disabled} type={value.kind==='date'?'date':'datetime-local'} value={value.kind==='date'?value.date:value.dateTime} onChange={e=>{if(!e.target.value){onChange(null);return}onChange(value.kind==='date'?{kind:'date',date:e.target.value}:{kind:'floating',dateTime:e.target.value})}}/>}</div>;
 }
 type Run=(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;
-function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,onFilterTag,compact,preferences,resizeHandle,onMotionTouch,attachments}:{app:V3Application;detail:Detail;lists:ListRow[];busy:boolean;run:Run;onClose:()=>void;onChecklistPage:(id?:EntityId)=>void;onDirty:(dirty:boolean)=>void;onFilterTag:(id:EntityId)=>void;compact:boolean;preferences:UiPreferences;resizeHandle:ReactNode;onMotionTouch:(panel:HTMLElement)=>void;attachments?:AttachmentPort}){
+function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,onFilterTag,compact,preferences,resizeHandle,onMotionTouch,attachments,onOpen}:{app:V3Application;detail:Detail;lists:ListRow[];busy:boolean;run:Run;onClose:()=>void;onChecklistPage:(id?:EntityId)=>void;onDirty:(dirty:boolean)=>void;onFilterTag:(id:EntityId)=>void;compact:boolean;preferences:UiPreferences;resizeHandle:ReactNode;onMotionTouch:(panel:HTMLElement)=>void;attachments?:AttachmentPort;onOpen:(id:EntityId)=>void}){
  const task=detail.task;
  const [organizationOpen,setOrganizationOpen]=useState(false),[extensionsOpen,setExtensionsOpen]=useState(false),[extensionsDirty,setExtensionsDirty]=useState(false),[notesExpanded,setNotesExpanded]=useState(false);
  const execute=(c:Command)=>app.executeFromView(c,detail.viewVersion);
@@ -172,7 +173,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  const lifecycle=task.status==='deleted'?'task.restore':task.status==='completed'?'task.reopen':'task.complete';
  const [densities,changeDensity,sectionOrder,reorderSection]=useDetailDensity(preferences) as [Record<string,string>,(id:string,mode:string)=>void,string[],(id:string,over:string)=>void];
  const inspectorSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
- const visibleSections=sectionOrder.filter((id:string)=>['plan','organization','notes','checklist','relations','resources'].includes(id));
+ const visibleSections=sectionOrder.filter((id:string)=>['plan','organization','notes','checklist','children','relations','resources','activity'].includes(id));
  const density=(id:string)=>densities[id]||'full';
  const moveSection=(id:string,delta:number)=>{const target=visibleSections[visibleSections.indexOf(id)+delta];if(target)reorderSection(id,target)};
  const Section=DetailSection as unknown as ComponentType<{id:string;title:string;icon:typeof ListTodo;children:ReactNode;meta?:ReactNode;summary?:ReactNode;density:string;onDensityChange:(mode:string)=>void;onMove:(delta:number)=>void}>;
@@ -217,20 +218,17 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
    </div>
 </>,detail.list.name),
     section('notes','备注',FileText,<><div className="v3-form"><MarkdownNotes label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/><Button variant="primary" onClick={()=>void commit('fields')} disabled={blocked||notesExpanded||canonical(fields)===canonical(taskFields(base))||!fields.title.trim()}>保存任务</Button></div></>,fields.notes?'已有备注':'暂无备注'),
-    section('checklist','检查清单',ListChecks,<>   <div className="v3-form">
-    <h3>检查项</h3>
-    {detail.checklist.map(c=><label className="v3-checklist" key={c.id}><Checkbox checked={c.done} disabled={blocked||dirty} aria-label={'检查项 '+c.text} onChange={e=>void run(()=>execute({type:'checklist.edit',id:c.id,baseRevision:c.revision,text:c.text,sortKey:c.sortKey,done:e.target.checked}))}/><span>{c.text}</span></label>)}
+    section('checklist','检查清单',ListChecks,<><ChecklistSection app={app} task={task} rows={detail.checklist} version={detail.viewVersion} complete={detail.checklistSummary?.total===detail.checklist.length&&!detail.nextChecklist} orderReady={detail.checklistOrderReady} disabled={blocked||dirty} run={run} item={item} onItem={setItem} onCreated={()=>setItem('')}/>
     {detail.nextChecklist&&<Button disabled={busy} onClick={()=>onChecklistPage(detail.nextChecklist!)}>下一页检查项</Button>}
-    <Button disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button>
-    <form className="check-add" onSubmit={e=>{e.preventDefault();void run(()=>execute({type:'checklist.create',id:newEntityId(),taskId:task.id,text:item.trim(),sortKey:'7fffffffffffffff'}),()=>setItem(''))}}><input aria-label="新检查项" value={item} disabled={blocked||dirty} onChange={e=>setItem(e.target.value)}/><Button type="submit" disabled={blocked||dirty||!item.trim()}>添加</Button></form>
-   </div>
-</>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
+    <Button disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button></>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
+    section('children','子任务',ListTree,<ChildSection app={app} task={task} version={detail.viewVersion} onOpen={onOpen}/>),
     section('relations','关联任务',Link2,<>   <Button disabled={busy} onClick={()=>setOrganizationOpen(v=>!v)} aria-expanded={organizationOpen}>组织关系</Button>
    {organizationOpen&&<TaskOrganizationEditor app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} onFilterTag={onFilterTag}/>}
 </>,task.dependsOn.length+' 项前置任务'),
     section('resources','高级属性与资源',Paperclip,<>   <Button disabled={busy} aria-expanded={extensionsOpen} onClick={()=>{if(!extensionsOpen||!extensionsDirty||window.confirm('放弃尚未保存的属性草稿？'))setExtensionsOpen(v=>!v)}}>高级任务属性</Button>
    {extensionsOpen&&<TaskExtensionsEditor attachments={attachments} app={app} task={task} version={detail.viewVersion} disabled={blocked||dirty||!!item.trim()} run={run} onDirty={setExtensionsDirty}/>}
-</>)
+</>),
+    section('activity','活动与系列历史',History,<ActivitySection app={app} task={task} version={detail.viewVersion}/>)
    ]}/>
    <div className="v3-actions">
     <Button disabled={busy||waiting||unsaved||stale||task.occurrence?.mode==='completion'&&lifecycle!=='task.restore'||lifecycle==='task.complete'&&detail.blockers.length>0} onClick={()=>void run(()=>execute({type:lifecycle,id:task.id,baseRevision:task.revision}))}>{lifecycle==='task.restore'?'恢复任务':lifecycle==='task.reopen'?'取消完成':'完成任务'}</Button>
@@ -537,6 +535,6 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   </>}>
   {palettePresent&&<CommandPalette open={palette} onClose={()=>setPalette(false)} onExited={()=>setPalettePresent(false)} entries={commands} storage={preferences} onSearchAll={searchAll} initialQuery={query?.kind==='search'?query.text:""} searchSource={paletteSource} searchVersion={reading||readError?undefined:snapshot?.viewVersion} onSelectHit={selectPaletteHit}/>}
   {catalogDialog&&<EditCatalog dialog={catalogDialog} folders={folders} busy={busy||reading} stale={snapshot?.viewVersion!==catalogDialog.version} onSave={saveCatalog} onClose={()=>setCatalogDialog(null)}/>}
-  {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onClose={()=>{detailMotion.prepare("close",currentDetail.task.id,false);setSelected(null);setDetailUnavailable(false);setDetail(null)}} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
+  {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} onOpen={open} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onClose={()=>{detailMotion.prepare("close",currentDetail.task.id,false);setSelected(null);setDetailUnavailable(false);setDetail(null)}} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
  </WorkspaceFrame>;
 }

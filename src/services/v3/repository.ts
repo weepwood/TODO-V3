@@ -1037,7 +1037,19 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   const checklist:ChecklistRow[]=all.slice(0,100).map(r=>{if(r.kind!=='checklist')throw Error('invalid checklist');return r});
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
-  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:await checklistSummary(t,id),nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+  const summary=await checklistSummary(t,id);
+  let checklistOrderReady=summary?.total===checklist.length&&checklist.length<=50&&!checklistAfter&&all.length<=100;
+  if(checklistOrderReady)for(const r of checklist)if(await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined){checklistOrderReady=false;break}
+  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:summary,checklistOrderReady,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+ });
+ const taskChildrenPage=(id:EntityId,expected:Cursor,after?:EntityId)=>read(async t=>{
+  uuid(id,'entity');counter(expected,'cursor');const m=await meta(t);
+  if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const parent=await get<EntityRow>(t,key('view:',id));validateRow(parent,space);if(parent.kind!=='task')throw Error('invalid parent');
+  // Existing active index supports bounded scans without a local format migration.
+  // The cursor describes the scanned population, not a count of child matches.
+  const rows=await readLifecyclePage(t,'view-active:',201,after),page=rows.slice(0,200);
+  return {status:'ok' as const,viewVersion:m.viewVersion,children:page.filter(r=>r.parentId===id),examined:page.length,next:rows.length>200?page.at(-1)!.id:null};
  });
  const taskOrganization=(id:EntityId,tagAfter?:EntityId,sectionAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
@@ -1128,6 +1140,20 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    rows.push({sequence:counter(BigInt(k.slice(8)).toString(),'cursor'),...h});
   }
   return rows;
+ });
+ const taskActivityPage=(id:EntityId,expected:Cursor,after?:Cursor)=>read(async t=>{
+  uuid(id,'entity');counter(expected,'cursor');if(after!==undefined)counter(after,'cursor');
+  const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='task')throw Error('invalid task activity');
+  const entries=await t.scan('history:',101,after===undefined?undefined:'history:'+after.padStart(19,'0'));
+  const page=entries.slice(0,100),items:{sequence:Cursor;at:string;outcome:History['outcome'];types:string[]}[]=[];
+  for(const [k,raw] of page){
+   if(!/^history:[0-9]{19}$/.test(k))throw Error('invalid history sequence');
+   const h=readHistory(raw),c=h.operation.command,commands=c.type==='transaction.apply'?c.commands:[c];
+   const types=commands.filter(c=>c.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type);
+   if(types.length)items.push({sequence:counter(BigInt(k.slice(8)).toString(),'cursor'),at:h.at,outcome:h.outcome,types:[...new Set(types)]});
+  }
+  return {status:'ok' as const,viewVersion:m.viewVersion,items,examined:page.length,next:entries.length>100?counter(BigInt(page.at(-1)![0].slice(8)).toString(),'cursor'):null};
  });
  const pruneConfirmedHistory=(through:Cursor,limit=100,after?:Cursor)=>write(async t=>{
   const m=await meta(t);counter(through,'cursor');
@@ -1234,5 +1260,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,hasAutomaticSeries,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,taskDetail,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

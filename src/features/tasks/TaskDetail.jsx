@@ -1,3 +1,4 @@
+import {ChecklistRow} from '../../components/ChecklistRow.jsx';
 import {AnimatedDetails} from '../../components/AnimatedDetails.jsx';
 import {suggestedDetailDensity,advancedPlanSummary} from '../../core/detail-density.js';
 import {TaskCustomFields} from './TaskCustomFields.jsx';
@@ -49,10 +50,6 @@ import {ActivityTimeline} from '../../components/ActivityTimeline.jsx';
 import {priorityNames} from "../../design-system/Controls.jsx";
 import {PriorityValue,GroupValue,StatusValue} from "../../design-system/Controls.jsx";
 const verticalOnly=({transform})=>({...transform,x:0,scaleX:1,scaleY:1});
-function ChecklistRow({id,disabled,children}){
- const {setNodeRef,setActivatorNodeRef,attributes,listeners,transform,transition}=useSortable({id,disabled});
- return <div ref={setNodeRef} className="checklist-sort-row" style={{transform:CSS.Translate.toString(transform),transition}}>{!disabled&&<button type="button" ref={setActivatorNodeRef} className="icon-button checklist-drag" aria-label={'拖动检查项 '+id} {...attributes} {...listeners}><GripVertical size={14}/></button>}{children}</div>
-}
 export function TaskDetail({showCustomFields=false,onCustomFieldChange,showTaskPeriods=false,onPeriodChange,showCustomStatuses=false,onStatusChange,showProgress=true,onProgressChange,compactLayout,scope,storage,task,data,updateFocus,onAttachmentActivity,openSeries,patch,remove,finish,restore,reopen,saveTemplate,select,addChild,onCreateGroup,onRenameGroup,onClose}){
  const [item,setItem]=useState(''),[historyOpen,setHistoryOpen]=useState(false),[activityFilter,setActivityFilter]=useState("all"),[activityCount,setActivityCount]=useState(10);
  const [densities,changeDensity,sectionOrder,reorderSection]=useDetailDensity(storage);

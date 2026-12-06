@@ -1585,3 +1585,37 @@ test('V3 content archive is read-only, checks checksum and relationships, includ
  await assert.rejects(createV3Repository(intercepted,scope).contentImage(),/view-changed/);
  assert.equal((await repo.find(task.id)).notes,'Concurrent');
 }));
+
+test('V3 detail child scan is fenced, bounded, and includes cross-list direct children without descendants or trash',()=>use(async repo=>{
+ const other={...list,id:id(8100),name:'Other'};
+ const children=Array.from({length:202},(_,i)=>({...task,id:id(8200+i),title:'Child '+i,listId:other.id,parentId:task.id}));
+ const nested={...task,id:id(8500),parentId:children[0].id};
+ const deleted={...task,id:id(8501),revision:'2',status:'deleted',deletedAt:at,parentId:task.id};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,other,task,...children,nested,deleted]});
+ const v=(await repo.taskDetail(task.id)).viewVersion,a=await repo.taskChildrenPage(task.id,v);
+ assert.equal(a.examined,200);assert.ok(a.next);
+ const b=await repo.taskChildrenPage(task.id,v,a.next);assert.equal(b.next,null);
+ assert.deepEqual([...a.children,...b.children].map(r=>r.id).sort(),children.map(r=>r.id).sort());
+ await repo.execute(op(8100),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Changed'}},at);
+ assert.equal((await repo.taskChildrenPage(task.id,v,a.next)).status,'restart');
+}));
+test('V3 checklist ordering uses a single version-fenced transaction and preserves content',()=>use(async repo=>{
+ const {checklistReorder}=await import('../../src/core/v3/checklist-order.ts');
+ const rows=[{kind:'checklist',id:id(8600),workspaceId:w,revision:'1',taskId:task.id,text:'A',done:false,sortKey:'7fffffffffffffff'},{kind:'checklist',id:id(8601),workspaceId:w,revision:'1',taskId:task.id,text:'B',done:true,sortKey:'7fffffffffffffff'}];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...rows]});
+ const d=await repo.taskDetail(task.id);assert.equal(d.checklistOrderReady,true);const cmd=checklistReorder(d.checklist,rows[0].id,rows[1].id,true);
+ assert.equal(cmd.type,'transaction.apply');await repo.execute(op(8600),cmd,at,'application',d.viewVersion);
+ const next=await repo.taskDetail(task.id);assert.equal(next.checklistOrderReady,false);assert.deepEqual(next.checklist.map(r=>[r.text,r.done]),[['B',true],['A',false]]);
+ assert.deepEqual(next.checklistSummary,{total:2,done:1});assert.equal((await repo.syncState()).pendingCount,1);
+ assert.throws(()=>checklistReorder(rows,rows[0].id,rows[1].id,false),/完整/);
+ await assert.rejects(repo.execute(op(8601),cmd,at,'application',d.viewVersion),/view-changed/);
+}));
+test('V3 task activity reports only evidenced local confirmed operation and rejects stale page',()=>use(async repo=>{
+ const command={type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Confirmed'}};
+ const request=await repo.execute(op(8700),command,at);
+ const pending=await repo.taskDetail(task.id);assert.equal((await repo.taskActivityPage(task.id,pending.viewVersion)).items.length,0);
+ await repo.receiveReceipt(ack(request,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,title:'Confirmed',revision:'2'}]});
+ const detail=await repo.taskDetail(task.id),result=await repo.taskActivityPage(task.id,detail.viewVersion);
+ assert.equal(result.items.length,1);assert.deepEqual(result.items[0].types,['task.edit']);assert.equal(result.items[0].outcome,'confirmed');assert.equal(result.items[0].at,at);
+ assert.equal((await repo.taskActivityPage(task.id,pending.viewVersion)).status,'restart');
+}));

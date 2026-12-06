@@ -556,7 +556,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const atomicDraft=await page.evaluate(async()=>{const app=window.ui.app,l=(await app.listCatalog('list')).find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0]});
     assert.equal(atomicDraft.revision,'2');assert.equal(atomicDraft.manualProgress,100);assert.equal(atomicDraft.status,'pending');assert.equal(atomicDraft.priority,2);assert.equal(atomicDraft.points,20);assert.equal(atomicDraft.start.date,'2026-12-06');
     await page.getByLabel('新检查项').fill('Review');await page.getByRole('button',{name:'添加',exact:true}).click();
-    await page.getByLabel('检查项 Review').click();
+    await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('input[aria-label="检查项 Review"]')?.checked===true);
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 5 项'));
     const localId=await page.evaluate(async()=>{const app=window.ui.app;const lists=await app.listCatalog('list');const l=lists.find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0].id});
@@ -566,7 +566,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'UI Project',exact:true}).click();await page.locator('.task-body').filter({hasText:'Offline edited'}).press('Enter');
     assert.equal(await page.getByLabel('备注',{exact:true}).inputValue(),'Persistent notes');
     assert.equal(await page.getByLabel('开始',{exact:true}).inputValue(),'2026-12-06');
-    assert.equal(await page.getByLabel('积分',{exact:true}).inputValue(),'20');assert.ok(await page.getByLabel('检查项 Review').isChecked());
+    assert.equal(await page.getByLabel('积分',{exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
     offline=false;
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -1450,6 +1450,32 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.waitForFunction(()=>{const ids=[...document.querySelectorAll('.detail-section-stack [data-detail-section]')].map(x=>x.dataset.detailSection);return ids.includes('notes')&&ids.indexOf('notes')<ids.indexOf('organization')});
     assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
     console.log('V3_REACT_SHARED_SIDEBAR_LIST_DETAIL_OK '+engine.name());
+    const checklist=page.locator('[data-detail-section=checklist]');
+    await checklist.getByLabel('新检查项').fill('Extra checklist');await checklist.getByRole('button',{name:'添加',exact:true}).click();
+    const editor=checklist.getByRole('textbox',{name:'编辑检查项 Extra checklist',exact:true});await editor.waitFor();
+    await editor.fill('Renamed checklist');await editor.press('Enter');
+    await checklist.getByRole('textbox',{name:'编辑检查项 Renamed checklist',exact:true}).waitFor();
+    const orderBefore=await checklist.locator('.property-text-input').evaluateAll(els=>els.map(e=>e.value));
+    assert.equal(orderBefore.length,2);
+    const up=checklist.getByRole('button',{name:'上移检查项 '+orderBefore[1],exact:true});
+    assert.equal(await up.isDisabled(),true);
+    await syncUi();
+    await up.click();
+
+    await page.waitForFunction(expected=>[...document.querySelectorAll('[data-detail-section=checklist] .property-text-input')].map(e=>e.value).join(',')===expected,orderBefore.slice().reverse().join(','));
+    await syncUi();
+    const persistedChecks=(await remote.bootstrap()).rows.filter(r=>r.kind==='checklist'&&r.taskId===rowFixture.first).sort((a,b)=>a.sortKey.localeCompare(b.sortKey));
+    assert.deepEqual(persistedChecks.map(r=>r.text),orderBefore.slice().reverse());
+    await page.evaluate(async ({first,second})=>{const app=window.ui.app,r=await app.find(second);await app.execute({type:'task.organize',id:second,baseRevision:r.revision,listId:r.listId,sectionId:r.sectionId,parentId:first,tagIds:r.tagIds,dependsOn:r.dependsOn,sortKey:r.sortKey})},rowFixture);
+    await syncUi();
+    const childrenSection=page.locator('[data-detail-section=children]');
+    const childLink=childrenSection.getByRole('button',{name:/Original row second/});await childLink.waitFor();
+    const activity=page.locator('[data-detail-section=activity]');
+    await activity.getByRole('group',{name:'任务已知时间',exact:true}).getByText('创建时间',{exact:true}).waitFor();
+    await childLink.click();await page.locator('[data-detail-task-id="'+rowFixture.second+'"]').waitFor();
+    assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
+    console.log('V3_REACT_SHARED_CHECKLIST_CHILD_ACTIVITY_OK '+engine.name());
+
 
 
 
