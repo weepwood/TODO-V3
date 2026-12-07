@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {useEffect,useState} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Cursor,EntityId,SmartFilter,SmartListRow} from '../../../core/v3/contracts.ts';
@@ -26,11 +27,11 @@ export function SmartLists({app,version,busy,run,onChoose,onDirty}:{app:V3Applic
   {stale&&<p role="alert">当前智能清单已变化，保留草稿。<button className="secondary" disabled={locked} onClick={()=>choose(current??null)}>载入当前定义</button></p>}
   <form className="v3-form" onSubmit={e=>{e.preventDefault();if(!data||locked||stale)return;void run(()=>app.executeFromView(base?{type:'smart-list.edit',id:base.id,baseRevision:base.revision,name:name.trim(),filter,archived:base.archived}:{type:'smart-list.create',id:newEntityId(),name:name.trim(),filter},data.viewVersion),()=>reset(null))}}>
    <label>名称<input aria-label="智能清单名称" value={name} maxLength={200} onChange={e=>setName(e.target.value)}/></label>
-   <label>任务范围<select aria-label="智能任务范围" value={filter.view} onChange={e=>setFilter(f=>({...f,view:e.target.value as SmartFilter['view']}))}>{smartViews.map((v,i)=><option key={v} value={v}>{names[i]}</option>)}</select></label>
+   <label>任务范围<V3Select aria-label="智能任务范围" value={filter.view} onValueChange={value=>setFilter(f=>({...f,view:value as SmartFilter['view']}))}>{smartViews.map((v,i)=><V3Option key={v} value={v}>{names[i]}</V3Option>)}</V3Select></label>
    <label>关键词<input aria-label="智能关键词" maxLength={200} value={filter.text} onChange={e=>setFilter(f=>({...f,text:e.target.value}))}/></label>
-   <label>优先级<select aria-label="智能优先级" value={filter.priority??''} onChange={e=>setFilter(f=>({...f,priority:e.target.value===''?null:priorityFromInput(e.target.value)}))}><option value="">全部</option>{[0,1,2,3].map(n=><option key={n} value={n}>{['无','低','中','高'][n]}</option>)}</select></label>
-   <label>清单<select aria-label="智能所属清单" value={filter.listId??''} onChange={e=>setFilter(f=>({...f,listId:(e.target.value||null) as EntityId|null}))}><option value="">全部</option>{catalog('list',filter.listId).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
-   <label>标签<select aria-label="智能标签" value={filter.tagId??''} onChange={e=>setFilter(f=>({...f,tagId:(e.target.value||null) as EntityId|null}))}><option value="">全部</option>{catalog('tag',filter.tagId).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+   <label>优先级<V3Select aria-label="智能优先级" value={filter.priority??''} onValueChange={value=>setFilter(f=>({...f,priority:value===''?null:priorityFromInput(value)}))}><V3Option value="">全部</V3Option>{[0,1,2,3].map(n=><V3Option key={n} value={n}>{['无','低','中','高'][n]}</V3Option>)}</V3Select></label>
+   <label>清单<V3Select aria-label="智能所属清单" value={filter.listId??''} onValueChange={value=>setFilter(f=>({...f,listId:(value||null) as EntityId|null}))}><V3Option value="">全部</V3Option>{catalog('list',filter.listId).map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
+   <label>标签<V3Select aria-label="智能标签" value={filter.tagId??''} onValueChange={value=>setFilter(f=>({...f,tagId:(value||null) as EntityId|null}))}><V3Option value="">全部</V3Option>{catalog('tag',filter.tagId).map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
    {(data?.listsTruncated||data?.tagsTruncated)&&<small>创建时仅提供首 100 个清单和标签；已有引用始终保留。</small>}
    <button className="primary" disabled={locked||stale||!name.trim()||!dirty}>保存智能清单</button>
   </form>

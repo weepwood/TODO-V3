@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {FocusSessionHistory} from './FocusSessionHistory.tsx';
 import {FocusHabitFinish,FocusHabitStart} from './FocusHabitFinish.tsx';
 import {HabitScheduleSettings} from './HabitScheduleSettings.tsx';
@@ -44,7 +45,7 @@ function Form({children,submit,disabled,label}:{children:ReactNode;submit:()=>vo
  return <form className="v3-form" onSubmit={e=>{e.preventDefault();submit()}}>{children}<button className="primary" disabled={disabled} type="submit">{label}</button></form>;
 }
 function ListPicker({lists,value,set}:{lists:ListRow[];value:string;set:(v:string)=>void}){
- return <label>目标清单<select aria-label="业务目标清单" value={value} onChange={e=>set(e.target.value)}><option value="">请选择</option>{lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>;
+ return <label>目标清单<V3Select aria-label="业务目标清单" value={value} onValueChange={value=>set(value)}><V3Option value="">请选择</V3Option>{lists.map(l=><V3Option key={l.id} value={l.id}>{l.name}</V3Option>)}</V3Select></label>;
 }
 const periodInputValid=(v:string)=>v===''||/^\d+$/.test(v)&&validPeriodDays(Number(v));
 const periodInputValue=(v:string)=>v===''?null:int(v,1,3660);
@@ -74,12 +75,12 @@ function CreateForm({kind,data,day,disabled,execute}:{kind:BusinessKind;data:Pag
  },()=>{setName('');setTitle('');setNotes('');setPeriodDays('');setTemplateTags([]);setTemplateChecks('')});
  return <Form label={'创建'+moduleNames[kind]} disabled={disabled||!name.trim()||needsList&&(!listId||!periodInputValid(periodDays))||kind==='template'&&!title.trim()||kind==='calendar'&&!end||kind==='series'&&!validRule({frequency,interval:Number(interval),startsOn:start,endsOn:end||null,options})} submit={submit}>
   <label>名称<input aria-label="业务名称" maxLength={kind==='reward'?100:200} value={name} onChange={e=>setName(e.target.value)}/></label>
-  {needsList&&<><ListPicker lists={data.lists} value={listId} set={setListId}/>{data.listsTruncated&&<small>创建表单暂显示前 100 个清单。</small>}<label>备注<textarea aria-label="业务备注" value={notes} onChange={e=>setNotes(e.target.value)}/></label><label>优先级<select aria-label="业务优先级" value={priority} onChange={e=>setPriority(priorityFromInput(e.target.value))}>{[0,1,2,3].map(n=><option key={n} value={n}>{n}</option>)}</select></label></>}
-  {kind==='series'&&<><label>频率<select aria-label="重复频率" value={frequency} onChange={e=>{const f=e.target.value as FixedFrequency;setFrequency(f);setOptions(o=>changeFrequency(o,f))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).map(f=><option value={f} key={f}>{frequencyNames[f]}</option>)}</select></label><label>间隔<input aria-label="重复间隔" type="number" min="1" max="365" value={interval} onChange={e=>setIntervalValue(e.target.value)}/></label></>}
+  {needsList&&<><ListPicker lists={data.lists} value={listId} set={setListId}/>{data.listsTruncated&&<small>创建表单暂显示前 100 个清单。</small>}<label>备注<textarea aria-label="业务备注" value={notes} onChange={e=>setNotes(e.target.value)}/></label><label>优先级<V3Select aria-label="业务优先级" value={priority} onValueChange={value=>setPriority(priorityFromInput(value))}>{[0,1,2,3].map(n=><V3Option key={n} value={n}>{n}</V3Option>)}</V3Select></label></>}
+  {kind==='series'&&<><label>频率<V3Select aria-label="重复频率" value={frequency} onValueChange={value=>{const f=value as FixedFrequency;setFrequency(f);setOptions(o=>changeFrequency(o,f))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).map(f=><V3Option value={f} key={f}>{frequencyNames[f]}</V3Option>)}</V3Select></label><label>间隔<input aria-label="重复间隔" type="number" min="1" max="365" value={interval} onChange={e=>setIntervalValue(e.target.value)}/></label></>}
   {(kind==='series'||kind==='calendar')&&<><label>开始日期<input aria-label="业务开始日期" type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>{kind==='calendar'?'结束日期（不含当天）':'结束日期（可空）'}<input aria-label="业务结束日期" type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></>}
   {needsList&&<PeriodLength value={periodDays} onChange={setPeriodDays} disabled={disabled}/>}
   {kind==='series'&&<RecurrenceControls frequency={frequency} value={options} onChange={setOptions} disabled={disabled}/>}
-  {kind==='habit'&&<label>模式<select aria-label="习惯模式" value={mode} onChange={e=>setMode(e.target.value as 'binary'|'quantity')}><option value="binary">打卡</option><option value="quantity">数量</option></select></label>}
+  {kind==='habit'&&<label>模式<V3Select aria-label="习惯模式" value={mode} onValueChange={value=>setMode(value as 'binary'|'quantity')}><V3Option value="binary">打卡</V3Option><V3Option value="quantity">数量</V3Option></V3Select></label>}
   {(kind==='reward'||kind==='habit'&&mode==='quantity')&&<label>{kind==='reward'?'积分成本':'目标数量'}<input aria-label="业务数量" type="number" min="1" value={amount} onChange={e=>setAmount(e.target.value)}/></label>}
   {kind==='habit'&&mode==='quantity'&&<label>单位<input aria-label="习惯单位" maxLength={32} value={unit} onChange={e=>setUnit(e.target.value)}/></label>}
   {kind==='template'&&<><TemplateContentFields tags={data.templateTags} selected={templateTags} onTags={setTemplateTags} text={templateChecks} onText={setTemplateChecks} disabled={disabled}/><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><label>分钟<input aria-label="模板时长" type="number" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label><label>积分<input aria-label="模板积分" type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label></>}
@@ -153,7 +154,7 @@ function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:str
   {!base?<button className="secondary" disabled={disabled} onClick={begin}>编辑规则 {row.title}</button>:<form className="v3-form" onSubmit={e=>{e.preventDefault();if(!base||stale||!validRule(draft)||!periodInputValid(periodDays))return;execute(()=>({type:'series.edit',id:base.id,baseRevision:base.revision,listId:base.listId,title:title.trim(),notes:base.notes,priority:base.priority,archived:base.archived,...draft,periodDays:periodInputValue(periodDays)}),cancel)}}>
    {stale&&<p role="alert">重复规则已变化，保留草稿。取消后重新编辑。</p>}
    <label>规则标题<input aria-label="编辑规则标题" maxLength={1000} value={title} onChange={e=>setTitle(e.target.value)} disabled={disabled||stale}/></label>
-   <label>频率<select aria-label="编辑重复频率" value={draft.frequency} disabled={disabled||stale} onChange={e=>{const f=e.target.value as FixedFrequency;setDraft(d=>({...d,frequency:f,options:changeFrequency(opts,f)}))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).filter(f=>(f==='completion')===(base.frequency==='completion')).map(f=><option key={f} value={f}>{frequencyNames[f]}</option>)}</select></label>
+   <label>频率<V3Select aria-label="编辑重复频率" value={draft.frequency} disabled={disabled||stale} onValueChange={value=>{const f=value as FixedFrequency;setDraft(d=>({...d,frequency:f,options:changeFrequency(opts,f)}))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).filter(f=>(f==='completion')===(base.frequency==='completion')).map(f=><V3Option key={f} value={f}>{frequencyNames[f]}</V3Option>)}</V3Select></label>
    <label>间隔<input aria-label="编辑重复间隔" type="number" min={1} max={365} value={draft.interval} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,interval:Number(e.target.value)}))}/></label>
    <label>开始日期<input aria-label="编辑重复开始日期" type="date" value={draft.startsOn} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,startsOn:e.target.value}))}/></label>
    <label>结束日期<input aria-label="编辑重复结束日期" type="date" value={draft.endsOn??''} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,endsOn:e.target.value||null}))}/></label>

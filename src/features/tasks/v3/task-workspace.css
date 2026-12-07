@@ -41,3 +41,16 @@
 .v3-attachment-row{min-width:0;flex-wrap:wrap}.v3-attachment-name{display:flex;flex:1;min-width:90px;flex-direction:column;gap:2px}.v3-attachment-name strong{font-weight:500;overflow-wrap:anywhere}
 
 .v3-appearance-fields{border:0;padding:0;margin:0;min-width:0;display:grid;gap:12px}
+
+
+/* Keep page tools aligned with the shared V2 control rhythm. */
+.v3-shell .v3-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-3);min-width:0}
+.v3-shell .v3-filter-bar>.shared-search{flex:1 1 150px;min-width:0}
+.v3-shell .v3-filter-bar>.smart-select-trigger{flex:0 1 auto;min-width:110px;max-width:100%}
+.v3-shell .v3-filter-bar>.secondary{white-space:normal}
+.v3-shell .v3-pagination{display:flex;align-items:center;justify-content:center;gap:var(--space-3);margin-block:var(--space-4);color:var(--muted);font-variant-numeric:tabular-nums}
+.v3-shell .v3-bulk-bar:not([data-has-selection=true]){justify-content:flex-end;min-height:24px;margin-bottom:var(--space-1)}
+.v3-shell .v3-inspector .v3-form{padding:var(--space-2) 0;border-bottom:0}
+.v3-shell .v3-inspector .v3-actions{margin:var(--space-2) 0}
+.v3-shell .v3-inspector .v3-form .smart-select-trigger{min-width:0;max-width:65%}
+@media(max-width:860px){.v3-shell .v3-filter-bar>.shared-search{flex-basis:100%}.v3-shell .v3-filter-bar>.smart-select-trigger{flex:1 1 110px}.v3-shell .v3-bulk-bar:not([data-has-selection=true]){min-height:44px}.v3-shell .v3-pagination{flex-wrap:wrap}}

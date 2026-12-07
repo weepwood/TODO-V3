@@ -981,11 +981,11 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // real UI commands before the lifecycle test.
     const lists=await page.evaluate(()=>window.ui.app.listCatalog('list'));
     const inbox=lists.find(l=>l.name==='Inbox'),project=lists.find(l=>l.name==='UI Project');
-    await page.getByLabel('移动任务').selectOption(inbox.id);
+    await selectV3Option(page,page,'移动任务',inbox.id);
     await page.waitForFunction(id=>document.querySelector('select[aria-label="移动任务"]')?.value===id,inbox.id);
     await page.getByRole('button',{name:'Inbox',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
-    await page.getByLabel('移动任务').selectOption(project.id);
+    await selectV3Option(page,page,'移动任务',project.id);
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
@@ -1031,7 +1031,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('搜索任务',{exact:true}).fill('Persistent notes');
     await page.getByRole('button',{name:'搜索',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
-    await page.getByLabel('优先级筛选').selectOption('3');
+    await selectV3Option(page,page,'优先级筛选','3');
     await page.getByRole('button',{name:'搜索',exact:true}).click();
     await page.getByRole('heading',{name:'本页暂无匹配任务',exact:true}).waitFor();
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
@@ -1049,13 +1049,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.waitForFunction(()=>document.querySelector('input[aria-label="标签 Important"]')?.checked);
     await page.getByLabel('新分组名称').fill('Phase 1');
     await page.getByRole('button',{name:'创建分组',exact:true}).click();
-    await page.getByLabel('任务分组').selectOption({label:'Phase 1'});
+    await selectV3Option(page,page,'任务分组',{label:'Phase 1'});
     await page.waitForFunction(()=>document.querySelector('select[aria-label="任务分组"]')?.selectedOptions[0]?.textContent==='Phase 1');
     await page.getByLabel('搜索关联任务').fill('Batch alpha');
     await page.getByRole('button',{name:'查找关联任务',exact:true}).click();
     await page.getByRole('button',{name:'Batch alpha · 待办',exact:true}).click();
     await page.getByRole('button',{name:'移除父任务',exact:true}).waitFor();
-    await page.getByLabel('关系类型').selectOption('dependency');
+    await selectV3Option(page,page,'关系类型','dependency');
     await page.getByRole('button',{name:'查找关联任务',exact:true}).click();
     await page.getByRole('button',{name:'Batch alpha · 待办',exact:true}).click();
     await page.getByRole('button',{name:'移除前置任务',exact:true}).waitFor();
@@ -1099,8 +1099,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const selectModule=async name=>{await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
     await seriesPanel.getByLabel('业务名称').fill('Completion chain UI');
-    await seriesPanel.getByLabel('业务目标清单').selectOption({label:'UI Project'});
-    await seriesPanel.getByLabel('重复频率').selectOption('completion');
+    await selectV3Option(page,seriesPanel,'业务目标清单',{label:'UI Project'});
+    await selectV3Option(page,seriesPanel,'重复频率','completion');
     await seriesPanel.getByLabel('重复间隔').fill('2');
     await seriesPanel.getByLabel('业务开始日期').fill('2026-12-05');
     await seriesPanel.getByLabel('业务结束日期').fill('2026-12-09');
@@ -1123,7 +1123,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const habitPanel=await selectModule('习惯');
     await habitPanel.getByLabel('打卡日期').fill('2026-12-05');
     await habitPanel.getByLabel('业务名称').fill('Drink water UI');
-    await habitPanel.getByLabel('习惯模式').selectOption('quantity');
+    await selectV3Option(page,habitPanel,'习惯模式','quantity');
     await habitPanel.getByLabel('业务数量').fill('8');await habitPanel.getByLabel('习惯单位').fill('cup');
     await habitPanel.getByRole('button',{name:'创建习惯',exact:true}).click();
     await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).fill('3');
@@ -1252,7 +1252,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
 
     const templatePanel=await selectModule('模板');
     await templatePanel.getByLabel('业务名称').fill('Template UI');
-    await templatePanel.getByLabel('业务目标清单').selectOption({label:'UI Project'});
+    await selectV3Option(page,templatePanel,'业务目标清单',{label:'UI Project'});
     await templatePanel.getByLabel('模板任务标题').fill('Task from template UI');
     await templatePanel.getByLabel('模板时长').fill('45');
     await templatePanel.getByLabel('模板积分').fill('9');
@@ -1291,7 +1291,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await ext.getByRole('button',{name:'添加提醒',exact:true}).click();
     await ext.getByRole('button',{name:'停用提醒 2026-12-06 10:30',exact:true}).click();
     await ext.getByLabel('新属性名称').fill('Estimate UI');
-    await ext.getByLabel('新属性类型').selectOption('number');
+    await selectV3Option(page,ext,'新属性类型','number');
     await ext.getByRole('button',{name:'创建属性',exact:true}).click();
     await ext.getByLabel('属性 Estimate UI',{exact:true}).fill('3.5');
     await ext.getByRole('button',{name:'保存属性 Estimate UI',exact:true}).click();
@@ -1482,17 +1482,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await timeline.locator('.timeline-scroll[data-scale=month]').waitFor();
     await timelineBar.waitFor();
     const board=await selectModule('看板');
-    await board.getByLabel('规划清单').selectOption(mixedProject.id);
+    await selectV3Option(page,board,'规划清单',mixedProject.id);
     await board.getByRole('combobox',{name:'状态 Atomic UI first',exact:true}).waitFor();
     const matrix=await selectModule('四象限');
     await matrix.getByLabel('规划日期').fill('2026-12-08');
-    await matrix.getByLabel('规划清单').selectOption(mixedProject.id);
+    await selectV3Option(page,matrix,'规划清单',mixedProject.id);
     await matrix.locator('[data-lane-key=urgent-low] [data-board-task="'+planned.id+'"]').waitFor();
     await page.locator('.sidebar').getByRole('button',{name:'管理智能清单',exact:true}).click();
     const smart=page.getByRole('region',{name:'智能清单',exact:true});
     await smart.getByLabel('智能清单名称').fill('Atomic filter');
     await smart.getByLabel('智能关键词').fill('Atomic UI first');
-    await smart.getByLabel('智能所属清单').selectOption(mixedProject.id);
+    await selectV3Option(page,smart,'智能所属清单',mixedProject.id);
     await smart.getByRole('button',{name:'保存智能清单',exact:true}).click();
     await smart.getByRole('button',{name:'Atomic filter',exact:true}).waitFor();
     await syncUi();
@@ -1514,12 +1514,12 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // rule into an automatic one without rewriting existing instances.
     const recurrencePanel=await selectModule('重复规则');
     await recurrencePanel.getByLabel('业务名称').fill('Advanced repeat UI');
-    await recurrencePanel.getByLabel('业务目标清单').selectOption({label:'UI Project'});
-    await recurrencePanel.getByLabel('重复频率',{exact:true}).selectOption('monthly-rule');
+    await selectV3Option(page,recurrencePanel,'业务目标清单',{label:'UI Project'});
+    await selectV3Option(page,recurrencePanel,'重复频率','monthly-rule');
     await recurrencePanel.getByLabel('业务开始日期').fill('2024-01-01');
-    await recurrencePanel.getByLabel('月度规则',{exact:true}).selectOption('weekday');
+    await selectV3Option(page,recurrencePanel,'月度规则','weekday');
     await recurrencePanel.getByLabel('月度序号').fill('5');
-    await recurrencePanel.getByLabel('月度星期').selectOption('1');
+    await selectV3Option(page,recurrencePanel,'月度星期','1');
     await recurrencePanel.getByLabel('执行周期天数',{exact:true}).fill('3');
     await recurrencePanel.getByRole('button',{name:'创建重复规则',exact:true}).click();
     await recurrencePanel.getByLabel('实例日期 Advanced repeat UI').fill('2024-02-26');
@@ -1532,14 +1532,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(original.occurrence.day,'2024-01-29');assert.deepEqual(original.taskPeriod,{start:'2024-01-29',end:'2024-01-31'});
     const today=sql("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date");
     await recurrencePanel.getByRole('button',{name:'编辑规则 Advanced repeat UI',exact:true}).click();
-    await recurrencePanel.getByLabel('编辑重复频率').selectOption('daily');
+    await selectV3Option(page,recurrencePanel,'编辑重复频率','daily');
     await recurrencePanel.getByLabel('编辑重复开始日期').fill(today);
     // The page also contains the create form. Scope to the active edit form.
     const editForm=recurrencePanel.locator('form').filter({has:page.getByLabel('编辑规则标题')});
     await editForm.getByLabel('编辑规则执行周期天数',{exact:true}).fill('5');
     await editForm.getByLabel('自动生成重复实例').check();
     await editForm.getByLabel('重复时区').fill('UTC');
-    await editForm.getByLabel('重复漏执行策略').selectOption('skip');
+    await selectV3Option(page,editForm,'重复漏执行策略','skip');
     await editForm.getByRole('button',{name:'保存重复规则',exact:true}).click();
     await recurrencePanel.getByRole('button',{name:'编辑规则 Advanced repeat UI',exact:true}).waitFor();
     await syncUi();
@@ -1808,7 +1808,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     const daily=await selectModule('每日规划');
     await daily.getByLabel('规划日期').fill('2026-12-06');
-    await daily.getByLabel('规划清单').selectOption(statusFixture.listId);
+    await selectV3Option(page,daily,'规划清单',statusFixture.listId);
     const timeline=daily.getByRole('region',{name:'每日时间块',exact:true});
     const resize=timeline.getByRole('button',{name:'调整时长 V3 custom status fixture · 补充段 10:00',exact:true});
     await resize.waitFor();await resize.press('ArrowDown');
@@ -1846,7 +1846,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     });
     await syncUi();
     await daily.getByLabel('规划日期').fill(weeklyFixture.friday);
-    await daily.getByLabel('规划清单').selectOption(weeklyFixture.listId);
+    await selectV3Option(page,daily,'规划清单',weeklyFixture.listId);
     await daily.getByRole('button',{name:'工作周与多日重排',exact:true}).click();
     const weekDialog=page.getByRole('dialog',{name:'工作周与多日重排',exact:true});
     const capacity=weekDialog.getByLabel('多日容量',{exact:true});
@@ -1883,7 +1883,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     });
     await syncUi();
     await daily.getByLabel('规划日期').fill(smartFixture.monday);
-    await daily.getByLabel('规划清单').selectOption(smartFixture.listId);
+    await selectV3Option(page,daily,'规划清单',smartFixture.listId);
     await daily.getByRole('button',{name:'智能时间安排',exact:true}).click();
     const smartDialog=page.getByRole('dialog',{name:'智能时间安排',exact:true});
     await smartDialog.getByRole('combobox',{name:'安排范围',exact:true}).click();await page.getByRole('option',{name:'3 日',exact:true}).click();
@@ -1919,7 +1919,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     },boardFixture);
     await syncUi();
     const kanban=await selectModule('看板');
-    await kanban.getByLabel('规划清单').selectOption(boardFixture.listId);
+    await selectV3Option(page,kanban,'规划清单',boardFixture.listId);
     const boardCard=kanban.locator('[data-board-task="'+boardFixture.taskId+'"]');
     const reviewLane=kanban.locator('[data-lane-key="'+boardFixture.status+'"]');
     await boardCard.waitFor();await reviewLane.waitFor();
@@ -1933,7 +1933,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await boardCard.getByRole('combobox',{name:'分组 Board move fixture',exact:true}).click();await page.getByRole('option',{name:'高优先级',exact:true}).click();
     await kanban.locator('[data-lane-key="priority:3"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
     await syncUi();assert.equal((await remote.bootstrap()).rows.find(r=>r.id===boardFixture.taskId).priority,3);
-    await kanban.getByLabel('规划清单').selectOption('');
+    await selectV3Option(page,kanban,'规划清单','');
     await grouping.click();await page.getByRole('option',{name:'所属清单',exact:true}).click();
     await boardCard.getByRole('combobox',{name:'分组 Board move fixture',exact:true}).click();await page.getByRole('option',{name:'Board target',exact:true}).click();
     await kanban.locator('[data-lane-key="list:'+boardFixture.other+'"]').locator('[data-board-task="'+boardFixture.taskId+'"]').waitFor();
@@ -2976,3 +2976,9 @@ test('dormant device recovers retained history without losing accepted or unsent
   console.log('V3_DORMANT_DEVICE_RETENTION_OK floor=1001 cursor=2002 receipts=2');
  }finally{store.destroy()}
 });
+
+async function selectV3Option(page,root,label,value){
+ await root.getByRole('combobox',{name:label,exact:true}).click();
+ if(typeof value==='object'){await page.getByRole('option',{name:value.label,exact:true}).click();return}
+ await page.locator('.smart-select-content[data-state=open] [data-option-value='+JSON.stringify(String(value))+']').click();
+}

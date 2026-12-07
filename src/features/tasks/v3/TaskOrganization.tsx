@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {useEffect,useState} from 'react';
 import type {FormEvent} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -24,7 +25,7 @@ function LinkedTaskPicker({app,task,version,disabled,onPick}:{app:V3Application;
  const search=(e:FormEvent)=>{e.preventDefault();setToken(null);setQuery(browseQuery(completed?'completed':'all',text))};
  return <div className="v3-form">
   <form className="v3-form" onSubmit={search}>
-   <label>关系类型<select aria-label="关系类型" value={kind} onChange={e=>setKind(e.target.value==='parent'?'parent':'dependency')}><option value="parent">父任务</option><option value="dependency">前置任务</option></select></label>
+   <label>关系类型<V3Select aria-label="关系类型" value={kind} onValueChange={value=>setKind(value==='parent'?'parent':'dependency')}><V3Option value="parent">父任务</V3Option><V3Option value="dependency">前置任务</V3Option></V3Select></label>
    <label>搜索已完成<input aria-label="搜索已完成关系任务" type="checkbox" checked={completed} onChange={e=>setCompleted(e.target.checked)}/></label>
    <label>搜索关联任务<input aria-label="搜索关联任务" value={text} maxLength={200} onChange={e=>setText(e.target.value)}/></label>
    <button className="secondary" type="submit" disabled={disabled}>查找关联任务</button>
@@ -61,7 +62,7 @@ export function TaskOrganizationEditor({app,task,version,disabled,run,onFilterTa
  const linked=(id:EntityId)=>data.related.find(r=>r.id===id&&r.kind==='task') as TaskRow|undefined;
  return <section className="v3-form" aria-label="组织关系">
   <h3>组织关系</h3>
-  <label>分组<select aria-label="任务分组" disabled={locked} value={task.sectionId??''} onChange={e=>submit({sectionId:sections.find(r=>r.id===e.target.value)?.id??null})}><option value="">无分组</option>{sections.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+  <label>分组<V3Select aria-label="任务分组" disabled={locked} value={task.sectionId??''} onValueChange={value=>submit({sectionId:sections.find(r=>r.id===value)?.id??null})}><V3Option value="">无分组</V3Option>{sections.map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
   <div className="v3-actions"><small>分组目录第 {sectionPages.length} 页（含当前已关联）</small>{sectionPages.length>1&&<button className="secondary" disabled={locked} onClick={()=>setSectionPages(p=>p.slice(0,-1))}>上一页分组</button>}{data.nextSection&&<button className="secondary" disabled={locked} onClick={()=>setSectionPages(p=>[...p,data.nextSection!])}>下一页分组</button>}</div>
   <form className="check-add" onSubmit={e=>{e.preventDefault();create('section',sectionName,()=>setSectionName(''))}}><input aria-label="新分组名称" maxLength={200} value={sectionName} onChange={e=>setSectionName(e.target.value)}/><button type="submit" className="secondary" disabled={locked||!sectionName.trim()}>创建分组</button></form>
   <h3>标签</h3>

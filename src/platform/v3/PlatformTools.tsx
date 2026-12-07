@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../components/TypedSelect.ts';
 import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {desktopNative,mobileNative} from '../runtime.js';
@@ -69,7 +70,7 @@ export function PlatformTools({host,openSignal=0}:{host:AccountHost;openSignal?:
   <h2>本机平台功能</h2><p>提醒在本会话运行期间检查，应用关闭或系统挂起时不保证投递。每台设备独立去重，任务提醒超过 24 小时不再补发；习惯只提醒本机当日未达标的进行中计划日。</p>
   <button className="secondary" disabled={busy} onClick={()=>void enable()}>{notifications?'关闭本机提醒':'启用本机提醒'}</button>
   {desktopNative&&host.native&&<><h3>CLI 快捷录入</h3><p>授权后可使用 todo v3 add TITLE。received 表示入队，saved 表示 V3 本地操作持久化，不代表云端确认。</p>
-   <label>默认清单<select aria-label="CLI 默认清单" value={list??''} onChange={e=>setList(uuid(e.target.value,'entity'))}>{lists.filter(r=>r.kind==='list').map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+   <label>默认清单<V3Select aria-label="CLI 默认清单" value={list??''} onValueChange={value=>setList(uuid(value,'entity'))}>{lists.filter(r=>r.kind==='list').map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
    <p>{cli?'已授权：'+cli:'未授权'}</p><button className="secondary" disabled={busy||!list} onClick={()=>void bind(list)}>授权 CLI 录入</button><button className="secondary" disabled={busy||!cli} onClick={()=>void bind(null)}>撤销 CLI 授权</button></>}
   {error&&<p role="alert">{error}</p>}
  </section></Modal></>

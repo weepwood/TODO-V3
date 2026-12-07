@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../components/TypedSelect.ts';
 import {captureTaskCommand} from '../../features/tasks/v3/task-defaults.ts';
 import type {UiPreferences} from '../../features/tasks/v3/ui-preferences.ts';
 import type {Command} from '../../core/v3/contracts.ts';
@@ -24,7 +25,7 @@ export function QuickCapture({host,openSignal=0,preferences}:{host:AccountHost;o
  const close=()=>{if(!busy&&(!title.trim()||window.confirm('放弃尚未保存的录入草稿？'))){setOpened(false);setTitle('');request.current=null}};
  return <><button className="secondary" onClick={()=>setOpened(true)} disabled={busy}>快捷录入</button><Modal open={opened} onClose={close} title="快捷录入" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><form className="v3-form" aria-label="快捷录入" onSubmit={e=>{e.preventDefault();void submit()}}>
   <label>任务<input autoFocus aria-label="快捷任务标题" maxLength={1000} value={title} disabled={busy} onChange={e=>{request.current=null;setTitle(e.target.value)}}/></label>
-  <label>清单<select aria-label="快捷任务清单" value={list??''} disabled={busy} onChange={e=>{request.current=null;setList(uuid(e.target.value,'entity'))}}>{lists.filter(r=>r.kind==='list').map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+  <label>清单<V3Select aria-label="快捷任务清单" value={list??''} disabled={busy} onValueChange={value=>{request.current=null;setList(uuid(value,'entity'))}}>{lists.filter(r=>r.kind==='list').map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
   {error&&<p role="alert">{error}</p>}<div className="v3-actions"><button className="primary" disabled={busy||!title.trim()||!list}>保存快捷任务</button><button type="button" className="secondary" disabled={busy} onClick={close}>关闭快捷录入</button></div>
  </form></Modal></>
 }

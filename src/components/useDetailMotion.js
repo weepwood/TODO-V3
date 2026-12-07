@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef} from 'react';
-import {detailMotion,detailMotionDuration,detailSharedFrames} from '../design-system/motion.js';
+import {detailMotion,detailMotionDuration,detailSharedFrames,motion} from '../design-system/motion.js';
 
+export const detailCloseDuration=compact=>detailMotionAvailable()?detailMotionDuration('close',compact):motion.exit;
 export const detailMotionAvailable=()=>typeof Element.prototype.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rect=node=>{const r=node.getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height}};
 const intersects=(a,b)=>a.w>0&&a.h>0&&a.x+a.w>b.x&&a.x<b.x+b.w&&a.y+a.h>b.y&&a.y<b.y+b.h;

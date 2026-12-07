@@ -1,0 +1,31 @@
+import {createRoot} from 'react-dom/client';
+import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
+import {accountUiPreferences} from '../../../src/platform/v3/ui-preferences.ts';
+import {V3TaskWorkspace} from '../../../src/features/tasks/v3/TaskWorkspace.tsx';
+import {counter,uuid} from '../../../src/core/v3/contracts.ts';
+import type {EntityRow,TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
+import '../ui-entry.tsx';
+
+// Isolated interactive demo. No credentials, real data or network transport.
+if(!['127.0.0.1','localhost'].includes(location.hostname))throw Error('local demo only');
+const w=uuid('10000000-0000-4000-8000-000000063070','workspace'),d=uuid('20000000-0000-4000-8000-000000063070','device'),owner='30000000-0000-4000-8000-000000063070';
+const id=(n:number)=>uuid('40000000-0000-4000-8000-'+String(n).padStart(12,'0'),'entity'),revision=counter('1','revision');
+const localDay=(offset=0)=>{const x=new Date();x.setDate(x.getDate()+offset);return [x.getFullYear(),String(x.getMonth()+1).padStart(2,'0'),String(x.getDate()).padStart(2,'0')].join('-')};
+const now=new Date(),at=new Date(now.getTime()-86400000*14).toISOString(),completedAt=new Date(now.getTime()-3600000).toISOString(),scope={workspaceId:w,deviceId:d,generation:counter('1','generation')};
+const lists:ListRow[]=['收集箱','工作项目','个人学习','生活安排'].map((name,i)=>({kind:'list',id:id(i+1),workspaceId:w,revision,name,folderId:null}));
+const tags=['重要','开发','学习'].map((name,i)=>({kind:'tag' as const,id:id(20+i),workspaceId:w,revision,name}));
+const data:[string,number,number|null,TaskRow['priority'],number,boolean?][]=[
+ ['整理今天的任务',0,0,2,30],['检查 V3 索引性能',1,0,3,60],['验证日历时间范围查询',1,0,2,45],['整理统计模块测试结果',1,1,1,30],['阅读网络编程笔记',2,0,1,45],['练习 TypeScript 类型设计',2,2,2,60],['制定本周计划',0,-1,2,20],['准备项目发布清单',1,4,3,90],['散步与运动',3,0,1,30],['购买日常用品',3,1,0,20],['整理阅读资料',2,null,0,25],['完成数据层回归测试',1,-1,2,60,true],['阅读工程设计文档',2,-2,1,45,true],['整理工作台',3,-3,0,20,true]
+];
+const tasks:TaskRow[]=data.map(([title,l,day,priority,durationMinutes,done],i)=>({kind:'task',id:id(100+i),workspaceId:w,listId:lists[l].id,revision,sectionId:null,parentId:null,tagIds:i%3===0?[tags[i%tags.length].id]:[],dependsOn:[],sortKey:(0x1000000000000000n+BigInt(i)*0x100000000n).toString(16).padStart(16,'0'),start:day===null?null:{kind:'date',date:localDay(day)},deadline:l===1&&day!==null?{kind:'date',date:localDay(day+2)}:null,durationMinutes,points:done?10:0,occurrence:null,title,notes:'本地合成演示任务，可自由编辑。',priority,status:done?'completed':'pending',completedAt:done?completedAt:null,deletedAt:null,createdAt:at,updatedAt:done?completedAt:at}));
+const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每日阅读',mode:'quantity' as const,target:30,unit:'分钟',archived:false};
+const checks=Array.from({length:7},(_,i)=>({kind:'checkin' as const,id:id(310+i),workspaceId:w,revision,habitId:habit.id,day:localDay(-i),amount:i%3?30:15}));
+const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),workspaceId:w,revision,taskId:tasks[i%tasks.length].id,ownerDeviceId:d,startedAt:new Date(now.getTime()-86400000*(i+1)).toISOString(),endedAt:new Date(now.getTime()-86400000*(i+1)+1500000).toISOString(),status:'finished' as const,targetMinutes:25}));
+const events:EntityRow[]=[{kind:'calendar',id:id(500),workspaceId:w,revision,title:'本周项目回顾',start:{kind:'date',date:localDay(1)},end:{kind:'date',date:localDay(2)},archived:false}];
+const checklist=['检查任务记录','验证索引一致性','记录测试结论'].map((text,i)=>({kind:'checklist' as const,id:id(600+i),workspaceId:w,revision,taskId:tasks[1].id,text,done:i===0,sortKey:(0x1000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')}));
+const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
+(async()=>{
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
+ Object.assign(window,{fixture:{app:session.app}});
+ createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner}/>);
+})().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

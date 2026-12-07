@@ -277,7 +277,8 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await bulkPage.locator('.sidebar').getByRole('button',{name:'所有任务',exact:true}).click();
     await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
     await bulkPage.getByLabel('搜索任务',{exact:true}).fill('Locked');
-    await bulkPage.getByLabel('优先级筛选',{exact:true}).selectOption('3');
+    await bulkPage.getByRole('combobox',{name:'优先级筛选',exact:true}).click();
+    await bulkPage.getByRole('option',{name:'高优先级',exact:true}).click();
     await bulkPage.getByRole('button',{name:'搜索',exact:true}).click();
     await bulkPage.getByRole('button',{name:'保存当前筛选为智能清单',exact:true}).click();
     const saveDialog=bulkPage.getByRole('dialog',{name:'保存智能清单'});
@@ -629,6 +630,21 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture;return (await app.find(taskId)).status==='completed'});
     await inspector.getByRole('button',{name:'取消完成任务',exact:true}).click();
     await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture;return (await app.find(taskId)).status==='pending'});
+    // Closing is a real exit lifecycle, not an immediate unmount. Reopening
+    // via the toolbar during the exit must cancel the old timer.
+    const toggle=detailPage.getByRole('button',{name:'切换详情面板',exact:true});
+    const closeState=await detailPage.evaluate(()=>{document.querySelector('.details [aria-label="关闭详情"]').click();return !!document.querySelector('.details')});
+    assert.equal(closeState,true);
+    await detailPage.locator('.details.detail-exit').waitFor({state:'attached'});
+    await toggle.evaluate(el=>el.click());
+    await detailPage.locator('.details.detail-enter').waitFor({state:'attached'});
+    await detailPage.waitForTimeout(350);assert.equal(await inspector.count(),1);
+    await inspector.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+    await detailPage.getByRole('button',{name:'关闭详情',exact:true}).click();
+    await detailPage.locator('.details').waitFor({state:'detached'});
+    assert.equal(await detailPage.locator('.detail-shared-layer').count(),0);
+    await detailPage.waitForFunction(()=>document.activeElement?.classList.contains('task-body'));
+    console.log('V3_DETAIL_EXIT_INTERRUPT_OK '+engine.name());
     console.log('V3_ORIGINAL_DETAIL_WRITE_OK '+engine.name());
    }finally{await detailPage.close()}
    const recoveryPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});recoveryPage.setDefaultTimeout(10000);

@@ -1,3 +1,4 @@
+import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {PlannedHabits} from './PlannedHabits.tsx';
 import {CalendarWorkspace} from './CalendarWorkspace.tsx';
 import {BoardWorkspace} from './BoardWorkspace.tsx';
@@ -67,7 +68,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  return <section className="v3-planning" aria-label={planningNames[mode]}>
   <h1>{planningNames[mode]}</h1>
   <div className="v3-actions"><button className="secondary" onClick={()=>move(-1)} aria-label="上一时间范围">‹</button><input type="date" aria-label="规划日期" disabled={habitDirty} value={anchor} onChange={e=>jump(e.target.value)}/><button className="secondary" onClick={()=>move(1)} aria-label="下一时间范围">›</button><button className="secondary" onClick={()=>jump(browseQuery().day)}>回到今天</button>
-   <select aria-label="规划清单" value={listId??''} onChange={e=>{if(!permitEvent())return;setEditEvent(null);setPageResult(null);setListId((e.target.value||null) as EntityId|null);setTokens([null])}}><option value="">所有清单</option>{listId&&!lists.some(l=>l.id===listId)&&<option value={listId}>当前清单</option>}{lists.map(l=><option value={l.id} key={l.id}>{l.name}</option>)}</select>
+   <V3Select aria-label="规划清单" value={listId??''} onValueChange={value=>{if(!permitEvent())return;setEditEvent(null);setPageResult(null);setListId((value||null) as EntityId|null);setTokens([null])}}><V3Option value="">所有清单</V3Option>{listId&&!lists.some(l=>l.id===listId)&&<V3Option value={listId}>当前清单</V3Option>}{lists.map(l=><V3Option value={l.id} key={l.id}>{l.name}</V3Option>)}</V3Select>
   </div>
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button>}
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button>}
