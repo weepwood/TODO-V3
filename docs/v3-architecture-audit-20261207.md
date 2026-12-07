@@ -113,3 +113,12 @@
 - 本轮常规539/539、本地及容量182/182、双浏览器快照/帧恢复、TS/Deno、架构/UI parity及生产构建通过（既有721.5kB主包告警）。未改SQL/Rust/UI、未运行原生应用或正式云环境；未重跑独立Rust/Pages/规划UI专项。V2保持2762e0d。
 
 - 最终完整回归：临时 PostgreSQL 综合3/3通过，含五设备收敛（cursor=204，111实体）、Chromium/WebKit真实UI、PWA离线与归档恢复、大帧续传、固定快照并发追赶；退出码0。
+
+## A04 第一阶段：服务端快照清理、设备确认租约及有界历史保留
+
+- 独立 V3 新增 `supabase/schema/v3/sync-retention.sql`，进入 fresh schema 单事务生成和隔离升级夹具，不修改历史迁移。devices 增加服务端 `last_ack_at` 与保留租约索引；现存及新注册设备获得初始30天宽限。原 ack 网关保留授权/世代/工作区锁/单调确认游标；仅非倒退且不低于当前 floor 的有效确认续期，低游标不能延长旧租约，不依赖客户端时钟。
+- 新增仅运维所有者可调用的 `compact_retained(w,batch_size)`，一次一个工作区、1..1000帧，保留至少最近1000个已存在提交游标范围（既有floor不会倒退）、最近30天有效确认的非撤销设备的最小ack、有效固定快照的最小cursor，在工作区排他锁内计算cut、删除连续前缀、检查实际删除数=游标差再原子推进floor。缺口导致事务回滚。返回head/beforeFloor/floor/deleted/recentDevices/dormantDevices/devicePin/snapshotPin运维指标；不自动撤销长期离线设备，不删除回执、操作身份、墓碑或业务数据。旧手工compact接口继续保持原有明确授权语义（可不受新保留尾部/快照策略限制），自动历史维护尚未开启，后续部署应优先使用新接口。初始30天租约/1000帧不是按提交创建时间保留30天，也不是存储字节硬配额；活跃慢设备仍可长期pin历史。
+- 扩展 `cleanup_sync_snapshots` 除TTL外清理低于floor、不可逆撤销及世代失配的快照，仍使用SKIP LOCKED，级联清理子记录，不允许匿名、认证、service_role或请求后端执行新维护接口。可选 `install-snapshot-cron.sql` 单独提供部署步骤，验证独立V3、pg_cron已启用、运维权限，每分钟最多1份快照，45s statement_timeout/2s lock_timeout；不在新建schema中自动注册，不自动安装扩展，也不注册历史压缩job。参考 https://supabase.com/docs/guides/cron/quickstart 与 https://supabase.com/docs/guides/cron 。本机临时PG无pg_cron，实测缺失扩展时拒绝安装，未验证真实调度、超时效果或监控；一次快照的级联行数/字节仍可能很大，真实云部署前评估。
+- SQL新建/升级双库测试：合成3000连续帧，初始未读设备pin floor=0，模拟31天未确认后分批推进1000、1500；新鲜设备ack保护、低floor/倒退ack不续期、正常重复ack续期，休眠设备reset后可恢复而不撤销；有效快照pin至1750，关闭后floor=2000保留1000帧；人为缺口回滚；撤销/低floor快照清理且不影响有效快照；权限与无扩展安装guard通过。首次两个SQL夹具问题（同一表达式内删除和读回的可见性、变量r别名冲突）修正后通过。未测真实pg_cron并发或大规模删除。
+- 真实临时PostgreSQL→HTTP→SQLite专项：设备B一个已接受未确认操作+一个未发送本地任务，模拟31天未确认及连续2001帧（历史填充为合成数据，不是业务吞吐测试）；两批压缩floor=1001；原操作精确幂等重试返回同一回执；关闭重开SQLite，正常同步先恢复快照再发送未提交操作，最终cursor=2002、pending=0、两个任务正确、两份原回执保留、设备仍未撤销且续期。命令 `sh tests/v3/check-postgres.sh --retention-only` 通过；独立快照和大帧PG专项均重跑通过；本地及容量182/182、TS/Deno、架构/UI parity通过。本轮未重跑539常规、完整五设备/UI/PWA综合、Rust、Pages和生产构建（没有应用源码变更）。未连接任何正式Supabase、未运行原生、未修改V2。
+- 后续A04：长期回执/undo/finished/identity保留模型，撤销与硬删除的内容级生命周期、损坏本地暂存修复、维护调度实际部署验收、活跃慢设备和历史字节压力、备份恢复及跨设备安全性。不要仅通过删除身份记录释放空间，否则会破坏幂等和旧操作重试语义。

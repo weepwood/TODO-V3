@@ -2939,3 +2939,40 @@ test('fixed snapshot survives concurrent writes between pages and catches up ato
   console.log('V3_FIXED_SNAPSHOT_CONCURRENT_WRITE_OK pages='+pages+' cursor=1 rows=106');
  }finally{store.destroy()}
 });
+
+test('dormant device recovers retained history without losing accepted or unsent operations',async()=>{
+ const space='10000000-0000-4000-8000-000000099025',actor=user(1);
+ const a={workspaceId:space,deviceId:dev(201),generation:'1'},b={...a,deviceId:dev(202)};
+ for(const s of [a,b])gateway(actor,'handshake',{protocolVersion:1,workspaceId:space,deviceId:s.deviceId,createWorkspace:true});
+ const handler=createSyncHandler(db,async()=>actor);
+ const ts=s=>createV3Transport(new URL('https://fixture.invalid/v3/sync'),s,async()=>'fixture',(input,init)=>handler(new Request(input,init)));
+ const ta=ts(a),tb=ts(b),store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,b),image=await tb.bootstrap();
+  await repo.bootstrap(image);
+  const listId=image.rows[0].id,target=id(99301),second=id(99302);
+  const first=await repo.execute(op(99301),{type:'task.create',id:target,listId,title:'accepted before offline',notes:'',priority:0},iso);
+  const receipt=await tb.push(first);assert.equal(receipt.status,'accepted');await repo.receiveReceipt(receipt);
+  const next=await repo.execute(op(99302),{type:'task.create',id:second,listId,title:'unsent while offline',notes:'',priority:0},iso);
+  // Synthetic contiguous history after the genuine accepted write; no state
+  // changes are represented by these padding frames beyond the initial list.
+  sql("INSERT INTO todo_v3.commits SELECT "+q(space)+",i,jsonb_build_array(todo_v3.entity_json("+q(space)+","+q(listId)+",'list')) FROM generate_series(2,2001) i; UPDATE todo_v3.workspaces SET head=2001 WHERE id="+q(space));
+  await ta.ack('2001');
+  sql("UPDATE todo_v3.devices SET last_ack_at=statement_timestamp()-interval '31 days' WHERE workspace_id="+q(space)+" AND device_id="+q(b.deviceId));
+  const compact=()=>JSON.parse(sql('SELECT todo_v3.compact_retained('+q(space)+',1000)'));
+  assert.equal(compact().floor,'1000');assert.equal(compact().floor,'1001');
+  assert.equal((await tb.pull('0',1)).status,'reset-required');
+  assert.deepEqual(await tb.push(first),receipt); // exact idempotent retry after compaction
+  store.close();store.reopen();
+  const resumed=createV3Repository(store,b);
+  await createSyncEngine(resumed,tb).sync();
+  assert.equal((await resumed.syncState()).pendingCount,0);
+  assert.equal((await resumed.syncState()).cursor,'2002');
+  assert.equal((await resumed.find(target)).title,'accepted before offline');
+  assert.equal((await resumed.find(second)).title,'unsent while offline');
+  assert.deepEqual(await tb.push(next),(await resumed.history()).find(h=>h.operation.operationId===next.operationId).receipt);
+  assert.equal(sql("SELECT (NOT revoked AND ack_cursor=2002 AND last_ack_at>statement_timestamp()-interval '1 minute') FROM todo_v3.devices WHERE workspace_id="+q(space)+" AND device_id="+q(b.deviceId)),'t');
+  assert.equal(sql("SELECT count(*) FROM todo_v3.receipts WHERE workspace_id="+q(space)),'2');
+  console.log('V3_DORMANT_DEVICE_RETENTION_OK floor=1001 cursor=2002 receipts=2');
+ }finally{store.destroy()}
+});
