@@ -1253,13 +1253,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     authoritative=(await remote.bootstrap()).rows;assert.equal(authoritative.find(r=>r.kind==='calendar'&&r.title==='Calendar UI').archived,true);
 
     const templatePanel=await selectModule('模板');
-    await templatePanel.getByLabel('业务名称').fill('Template UI');
-    await selectV3Option(page,templatePanel,'业务目标清单',{label:'UI Project'});
-    await templatePanel.getByLabel('模板任务标题').fill('Task from template UI');
-    await templatePanel.getByLabel('模板时长').fill('45');
-    await templatePanel.getByLabel('模板积分').fill('9');
-    await templatePanel.getByLabel('执行周期天数',{exact:true}).fill('3');
-    await templatePanel.getByRole('button',{name:'创建模板',exact:true}).click();
+    await templatePanel.getByRole('button',{name:'新建模板',exact:true}).click();const newTemplate=page.getByRole('dialog',{name:'新建任务模板',exact:true});
+    await newTemplate.getByLabel('业务名称').fill('Template UI');
+    await selectV3Option(page,newTemplate,'业务目标清单',{label:'UI Project'});
+    await newTemplate.getByLabel('模板任务标题').fill('Task from template UI');
+    await newTemplate.getByLabel('模板时长').fill('45');
+    await newTemplate.getByLabel('模板积分').fill('9');
+    await newTemplate.getByLabel('执行周期天数',{exact:true}).fill('3');
+    await newTemplate.getByRole('button',{name:'创建模板',exact:true}).click();
     await templatePanel.getByRole('button',{name:'编辑模板周期 Template UI',exact:true}).click();
     await templatePanel.getByLabel('编辑模板执行周期天数',{exact:true}).fill('4');
     await templatePanel.getByLabel('编辑模板备注',{exact:true}).fill('Edited template note');

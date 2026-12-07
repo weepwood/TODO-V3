@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+const root=fileURLToPath(new URL('../../',import.meta.url));
+test('V3 template creation, filtering and dialog presence',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'template-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
+ const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
+ const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+ const b=await engine.launch({headless:true});
+ try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+ const p=await b.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'no-preference'});p.setDefaultTimeout(10000);
+ try{
+ await p.goto('http://127.0.0.1:'+server.address().port+'/?settings');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+ const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});await settings.waitFor();
+ // Observe state changes synchronously: a closing dialog must retain its
+ // actual content, become inert, and eventually disappear.
+ const track=async(cls)=>p.evaluate(selector=>{const el=document.querySelector(selector);window.exitProbe={el,states:[]};const record=()=>window.exitProbe.states.push({state:el.dataset.state,content:!!el.querySelector('.settings-layout,.v3-form'),inert:el.inert});new MutationObserver(record).observe(el,{attributes:true,attributeFilter:['data-state','inert']});},cls);
+ await track('.v3-settings-dialog[data-state=open]');
+ await settings.getByRole('button',{name:'关闭',exact:true}).click();
+ await p.waitForFunction(()=>!window.exitProbe.el.isConnected);
+ assert.ok(await p.evaluate(()=>window.exitProbe.states.some(x=>x.state==='closed'&&x.content&&x.inert)));
+ if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ await p.locator('.sidebar').getByRole('button',{name:'任务模板',exact:true}).click();
+ const panel=p.getByRole('region',{name:'模板',exact:true});
+ await panel.getByRole('button',{name:'新建模板',exact:true}).click();const modal=p.getByRole('dialog',{name:'新建任务模板',exact:true});await modal.waitFor();
+ await modal.getByLabel('业务名称',{exact:true}).fill('Fixture template');
+ p.once('dialog',d=>d.dismiss());await modal.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(await modal.getByLabel('业务名称',{exact:true}).inputValue(),'Fixture template');
+ await modal.getByRole('combobox',{name:'业务目标清单',exact:true}).click();
+ const popup=p.locator('.smart-select-content[data-state=open]');await popup.waitFor();const bounds=await popup.boundingBox();assert.ok(bounds.x>=-1&&bounds.y>=-1&&bounds.x+bounds.width<=viewport.width+1&&bounds.y+bounds.height<=viewport.height+1,JSON.stringify(bounds));
+ await p.getByRole('option',{name:'工作项目',exact:true}).click();await popup.waitFor({state:'hidden'});
+ await modal.getByLabel('模板任务标题',{exact:true}).fill('Fixture task');
+ await modal.getByLabel('模板检查项',{exact:true}).fill('One\nTwo');
+ await modal.getByRole('button',{name:'创建模板',exact:true}).click();await modal.waitFor({state:'hidden'});
+ const card=panel.getByRole('article').filter({hasText:'Fixture template'});await card.waitFor();
+ await panel.getByLabel('搜索本页模板',{exact:true}).fill('no match');assert.equal(await card.count(),0);
+ await panel.getByLabel('搜索本页模板',{exact:true}).fill('Fixture');await card.waitFor();
+ await card.getByRole('button',{name:'从模板创建 Fixture template',exact:true}).click();
+ await p.waitForFunction(async()=>{const app=window.fixture.app;const list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');const result=await app.listTasks(list.id);return JSON.stringify(result).includes('Fixture task')});
+ await panel.getByRole('button',{name:'新建模板',exact:true}).click();await modal.waitFor();assert.equal(await modal.getByLabel('业务名称',{exact:true}).inputValue(),'');
+ await track('.v3-template-create-dialog[data-state=open]');
+ await modal.getByRole('button',{name:'关闭',exact:true}).click();await p.waitForFunction(()=>!window.exitProbe.el.isConnected);
+ assert.ok(await p.evaluate(()=>window.exitProbe.states.some(x=>x.state==='closed'&&x.content&&x.inert)));
+ if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ const side=p.locator('.sidebar'),historyGroup=side.getByRole('button',{name:'历史记录',exact:true});
+ if(await historyGroup.getAttribute('aria-expanded')==='false')await historyGroup.click();
+ await side.getByRole('button',{name:'操作历史',exact:true}).click();
+ const history=p.getByRole('dialog',{name:'操作历史',exact:true});await history.waitFor();
+ await track('.dialog[data-state=open]');
+ await p.keyboard.press('Escape');await p.waitForFunction(()=>!window.exitProbe.el.isConnected);
+ assert.ok(await p.evaluate(()=>window.exitProbe.states.some(x=>x.state==='closed'&&x.content&&x.inert)));
+ if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ await side.getByRole('button',{name:'冲突记录',exact:true}).click();const conflicts=p.getByRole('dialog',{name:'冲突记录',exact:true});await conflicts.waitFor();await conflicts.getByRole('button',{name:'关闭',exact:true}).click();await conflicts.waitFor({state:'hidden'});await p.locator('.dialog').waitFor({state:'detached'});await p.locator('.overlay').waitFor({state:'detached'});
+ await card.getByRole('button',{name:'归档 Fixture template',exact:true}).click();await card.getByRole('button',{name:'恢复 Fixture template',exact:true}).waitFor();
+ const filter=panel.getByRole('combobox',{name:'模板状态筛选',exact:true});await filter.click();await p.getByRole('option',{name:'可用模板',exact:true}).click();assert.equal(await card.count(),0);
+ await filter.click();await p.getByRole('option',{name:'已归档',exact:true}).click();await card.getByRole('button',{name:'恢复 Fixture template',exact:true}).click();await card.waitFor({state:'detached'});
+ await filter.click();await p.getByRole('option',{name:'全部模板',exact:true}).click();await card.waitFor();
+ const g=await p.evaluate(()=>({w:innerWidth,doc:document.documentElement.scrollWidth,c:document.querySelector('.task-content').clientWidth,s:document.querySelector('.task-content').scrollWidth}));assert.ok(g.doc<=g.w+1&&g.s<=g.c+1,JSON.stringify(g));
+ await p.screenshot({path:'/tmp/todo-v3-template-'+engine.name()+'-'+viewport.width+'.png'});
+ console.log('V3_TEMPLATE_PRESENCE_OK',engine.name(),viewport.width);
+ await p.evaluate(()=>window.fixture.close());
+ }finally{await p.close()}
+ }}finally{await b.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});
