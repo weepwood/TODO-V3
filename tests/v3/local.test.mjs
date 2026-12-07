@@ -3155,7 +3155,7 @@ test('durable snapshot download resumes after SQLite reopen and publishes atomic
  const rows=[list,{...task,revision:'2',title:'local intent'},...Array.from({length:3},(_,i)=>({...task,id:id(18001+i)}))];
  const sid=id(18000),manifest={workspaceId:w,snapshotId:sid,cursor:'1',total:rows.length};
  const scoped=canonical([w,d,'1']);
- const live=()=>store.transact(scoped,'readonly',async tx=>(await tx.scan('')).filter(([k])=>!k.startsWith('snapshot-stage:')));
+ const live=()=>store.transact(scoped,'readonly',async tx=>(await tx.scan('')).filter(([k])=>!k.startsWith('snapshot-stage:')&&!k.startsWith('image:')));
  const before=await live();let mode='interrupt',opens=0,closes=0,anchors=[];
  const transport=()=>createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
   const route=String(input).split('/').at(-1),body=JSON.parse(init.body);let p;
@@ -3214,3 +3214,109 @@ test('snapshot page checkpoint rolls back together with rows and fresh workspace
   assert.equal(await repo.snapshotProgress(),null);
  }finally{store.destroy()}
 });
+
+test('image publication switches prebuilt projection, shares pending and history, and reclaims retired image in bounded batches',()=>use(async(repo,store)=>{
+ const {activeImageKey,retiredImageKey,imagePrefix}=await import('../../src/services/v3/image-generation.ts');
+ const scoped=canonical([w,d,'1']);
+ const raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ const request=await repo.execute(op(18200),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'unsent local edit'}},at);
+ const first=id(18200),m={workspaceId:w,snapshotId:first,cursor:'1',total:2};
+ let p=await repo.beginSnapshot(m);
+ p=await repo.appendSnapshot(p,{status:'ok',...m,rows:[list,task],next:null});
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(activeImageKey)),undefined);
+ assert.equal((await repo.find(task.id)).title,'unsent local edit');
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(imagePrefix(first)+'view:'+task.id))).title,task.title);
+ const before=await raw();store.failNext();
+ await assert.rejects(repo.publishSnapshot(p),/injected/);assert.deepEqual(await raw(),before);
+ await repo.publishSnapshot(p);
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),first);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(retiredImageKey)),undefined);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get('view:'+task.id)),undefined);
+ assert.equal((await repo.find(task.id)).title,'unsent local edit');
+ assert.deepEqual((await repo.syncState()).first.operation,request);
+ assert.equal((await repo.syncState()).cursor,'1');
+ await repo.receiveReceipt(ack(request,'2','2'));
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...task,revision:'2',title:'unsent local edit'}]});
+ assert.equal((await repo.syncState()).pendingCount,0);
+ const sharedBefore=(await raw()).filter(([k])=>k.startsWith('finished:')||k.startsWith('identity:')||k.startsWith('history:'));
+ const second=id(18201),m2={workspaceId:w,snapshotId:second,cursor:'2',total:2};
+ let p2=await repo.beginSnapshot(m2);
+ p2=await repo.appendSnapshot(p2,{status:'ok',...m2,rows:[list,{...task,revision:'2',title:'unsent local edit'}],next:null});
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),first);
+ await repo.publishSnapshot(p2);
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),second);
+ assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan(imagePrefix(first))),[]);
+ assert.deepEqual((await raw()).filter(([k])=>k.startsWith('finished:')||k.startsWith('identity:')||k.startsWith('history:')),sharedBefore);
+ assert.equal((await repo.find(task.id)).title,'unsent local edit');
+ assert.equal((await repo.listTasks(list.id))[0].id,task.id);
+}));
+
+test('image switch leaves durable retirement marker when cleanup fails and retries without touching active rows',()=>use(async(repo,store)=>{
+ const {activeImageKey,retiredImageKey,imagePrefix}=await import('../../src/services/v3/image-generation.ts');
+ const scoped=canonical([w,d,'1']);
+ const sid=id(18300),m={workspaceId:w,snapshotId:sid,cursor:'0',total:2};
+ let p=await repo.beginSnapshot(m);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:initial.rows,next:null});
+ let injected=false;
+ const failing={transact(scope,mode,fn){return store.transact(scope,mode,async t=>{
+  const tx={...t,async remove(k){if(k.startsWith('confirmed:')&&!injected){injected=true;throw Error('cleanup failure')}await t.remove(k)}};
+  return fn(tx);
+ })}};
+ const publishing=createV3Repository(failing,scope);
+ await publishing.publishSnapshot(p);
+ assert.equal(injected,true);assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),sid);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(retiredImageKey)),'null');
+ assert.deepEqual(await repo.list(),initial.rows);
+ await repo.snapshotProgress();assert.equal(await store.transact(scoped,'readonly',t=>t.get(retiredImageKey)),undefined);
+ assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan('confirmed:')),[]);
+ assert.equal((await store.transact(scoped,'readonly',t=>t.scan(imagePrefix(sid)+'confirmed:'))).length,2);
+ assert.deepEqual(await repo.list(),initial.rows);
+}));
+
+test('prebuilt image publication avoids rewriting confirmed rows and indexes in the switch transaction',async()=>{
+ const {activeImageKey,imagePrefix}=await import('../../src/services/v3/image-generation.ts');
+ const store=sqliteFixture(),transactions=[];
+ try{
+  const instrument={transact(scope,mode,fn){return store.transact(scope,mode,async t=>{
+   const stats={put:0,remove:0,switch:false,projectionWrites:0};
+   const tx={...t,async put(k,v){stats.put++;if(k===activeImageKey)stats.switch=true;if(k.startsWith('image:'))stats.projectionWrites++;await t.put(k,v)},async remove(k){stats.remove++;await t.remove(k)}};
+   const result=await fn(tx);if(mode==='readwrite')transactions.push(stats);return result;
+  })}};
+  const repo=createV3Repository(instrument,scope);
+  const rows=[list,...Array.from({length:1000},(_,i)=>({...task,id:id(20000+i)}))],m={workspaceId:w,snapshotId:id(18400),cursor:'0',total:rows.length};
+  let p=await repo.beginSnapshot(m);
+  for(let i=0;i<rows.length;i+=100){
+   const page=rows.slice(i,i+100);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:page,next:i+page.length===rows.length?null:page.at(-1).id});
+  }
+  assert.equal(await repo.isInitialized(),false);
+  assert.equal((await store.transact(canonical([w,d,'1']),'readonly',t=>t.scan(imagePrefix(m.snapshotId)+'confirmed:'))).length,1001);
+  transactions.length=0;
+  await repo.publishSnapshot(p);
+  const commit=transactions.find(t=>t.switch);
+  assert.deepEqual(commit,{put:3,remove:1,switch:true,projectionWrites:0});
+  assert.equal((await repo.list()).length,1001);
+  assert.equal((await repo.listTasks(list.id,100)).length,100);
+  console.log('V3_IMAGE_PUBLICATION_WRITES '+JSON.stringify({entities:rows.length,...commit}));
+ }finally{store.destroy()}
+});
+
+test('active image survives a discarded candidate and direct single-page bootstrap',()=>use(async(repo,store)=>{
+ const {activeImageKey,imagePrefix}=await import('../../src/services/v3/image-generation.ts');
+ const scoped=canonical([w,d,'1']);
+ const m={workspaceId:w,snapshotId:id(18500),cursor:'0',total:2};
+ let p=await repo.beginSnapshot(m);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:initial.rows,next:null});await repo.publishSnapshot(p);
+ const m2={...m,snapshotId:id(18501),cursor:'1'};
+ const nextTask={...task,revision:'2',title:'new title'};
+ let next=await repo.beginSnapshot(m2);
+ next=await repo.appendSnapshot(next,{status:'ok',...m2,rows:[list,nextTask],next:null});
+ assert.equal((await repo.find(task.id)).title,task.title);
+ await repo.discardSnapshot(next);
+ assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan(imagePrefix(m2.snapshotId))),[]);
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),m.snapshotId);
+ assert.equal((await repo.find(task.id)).title,task.title);
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,nextTask]});
+ assert.equal((await repo.find(task.id)).title,'new title');
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),m.snapshotId);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get('view:'+task.id)),undefined);
+ await assert.rejects(repo.bootstrap(initial),/stale bootstrap/);
+ assert.equal((await repo.find(task.id)).title,'new title');
+}));

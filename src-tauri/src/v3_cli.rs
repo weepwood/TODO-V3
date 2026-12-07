@@ -11,6 +11,8 @@ pub fn schema(c:&Connection)->Res<()>{
 }
 fn bound(c:&Connection)->Res<Option<(String,String,String)>>{c.query_row("SELECT owner,scope,list_id FROM v3_cli_binding WHERE slot=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)}
 fn read_record(c:&Connection,owner:&str,scope:&str,key:&str)->Res<Option<Value>>{
+ let image=crate::v3_storage::active_image(c,owner,scope)?;
+ let key=crate::v3_storage::image_key(key,image.as_deref());
  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,key],|r|r.get(0)).optional().map_err(err)?;
  raw.map(|s|serde_json::from_str(&s).map_err(err)).transpose()
 }
@@ -77,6 +79,20 @@ pub fn command(c:&mut Connection,args:&[String])->Res<Value>{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn v3_cli_binds_only_the_active_projection_and_keeps_identity_shared(){
+  let mut c=Connection::open_in_memory().unwrap();crate::v3_storage::schema(&c).unwrap();
+  let o="10000000-0000-4000-8000-000000000001";let w="10000000-0000-4000-8000-000000000002";let d="10000000-0000-4000-8000-000000000003";
+  let old="10000000-0000-4000-8000-000000000004";let new="10000000-0000-4000-8000-000000000005";let image="10000000-0000-4000-8000-000000000006";let r="10000000-0000-4000-8000-000000000007";let s=json!([w,d,"1"]).to_string();
+  c.execute("INSERT INTO v3_local_heads VALUES(?1,?2,1)",params![o,s]).unwrap();
+  for (key,body) in [(format!("view:{old}"),json!({"kind":"list","id":old})),(format!("image:{image}:view:{new}"),json!({"kind":"list","id":new})),(format!("identity:{r}"),json!(true))]{
+   c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![o,s,key,body.to_string()]).unwrap();
+  }
+  assert!(binding(&mut c,o,&s,Some(new),true).is_err());
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,'image-active',?3)",params![o,s,json!(image).to_string()]).unwrap();
+  assert!(binding(&mut c,o,&s,Some(old),true).is_err());
+  binding(&mut c,o,&s,Some(new),true).unwrap();
+  assert!(enqueue(&mut c,r,"Reserved").is_err());
+ }
  #[test]fn v3_cli_is_scoped_and_ack_requires_exact_capture(){
   let mut c=Connection::open_in_memory().unwrap();crate::v3_storage::schema(&c).unwrap();schema(&c).unwrap();
   let o="10000000-0000-4000-8000-000000000001";let w="10000000-0000-4000-8000-000000000002";let d="10000000-0000-4000-8000-000000000003";let l="10000000-0000-4000-8000-000000000004";let r="10000000-0000-4000-8000-000000000005";let s=json!([w,d,"1"]).to_string();

@@ -36,6 +36,7 @@ import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows
 import type {SnapshotProgress} from './snapshot-stage.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
+import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
@@ -397,18 +398,43 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {workspaceId:space,deviceId:device,generation}=identity;
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
- const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
- const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
+ const readRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
+ const writeRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
+ const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
+ const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
+ // At most one retired image. Reclaim it in bounded transactions, never
+ // delete the current image or a candidate in use. Failure is resumable.
+ async function collectRetired(){
+  for(;;){
+   const more=await writeRaw(async t=>{
+    const raw=await t.get(retiredImageKey);if(raw===undefined)return false;
+    const id:unknown=JSON.parse(raw),active=await activeImage(t);
+    if(id===null?active===null:uuid(id,'retired image')===active)throw Error('cannot reclaim active image');
+    const p=await readSnapshot(t);if(id!==null&&p?.snapshotId===id)throw Error('cannot reclaim staged image');
+    for(const prefix of id===null?imagePrefixes:[imagePrefix(id as string)]){
+     const rows=await t.scan(prefix,100);
+     if(rows.length){for(const [k] of rows)await t.remove(k);return true}
+    }
+    await t.remove(retiredImageKey);return false;
+   });
+   if(!more)return;
+  }
+ }
+ const bestEffortCollect=async()=>{try{await collectRetired()}catch{/* durable marker retained; next snapshot must reclaim */}};
+
  async function bootstrap(b:Bootstrap){
-  return write(async t=>{
+  await collectRetired();
+  await writeRaw(async raw=>{
+   const t=imageTransaction(raw,await activeImage(raw));
    if(!exact(b,['workspaceId','cursor','rows'])||b.workspaceId!==space||!Array.isArray(b.rows))throw Error('invalid bootstrap');
    const rows=new Map<EntityId,EntityRow>();
    for(const r of b.rows){validateRow(r,space);if(rows.has(r.id))throw Error('duplicate bootstrap row');rows.set(r.id,r)}
    await applyBootstrap(t,counter(b.cursor,'cursor'),rows);
-   await clearSnapshot(t);
+   const p=await readSnapshot(raw);if(p){await retireCandidate(raw,p);await clearLegacySnapshot(raw)}
   });
+  await bestEffortCollect();
  }
- async function applyBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
+ async function validateBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
    const raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
    if(!old)await requireEmpty(t);
    if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
@@ -424,62 +450,108 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
    const unique=new Set<string>();for(const r of rows.values()){const k=businessKey(r);if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}}
    const visited=new Set<EntityId>();for(const r of rows.values()){const issue=relationshipError(r,id=>rows.get(id),visited);if(issue)throw Error(issue)}
-   const prior=await entries<EntityRow>(t,'confirmed:');
-   if(old&&cursor===old.cursor&&(rows.size!==prior.length||prior.some(([,r])=>canonical(rows.get(r.id)??null)!==canonical(r))))throw Error('divergent bootstrap');
-   for(const [,r] of prior){
-    const n=rows.get(r.id);
-    if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
-    checkImmutable(r,n,true);
-    if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
+   let after:string|undefined,count=0;const retired:EntityRow[]=[];
+   for(;;){
+    const page=await t.scan('confirmed:',100,after);
+    for(const [,raw] of page){
+     const r:unknown=JSON.parse(raw);validateRow(r,space);count++;
+     const n=rows.get(r.id);
+     if(old&&cursor===old.cursor&&canonical(n??null)!==canonical(r))throw Error('divergent bootstrap');
+     if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
+     checkImmutable(r,n,true);
+     if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
+     if(n.kind==='task-tombstone'&&r.kind==='task')retired.push(n);
+    }
+    if(page.length<100)break;after=page.at(-1)![0];
    }
+   if(old&&cursor===old.cursor&&count!==rows.size)throw Error('divergent bootstrap');
+   return {old,retired};
+ }
+ async function finishBootstrap(t:RecordTransaction,cursor:Cursor,old:Meta|null,retired:EntityRow[]){
+   for(const r of retired)await observeTaskChange(t,undefined,r,cursor);
+   const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
+ }
+ async function applyBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
+   const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
    for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
-   const priorTasks=new Set(prior.filter(([,r])=>r.kind==='task').map(([,r])=>r.id));
-   for(const r of rows.values()){if(r.kind==='task-tombstone'&&priorTasks.has(r.id))await observeTaskChange(t,undefined,r,cursor);await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
+   for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
+   await finishBootstrap(t,cursor,old,retired);
  }
  async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
   const p=await get<unknown>(t,snapshotMeta);
   if(p===undefined){if((await t.scan(snapshotRows,1)).length)throw Error('orphan snapshot stage');return null}
   checkSnapshotProgress(p,space);return p;
  }
- async function clearSnapshot(t:RecordTransaction){
+ async function clearLegacySnapshot(t:RecordTransaction){
   let after:string|undefined;
   for(;;){const batch=await t.scan(snapshotRows,100,after);for(const [k] of batch)await t.remove(k);if(batch.length<100)break;after=batch.at(-1)![0]}
-  await t.remove(snapshotMeta);
  }
  async function matchSnapshot(t:RecordTransaction,expected:SnapshotProgress){
   const current=await readSnapshot(t);if(!current||canonical(current)!==canonical(expected))throw Error('snapshot stage changed');return current;
  }
- const snapshotProgress=()=>read(readSnapshot);
- const beginSnapshot=(m:SnapshotManifest)=>write(async t=>{
-  checkSnapshotManifest(m,space,counter('0','cursor'));
-  if(await readSnapshot(t))throw Error('snapshot stage already exists');
-  const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
-  const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};await put(t,snapshotMeta,p);return p;
- });
- const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>write(async t=>{
-  const current=await matchSnapshot(t,expected),next=advanceSnapshot(current,page);
+ async function retireCandidate(t:RecordTransaction,p:SnapshotProgress){
+  if(await t.get(retiredImageKey)!==undefined||await activeImage(t)===p.snapshotId)throw Error('invalid retired image state');
+  await put(t,retiredImageKey,p.snapshotId);await t.remove(snapshotMeta);
+ }
+ const snapshotProgress=async()=>{
+  await collectRetired();
+  // Older pre-release staging stored only flat rows. Restart that download,
+  // without touching any live state or accepted operation.
+  return writeRaw(async t=>{
+   const p=await readSnapshot(t);if(p&&await imageTransaction(t,p.snapshotId).get('wallet:balance')===undefined){
+    if((await t.scan(imagePrefix(p.snapshotId),1)).length||p.count>0&&!(await t.scan(snapshotRows,1)).length)throw Error('invalid snapshot image');
+    await clearLegacySnapshot(t);await t.remove(snapshotMeta);return null
+   }
+   return p;
+  });
+ };
+ const beginSnapshot=async(m:SnapshotManifest)=>{
+  await collectRetired();
+  return writeRaw(async t=>{
+   checkSnapshotManifest(m,space,counter('0','cursor'));
+   if(await readSnapshot(t)||await activeImage(t)===m.snapshotId||await t.get(retiredImageKey)!==undefined||(await t.scan(imagePrefix(m.snapshotId),1)).length)throw Error('snapshot stage already exists');
+   const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
+   const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};
+   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(t,snapshotMeta,p);return p;
+  });
+ };
+ const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>writeRaw(async t=>{
+  const current=await matchSnapshot(t,expected),next=advanceSnapshot(current,page),candidate=imageTransaction(t,current.snapshotId);
   if(page.status!=='ok'||current.complete&&page.rows.length)throw Error('invalid snapshot append');
-  for(const row of page.rows){const k=snapshotRows+row.id;if(await t.get(k)!==undefined)throw Error('duplicate staged row');await put(t,k,row)}
+  for(const row of page.rows){
+   const k=key('confirmed:',row.id);if(await candidate.get(k)!==undefined)throw Error('duplicate staged row');
+   await put(candidate,k,row);await updateBusiness(candidate,'confirmed-business:',undefined,row);await writeView(candidate,row);
+  }
   await put(t,snapshotMeta,next);return next;
  });
- const discardSnapshot=(expected:SnapshotProgress)=>write(async t=>{await matchSnapshot(t,expected);await clearSnapshot(t)});
- const publishSnapshot=(expected:SnapshotProgress)=>write(async t=>{
-  const p=await matchSnapshot(t,expected);if(!p.complete)throw Error('incomplete snapshot stage');
-  // The download is bounded per page. Final validation still needs an entity
-  // map for synchronous cross-entity constraints; use the original atomic oracle.
-  const rows=new Map<EntityId,EntityRow>();let after:string|undefined,bytes=0,last:EntityId|null=null;
-  for(;;){
-   const batch=await t.scan(snapshotRows,100,after);
-   for(const [k,raw] of batch){const r:unknown=JSON.parse(raw);validateRow(r,space);if(k!==snapshotRows+r.id||rows.has(r.id)||last!==null&&r.id<=last)throw Error('invalid staged entity');rows.set(r.id,r);last=r.id;bytes+=jsonBytes(r)+2;if(rows.size>p.count||bytes>p.bytes)throw Error('snapshot stage exceeds manifest')}
-   if(batch.length<100)break;after=batch.at(-1)![0];
-  }
-  if(rows.size!==p.count||bytes!==p.bytes||last!==p.afterId)throw Error('snapshot stage mismatch');
-  await applyBootstrap(t,p.cursor,rows);await clearSnapshot(t);
- });
+ const discardSnapshot=async(expected:SnapshotProgress)=>{
+  await collectRetired();await writeRaw(async t=>{await matchSnapshot(t,expected);await retireCandidate(t,expected);await clearLegacySnapshot(t)});await bestEffortCollect();
+ };
+ const publishSnapshot=async(expected:SnapshotProgress)=>{
+  await writeRaw(async t=>{
+   const p=await matchSnapshot(t,expected);if(!p.complete)throw Error('incomplete snapshot stage');
+   const prior=await activeImage(t);if(prior===p.snapshotId||await t.get(retiredImageKey)!==undefined)throw Error('invalid image publication');
+   const candidate=imageTransaction(t,p.snapshotId);
+   // Keep the complete relationship validation oracle, but build bodies and
+   // indexes per page before publication; never rewrite all rows at the switch.
+   const rows=new Map<EntityId,EntityRow>();let after:string|undefined,bytes=0,last:EntityId|null=null;
+   for(;;){
+    const batch=await candidate.scan('confirmed:',100,after);
+    for(const [k,raw] of batch){const r:unknown=JSON.parse(raw);validateRow(r,space);if(k!==key('confirmed:',r.id)||rows.has(r.id)||last!==null&&r.id<=last)throw Error('invalid staged entity');rows.set(r.id,r);last=r.id;bytes+=jsonBytes(r)+2;if(rows.size>p.count||bytes>p.bytes)throw Error('snapshot stage exceeds manifest')}
+    if(batch.length<100)break;after=batch.at(-1)![0];
+   }
+   if(rows.size!==p.count||bytes!==p.bytes||last!==p.afterId)throw Error('snapshot stage mismatch');
+   const {old,retired}=await validateBootstrap(imageTransaction(t,prior),p.cursor,rows);
+   // Shared history, outbox and identities are not copied. Rebase them in
+   // the same transaction as the pointer and synchronization cursor.
+   await finishBootstrap(candidate,p.cursor,old,retired);
+   await put(t,activeImageKey,p.snapshotId);await put(t,retiredImageKey,prior);await t.remove(snapshotMeta);
+  });
+  await bestEffortCollect();
+ };
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
   const snapshot=structuredClone(command);
   return write(t=>stage(t,operationId,snapshot,at,source,expectedView));

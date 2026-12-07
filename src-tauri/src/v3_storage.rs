@@ -79,11 +79,28 @@ pub fn rotate_binding(c:&mut Connection,owner:&str,endpoint:&str,expected:&str,n
  tx.execute("UPDATE v3_account_bindings SET body=?3 WHERE owner=?1 AND endpoint=?2",params![owner,endpoint,next]).map_err(err)?;
  tx.commit().map_err(err)
 }
+// The logical image pointer and shared metadata are committed together.
+// Direct native readers must never read the retired flat or staged view.
+pub(crate) fn active_image(c:&Connection,owner:&str,scope:&str)->Result<Option<String>>{
+ let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key='image-active'",params![owner,scope],|r|r.get(0)).optional().map_err(err)?;
+ raw.map(|body|{
+  let id:String=serde_json::from_str(&body).map_err(err)?;
+  if !canonical_uuid(&id){return Err("invalid active V3 image".into())}
+  Ok(id)
+ }).transpose()
+}
+pub(crate) fn image_key(key:&str,image:Option<&str>)->String{
+ if let Some(id)=image{
+  if ["confirmed:","confirmed-business:","view:","view-","wallet:"].iter().any(|p|key.starts_with(p)){return format!("image:{id}:{key}")}
+ }
+ key.to_owned()
+}
 pub fn due_notification(c:&Connection,owner:&str,scope:&str,id:&str,identity:&str,now:chrono::DateTime<chrono::Local>)->Result<Option<(String,String)>>{
  use chrono::{TimeZone,Local,LocalResult,Datelike};
  if !canonical_uuid(id)||identity.len()>1024{return Err("invalid reminder identity".into())}
+ let image=active_image(c,owner,scope)?;
  let read=|id:&str|->Result<Option<serde_json::Value>>{
-  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("view:{id}")],|r|r.get(0)).optional().map_err(err)?;
+  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,image_key(&format!("view:{id}"),image.as_deref())],|r|r.get(0)).optional().map_err(err)?;
   raw.map(|s|serde_json::from_str(&s).map_err(err)).transpose()
  };
  let Some(r)=read(id)? else{return Ok(None)};
@@ -109,7 +126,7 @@ pub fn due_notification(c:&Connection,owner:&str,scope:&str,id:&str,identity:&st
   }
   let Some(at)=chrono::NaiveDateTime::parse_from_str(&format!("{day}T{time}"),"%Y-%m-%dT%H:%M").ok().and_then(|d|match Local.from_local_datetime(&d){LocalResult::Single(d)=>Some(d.timestamp_millis()),_=>None}) else{return Ok(None)};
   if at>now.timestamp_millis(){return Ok(None)}
-  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("view-business:checkin:{id}:{day}")],|row|row.get(0)).optional().map_err(err)?;
+  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,image_key(&format!("view-business:checkin:{id}:{day}"),image.as_deref())],|row|row.get(0)).optional().map_err(err)?;
   let Some(target)=r["target"].as_u64().filter(|n|*n>0) else{return Ok(None)};
   if let Some(raw)=raw{
    let checkin_id:String=serde_json::from_str(&raw).map_err(err)?;if !canonical_uuid(&checkin_id){return Ok(None)}
@@ -291,6 +308,26 @@ mod tests{
   assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()-Duration::hours(1)).unwrap().is_none());
   c.execute("UPDATE v3_local_records SET body=json_set(body,'$.status','completed') WHERE key=?1",[format!("view:{task}")]).unwrap();
   assert!(due_notification(&c,owner,S,reminder,&identity,now).unwrap().is_none());
+ }
+ #[test]fn native_notification_reads_active_image_not_staged_or_retired(){
+  use chrono::{Local,Duration};
+  let c=Connection::open_in_memory().unwrap();schema(&c).unwrap();
+  let owner="10000000-0000-4000-8000-000000000001";
+  let task="20000000-0000-4000-8000-000000000001";let reminder="20000000-0000-4000-8000-000000000002";
+  let image="30000000-0000-4000-8000-000000000001";
+  let now=Local::now();let when=serde_json::json!({"kind":"instant","timestamp":(now.clone()-Duration::seconds(30)).to_rfc3339()});
+  let identity=serde_json::json!([reminder,when]).to_string();
+  c.execute("INSERT INTO v3_local_heads VALUES(?1,?2,1)",params![owner,S]).unwrap();
+  for (generation,title,status) in [(None,"Old","completed"),(Some(image),"Active","pending")]{
+   for (id,body) in [(task,serde_json::json!({"kind":"task","id":task,"title":title,"status":status})),(reminder,serde_json::json!({"kind":"reminder","id":reminder,"taskId":task,"enabled":true,"when":when}))]{
+    c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,image_key(&format!("view:{id}"),generation),body.to_string()]).unwrap();
+   }
+  }
+  assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()).unwrap().is_none());
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,'image-active',?3)",params![owner,S,serde_json::json!(image).to_string()]).unwrap();
+  assert_eq!(due_notification(&c,owner,S,reminder,&identity,now.clone()).unwrap().unwrap().1,"Active");
+  c.execute("UPDATE v3_local_records SET body='123' WHERE key='image-active'",[]).unwrap();
+  assert!(due_notification(&c,owner,S,reminder,&identity,now).is_err());
  }
  #[test]fn native_habit_notification_checks_local_day_schedule_target_and_scope(){
   use chrono::{Local,Datelike,TimeZone};

@@ -15,6 +15,10 @@ const scope={workspaceId:w,deviceId:d,generation:'1'};
 const list={kind:'list',id:id(1),workspaceId:w,revision:'1',name:'Inbox',folderId:null};
 const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:null,deadline:null,durationMinutes:30,points:0,occurrence:null,title:'Task',notes:'',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at};
 const rows=[list,task,{...task,id:id(3)}],manifest={workspaceId:w,snapshotId:id(100),cursor:'0',total:3};
+window.readActive=async()=>{
+ const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope);
+ try{return {initialized:await repo.openLocalFormat(),rows:await repo.list(),indexed:await repo.listTasks(list.id)}}finally{store.close()}
+};
 window.run=async(interrupt)=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope),requests=[];
  const transport=createV3Transport(new URL(location.origin+'/sync'),scope,async()=>'fixture',async(input,init)=>{
@@ -51,6 +55,9 @@ test('Chromium and WebKit persist snapshot checkpoint across page reload and ato
    assert.equal(second.error,null);assert.equal(second.initialized,true);assert.equal(second.rows.length,3);assert.equal(second.progress,null);
    assert.deepEqual(second.requests.map(r=>r[0]),['epoch2-snapshot-page','epoch2-snapshot-page','epoch2-snapshot-close']);
    assert.equal(second.requests[0][1],first.progress.afterId);
+   await page.reload();await page.waitForFunction(()=>typeof window.readActive==='function');
+   const active=await page.evaluate(()=>window.readActive());
+   assert.equal(active.initialized,true);assert.deepEqual(active.rows,second.rows);assert.equal(active.indexed.length,2);
    console.log('V3_DURABLE_SNAPSHOT_INDEXEDDB_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
