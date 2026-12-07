@@ -916,6 +916,7 @@ test('V3 local goal preferences are account-scoped and cannot read legacy task s
  const {accountUiPreferences}=await import('../../src/platform/v3/ui-preferences.ts');
  const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
  const a=accountUiPreferences(id(1),storage),b=accountUiPreferences(id(2),storage);
+ a.setItem('todo-v3-detail-save-mode','manual');assert.equal(a.getItem('todo-v3-detail-save-mode'),'manual');assert.equal(b.getItem('todo-v3-detail-save-mode'),null);
  a.setItem('todo-period-goals-v1','{}');assert.equal(b.getItem('todo-period-goals-v1'),null);
  assert.equal(values.has('todo-period-goals-v1'),false);
  a.setItem('todo-weekly-hours-v1','[]');assert.equal(a.getItem('todo-weekly-hours-v1'),'[]');assert.equal(b.getItem('todo-weekly-hours-v1'),null);assert.equal(values.has('todo-weekly-hours-v1'),false);
@@ -3789,4 +3790,19 @@ test('statistics fact backfill preserves reports and version fencing during incr
   const changing=createV3Repository({transact:async(s,m,fn)=>{const result=await store.transact(s,m,fn);if(m==='readonly'&&++reads===2)await repo.execute(op(26003),{type:'task.edit',id:tasks[1].id,baseRevision:'1',patch:{title:'New view'}},at);return result}},scope);
   await assert.rejects(changing.statisticsWorkspace('2026-12-06',zone,v),/view-changed/);
  }finally{store.destroy()}
+});
+
+
+test('contextual capture preserves list defaults while honoring today, tag and applied priority',async()=>{
+ const {captureTaskCommand,saveCaptureDefaults}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const prefs=memoryPreferences(),tagId=id(28901),tid=id(28902);
+ saveCaptureDefaults(prefs,list.id,{duration:45,priority:1,points:7,date:'tomorrow'});
+ const now=Date.parse('2026-12-05T00:00:00.000Z');
+ const plain=captureTaskCommand(prefs,list.id,'2026-12-05',tid,'Plain',()=>id(28903),now);
+ assert.equal(plain.initial.startDate,'2026-12-06');
+ const c=captureTaskCommand(prefs,list.id,'2026-12-05',tid,'Context',()=>id(28903),now,{today:true,tagId,priority:3});
+ assert.equal(c.listId,list.id);assert.equal(c.priority,3);assert.deepEqual(c.initial,{durationMinutes:45,points:7,startDate:'2026-12-05',tagIds:[tagId]});
+ const empty=captureTaskCommand(memoryPreferences(),list.id,'2026-12-05',tid,'Today',()=>id(28903),now,{today:true});
+ assert.equal(empty.initial.startDate,'2026-12-05');assert.equal(empty.initial.durationMinutes,30);
 });

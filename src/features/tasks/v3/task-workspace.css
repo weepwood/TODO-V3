@@ -54,3 +54,9 @@
 .v3-shell .v3-inspector .v3-actions{margin:var(--space-2) 0}
 .v3-shell .v3-inspector .v3-form .smart-select-trigger{min-width:0;max-width:65%}
 @media(max-width:860px){.v3-shell .v3-filter-bar>.shared-search{flex-basis:100%}.v3-shell .v3-filter-bar>.smart-select-trigger{flex:1 1 110px}.v3-shell .v3-bulk-bar:not([data-has-selection=true]){min-height:44px}.v3-shell .v3-pagination{flex-wrap:wrap}}
+
+/* One save status, not a separate form submission for every property. */
+.v3-shell .v3-inspector .detail-mode-bar{flex-wrap:wrap;gap:var(--space-1)}
+.v3-shell .v3-edit-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2);flex:1;min-width:0;font-size:var(--font-caption);color:var(--muted)}
+.v3-shell .v3-edit-status-actions{display:flex;align-items:center;gap:var(--space-2);margin-inline-start:auto}
+.v3-shell .v3-edit-status .text-link{font-size:inherit;white-space:nowrap}

@@ -929,7 +929,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('手动任务进度',{exact:true}).fill('100');
     await page.getByLabel('手动任务进度',{exact:true}).press('Enter');
     await page.getByRole('button',{name:'完成设置',exact:true}).click();
-    await page.getByRole('button',{name:'保存全部任务属性',exact:true}).click();
+    await page.getByRole('button',{name:'保存任务',exact:true}).click();
     await page.getByRole('button',{name:'Offline edited',exact:true}).waitFor();
     const atomicDraft=await page.evaluate(async()=>{const app=window.ui.app,l=(await app.listCatalog('list')).find(l=>l.name==='UI Project');return (await app.listActiveTasks(l.id))[0]});
     assert.equal(atomicDraft.revision,'2');assert.equal(atomicDraft.manualProgress,100);assert.equal(atomicDraft.status,'pending');assert.equal(atomicDraft.priority,2);assert.equal(atomicDraft.points,20);assert.equal(atomicDraft.start.date,'2026-12-06');

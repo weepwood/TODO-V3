@@ -41,7 +41,8 @@ export async function mount(owner:string,scope:Scope,token:string){
  const node=document.getElementById('root');if(!node){await session.close();throw Error('missing root')}
  const root=createRoot(node);
  const attachments=boundAttachmentService(session.app,owner,scope,new URL(location.origin+'/v3/sync'),async()=>token);
- root.render(<V3TaskWorkspace app={session.app} attachments={attachments} preferences={accountUiPreferences(owner,window.localStorage)}/>);
+ const preferences=accountUiPreferences(owner,window.localStorage);preferences.setItem('todo-v3-detail-save-mode','manual');
+ root.render(<V3TaskWorkspace app={session.app} attachments={attachments} preferences={preferences}/>);
  return {app:session.app,async close(){root.unmount();await attachments.close();await session.close()}};
 }
 

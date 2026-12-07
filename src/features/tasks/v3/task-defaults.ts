@@ -26,8 +26,13 @@ export function captureDefaultFields(storage:UiPreferences,listId:EntityId,today
  return {priority:v.priority,initial:{durationMinutes:v.duration,points:v.points,startDate:date,...(v.sectionId?{sectionId:v.sectionId}:{})}};
 }
 
-export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:string,id:EntityId,title:string,newId:()=>EntityId,now=Date.now()):Command{
+export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:string,id:EntityId,title:string,newId:()=>EntityId,now=Date.now(),context?:{today?:boolean;tagId?:EntityId;priority?:Priority}):Command{
  const task:LeafCommand={type:'task.create',id,listId,title,notes:'',...captureDefaultFields(storage,listId,today)};
+ if(context?.today||context?.tagId){
+  if(context.today&&!civilDay(today))throw Error('无效录入日期');
+  task.initial={durationMinutes:30,points:0,startDate:null,...task.initial,...(context.today?{startDate:today}:{}),...(context.tagId?{tagIds:[context.tagId]}:{})};
+ }
+ if(context?.priority!==undefined)task.priority=context.priority;
  const pref=readCaptureDefaults(storage)[listId],date=task.initial?.startDate,time=pref?.reminderTime;
  if(!date||!time)return task;
  const stamp=uniqueWallInstant(date,time);

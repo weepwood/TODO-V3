@@ -55,7 +55,8 @@ const offline=async()=>{throw Error('fixture has no network transport')};
   return {...r,website_ms:0,website_available:false,websites:[],website_timeline:[],days:r.days.map(d=>({...d,website_ms:0,website_available:false,websites:[]}))};
  }}:undefined;
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,queueTimerId:queueTimer.id,activityCalls};
- createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} activityPort={activityPort}/>);
+ const preferences=accountUiPreferences(owner,window.localStorage);preferences.setItem('todo-v3-detail-save-mode','manual');
+ createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={preferences} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
 test('V3 original calendar, matrix and timeline use the real IndexedDB application',async()=>{
@@ -624,7 +625,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await inspector.getByRole('spinbutton',{name:'预计分钟',exact:true}).fill('45');await inspector.getByRole('spinbutton',{name:'预计分钟',exact:true}).press('Enter');
     await inspector.locator('.detail-advanced-plan > summary').click();
     await inspector.getByRole('spinbutton',{name:'任务积分',exact:true}).fill('12');await inspector.getByRole('spinbutton',{name:'任务积分',exact:true}).press('Enter');
-    await inspector.getByRole('button',{name:'保存全部任务属性',exact:true}).click();
+    await inspector.getByRole('button',{name:'保存任务',exact:true}).click();
     await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture,t=await app.find(taskId);return t.title==='Original detail edit'&&t.priority===2&&t.revision==='2'&&t.start?.dateTime==='2026-12-08T10:30'&&t.deadline?.date==='2026-12-10'&&t.durationMinutes===45&&t.points===12});
     await inspector.getByRole('button',{name:'完成任务',exact:true}).click();
     await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture;return (await app.find(taskId)).status==='completed'});

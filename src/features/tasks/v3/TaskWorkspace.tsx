@@ -151,26 +151,36 @@ const reasons:Record<string,string>={'section-membership-conflict':'分组成员
 const explain=(s:string)=>s==='batch requires confirmed inputs'?'批量操作要求输入任务已同步确认，请先同步后重试':reasons[s]??s;
 
 type Run=(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;
-function TaskEditor({app,detail,lists,busy,closing,run,onClose,onChecklistPage,onDirty,onFilterTag,compact,preferences,resizeHandle,onMotionTouch,attachments,onOpen,onTemplateSaved}:{app:V3Application;detail:Detail;lists:ListRow[];busy:boolean;closing:boolean;run:Run;onClose:()=>void;onChecklistPage:(id?:EntityId)=>void;onDirty:(dirty:boolean)=>void;onFilterTag:(id:EntityId)=>void;compact:boolean;preferences:UiPreferences;resizeHandle:ReactNode;onMotionTouch:(panel:HTMLElement)=>void;attachments?:AttachmentPort;onOpen:(id:EntityId)=>void;onTemplateSaved:()=>void}){
+function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,onChecklistPage,onDirty,onFilterTag,compact,preferences,resizeHandle,onMotionTouch,attachments,onOpen,onTemplateSaved}:{app:V3Application;detail:Detail;lists:ListRow[];busy:boolean;closing:boolean;run:Run;onClose:()=>void;closeRequest:React.RefObject<(()=>void)|null>;onChecklistPage:(id?:EntityId)=>void;onDirty:(dirty:boolean)=>void;onFilterTag:(id:EntityId)=>void;compact:boolean;preferences:UiPreferences;resizeHandle:ReactNode;onMotionTouch:(panel:HTMLElement)=>void;attachments?:AttachmentPort;onOpen:(id:EntityId)=>void;onTemplateSaved:()=>void}){
  const task=detail.task;
  const [organizationOpen,setOrganizationOpen]=useState(false),[extensionsOpen,setExtensionsOpen]=useState(false),[extensionsDirty,setExtensionsDirty]=useState(false),[notesExpanded,setNotesExpanded]=useState(false);
  const execute=(c:Command)=>app.executeFromView(c,detail.viewVersion);
  const [base,setBase]=useState(task),[fields,setFields]=useState<TaskFields>(()=>taskFields(task)),[timing,setTiming]=useState<TaskTiming>(()=>taskTiming(task)),[points,setPoints]=useState(String(task.points)),[progress,setProgress]=useState<number|null>(task.manualProgress??null),[item,setItem]=useState('');
- const dirty=canonical(fields)!==canonical(taskFields(base))||canonical(timing)!==canonical(taskTiming(base))||points!==String(base.points)||progress!==(base.manualProgress??null);
+ const fieldsDirty=canonical(fields)!==canonical(taskFields(base)),timingDirty=canonical(timing)!==canonical(taskTiming(base)),pointsDirty=points!==String(base.points),progressDirty=progress!==(base.manualProgress??null);
+ const dirty=fieldsDirty||timingDirty||pointsDirty||progressDirty;
+ const draftKey=canonical([base.revision,fields,timing,points,progress]);
+ const [autoSave,setAutoSave]=useState(()=>{try{return preferences.getItem('todo-v3-detail-save-mode')!=='manual'}catch{return true}}),[failedDraft,setFailedDraft]=useState<string|null>(null),[composing,setComposing]=useState(false);
+ const savingRef=useRef(false);
+ const setSaveMode=()=>{const next=!autoSave;try{preferences.setItem('todo-v3-detail-save-mode',next?'auto':'manual')}catch{}setAutoSave(next)};
+ const validDraft=!!fields.title.trim()&&/^-?[0-9]+$/.test(points)&&Number.isInteger(Number(points))&&Math.abs(Number(points))<=99999;
+ const saveKind=()=>{const kinds=(['fields','timing','points','progress'] as const).filter((_,i)=>[fieldsDirty,timingDirty,pointsDirty,progressDirty][i]);return kinds.length===1?kinds[0]:'all' as const};
  const [awaitView,setAwaitView]=useState<Cursor|null>(null);
  const waiting=awaitView!==null&&BigInt(detail.viewVersion)<=BigInt(awaitView);
  const stale=!waiting&&taskEditFingerprint(task)!==taskEditFingerprint(base);
  const [planEdit,setPlanEdit]=useState<{task:TaskRow;version:Cursor}|null>(null);
  const unsaved=dirty||!!item.trim()||extensionsDirty||notesExpanded||!!planEdit;
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
- const reset=(row:TaskRow)=>{setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
+ const reset=(row:TaskRow)=>{setFailedDraft(null);setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
  useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
  const blocked=busy||waiting||stale||task.status!=='pending';
  const civilStart=civilEditorValue(timing.start),civilDeadline=civilEditorValue(timing.deadline);
  const [advancedOpen,setAdvancedOpen]=useState(!!(task.taskPeriod||task.plan||task.points));
  // Forms can be saved individually without losing the other draft sections.
  const commit=async(kind:'fields'|'timing'|'points'|'progress'|'all')=>{
-  await run(async()=>{
+  if(blocked||closing||composing||notesExpanded||!validDraft||!dirty||savingRef.current)return false;
+  savingRef.current=true;
+  try{
+  const ok=await run(async()=>{
    let command:Command|null=null;
    if(kind==='fields')command=editTask(base,fields);
    if(kind==='timing')command=scheduleTask(base,timing);
@@ -193,8 +203,22 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,onChecklistPage,o
    if(kind==='points'||kind==='all')setPoints(String(expected.points));
    if(kind==='progress'||kind==='all')setProgress(expected.manualProgress??null);
   });
+  setFailedDraft(ok?null:draftKey);return ok;
+  }finally{savingRef.current=false}
  };
- const guardClose=()=>{if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))onClose()};
+ // Coalesce edits into one local transaction. Do not retry a rejected draft
+ // in a loop, save during IME composition, or overwrite a changed revision.
+ useEffect(()=>{
+  if(!autoSave||!dirty||blocked||closing||composing||notesExpanded||extensionsDirty||planEdit||!validDraft||failedDraft===draftKey)return;
+  const timer=setTimeout(()=>{void commit(saveKind())},900);
+  return()=>clearTimeout(timer);
+ },[autoSave,dirty,blocked,closing,composing,notesExpanded,extensionsDirty,planEdit,validDraft,failedDraft,draftKey,detail.viewVersion]);
+ const guardClose=()=>{
+  if(savingRef.current||waiting)return;
+  if(autoSave&&dirty&&!blocked&&!composing&&!notesExpanded&&!extensionsDirty&&!item.trim()&&!planEdit&&validDraft&&failedDraft!==draftKey){void commit(saveKind()).then(ok=>{if(ok)onClose()});return}
+  if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))onClose();
+ };
+ useEffect(()=>{closeRequest.current=guardClose;return()=>{if(closeRequest.current===guardClose)closeRequest.current=null}});
  const [densities,changeDensity,sectionOrder,reorderSection]=useDetailDensity(preferences) as [Record<string,string>,(id:string,mode:string)=>void,string[],(id:string,over:string)=>void];
  const inspectorSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
  const visibleSections=sectionOrder.filter((id:string)=>['plan','organization','notes','checklist','children','relations','resources','activity'].includes(id));
@@ -209,16 +233,18 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,onChecklistPage,o
 
  return <DetailSurface compact={compact} closing={closing} onClose={guardClose} title="任务详情" className="v3-inspector" resizeHandle={resizeHandle} onMotionTouch={onMotionTouch}>
   <OriginalDetail source={{task,locked:task.status!=='pending',compactLayout:compact,detailRef,sectionOrder:visibleSections,sensors:inspectorSensors,effectiveDensity:density,changeDensity,reorderSection,revealPlan,focusAvailable:false,actionsDisabled:lifecycleBlocked,completeDisabled:task.occurrence?.mode==='completion'||task.status==='pending'&&detail.blockers.length>0,reopenDisabled:task.occurrence?.mode==='completion',finish:()=>act('task.complete'),reopen:()=>act('task.reopen'),restore:()=>act('task.restore'),remove:()=>act('task.delete'),saveTemplate:()=>void run(()=>saveTaskTemplate(app,task,detail.viewVersion,newEntityId()),onTemplateSaved),onClose:guardClose,
+   onCompositionStartCapture:()=>setComposing(true),onCompositionEndCapture:()=>setComposing(false),
    notice:<>{stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('')}}}>载入新版本</Button></div>}{task.status==='deleted'&&<p className="muted">已移入回收站</p>}</>,
    titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/>,
+   editStatus:task.status==='pending'?<div className="v3-edit-status"><span role="status">{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failedDraft===draftKey?'保存失败，草稿已保留':dirty?(!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span><div className="v3-edit-status-actions">{dirty&&<button type="button" className="text-link" disabled={blocked||closing||composing||notesExpanded||!validDraft} onClick={()=>void commit(saveKind())}>{failedDraft===draftKey?'重试保存':'保存任务'}</button>}<button type="button" className="text-link" aria-pressed={autoSave} disabled={blocked||closing} onClick={setSaveMode}>{autoSave?'自动保存：开':'自动保存：关'}</button></div></div>:null,
    sectionCards:[
     section('plan','时间、提醒与计划',CalendarDays,<><PropertyGrid>
     <OriginalDateTime date={civilStart.date} time={civilStart.time} locked={blocked} planLocked={!!task.plan?.locked} dateLocked={civilStart.absolute} timeLocked={civilStart.absolute||!civilStart.date} dateLabel={civilStart.label} timeLabel={civilStart.absolute?'保留绝对时间':!civilStart.date?'请先设置日期':null} onDate={date=>setTiming(t=>({...t,start:civilEditorChange(t.start,'date',date)}))} onTime={time=>setTiming(t=>({...t,start:civilEditorChange(t.start,'time',time)}))}/>
     <OriginalDeadline task={{deadline:civilDeadline.date+(civilDeadline.time?'T'+civilDeadline.time:''),status:task.status,completedAt:task.completedAt}} label={civilDeadline.label} locked={blocked||civilDeadline.absolute} patch={({deadline})=>setTiming(t=>({...t,deadline:civilDeadlineChange(t.deadline,deadline)}))}/>
     <OriginalDuration duration={timing.durationMinutes} locked={blocked} max={10080} onChange={durationMinutes=>setTiming(t=>({...t,durationMinutes}))}/>
    </PropertyGrid>
-   <div className="v3-actions"><Button disabled={blocked||canonical(timing)===canonical(taskTiming(base))} onClick={()=>void commit('timing')}>保存计划</Button></div>
-   <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button><Button disabled={blocked||points===String(base.points)} onClick={()=>void commit('points')}>保存积分</Button></div>{planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
+
+   <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button></div>{planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
     <div className="editable-property"><span className="property-label">任务周期</span><div className="property-value">{!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}</div></div>
     <div className="editable-property"><span className="property-label">规划占位</span><div className="property-value">{task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段{task.plan?.locked?' · 已锁定':''}</div></div>
     <OriginalPoints points={Number(points)} locked={blocked} onChange={v=>setPoints(String(v))}/>
@@ -228,9 +254,9 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,onChecklistPage,o
    <div className="v3-form">
     <h3>任务进度</h3>
     <TaskProgressEditor task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable disabled={blocked||task.status!=='pending'} onChange={(value:number|undefined,expected:number|undefined)=>{if(!blocked&&task.status==='pending'&&(progress??undefined)===expected)setProgress(value??null)}}/>
-    {task.status==='pending'&&<Button disabled={blocked||progress===(base.manualProgress??null)} onClick={()=>void commit('progress')}>保存进度</Button>}
+
    </div>
-   <div className="v3-actions"><Button variant="primary" disabled={blocked||notesExpanded||!dirty||!fields.title.trim()} onClick={()=>void commit('all')}>保存全部任务属性</Button></div>
+
    <div className="v3-form">
     <label>状态{task.status==='pending'?<SharedSelect aria-label="状态" disabled={blocked||dirty} value={effectiveStatus(task,detail.list)?.id??"todo"} onValueChange={(value:string)=>{if(!blocked&&!dirty)void run(()=>execute({type:'task.stage',id:task.id,baseRevision:task.revision,listRevision:detail.list.revision,value}))}}>{statusOptions(detail.list).map(r=><Option key={r.id} value={r.id}><span className="custom-status-label">{r.color&&<i style={{background:r.color}}/>}{r.name}</span></Option>)}</SharedSelect>:<span>{task.status==='completed'?'已完成':'已删除'}</span>}</label>
    </div>
@@ -240,10 +266,10 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,onChecklistPage,o
     {detail.blockers.length>0&&<p role="status" className="muted">还有 {detail.blockers.length} 个未完成前置任务</p>}
    </div>
 </>,detail.list.name),
-    section('notes','备注与标签',FileText,<><div className="v3-form"><MarkdownNotes label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/><Button variant="primary" onClick={()=>void commit('fields')} disabled={blocked||notesExpanded||canonical(fields)===canonical(taskFields(base))||!fields.title.trim()}>保存任务</Button></div></>,fields.notes?'已有备注':'暂无备注'),
+    section('notes','备注与标签',FileText,<><div className="v3-form"><MarkdownNotes label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/></div></>,fields.notes?'已有备注':'暂无备注'),
     section('checklist','检查清单',ListChecks,<><ChecklistSection app={app} task={task} rows={detail.checklist} version={detail.viewVersion} complete={detail.checklistSummary?.total===detail.checklist.length&&!detail.nextChecklist} orderReady={detail.checklistOrderReady} previous={detail.previousChecklist} following={detail.followingChecklist} disabled={blocked||dirty} run={run} item={item} onItem={setItem} onCreated={()=>setItem('')}/>
     {detail.nextChecklist&&<Button disabled={busy} onClick={()=>onChecklistPage(detail.nextChecklist!)}>下一页检查项</Button>}
-    <Button disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button></>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
+    {detail.previousChecklist&&<Button compact disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button>}</>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
     section('children','子任务',ListTree,<ChildSection app={app} task={task} version={detail.viewVersion} onOpen={onOpen} disabled={blocked||unsaved} run={run}/> ),
     section('relations','关联任务',Link2,<>   <Button disabled={busy} onClick={()=>setOrganizationOpen(v=>!v)} aria-expanded={organizationOpen}>组织关系</Button>
    {organizationOpen&&<TaskOrganizationEditor app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} onFilterTag={onFilterTag}/>}
@@ -326,7 +352,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [orderRows,setOrderRows]=useState<TaskRow[]>([]);
 
  const [detailUnavailable,setDetailUnavailable]=useState(false),[detailClosing,setDetailClosing]=useState(false);
- const closeTimer=useRef<ReturnType<typeof setTimeout>|null>(null),closeFocus=useRef<number|null>(null);
+ const closeTimer=useRef<ReturnType<typeof setTimeout>|null>(null),closeFocus=useRef<number|null>(null),closeRequest=useRef<(()=>void)|null>(null);
  useEffect(()=>()=>{if(closeTimer.current!==null)clearTimeout(closeTimer.current);if(closeFocus.current!==null)cancelAnimationFrame(closeFocus.current)},[]);
  const cancelDetailClose=()=>{if(closeTimer.current!==null)clearTimeout(closeTimer.current);if(closeFocus.current!==null)cancelAnimationFrame(closeFocus.current);closeTimer.current=null;closeFocus.current=null;setDetailClosing(false)};
  const goalZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -376,8 +402,12 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  };
  const choose=(q:TaskPageQuery,approved=false)=>{if(!approved&&!permitModuleExit())return false;setModule(null);setPlanning(null);setSmart(false);setGoals(false);setReport(false);setWorkflow(false);setActivity(false);setChecked([]);setReorder(null);setQuery(q);setTokens([null]);setSnapshot(null);setMobileNav(false);return true};
  const open=(id:EntityId,approved=false)=>{if(id===selected&&!detailClosing||gate.current&&!approved)return;if(!approved&&!detailClosing&&!permitDiscard())return;detailMotion.prepare(currentDetail&&!detailClosing?'switch':'open',id,true);cancelDetailClose();if(id===selected)return;setSelected(id);setDetailUnavailable(false);setChecklistAfter(undefined);setDetail(null)};
- const captureList=snapshot?.selectedList??snapshot?.lists.find(l=>['inbox','收集箱'].includes(l.name.trim().toLowerCase()));
- const addTask=(e:FormEvent)=>{e.preventDefault();const list=captureList;if(!list||!snapshot||!title.trim()||!permitDiscard())return;const id=newEntityId();void run(()=>app.executeFromView(captureTaskCommand(preferences,list.id,localDay(),id,title.trim(),newEntityId),snapshot.viewVersion),()=>{setTitle('');setTokens([null]);open(id,true);setNotice('任务已保存到本机')})};
+ const captureInput=useRef<HTMLInputElement>(null),restoreCaptureFocus=useRef(false);
+ useEffect(()=>{if(!busy&&!reading&&restoreCaptureFocus.current){restoreCaptureFocus.current=false;const node=captureInput.current,active=document.activeElement;if(node&&(active===document.body||active===document.documentElement||active===node))node.focus({preventScroll:true})}},[busy,reading]);
+ const captureList=snapshot?.selectedList??(query?.kind==='browse'&&query.listId?snapshot?.rowLists.find(l=>l.id===query.listId):snapshot?.lists.find(l=>['inbox','收集箱'].includes(l.name.trim().toLowerCase())));
+ const submitCapture=(continuous:boolean)=>{const list=captureList;if(!list||!snapshot||!title.trim()||busy||reading||readError)return;if(continuous?draftDirty.current:!permitDiscard()){if(continuous)setError('请先保存详情中的编辑');return}const id=newEntityId();void run(()=>app.executeFromView(captureTaskCommand(preferences,list.id,localDay(),id,title.trim(),newEntityId,Date.now(),query?.kind==='browse'?{today:query.view==='today',...(query.tagId?{tagId:query.tagId}:{}),...(query.priority===null?{}:{priority:query.priority})}:undefined),snapshot.viewVersion),()=>{setTitle('');setTokens([null]);if(continuous)restoreCaptureFocus.current=true;else open(id,true);setNotice('任务已保存到本机')})};
+ const addTask=(e:FormEvent)=>{e.preventDefault();submitCapture(false)};
+ const captureKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key!=='Enter')return;if(e.nativeEvent.isComposing||e.keyCode===229){e.preventDefault();return}e.preventDefault();submitCapture(true)};
  const addList=(e:FormEvent)=>{e.preventDefault();if(!listName.trim()||!permitModuleExit())return;const id=newEntityId();
   const name=listName.trim(),initialTitle=firstTask.trim(),version=snapshot?.viewVersion;
   if(initialTitle&&(!version||reading||!permitDiscard()))return;
@@ -594,7 +624,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return}
   detailMotion.prepare('close',id,false);setDetailClosing(true);closeTimer.current=setTimeout(finish,detailCloseDuration(compact));
  };
- const closeSelectedDetail=()=>{if(detailClosing&&selected){open(selected);return}finishDetailClose()};
+ const closeSelectedDetail=()=>{if(detailClosing&&selected){open(selected);return}if(closeRequest.current)closeRequest.current();else finishDetailClose()};
  const visualModule=planning?({month:'calendar',week:'calendar',day:'planner',timeline:'timeline',board:'board',matrix:'matrix'} as const)[planning]:module==='habit'?'habits':module??(goals?'goals':report?'report':workflow?'workflow':activity?'activity':smart?'smart':'tasks');
  const toolbarTitle=activity?'活动分析':workflow?'自动化工作台':report?'任务回顾':goals?'目标管理':planning?planningNames[planning]:smart?'智能清单':module?moduleNames[module]:trash?'回收站':heading;
  return <WorkspaceFrame rootClass={'app v3-shell v3-workspace '+(compact?'compact-mobile ':'')+(currentDetail?'has-detail':'')} style={layout.style as React.CSSProperties} compact={compact} sidebarHidden={sidebarPrefs.hidden} detailVisible={!!currentDetail} mobileNav={mobileNav} closeNav={()=>setMobileNav(false)}
@@ -619,7 +649,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {workflow&&<WorkflowWorkspace app={app} version={reading||readError?undefined:snapshot?.viewVersion} busy={busy||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onClose={()=>navigate('tasks')} today={localDay()} timeZone={goalZone}/>}
     {!module&&!planning&&!smart&&!goals&&!report&&!workflow&&!activity&&<>
     <SharedHeading title={trash?'回收站':heading} today={localDay()} query={query?.kind==='search'?query.text:''} summary={activePage?' · '+(allLoaded?'':'本批 ')+displayed.length+' 项可见任务':''} actions={!snapshot?.selectedList?layoutMenu:undefined}/>
-    {captureList&&!trash&&query?.kind!=='smart'&&<SharedCapture draft={title} onDraft={setTitle} onSubmit={addTask} compact={compact} inputDisabled={busy||!!readError} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()} placeholder={snapshot?.selectedList?'添加任务…':'添加任务到 '+captureList?.name+'…'} submitLabel="创建任务" menu={snapshot?.selectedList?layoutMenu:undefined}/>}
+    {captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<SharedCapture draft={title} onDraft={setTitle} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} compact={compact} inputDisabled={busy||!!readError} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()} placeholder={snapshot?.selectedList?'添加任务…':'添加任务到 '+captureList?.name+'…'} submitLabel="创建任务" menu={snapshot?.selectedList?layoutMenu:undefined}/>}
     {snapshot?.selectedList&&!allLoaded&&<div className="v3-actions"><Button disabled={busy||reading||!!readError} onClick={openBatchCapture}>批量创建</Button><Button disabled={busy||reading||!!readError} onClick={()=>openSection()}>新建分组</Button></div>}{sectionListId&&sectionError&&<p role="status">分组目录未完整读取：{sectionError}。跨分组拖拽暂不可用。</p>}
     {activePage&&!allLoaded&&<p className="muted small">当前仅加载一个批次。全局排序及分组需要完整结果；不会对部分数据给出误导性的全量顺序。</p>}
     {snapshot?.selectedSmart?.archived&&<p role="status">此智能清单已归档。</p>}
@@ -673,6 +703,6 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   {captureDialog&&<BatchCapture open data={{lists:snapshot?.lists??[],tasks:[]}} today={captureDialog.day} defaultList={captureDialog.listId} blocked={busy||reading||!!readError||snapshot?.viewVersion!==captureDialog.version} onClose={()=>{if(!busy)setCaptureDialog(null)}} onApply={undefined} onExited={undefined} onPresented={undefined} defaults={undefined} v3={{preview:(text:string,listId:EntityId)=>parsedCapturePreview(preferences,listId,captureDialog.day,text),apply:async(text:string,listId:EntityId)=>run(()=>{if(draftDirty.current||inlineId||snapshot?.viewVersion!==captureDialog.version)throw Error('view-changed');return app.executeFromView(parsedCaptureCommand(preferences,listId,captureDialog.day,text,newEntityId),captureDialog.version)},()=>{setCaptureDialog(null);setTokens([null]);setNotice('批量任务已保存到本机')})}}/>}
   {rowDialog&&<RowActionDialog key={rowDialog.task.id+rowDialog.kind} dialog={rowDialog} app={app} busy={busy} stale={reading||!!readError||snapshot?.viewVersion!==rowDialog.version} run={(work,done)=>run(()=>{if(draftDirty.current||inlineId)throw Error('请先保存任务草稿');return work()},done)} onClose={()=>setRowDialog(null)} onSaved={()=>{setRowDialog(null);setNotice('任务已保存到本机')}}/>}
   {catalogDialog&&<EditCatalog dialog={catalogDialog} folders={folders} busy={busy||reading} stale={snapshot?.viewVersion!==catalogDialog.version} onSave={saveCatalog} onClose={()=>setCatalogDialog(null)}/>}
-  {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} closing={detailClosing} onOpen={open} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onTemplateSaved={()=>setNotice('模板已保存到本机')} onClose={()=>finishDetailClose(true)} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
+  {currentDetail&&<TaskEditor key={currentDetail.task.id} app={app} detail={currentDetail} closing={detailClosing} onOpen={open} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable} run={run} onTemplateSaved={()=>setNotice('模板已保存到本机')} onClose={()=>finishDetailClose(true)} closeRequest={closeRequest} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/>}
  </WorkspaceFrame>;
 }
