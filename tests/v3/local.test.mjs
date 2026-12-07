@@ -3498,3 +3498,69 @@ test('undo inventory quantifies large obsolete patches and protects uncertain re
   const uncertain=await repo.inspectUndoRetention();assert.equal(uncertain.obsolete,0);assert.equal(uncertain.unverified,1);assert.equal(uncertain.reclaimableBytes,0);
  }finally{store.destroy()}
 });
+
+test('staging inspection distinguishes partial and complete checkpoints without changing live or staged data',()=>use(async(repo,store)=>{
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ let report=await repo.inspectStaging();assert.equal(report.fragment.state,'absent');assert.equal(report.snapshot.state,'absent');assert.deepEqual(report.issues,[]);
+ const manifest={status:'fragment-required',head:'1',from:'0',to:'1',total:2,fingerprint:'a'.repeat(64)};
+ let fp=await repo.beginFragment(manifest);
+ const row={...task,revision:'2',title:'Updated'},extra={...task,id:id(19400)};
+ const page=(offset,changes,next)=>({status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:2,fingerprint:manifest.fingerprint,offset,changes,next});
+ fp=await repo.appendFragment(fp,page(0,[row],1));
+ const sm={workspaceId:w,snapshotId:id(19401),cursor:'1',total:2};
+ let sp=await repo.beginSnapshot(sm);sp=await repo.appendSnapshot(sp,{status:'ok',...sm,rows:[list],next:list.id});
+ let before=await raw();report=await repo.inspectStaging();
+ assert.deepEqual(report.fragment,{state:'partial',checked:1,expected:1,issues:[]});
+ assert.deepEqual(report.snapshot,{state:'partial',checked:1,expected:1,issues:[]});assert.deepEqual(await raw(),before);
+ fp=await repo.appendFragment(fp,page(1,[extra],null));
+ sp=await repo.appendSnapshot(sp,{status:'ok',...sm,rows:[row],next:null});
+ store.close();store.reopen();before=await raw();report=await repo.inspectStaging();
+ assert.equal(report.fragment.state,'complete');assert.equal(report.snapshot.state,'complete');assert.deepEqual(await raw(),before);
+ assert.deepEqual(await repo.find(task.id),task);assert.equal((await repo.syncState()).cursor,'0');
+}));
+
+test('staging inspection reports damaged fragment identity, extra index and candidate view without exposing task content',()=>use(async(repo,store)=>{
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ const m={status:'fragment-required',head:'1',from:'0',to:'1',total:1,fingerprint:'b'.repeat(64)};
+ const row={...task,revision:'2',notes:'private synthetic fixture'};
+ let p=await repo.beginFragment(m);p=await repo.appendFragment(p,{status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:1,fingerprint:m.fingerprint,offset:0,next:null,changes:[row]});
+ const sm={workspaceId:w,snapshotId:id(19402),cursor:'1',total:2};let s=await repo.beginSnapshot(sm);
+ s=await repo.appendSnapshot(s,{status:'ok',...sm,rows:[list,row],next:null});
+ await store.transact(scoped,'readwrite',async t=>{
+  await t.put('fragment-stage:id:'+row.id,'1');
+  await t.put('image:'+sm.snapshotId+':view:'+row.id,JSON.stringify(task));
+ });
+ let before=await raw(),report=await repo.inspectStaging();
+ assert.deepEqual(report.fragment.issues,['fragment-identity-mismatch']);assert.deepEqual(report.snapshot.issues,['snapshot-view-mismatch']);assert.deepEqual(await raw(),before);
+ assert.ok(!JSON.stringify(report).includes(row.notes));assert.ok(!JSON.stringify(report).includes(row.id));
+ await store.transact(scoped,'readwrite',async t=>{await t.put('fragment-stage:id:'+row.id,'0');await t.put('fragment-stage:id:'+id(19403),'1')});
+ before=await raw();report=await repo.inspectStaging();assert.deepEqual(report.fragment.issues,['fragment-extra-identity']);assert.deepEqual(await raw(),before);
+}));
+
+test('staging inspection distinguishes orphan, legacy and pointer alias conditions without repair',()=>use(async(repo,store)=>{
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ await store.transact(scoped,'readwrite',async t=>{await t.put('fragment-stage:row:0000',JSON.stringify(task));await t.put('snapshot-stage:row:'+list.id,JSON.stringify(list));await t.put('image-retired','null')});
+ let before=await raw(),report=await repo.inspectStaging();
+ assert.deepEqual(report.issues,['retired-pointer-aliases-live']);assert.deepEqual(report.fragment.issues,['orphan-fragment-records']);assert.deepEqual(report.snapshot.issues,['orphan-legacy-snapshot']);assert.deepEqual(await raw(),before);
+ const {jsonBytes}=await import('../../src/core/v3/sync-budget.ts');
+ await store.transact(scoped,'readwrite',t=>t.put('snapshot-stage:meta',JSON.stringify({workspaceId:w,snapshotId:id(19404),cursor:'1',total:2,count:1,bytes:jsonBytes(list)+2,afterId:list.id,complete:false})));
+ report=await repo.inspectStaging();assert.equal(report.snapshot.state,'legacy');
+ await store.transact(scoped,'readwrite',t=>t.put('fragment-stage:meta','{}'));
+ report=await repo.inspectStaging();assert.deepEqual(report.fragment.issues,['fragment-checkpoint-invalid']);
+}));
+
+test('staging inspection reports stale cursor and mismatched byte and row counts',()=>use(async(repo,store)=>{
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ const m={status:'fragment-required',head:'1',from:'0',to:'1',total:1,fingerprint:'c'.repeat(64)};
+ const row={...task,revision:'2',title:'Updated'};let p=await repo.beginFragment(m);
+ p=await repo.appendFragment(p,{status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:1,fingerprint:m.fingerprint,offset:0,next:null,changes:[row]});
+ const sm={workspaceId:w,snapshotId:id(19405),cursor:'1',total:2};let s=await repo.beginSnapshot(sm);
+ s=await repo.appendSnapshot(s,{status:'ok',...sm,rows:[list,row],next:null});
+ await store.transact(scoped,'readwrite',async t=>{await t.put('fragment-stage:meta',JSON.stringify({...p,bytes:p.bytes+1}));await t.put('snapshot-stage:meta',JSON.stringify({...s,bytes:s.bytes+1}))});
+ let before=await raw(),r=await repo.inspectStaging();
+ assert.deepEqual(r.fragment.issues,['fragment-byte-mismatch']);assert.deepEqual(r.snapshot.issues,['snapshot-checkpoint-mismatch']);assert.deepEqual(await raw(),before);
+ await store.transact(scoped,'readwrite',async t=>{
+  const header=JSON.parse(await t.get('meta'));await t.put('meta',JSON.stringify({...header,cursor:'2'}));
+ });
+ before=await raw();r=await repo.inspectStaging();assert.equal(r.fragment.state,'stale');assert.equal(r.snapshot.state,'stale');assert.deepEqual(await raw(),before);
+}));

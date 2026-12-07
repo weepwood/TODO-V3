@@ -38,7 +38,7 @@ window.runFragment=async(interrupt)=>{
  try{
   let error=null;try{await createSyncEngine(repo,transport,{sleep:async()=>{}}).sync()}catch(e){error=String(e)}
   const stage=await store.transact(JSON.stringify([w,d,'1']),'readonly',t=>t.scan('fragment-stage:'));
-  return {error,offsets,acks,stage:stage.length,cursor:(await repo.syncState()).cursor,rows:await repo.list(),indexed:await repo.listTasks(list.id)};
+  return {error,offsets,acks,diagnostics:await repo.inspectStaging(),stage:stage.length,cursor:(await repo.syncState()).cursor,rows:await repo.list(),indexed:await repo.listTasks(list.id)};
  }finally{store.close()}
 };
 window.run=async(interrupt)=>{
@@ -57,7 +57,7 @@ window.run=async(interrupt)=>{
  });
  try{
   let error=null;try{await transport.bootstrapInto(repo,'0')}catch(e){error=String(e)}
-  return {error,requests,progress:await repo.snapshotProgress(),initialized:await repo.isInitialized(),rows:await repo.list()};
+  return {error,requests,diagnostics:await repo.inspectStaging(),progress:await repo.snapshotProgress(),initialized:await repo.isInitialized(),rows:await repo.list()};
  }finally{store.close()}
 };
 `;
@@ -71,10 +71,10 @@ test('Chromium and WebKit persist snapshot and frame checkpoints across page rel
    const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
    await page.waitForFunction(()=>typeof window.run==='function');
    const first=await page.evaluate(()=>window.run(true));
-   assert.match(first.error,/503/);assert.equal(first.initialized,false);assert.equal(first.rows.length,0);assert.equal(first.progress.count,1);
+   assert.match(first.error,/503/);assert.equal(first.initialized,false);assert.equal(first.rows.length,0);assert.equal(first.progress.count,1);assert.equal(first.diagnostics.snapshot.state,'partial');
    await page.reload();await page.waitForFunction(()=>typeof window.run==='function');
    const second=await page.evaluate(()=>window.run(false));
-   assert.equal(second.error,null);assert.equal(second.initialized,true);assert.equal(second.rows.length,3);assert.equal(second.progress,null);
+   assert.equal(second.error,null);assert.equal(second.initialized,true);assert.equal(second.rows.length,3);assert.equal(second.progress,null);assert.equal(second.diagnostics.snapshot.state,'absent');
    assert.deepEqual(second.requests.map(r=>r[0]),['epoch2-snapshot-page','epoch2-snapshot-page','epoch2-snapshot-close']);
    assert.equal(second.requests[0][1],first.progress.afterId);
    await page.reload();await page.waitForFunction(()=>typeof window.readActive==='function');
@@ -82,10 +82,10 @@ test('Chromium and WebKit persist snapshot and frame checkpoints across page rel
    assert.equal(active.initialized,true);assert.deepEqual(active.rows,second.rows);assert.equal(active.indexed.length,2);
    console.log('V3_DURABLE_SNAPSHOT_INDEXEDDB_OK '+engine.name());
    const partial=await page.evaluate(()=>window.runFragment(true));
-   assert.match(partial.error,/503/);assert.deepEqual(partial.rows,active.rows);assert.equal(partial.cursor,'0');assert.equal(partial.stage,3);assert.deepEqual(partial.offsets,[0,1,1,1]);assert.deepEqual(partial.acks,[]);
+   assert.match(partial.error,/503/);assert.deepEqual(partial.rows,active.rows);assert.equal(partial.cursor,'0');assert.equal(partial.stage,3);assert.equal(partial.diagnostics.fragment.state,'partial');assert.deepEqual(partial.offsets,[0,1,1,1]);assert.deepEqual(partial.acks,[]);
    await page.reload();await page.waitForFunction(()=>typeof window.runFragment==='function');
    const resumed=await page.evaluate(()=>window.runFragment(false));
-   assert.equal(resumed.error,null);assert.equal(resumed.cursor,'1');assert.equal(resumed.stage,0);assert.deepEqual(resumed.offsets,[1]);assert.deepEqual(resumed.acks,['1']);assert.equal(resumed.rows.length,4);assert.equal(resumed.indexed.length,3);assert.ok(resumed.rows.some(r=>r.title==='Committed title'));
+   assert.equal(resumed.error,null);assert.equal(resumed.cursor,'1');assert.equal(resumed.stage,0);assert.equal(resumed.diagnostics.fragment.state,'absent');assert.deepEqual(resumed.offsets,[1]);assert.deepEqual(resumed.acks,['1']);assert.equal(resumed.rows.length,4);assert.equal(resumed.indexed.length,3);assert.ok(resumed.rows.some(r=>r.title==='Committed title'));
    console.log('V3_DURABLE_FRAGMENT_INDEXEDDB_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}

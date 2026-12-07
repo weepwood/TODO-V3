@@ -83,6 +83,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   }),
   captureStatus:run(repository.captureStatus),
   sync:run(async()=>{try{await engine.sync()}finally{notify()}}),
+  inspectStaging:run(repository.inspectStaging),
   inspectUndoRetention:run(repository.inspectUndoRetention),
   pruneConfirmedHistory:run(async(through:Cursor,limit:number=100,after?:Cursor)=>{const result=await repository.pruneConfirmedHistory(through,limit,after);notify();return result}),
   discardRejected:run(async()=>{await repository.discardRejected();notify()}),
