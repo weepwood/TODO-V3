@@ -5,9 +5,9 @@
   "identifier": "com.weepwood.todo",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 1420 --strictPort",
-    "beforeBuildCommand": "npm run build"
+    "devUrl": "http://127.0.0.1:4198",
+    "beforeDevCommand": "node scripts/require-v3-native-isolation.mjs",
+    "beforeBuildCommand": "node scripts/require-v3-native-isolation.mjs"
   },
   "app": {
     "windows": [

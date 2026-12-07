@@ -13,7 +13,7 @@ test('published recovery keeps original UI and explicit V3 preview in separate o
  const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
  let server;
  try{
-  execFileSync(process.execPath,['scripts/build-pages.mjs',site],{stdio:'pipe',timeout:120000});
+  execFileSync(process.execPath,['scripts/build-pages.mjs',site],{stdio:'pipe',timeout:120000,env:{...process.env,VITE_SUPABASE_URL:'https://example.invalid',VITE_SUPABASE_PUBLISHABLE_KEY:'synthetic-pages-regression-key'}});
   server=createServer((req,res)=>{
    const url=new URL(req.url,'http://127.0.0.1');
    if(!url.pathname.startsWith(base)){res.writeHead(404);res.end();return}

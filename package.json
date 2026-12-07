@@ -1,5 +1,5 @@
 {
-  "name": "todo-workbench",
+  "name": "todo-v3-workbench",
   "version": "1.2.0-alpha.3",
   "private": true,
   "type": "module",
@@ -16,12 +16,16 @@
     "android:dev": "tauri android dev",
     "tauri": "tauri",
     "android:icons": "node scripts/android-icons.mjs",
-    "preandroid:init": "npm run android:icons",
-    "preandroid:build": "npm run android:icons",
+    "preandroid:init": "node scripts/require-v3-native-isolation.mjs && npm run android:icons",
+    "preandroid:build": "node scripts/require-v3-native-isolation.mjs && npm run android:icons",
     "check:contracts": "node scripts/check-agent-contracts.mjs",
     "check:scope": "node scripts/ci-scope.mjs --level daily --working",
     "typecheck": "tsc --noEmit",
-    "pretest": "npm run typecheck"
+    "pretest": "npm run typecheck",
+    "predesktop:dev": "node scripts/require-v3-native-isolation.mjs",
+    "predesktop:build": "node scripts/require-v3-native-isolation.mjs",
+    "preandroid:dev": "node scripts/require-v3-native-isolation.mjs",
+    "pretauri": "node scripts/require-v3-native-isolation.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

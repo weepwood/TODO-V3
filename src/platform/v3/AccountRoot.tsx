@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 import type {Session} from '@supabase/supabase-js';
 import {invoke} from '@tauri-apps/api/core';
 import {cloud,useAccount} from '../../cloud.jsx';
-import {CLOUD_URL,CLOUD_KEY} from '../../cloud-config.js';
+import {CLOUD_URL,CLOUD_KEY,CLOUD_CONFIGURED} from '../../cloud-config.js';
 import {native,desktopNative} from '../runtime.js';
 import {useNativeQuit} from '../desktop/native.jsx';
 import {AccountPanel} from '../../components/AccountPanel.jsx';
@@ -112,6 +112,10 @@ function ExitGate({children}:{children:ReactNode}){
  useNativeQuit(gateQuit,gateQuitError);return <div className="account-gate">{children}</div>;
 }
 export default function AccountRoot(){
+ if(!CLOUD_CONFIGURED)return <ExitGate><h2>TODO V3 · 独立工作空间</h2><p>尚未配置独立 V3 服务。不会连接原 TODO 数据库或迁移 V2 数据。</p><p className="muted small">本地开发可使用隔离测试工作区；配置独立服务后才能登录。</p></ExitGate>;
+ return <ConfiguredAccountRoot/>;
+}
+function ConfiguredAccountRoot(){
  const {session,ready,error}=useAccount() as {session:Session|null;ready:boolean;error:string};
  if(!ready)return <ExitGate>正在恢复账号会话…</ExitGate>;
  if(error&&!session)return <ExitGate><p role="alert">账号会话恢复失败：{error}</p><button className="primary" onClick={()=>location.reload()}>重试</button></ExitGate>;
