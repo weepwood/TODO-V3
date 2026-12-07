@@ -121,7 +121,32 @@ export function validHabitTargets(v:unknown):v is HabitTargetVersion[]{
 export const habitTargetAt=(r:HabitRow,day:string)=>r.targetVersions?.findLast(v=>v.from<=day)?.target??r.target;
 export const habitRecordTarget=(r:HabitRow,day:string,c?:CheckinRow|null)=>c?c.targetAtRecord??r.target:habitTargetAt(r,day);
 export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle;rhythm?:HabitRhythmVersion[];planning?:HabitPlanVersion[];reminderTime?:string;targetVersions?:HabitTargetVersion[]};
-export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
+export const HABIT_JOURNAL_LIMIT=256;
+export type HabitEntry={revision:Revision;kind:'manual'|'correction'|'focus'|'adjust';delta:number;source?:string};
+export type HabitJournal={base:number;entries:HabitEntry[]};
+export function habitManualEntries(j:HabitJournal){
+ const items=new Map<string,number>();
+ for(const e of j.entries){if(e.kind==='manual')items.set(e.revision,e.delta);else if(e.kind==='adjust')items.set(e.source!,items.get(e.source!)!+e.delta)}
+ return items;
+}
+function validHabitJournal(j:unknown,amount:number,revision:Revision):j is HabitJournal{
+ if(!exact(j,['base','entries'])||!quantityValue(j.base)||!Array.isArray(j.entries)||!j.entries.length||j.entries.length>HABIT_JOURNAL_LIMIT)return false;
+ let total=j.base,prior:bigint|null=null;const manual=new Map<string,number>(),focus=new Set<string>();
+ for(const e of j.entries){
+  if(!exact(e,['revision','kind','delta',...(e?.kind==='focus'||e?.kind==='adjust'?['source']:[])])||typeof e.kind!=='string'||!['manual','correction','focus','adjust'].includes(e.kind)||typeof e.delta!=='number'||!Number.isInteger(e.delta)||Math.abs(e.delta)>1000000000)return false;
+  const revisionKey=counter(e.revision,'revision'),rev=BigInt(revisionKey);if(prior!==null&&rev!==prior+1n||prior===null&&rev===1n&&j.base!==0)return false;prior=rev;
+  if(e.kind==='manual'){if(e.delta<=0)return false;manual.set(revisionKey,e.delta)}
+  if(e.kind==='focus'){const source=uuid(e.source,'entity');if(e.delta<1||e.delta>1440||focus.has(source))return false;focus.add(source)}
+  if(e.kind==='adjust'){const source=counter(e.source,'revision'),old=manual.get(source);if(!old||!e.delta||!quantityValue(old+e.delta))return false;manual.set(source,old+e.delta)}
+  if(e.kind==='correction'&&e.delta===0&&rev!==1n)return false;
+  total+=e.delta;if(!quantityValue(total))return false;
+ }
+ return total===amount&&prior===BigInt(revision);
+}
+export function appendHabitEntry(row:Pick<CheckinRow,'amount'|'journal'>,entry:HabitEntry):HabitJournal{
+ return {base:row.journal?.base??row.amount,entries:[...(row.journal?.entries??[]),entry]};
+}
+export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision;journal?:HabitJournal};
 export type FocusCycleConfig={focusMinutes:number;shortBreakMinutes:number;longBreakMinutes:number;longEvery:number;rounds:number};
 export type FocusCycle=FocusCycleConfig&{phase:'focus'|'break';round:number};
 const cycleKeys=['focusMinutes','shortBreakMinutes','longBreakMinutes','longEvery','rounds'] as const;
@@ -254,6 +279,7 @@ export type LeafCommand=
  |{type:'habit.lifecycle';id:EntityId;baseRevision:Revision;day:string;status:HabitStatus}
  |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number;habitRevision?:Revision}
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
+ |{type:'habit.logAdjust';id:EntityId;baseRevision:Revision;entryRevision:Revision;amount:number}
  |{type:'habit.increment';id:EntityId;baseRevision:Revision;delta:number}
  |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number;cycle?:FocusCycleConfig}
  |{type:'focus.finishHabit';id:EntityId;baseRevision:Revision;endedAt:string;habitId:EntityId;habitRevision:Revision;day:string;checkinId:EntityId;checkinRevision:Revision|null}
@@ -395,6 +421,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','baseRevision','day','status'])||!civilDay(c.day)||!validHabitStatus(c.status))throw Error('invalid habit lifecycle');counter(c.baseRevision,'revision');return;
  case 'habit.checkin':
   if(!exact(c,['type','id','habitId','day','amount',...(Object.hasOwn(c,'habitRevision')?['habitRevision']:[])])||!civilDay(c.day)||!quantityValue(c.amount))throw Error('invalid checkin');uuid(c.habitId,'entity');if(Object.hasOwn(c,'habitRevision'))counter(c.habitRevision,'revision');return;
+ case 'habit.logAdjust':
+  if(!exact(c,['type','id','baseRevision','entryRevision','amount'])||!quantityValue(c.amount))throw Error('invalid habit log adjustment');counter(c.baseRevision,'revision');counter(c.entryRevision,'revision');return;
  case 'habit.increment':
   if(!exact(c,['type','id','baseRevision','delta'])||!quantityValue(c.delta)||c.delta===0)throw Error('invalid habit increment');counter(c.baseRevision,'revision');return;
  case 'habit.correct':
@@ -525,7 +553,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[]),...(Object.hasOwn(v,'rhythm')?['rhythm']:[]),...(Object.hasOwn(v,'planning')?['planning']:[]),...(Object.hasOwn(v,'reminderTime')?['reminderTime']:[]),...(Object.hasOwn(v,'targetVersions')?['targetVersions']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived)||Object.hasOwn(v,'rhythm')&&!validHabitVersions(v.rhythm,true)||Object.hasOwn(v,'planning')&&!validHabitVersions(v.planning,false)||Object.hasOwn(v,'reminderTime')&&!validHabitReminderTime(v.reminderTime)||Object.hasOwn(v,'targetVersions')&&(v.mode!=='quantity'||!validHabitTargets(v.targetVersions)))throw Error('invalid habit row');return;
  }
  if(v.kind==='checkin'){
-  if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;
+  if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[]),...(Object.hasOwn(v,'journal')?['journal']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}if(Object.hasOwn(v,'journal')&&!validHabitJournal(v.journal,v.amount,counter(v.revision,'revision')))throw Error('invalid habit journal');return;
  }
  if(v.kind==='focus'){
   if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(v,'cycle')?['cycle']:[]),...(Object.hasOwn(v,'habitCredit')?['habitCredit']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||Object.hasOwn(v,'cycle')&&!validFocusCycle(v.cycle,v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');

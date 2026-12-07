@@ -433,6 +433,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[1].find(id(18604))).targetAtRecord,20);
   assert.equal((await repos[1].find(id(18605))).targetAtRecord,40);
   console.log('V3_HABIT_TARGET_OK');
+  const journalHabit=id(18700),journalCheckin=id(18701);
+  await stage(18700,{type:'habit.create',id:journalHabit,name:'Journal habit',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18701,{type:'habit.checkin',id:journalCheckin,habitId:journalHabit,habitRevision:'1',day:'2026-12-05',amount:10});
+  await stage(18702,{type:'habit.increment',id:journalCheckin,baseRevision:'1',delta:5});
+  await stage(18703,{type:'habit.logAdjust',id:journalCheckin,baseRevision:'2',entryRevision:'2',amount:8});
+  await stage(18704,{type:'habit.logAdjust',id:journalCheckin,baseRevision:'3',entryRevision:'2',amount:0});
+  await stage(18705,{type:'habit.correct',id:journalCheckin,baseRevision:'4',amount:7});
+  await engines[1].sync();const journalResult=await repos[1].find(journalCheckin);
+  assert.equal(journalResult.amount,7);assert.deepEqual(journalResult.journal.entries.map(e=>e.delta),[10,5,3,-8,-3]);
+  assert.equal((await direct(18706,{type:'habit.logAdjust',id:journalCheckin,baseRevision:'5',entryRevision:'2',amount:5})).reason,'habit-log-not-editable');
+  console.log('V3_HABIT_JOURNAL_OK');
+
 
 
 
@@ -1052,6 +1064,19 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const added=(await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id);
     assert.equal(added.amount,6);assert.equal(added.targetAtRecord,8);assert.equal(added.targetRevision,'1');
     console.log('V3_HABIT_INCREMENT_UI_OK '+engine.name());
+    await habitPanel.locator('summary').filter({hasText:'当日逐笔记录'}).click();
+    await habitPanel.getByRole('button',{name:'修改单笔',exact:true}).first().click();
+    const logDialog=page.getByRole('dialog',{name:'Drink water UI · 修改单笔记录',exact:true});
+    await logDialog.getByLabel('单笔新数量',{exact:true}).fill('3');
+    await logDialog.getByRole('button',{name:'保存单笔',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,7);
+    page.once('dialog',d=>d.accept());await habitPanel.getByRole('button',{name:'删除单笔',exact:true}).first().click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,4);
+    await habitPanel.getByLabel('增加数量 Drink water UI',{exact:true}).fill('2');
+    await habitPanel.getByRole('button',{name:'增加数量 Drink water UI',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,6);
+    console.log('V3_HABIT_JOURNAL_UI_OK '+engine.name());
+
     await habitPanel.getByRole('combobox',{name:'习惯状态筛选',exact:true}).click();
     await page.getByRole('option',{name:'全部习惯',exact:true}).click();
     await habitPanel.getByText('习惯设置与历史',{exact:true}).click();

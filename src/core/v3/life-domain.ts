@@ -1,6 +1,6 @@
 import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
@@ -84,17 +84,26 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(habit.targetVersions&&c.habitRevision===undefined)return reject('habit-revision-required');
   if(c.habitRevision!==undefined&&habit.revision!==c.habitRevision)return conflict('habit-revision-conflict');
   if(habit.mode==='binary'&&c.amount>1)return reject('binary-amount');
-  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(c.habitRevision!==undefined?{targetAtRecord:habitTargetAt(habit,c.day),targetRevision:habit.revision}:{})});
+  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(habit.mode==='quantity'?{journal:appendHabitEntry({amount:0},{revision:base.revision,kind:c.amount>0?'manual':'correction',delta:c.amount})}:{}),...(c.habitRevision!==undefined?{targetAtRecord:habitTargetAt(habit,c.day),targetRevision:habit.revision}:{})});
  }
- case 'habit.increment':case 'habit.correct':{
+ case 'habit.increment':case 'habit.correct':case 'habit.logAdjust':{
   if(row?.kind!=='checkin')return reject('checkin-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   const habit=get(row.habitId);if(habit?.kind!=='habit')return reject('habit-not-found');
   if(c.type==='habit.increment'&&(habit.mode!=='quantity'||!habitCanRecord(habit,row.day)))return reject('habit-not-active-quantity');
-  const amount=c.type==='habit.increment'?row.amount+c.delta:c.amount;
+  let delta=c.type==='habit.increment'?c.delta:c.amount-row.amount;
+  if(c.type==='habit.logAdjust'){
+   const previous=row.journal&&habitManualEntries(row.journal).get(c.entryRevision);
+   if(habit.mode!=='quantity'||!previous)return reject('habit-log-not-editable');
+   delta=c.amount-previous;
+  }
+  const amount=row.amount+delta;
+  if(amount<0)return reject('habit-quantity-underflow');
   if(amount>1000000000)return reject('habit-quantity-overflow');
   if(habit.mode==='binary'&&amount>1)return reject('binary-amount');
-  return row.amount===amount?ok():ok({...row,amount,revision:version(row)});
+  if(!delta)return ok();
+  if(habit.mode==='quantity'&&(row.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT)return reject('habit-journal-limit');
+  return ok({...row,amount,revision:version(row),...(habit.mode==='quantity'?{journal:appendHabitEntry(row,{revision:version(row),kind:c.type==='habit.increment'?'manual':c.type==='habit.logAdjust'?'adjust':'correction',delta,...(c.type==='habit.logAdjust'?{source:c.entryRevision}:{})})}:{})});
  }
  case 'focus.start':{
   if(row)return conflict('identity-reserved');
@@ -139,7 +148,9 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
    if(h.revision!==c.habitRevision)return conflict('habit-revision-conflict');
    if(c.checkinRevision===null?(existing!==undefined||record!==undefined):existing?.kind!=='checkin'||existing.id!==record?.id||existing.revision!==c.checkinRevision)return conflict('habit-checkin-conflict');
    if(existing?.kind==='checkin'&&existing.amount>1000000000-minutes)return reject('habit-quantity-overflow');
-   const credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing)}:{...base,id:c.checkinId,kind:'checkin' as const,habitId:c.habitId,day:c.day,amount:minutes,targetAtRecord:habitTargetAt(h,c.day),targetRevision:h.revision};
+   if(existing?.kind==='checkin'&&(existing.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT)return reject('habit-journal-limit');
+   const journal=appendHabitEntry(existing?.kind==='checkin'?existing:{amount:0},{revision:existing?.kind==='checkin'?version(existing):base.revision,kind:'focus',delta:minutes,source:row.id});
+   const credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing),journal}:{...base,id:c.checkinId,kind:'checkin' as const,journal,habitId:c.habitId,day:c.day,amount:minutes,targetAtRecord:habitTargetAt(h,c.day),targetRevision:h.revision};
    return ok({...result,habitCredit:{habitId:c.habitId,checkinId:c.checkinId,day:c.day,minutes}},credited);
   }
   return ok(result);

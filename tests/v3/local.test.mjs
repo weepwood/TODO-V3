@@ -2555,3 +2555,38 @@ test('dated target bootstrap accepts a skipped legacy edit but freezes establish
  const {targetVersions,...legacy}=versioned;
  await assert.rejects(repo.bootstrap({...initial,cursor:'4',rows:[list,task,{...legacy,revision:'4'}]}),/immutable habit target baseline/);
 }));
+
+test('quantity journal preserves a legacy baseline, manual edit and removal, correction and immutable history',()=>use(async(repo,store)=>{
+ const h={kind:'habit',id:id(18700),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const c={kind:'checkin',id:id(18701),workspaceId:w,revision:'3',habitId:h.id,day:'2026-12-05',amount:10,targetAtRecord:20,targetRevision:'1'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,c]});
+ const increment={type:'habit.increment',id:c.id,baseRevision:'3',delta:5};
+ store.failNext();await assert.rejects(repo.execute(op(18700),increment,at),/injected/);assert.deepEqual(await repo.find(c.id),c);
+ await repo.execute(op(18700),increment,at);
+ assert.deepEqual((await repo.find(c.id)).journal,{base:10,entries:[{revision:'4',kind:'manual',delta:5}]});
+ await repo.execute(op(18701),{type:'habit.logAdjust',id:c.id,baseRevision:'4',entryRevision:'4',amount:8},at);
+ assert.equal((await repo.find(c.id)).amount,18);
+ await repo.execute(op(18702),{type:'habit.logAdjust',id:c.id,baseRevision:'5',entryRevision:'4',amount:0},at);
+ assert.equal((await repo.find(c.id)).amount,10);
+ await assert.rejects(repo.execute(op(18703),{type:'habit.logAdjust',id:c.id,baseRevision:'6',entryRevision:'4',amount:7},at),/habit-log-not-editable/);
+ await repo.execute(op(18703),{type:'habit.correct',id:c.id,baseRevision:'6',amount:7},at);
+ const saved=await repo.find(c.id);assert.equal(saved.amount,7);assert.equal(saved.targetAtRecord,20);
+ assert.deepEqual(saved.journal.entries.map(e=>e.delta),[5,3,-8,-3]);
+ assert.throws(()=>validateRow({...saved,amount:8},w),/invalid habit journal/);
+ store.close();store.reopen();assert.deepEqual(await repo.find(c.id),saved);
+}));
+
+test('habit journal rejects forged sources, history rewrite, negative totals and excessive daily entries',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18710),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const c={kind:'checkin',id:id(18711),workspaceId:w,revision:'2',habitId:h.id,day:'2026-12-05',amount:2,journal:{base:0,entries:[{revision:'1',kind:'manual',delta:5},{revision:'2',kind:'correction',delta:-3}]}};
+ const bad={...c,journal:{base:0,entries:[{revision:'1',kind:'focus',delta:5,source:id(18712)},{revision:'2',kind:'correction',delta:-3}]}};
+ await assert.rejects(repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,bad]}),/invalid-habit-journal-focus-reference/);
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,c]});
+ await assert.rejects(repo.execute(op(18710),{type:'habit.logAdjust',id:c.id,baseRevision:'2',entryRevision:'1',amount:0},at),/habit-quantity-underflow/);
+ const forged={...c,revision:'3',amount:3,journal:{base:0,entries:[{revision:'1',kind:'manual',delta:4},{revision:'2',kind:'correction',delta:-2},{revision:'3',kind:'manual',delta:1}]}};
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[forged]}),/immutable habit journal/);
+ const large={...c,revision:'256',amount:256,journal:{base:0,entries:Array.from({length:256},(_,i)=>({revision:String(i+1),kind:'manual',delta:1}))}};
+ await repo.bootstrap({...initial,cursor:'2',rows:[list,task,h,c,{...large,id:id(18713),day:'2026-12-06'}]});
+ await assert.rejects(repo.execute(op(18711),{type:'habit.increment',id:id(18713),baseRevision:'256',delta:1},at),/habit-journal-limit/);
+ assert.equal((await repo.find(id(18713))).amount,256);
+}));

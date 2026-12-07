@@ -22,7 +22,12 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  if(row.kind==='attachment')return !kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind==='field-value'){const f=lookup(row.fieldId);return !kind(row.taskId,'task')||f?.kind!=='field'||f.workspaceId!==row.workspaceId||!validFieldValue(f,row.value)?'invalid-field-reference':null}
  if(row.kind==='series')return !kind(row.listId,'list')?'list-not-found':null;
- if(row.kind==='checkin'){const h=lookup(row.habitId);return h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode==='binary'&&(row.amount>1||row.targetAtRecord!==undefined&&row.targetAtRecord!==1)||row.targetRevision!==undefined&&BigInt(row.targetRevision)>BigInt(h.revision)?'invalid-habit-reference':null}
+ if(row.kind==='checkin'){
+  const h=lookup(row.habitId);
+  if(h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode==='binary'&&(row.amount>1||row.journal!==undefined||row.targetAtRecord!==undefined&&row.targetAtRecord!==1)||row.targetRevision!==undefined&&BigInt(row.targetRevision)>BigInt(h.revision))return 'invalid-habit-reference';
+  for(const e of row.journal?.entries??[]){if(e.kind!=='focus')continue;const f=lookup(e.source as EntityId);if(f?.kind!=='focus'||f.workspaceId!==row.workspaceId||f.habitCredit?.checkinId!==row.id||f.habitCredit.habitId!==row.habitId||f.habitCredit.day!==row.day||f.habitCredit.minutes!==e.delta)return 'invalid-habit-journal-focus-reference'}
+  return null;
+ }
  if(row.kind==='focus'){
   if(row.taskId&&!kind(row.taskId,'task'))return 'task-not-found';
   if(row.habitCredit){const h=lookup(row.habitCredit.habitId),c=lookup(row.habitCredit.checkinId);if(h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode!=='quantity'||h.unit!=='分钟'||c?.kind!=='checkin'||c.workspaceId!==row.workspaceId||c.habitId!==h.id||c.day!==row.habitCredit.day)return 'invalid-focus-habit-reference'}

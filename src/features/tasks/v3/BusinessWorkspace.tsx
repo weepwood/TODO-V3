@@ -21,7 +21,7 @@ import type {ReactNode} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,HabitStatus,TemplateRow,TemplateContent,CatalogRow,TemplateInstance} from '../../../core/v3/contracts.ts';
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
-import {canonical,validPeriodDays,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord,habitRest,habitRhythmAt,habitRecordTarget} from '../../../core/v3/contracts.ts';
+import {canonical,validPeriodDays,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord,habitRest,habitRhythmAt,habitRecordTarget,habitManualEntries,HABIT_JOURNAL_LIMIT} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
 import {RecurrenceControls,changeFrequency,frequencyNames} from './RecurrenceControls.tsx';
 import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
@@ -189,9 +189,12 @@ function TemplateActions({row,day,lists,tags,disabled,execute,onDirty}:{row:Temp
 }
 export function HabitActions({row,checkin,day,disabled,execute,onDirty}:{row:HabitRow;checkin:CheckinRow|undefined;day:string;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
  const [amount,setAmount]=useState(String(checkin?.amount??0)),[delta,setDelta]=useState('');
+ const [logDraft,setLogDraft]=useState<{revision:CheckinRow['revision'];identity:string;value:string;entry:CheckinRow['revision']}|null>(null);
+ const manual=checkin?.journal?habitManualEntries(checkin.journal):new Map<string,number>();
+
  const [base,setBase]=useState(()=>({day,value:String(checkin?.amount??0),identity:canonical(checkin??null)}));
  const value=String(checkin?.amount??0),identity=canonical(checkin??null),stale=base.day!==day||base.identity!==identity;
- const dirty=row.mode==='quantity'&&(amount!==base.value||delta!=='');useEffect(()=>{onDirty(row.id,dirty);return()=>onDirty(row.id,false)},[row.id,dirty,onDirty]);
+ const dirty=row.mode==='quantity'&&(amount!==base.value||delta!==''||!!logDraft);useEffect(()=>{onDirty(row.id,dirty);return()=>onDirty(row.id,false)},[row.id,dirty,onDirty]);
  useEffect(()=>{
   if(stale&&amount===base.value){setAmount(value);setBase({day,value,identity});setDelta('')}
  },[stale,amount,base,day,value,identity]);
@@ -200,8 +203,22 @@ export function HabitActions({row,checkin,day,disabled,execute,onDirty}:{row:Hab
  const submit=(value:number)=>execute(()=>make(value),()=>{setAmount(String(value));setBase({day,value:String(value),identity})});
  return <><small>{day} · {habitLabels[habitStatus(row,day)]} · {checkin?.amount??0} / {recordTarget(row,checkin,day)} {row.unit}{checkin?.targetAtRecord!==undefined?'（首次记录目标）':checkin?'（旧记录估算）':''}</small>{!canRecord&&<small>当前习惯或所选日期不在进行中；禁止新增及增量，已有记录仍可明确修正。</small>}{row.mode==='binary'?<SharedDay label={(checkin?.amount===1?'取消打卡 ':'打卡 ')+row.name} checked={checkin?.amount===1} today={day===localDay()} date={day} disabled={disabled||!canRecord&&!checkin} onClick={()=>submit(checkin?.amount===1?0:1)}/>:<>
   {stale&&<div role="status">打卡记录已变化。<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('放弃数量草稿并载入当前记录？')){setAmount(value);setDelta('');setBase({day,value,identity})}}}>载入数量 {row.name}</button></div>}
-  {dirty&&!stale&&<button type="button" className="secondary compact" onClick={()=>{setAmount(value);setDelta('');setBase({day,value,identity})}}>放弃数量草稿</button>}
+  {dirty&&!stale&&<button type="button" className="secondary compact" onClick={()=>{setAmount(value);setDelta('');setBase({day,value,identity});setLogDraft(null)}}>放弃数量草稿</button>}
   <Form label={'增加数量 '+row.name} disabled={disabled||stale||!canRecord||amount!==value||!/^\d+$/.test(delta)||Number(delta)<1||Number(delta)>1000000000-(checkin?.amount??0)} submit={()=>execute(()=>checkin?{type:'habit.increment',id:checkin.id,baseRevision:checkin.revision,delta:int(delta,1,1000000000)}:make(int(delta,1,1000000000)),()=>setDelta(''))}><input aria-label={'增加数量 '+row.name} type="number" min={1} disabled={disabled||stale||!canRecord} value={delta} onChange={e=>setDelta(e.target.value)}/></Form>
+  {checkin&&<details><summary>当日逐笔记录 · {checkin.journal?.entries.length??0} 项</summary><p className="muted small">旧汇总基线不拆成虚构记录；手动单笔可修改或删除，专注来源与总量修正保留历史。每个日期最多 {HABIT_JOURNAL_LIMIT} 次变更，达到上限后拒绝新增。</p>
+  <div className="record-row"><span>不可追溯旧汇总基线</span><strong>{checkin.journal?.base??checkin.amount} {row.unit}</strong></div>
+  {checkin.journal&&[...checkin.journal.entries].reverse().map(e=>{
+   const current=e.kind==='manual'?manual.get(e.revision):undefined;
+   const available=!disabled&&!stale&&!dirty&&current!==undefined&&current>0&&checkin.journal!.entries.length<HABIT_JOURNAL_LIMIT;
+   const adjust=(n:number)=>execute(()=>({type:'habit.logAdjust',id:checkin.id,baseRevision:checkin.revision,entryRevision:e.revision,amount:n}));
+   return <div key={e.revision} className="record-row"><span><strong>{e.kind==='manual'?'手动记录':e.kind==='focus'?'专注贡献':e.kind==='adjust'?'单笔更正':'总量修正'}</strong><small>版本 {e.revision} · {e.delta>0?'+':''}{e.delta} {row.unit}{e.kind==='adjust'?' · 原记录 '+e.source:e.kind==='focus'?' · 专注 '+e.source:''}</small>{current!==undefined&&<small>当前单笔数量：{current} {row.unit}{current===0?'（已删除）':''}</small>}</span>{e.kind==='manual'&&<><button type="button" className="text-link" disabled={!available} onClick={()=>setLogDraft({revision:checkin.revision,identity,entry:e.revision,value:String(current)})}>修改单笔</button><button type="button" className="text-link" disabled={!available} onClick={()=>{if(window.confirm('删除此笔记录？将保留更正历史并更新每日总量。'))adjust(0)}}>删除单笔</button></>}</div>
+  })}
+  </details>}
+  {logDraft&&checkin&&<SharedModal open title={row.name+' · 修改单笔记录'} onClose={()=>setLogDraft(null)}>
+   <p>更正会保留原始流水并原子更新当日总量。</p>{logDraft.identity!==identity&&<p role="alert">记录已变化，请取消后重新打开。</p>}
+   <label>新数量<input aria-label="单笔新数量" type="number" min={1} max={1000000000} value={logDraft.value} onChange={e=>setLogDraft({...logDraft,value:e.target.value})}/></label>
+   <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setLogDraft(null)}>取消</button><button type="button" className="primary" disabled={disabled||logDraft.identity!==identity||!/^\d+$/.test(logDraft.value)||Number(logDraft.value)<1||Number(logDraft.value)>1000000000} onClick={()=>execute(()=>({type:'habit.logAdjust',id:checkin.id,baseRevision:logDraft.revision,entryRevision:logDraft.entry,amount:Number(logDraft.value)}),()=>setLogDraft(null))}>保存单笔</button></div>
+  </SharedModal>}
   <Form label={'保存数量 '+row.name} disabled={disabled||stale||!canRecord&&!checkin||amount===value} submit={()=>execute(()=>make(int(amount,0,1000000000)),()=>setBase({day,value:amount,identity}))}><input aria-label={'数量 '+row.name} type="number" min="0" disabled={disabled||stale||!canRecord&&!checkin} value={amount} onChange={e=>setAmount(e.target.value)}/></Form>
  </>}</>;
 }
