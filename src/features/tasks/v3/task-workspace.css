@@ -340,3 +340,12 @@
 @media(forced-colors:active){
  .v3-shell .v3-calendar-surface .todo-selected-day{outline:1px solid Highlight;outline-offset:-1px}
 }
+
+/* FullCalendar's sticky weekday row uses the scrollport's padding edge.
+   Keep the initial page spacing inside the scrolling content instead. */
+.v3-shell .task-content[data-workspace-module=calendar],
+.v3-shell.compact-mobile .task-content[data-workspace-module=calendar]{padding-block-start:0}
+.v3-shell .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:28px}
+@media(max-width:860px){
+ .v3-shell.compact-mobile .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:14px}
+}
