@@ -1,6 +1,6 @@
 import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
@@ -29,8 +29,19 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row?.kind!=='habit')return reject('habit-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   if(row.mode==='binary'&&c.target!==1)return reject('binary-target');
+  if(row.targetVersions&&row.target!==c.target)return reject('habit-target-version-required');
   if(row.lifecycle&&row.archived!==c.archived)return reject('habit-lifecycle-required');
   return row.name===c.name&&row.target===c.target&&row.archived===c.archived?ok():ok({...row,name:c.name,target:c.target,archived:c.archived,revision:version(row)});
+ case 'habit.target':{
+  if(row?.kind!=='habit'||row.mode!=='quantity'||!habitCanRecord(row,c.day))return reject('habit-not-active-quantity');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const from=shiftDay(c.day,1),prior=row.targetVersions??[];
+  if(!civilDay(from)||(prior.at(-1)?.from??'')>from)return reject('habit-target-date-conflict');
+  if(habitTargetAt(row,from)===c.target)return ok();
+  const next=[...prior.filter(r=>r.from!==from),{from,target:c.target}];
+  if(next.length>366)return reject('habit-target-limit');
+  return ok({...row,targetVersions:next,revision:version(row)});
+ }
  case 'habit.reminder':{
   if(row?.kind!=='habit')return reject('habit-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
@@ -70,9 +81,10 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row||duplicate())return conflict('checkin-exists');
   const habit=get(c.habitId);
   if(habit?.kind!=='habit'||!habitCanRecord(habit,c.day))return reject('habit-not-active');
+  if(habit.targetVersions&&c.habitRevision===undefined)return reject('habit-revision-required');
   if(c.habitRevision!==undefined&&habit.revision!==c.habitRevision)return conflict('habit-revision-conflict');
   if(habit.mode==='binary'&&c.amount>1)return reject('binary-amount');
-  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(c.habitRevision!==undefined?{targetAtRecord:habit.target,targetRevision:habit.revision}:{})});
+  return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(c.habitRevision!==undefined?{targetAtRecord:habitTargetAt(habit,c.day),targetRevision:habit.revision}:{})});
  }
  case 'habit.increment':case 'habit.correct':{
   if(row?.kind!=='checkin')return reject('checkin-not-found');
@@ -127,7 +139,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
    if(h.revision!==c.habitRevision)return conflict('habit-revision-conflict');
    if(c.checkinRevision===null?(existing!==undefined||record!==undefined):existing?.kind!=='checkin'||existing.id!==record?.id||existing.revision!==c.checkinRevision)return conflict('habit-checkin-conflict');
    if(existing?.kind==='checkin'&&existing.amount>1000000000-minutes)return reject('habit-quantity-overflow');
-   const credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing)}:{...base,id:c.checkinId,kind:'checkin' as const,habitId:c.habitId,day:c.day,amount:minutes,targetAtRecord:h.target,targetRevision:h.revision};
+   const credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing)}:{...base,id:c.checkinId,kind:'checkin' as const,habitId:c.habitId,day:c.day,amount:minutes,targetAtRecord:habitTargetAt(h,c.day),targetRevision:h.revision};
    return ok({...result,habitCredit:{habitId:c.habitId,checkinId:c.checkinId,day:c.day,minutes}},credited);
   }
   return ok(result);

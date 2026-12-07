@@ -2514,3 +2514,44 @@ test('focus credit verifies existing checkin revision and rejects forged increme
  await repo.execute(op(18410),{type:'habit.correct',id:c.id,baseRevision:'3',amount:4},at);
  assert.equal((await repo.find(t.id)).habitCredit.minutes,3);
 }));
+
+test('dated habit targets apply tomorrow, preserve recorded targets, and govern new late checkins and focus credits',()=>use(async repo=>{
+ const {habitTargetAt,habitRecordTarget}=await import('../../src/core/v3/contracts.ts');
+ const h={kind:'habit',id:id(18600),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const existing={kind:'checkin',id:id(18601),workspaceId:w,revision:'1',habitId:h.id,day:'2026-12-05',amount:20,targetAtRecord:20,targetRevision:'1'};
+ const legacy={kind:'checkin',id:id(18602),workspaceId:w,revision:'1',habitId:h.id,day:'2026-12-03',amount:20};
+ const timer={kind:'focus',id:id(18603),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:'2026-12-07T10:00:00.000Z',endedAt:null,status:'running'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,existing,legacy,timer]});
+ await repo.execute(op(18600),{type:'habit.target',id:h.id,baseRevision:'1',day:'2026-12-05',target:30},at);
+ await repo.execute(op(18601),{type:'habit.target',id:h.id,baseRevision:'2',day:'2026-12-05',target:40},at);
+ const updated=await repo.find(h.id);
+ assert.deepEqual(updated.targetVersions,[{from:'2026-12-06',target:40}]);
+ assert.equal(habitTargetAt(updated,'2026-12-05'),20);assert.equal(habitTargetAt(updated,'2026-12-06'),40);
+ assert.equal(habitRecordTarget(updated,existing.day,existing),20);assert.equal(habitRecordTarget(updated,legacy.day,legacy),20);
+ await assert.rejects(repo.execute(op(18602),{type:'habit.edit',id:h.id,baseRevision:'3',name:'Read',target:50,archived:false},at),/habit-target-version-required/);
+ await assert.rejects(repo.execute(op(18602),{type:'habit.target',id:h.id,baseRevision:'3',day:'2026-12-04',target:50},at),/habit-target-date-conflict/);
+ await assert.rejects(repo.execute(op(18602),{type:'habit.checkin',id:id(18604),habitId:h.id,day:'2026-12-06',amount:20},at),/habit-revision-required/);
+ await repo.execute(op(18602),{type:'habit.checkin',id:id(18604),habitId:h.id,habitRevision:'3',day:'2026-12-04',amount:20},at);
+ await repo.execute(op(18603),{type:'habit.checkin',id:id(18605),habitId:h.id,habitRevision:'3',day:'2026-12-06',amount:20},at);
+ assert.equal((await repo.find(id(18604))).targetAtRecord,20);assert.equal((await repo.find(id(18605))).targetAtRecord,40);
+ // Confirm all habit changes in a separate fixture before multi-entity credit.
+}));
+test('focus credits use the scheduled target for the credited day',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18610),workspaceId:w,revision:'2',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false,targetVersions:[{from:'2026-12-06',target:40}]};
+ const t={kind:'focus',id:id(18611),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:'2026-12-07T10:00:00.000Z',endedAt:null,status:'running'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,t]});
+ await repo.execute(op(18610),{type:'focus.finishHabit',id:t.id,baseRevision:'1',endedAt:'2026-12-07T10:05:00.000Z',habitId:h.id,habitRevision:'2',day:'2026-12-07',checkinId:id(18612),checkinRevision:null},at);
+ assert.equal((await repo.find(id(18612))).targetAtRecord,40);
+}));
+
+test('dated target bootstrap accepts a skipped legacy edit but freezes established baseline and history',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18620),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h]});
+ const versioned={...h,revision:'3',target:25,targetVersions:[{from:'2026-12-06',target:40}]};
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...versioned,revision:'2'}]}),/immutable habit target baseline/);
+ await repo.bootstrap({...initial,cursor:'3',rows:[list,task,versioned]});
+ assert.equal((await repo.find(h.id)).target,25);
+ await assert.rejects(repo.bootstrap({...initial,cursor:'4',rows:[list,task,{...versioned,revision:'4',target:26}]}),/immutable habit target baseline/);
+ const {targetVersions,...legacy}=versioned;
+ await assert.rejects(repo.bootstrap({...initial,cursor:'4',rows:[list,task,{...legacy,revision:'4'}]}),/immutable habit target baseline/);
+}));

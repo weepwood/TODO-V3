@@ -442,9 +442,10 @@ ALTER TABLE todo_v3.habits ADD COLUMN rhythm jsonb, ADD COLUMN planning jsonb;
 ALTER TABLE todo_v3.habits ADD COLUMN reminder_time text CHECK(reminder_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
 ALTER TABLE todo_v3.focus_sessions ADD COLUMN habit_credit jsonb;
 ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_habit_credit_valid CHECK(habit_credit IS NULL OR (status='finished' AND cycle IS NULL AND jsonb_typeof(habit_credit)='object'));
+ALTER TABLE todo_v3.habits ADD COLUMN target_versions jsonb;
 CREATE FUNCTION todo_v3.life_json(w uuid,target uuid) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT body FROM (
- SELECT id,jsonb_build_object('kind','habit','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name,'mode',mode,'target',h.target,'unit',unit,'archived',archived)||CASE WHEN lifecycle IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lifecycle',lifecycle) END||CASE WHEN rhythm IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('rhythm',rhythm) END||CASE WHEN planning IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('planning',planning) END||CASE WHEN reminder_time IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reminderTime',reminder_time) END body FROM todo_v3.habits h WHERE workspace_id=w
+ SELECT id,jsonb_build_object('kind','habit','workspaceId',workspace_id,'id',id,'revision',revision::text,'name',name,'mode',mode,'target',h.target,'unit',unit,'archived',archived)||CASE WHEN lifecycle IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lifecycle',lifecycle) END||CASE WHEN rhythm IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('rhythm',rhythm) END||CASE WHEN planning IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('planning',planning) END||CASE WHEN reminder_time IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reminderTime',reminder_time) END||CASE WHEN target_versions IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('targetVersions',target_versions) END body FROM todo_v3.habits h WHERE workspace_id=w
  UNION ALL SELECT id,jsonb_build_object('kind','checkin','workspaceId',workspace_id,'id',id,'revision',revision::text,'habitId',habit_id,'day',day,'amount',amount)||CASE WHEN target_at_record IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('targetAtRecord',target_at_record,'targetRevision',target_revision::text) END FROM todo_v3.checkins WHERE workspace_id=w
  UNION ALL SELECT id,jsonb_build_object('kind','focus','workspaceId',workspace_id,'id',id,'revision',revision::text,'taskId',task_id,'ownerDeviceId',owner_device_id,'startedAt',todo_v3.iso(started_at),'endedAt',todo_v3.iso(ended_at),'status',status)||CASE WHEN clock_at IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('clock',jsonb_build_object('pausedAt',todo_v3.iso(paused_at),'pausedMs',paused_ms,'changedAt',todo_v3.iso(clock_at))) END||CASE WHEN target_minutes IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('targetMinutes',target_minutes) END||CASE WHEN cycle IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('cycle',cycle) END||CASE WHEN habit_credit IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('habitCredit',habit_credit) END FROM todo_v3.focus_sessions WHERE workspace_id=w
  UNION ALL SELECT id,jsonb_build_object('kind','series','workspaceId',workspace_id,'id',id,'revision',revision::text,'listId',list_id,'frequency',frequency,'interval',interval_days,'startsOn',starts_on,'endsOn',ends_on,'title',title,'notes',notes,'priority',priority,'archived',archived)||CASE WHEN rule_options IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('options',rule_options) END||CASE WHEN period_days IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('periodDays',period_days) END FROM todo_v3.series WHERE workspace_id=w
@@ -574,6 +575,21 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 ALTER TABLE todo_v3.habits ADD CONSTRAINT habit_rhythm_valid CHECK(rhythm IS NULL OR todo_v3.valid_habit_versions(rhythm,true)), ADD CONSTRAINT habit_planning_valid CHECK(planning IS NULL OR todo_v3.valid_habit_versions(planning,false));
+CREATE FUNCTION todo_v3.valid_habit_targets(v jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
+DECLARE r jsonb; prior date; current_day date;
+BEGIN
+ IF jsonb_typeof(v) IS DISTINCT FROM 'array' OR jsonb_array_length(v) NOT BETWEEN 1 AND 366 THEN RETURN false;END IF;
+ FOR r IN SELECT value FROM jsonb_array_elements(v) LOOP
+  IF NOT coalesce(todo_v3.exact(r,ARRAY['from','target']),false) THEN RETURN false;END IF;
+  current_day:=todo_v3.wire_day(r->'from');PERFORM todo_v3.wire_int(r->'target',1,1000000000);
+  IF prior IS NOT NULL AND current_day<=prior THEN RETURN false;END IF;prior:=current_day;
+ END LOOP;RETURN true;
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $$;
+CREATE FUNCTION todo_v3.habit_target_at(v jsonb,baseline integer,day_value date) RETURNS integer LANGUAGE sql IMMUTABLE SET search_path='' AS $$
+ SELECT coalesce((SELECT (value->>'target')::int FROM jsonb_array_elements(v) WITH ORDINALITY AS x(value,n) WHERE (value->>'from')::date<=day_value ORDER BY n DESC LIMIT 1),baseline)
+$$;
+ALTER TABLE todo_v3.habits ADD CONSTRAINT habit_targets_valid CHECK(target_versions IS NULL OR mode='quantity' AND todo_v3.valid_habit_targets(target_versions));
 CREATE FUNCTION todo_v3.life_apply(w uuid,d uuid,c jsonb,now_at timestamptz) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE typ text:=c->>'type'; command_id uuid:=todo_v3.wire_id(c->'id'); br bigint; rev bigint; parent uuid; day_value date;
  name_value text; mode_value text; lifecycle_value jsonb; habit_state text; schedule_value jsonb; schedule_next jsonb; schedule_row jsonb; schedule_day date; schedule_days jsonb; habit_time text; amount_value integer; unit_value text; flag boolean; body jsonb; old jsonb;
@@ -596,11 +612,27 @@ BEGIN
    IF NOT FOUND THEN RETURN todo_v3.life_result('rejected','habit-not-found',NULL,NULL);END IF;
    IF h.revision<>br THEN RETURN todo_v3.life_result('conflict','revision-conflict',NULL,NULL);END IF;
    IF h.mode='binary' AND amount_value<>1 THEN RETURN todo_v3.life_result('rejected','binary-target',NULL,NULL);END IF;
+   IF h.target_versions IS NOT NULL AND h.target<>amount_value THEN RETURN todo_v3.life_result('rejected','habit-target-version-required',NULL,NULL);END IF;
    IF h.lifecycle IS NOT NULL AND h.archived<>flag THEN RETURN todo_v3.life_result('rejected','habit-lifecycle-required',NULL,NULL);END IF;
    rev:=h.revision;
    IF (h.name,h.target,h.archived) IS DISTINCT FROM (name_value,amount_value,flag) THEN
     UPDATE todo_v3.habits SET name=name_value,target=amount_value,archived=flag,revision=revision+1 WHERE workspace_id=w AND id=command_id RETURNING revision INTO rev;body:=todo_v3.life_json(w,command_id);
    END IF;
+  END IF;
+ ELSIF typ='habit.target' THEN
+  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','day','target']) THEN RAISE EXCEPTION 'invalid habit target';END IF;
+  br:=todo_v3.wire_revision(c->'baseRevision');day_value:=todo_v3.wire_day(c->'day');amount_value:=todo_v3.wire_int(c->'target',1,1000000000);
+  SELECT * INTO h FROM todo_v3.habits WHERE workspace_id=w AND id=command_id;
+  IF NOT FOUND OR h.mode<>'quantity' OR todo_v3.habit_status(h.lifecycle,h.archived)<>'active' OR todo_v3.habit_status(h.lifecycle,h.archived,day_value)<>'active' THEN RETURN todo_v3.life_result('rejected','habit-not-active-quantity',NULL,NULL);END IF;
+  IF h.revision<>br THEN RETURN todo_v3.life_result('conflict','revision-conflict',NULL,NULL);END IF;
+  schedule_day:=day_value+1;schedule_value:=coalesce(h.target_versions,'[]'::jsonb);
+  IF schedule_day>DATE '9998-12-31' OR (schedule_value->-1->>'from')::date>schedule_day THEN RETURN todo_v3.life_result('rejected','habit-target-date-conflict',NULL,NULL);END IF;
+  rev:=h.revision;
+  IF todo_v3.habit_target_at(h.target_versions,h.target,schedule_day)<>amount_value THEN
+   IF (schedule_value->-1->>'from')::date=schedule_day THEN schedule_value:=schedule_value-(-1);END IF;
+   schedule_value:=schedule_value||jsonb_build_array(jsonb_build_object('from',to_char(schedule_day,'YYYY-MM-DD'),'target',amount_value));
+   IF jsonb_array_length(schedule_value)>366 THEN RETURN todo_v3.life_result('rejected','habit-target-limit',NULL,NULL);END IF;
+   UPDATE todo_v3.habits SET target_versions=schedule_value,revision=revision+1 WHERE workspace_id=w AND id=command_id RETURNING revision INTO rev;body:=todo_v3.life_json(w,command_id);
   END IF;
  ELSIF typ='habit.reminder' THEN
   IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','time']) THEN RAISE EXCEPTION 'invalid habit reminder';END IF;
@@ -663,10 +695,11 @@ BEGIN
    IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=command_id) OR EXISTS(SELECT 1 FROM todo_v3.checkins WHERE workspace_id=w AND habit_id=parent AND day=day_value) THEN RETURN todo_v3.life_result('conflict','checkin-exists',NULL,NULL);END IF;
    SELECT * INTO h FROM todo_v3.habits WHERE workspace_id=w AND id=parent;
    IF NOT FOUND OR todo_v3.habit_status(h.lifecycle,h.archived)<>'active' OR todo_v3.habit_status(h.lifecycle,h.archived,day_value)<>'active' THEN RETURN todo_v3.life_result('rejected','habit-not-active',NULL,NULL);END IF;
+   IF h.target_versions IS NOT NULL AND NOT c?'habitRevision' THEN RETURN todo_v3.life_result('rejected','habit-revision-required',NULL,NULL);END IF;
    IF c?'habitRevision' AND h.revision<>todo_v3.wire_revision(c->'habitRevision') THEN RETURN todo_v3.life_result('conflict','habit-revision-conflict',NULL,NULL);END IF;
    IF h.mode='binary' AND amount_value>1 THEN RETURN todo_v3.life_result('rejected','binary-amount',NULL,NULL);END IF;
    INSERT INTO todo_v3.entity_ids VALUES(w,command_id,'checkin');
-   INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount,target_at_record,target_revision) VALUES(w,command_id,parent,h.mode,day_value,amount_value,CASE WHEN c?'habitRevision' THEN h.target ELSE NULL END,CASE WHEN c?'habitRevision' THEN h.revision ELSE NULL END) RETURNING revision INTO rev;body:=todo_v3.life_json(w,command_id);
+   INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount,target_at_record,target_revision) VALUES(w,command_id,parent,h.mode,day_value,amount_value,CASE WHEN c?'habitRevision' THEN todo_v3.habit_target_at(h.target_versions,h.target,day_value) ELSE NULL END,CASE WHEN c?'habitRevision' THEN h.revision ELSE NULL END) RETURNING revision INTO rev;body:=todo_v3.life_json(w,command_id);
   ELSE
    br:=todo_v3.wire_revision(c->'baseRevision');SELECT * INTO ck FROM todo_v3.checkins WHERE workspace_id=w AND id=command_id;
    IF NOT FOUND THEN RETURN todo_v3.life_result('rejected','checkin-not-found',NULL,NULL);END IF;
@@ -742,7 +775,7 @@ BEGIN
   credit_body:=jsonb_build_object('habitId',parent,'checkinId',credit_id,'day',c->>'day','minutes',amount_value);
   IF credit_revision IS NULL THEN
    INSERT INTO todo_v3.entity_ids VALUES(w,credit_id,'checkin');
-   INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount,target_at_record,target_revision) VALUES(w,credit_id,parent,'quantity',day_value,amount_value,h.target,h.revision);
+   INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount,target_at_record,target_revision) VALUES(w,credit_id,parent,'quantity',day_value,amount_value,todo_v3.habit_target_at(h.target_versions,h.target,day_value),h.revision);
   ELSE UPDATE todo_v3.checkins SET amount=amount+amount_value,revision=revision+1 WHERE workspace_id=w AND id=credit_id;
   END IF;
   UPDATE todo_v3.focus_sessions SET ended_at=focus_end,status='finished',paused_at=NULL,paused_ms=pause_total,clock_at=CASE WHEN f.clock_at IS NULL THEN NULL ELSE focus_end END,habit_credit=credit_body,revision=revision+1 WHERE workspace_id=w AND id=command_id RETURNING revision INTO rev;
@@ -1182,7 +1215,7 @@ BEGIN
  ELSIF typ IN('smart-list.create','smart-list.edit','calendar.create','calendar.edit','template.create','template.edit','template.instantiate','field.create','field.edit','field-value.create','field-value.edit','attachment.create','attachment.archive') THEN
   life:=todo_v3.extension_apply(w,c,now_at);
   status:=life->>'status';reason:=life->>'reason';entity_revision:=(life->>'revision')::bigint;change:=nullif(life->'change','null'::jsonb);
- ELSIF typ IN('habit.create','habit.edit','habit.reminder','habit.rhythm','habit.plan','habit.lifecycle','habit.checkin','habit.correct','habit.increment','focus.start','focus.finishHabit','focus.advance','focus.pause','focus.resume','focus.finish','focus.cancel','focus.takeover','series.create','series.edit','series.materialize','series.advance','task.points','reward.create','reward.edit','reward.redeem','reward.refund') THEN
+ ELSIF typ IN('habit.create','habit.edit','habit.target','habit.reminder','habit.rhythm','habit.plan','habit.lifecycle','habit.checkin','habit.correct','habit.increment','focus.start','focus.finishHabit','focus.advance','focus.pause','focus.resume','focus.finish','focus.cancel','focus.takeover','series.create','series.edit','series.materialize','series.advance','task.points','reward.create','reward.edit','reward.redeem','reward.refund') THEN
   life:=todo_v3.life_apply(w,d,c,now_at);
   status:=life->>'status';reason:=life->>'reason';entity_revision:=(life->>'revision')::bigint;change:=nullif(life->'change','null'::jsonb);
  ELSIF typ='list.create' THEN

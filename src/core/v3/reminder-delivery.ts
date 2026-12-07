@@ -1,5 +1,5 @@
 import {localDate,uniqueWallInstant} from '../wall-time.ts';
-import {habitCanRecord,habitRest} from './contracts.ts';
+import {habitCanRecord,habitRest,habitRecordTarget} from './contracts.ts';
 import type {HabitRow,CheckinRow} from './contracts.ts';
 import type {ReminderRow,TaskRow} from './contracts.ts';
 import type {TemporalValue} from './temporal.ts';
@@ -23,7 +23,7 @@ export const reminderIdentity=(row:ReminderRow)=>canonical([row.id,row.when]);
 // per local day even if time is edited; no catch-up for yesterday.
 export function dueHabitReminder(h:HabitRow,checkin:CheckinRow|null,now:number){
  const day=localDate(new Date(now));
- if(!h.reminderTime||!habitCanRecord(h,day)||habitRest(h,day)||(checkin?.amount??0)>=(checkin?.targetAtRecord??h.target))return null;
+ if(!h.reminderTime||!habitCanRecord(h,day)||habitRest(h,day)||(checkin?.amount??0)>=habitRecordTarget(h,day,checkin))return null;
  const at=uniqueWallInstant(day,h.reminderTime);
  return at!==null&&at<=now?{habit:h,day,identity:canonical([h.id,'habit',day])}:null;
 }

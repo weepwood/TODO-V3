@@ -418,6 +418,22 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[0].find(creditRecord)).amount,8);
   assert.equal((await repos[0].find(creditRecord)).targetAtRecord,20);
   console.log('V3_FOCUS_HABIT_CREDIT_OK');
+  const datedHabit=id(18600);
+  await stage(18600,{type:'habit.create',id:datedHabit,name:'Dated target',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18601,{type:'habit.checkin',id:id(18601),habitId:datedHabit,habitRevision:'1',day:'2026-12-05',amount:20});
+  await stage(18602,{type:'habit.target',id:datedHabit,baseRevision:'1',day:'2026-12-05',target:30});
+  await stage(18603,{type:'habit.target',id:datedHabit,baseRevision:'2',day:'2026-12-05',target:40});
+  await stage(18604,{type:'habit.checkin',id:id(18604),habitId:datedHabit,habitRevision:'3',day:'2026-12-04',amount:20});
+  await stage(18605,{type:'habit.checkin',id:id(18605),habitId:datedHabit,habitRevision:'3',day:'2026-12-06',amount:20});
+  assert.equal((await direct(18606,{type:'habit.edit',id:datedHabit,baseRevision:'3',name:'Dated target',target:50,archived:false})).reason,'habit-target-version-required');
+  assert.equal((await direct(18607,{type:'habit.checkin',id:id(18607),habitId:datedHabit,day:'2026-12-07',amount:20})).reason,'habit-revision-required');
+  await engines[1].sync();
+  assert.deepEqual((await repos[1].find(datedHabit)).targetVersions,[{from:'2026-12-06',target:40}]);
+  assert.equal((await repos[1].find(id(18601))).targetAtRecord,20);
+  assert.equal((await repos[1].find(id(18604))).targetAtRecord,20);
+  assert.equal((await repos[1].find(id(18605))).targetAtRecord,40);
+  console.log('V3_HABIT_TARGET_OK');
+
 
 
 
@@ -1049,6 +1065,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).lifecycle.changes.at(-1).status,'active');
     assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,6);
     console.log('V3_HABIT_LIFECYCLE_UI_OK '+engine.name());
+    await habitPanel.getByRole('button',{name:'调整习惯目标',exact:true}).click();
+    const targetDialog=page.getByRole('dialog',{name:'Drink water UI · 调整习惯目标',exact:true});
+    await targetDialog.getByLabel('新习惯目标',{exact:true}).fill('12');
+    await targetDialog.getByRole('button',{name:'保存新目标',exact:true}).click();await syncUi();
+    const revisedHabit=(await remote.bootstrap()).rows.find(r=>r.id===habit.id);
+    assert.equal(revisedHabit.target,8);assert.equal(revisedHabit.targetVersions.at(-1).target,12);
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).targetAtRecord,8);
+    console.log('V3_HABIT_TARGET_UI_OK '+engine.name());
     await habitPanel.getByRole('button',{name:'习惯周期',exact:true}).click();
     const rhythmDialog=page.getByRole('dialog',{name:'Drink water UI · 习惯周期',exact:true});
     await rhythmDialog.getByRole('button',{name:'习惯星期日',exact:true}).click();

@@ -52,7 +52,7 @@ const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(r
 // Inverse UTC milliseconds gives newest-first ordering with stable UUID ties.
 const focusTimeIndex=(row:EntityRow)=>row.kind==='focus'?'view-focus:'+String(999999999999999-Date.parse(row.startedAt)).padStart(16,'0')+':'+row.id:null;
 
-function checkImmutable(old:EntityRow,row:EntityRow){
+function checkImmutable(old:EntityRow,row:EntityRow,bootstrap=false){
  if(retiredKind(row.kind)===old.kind&&old.kind!=='task'){
   if(BigInt(row.revision)<=BigInt(old.revision)||old.kind==='attachment'&&!old.archived&&BigInt(row.revision)<BigInt(old.revision)+2n)throw Error('invalid child retirement');
   return;
@@ -75,7 +75,9 @@ function checkImmutable(old:EntityRow,row:EntityRow){
  if(old.kind==='attachment'&&row.kind==='attachment'&&(old.taskId!==row.taskId||old.name!==row.name||old.size!==row.size||old.sha256!==row.sha256))throw Error('immutable attachment changed');
  if(old.kind==='habit'&&row.kind==='habit'){
   if(old.mode!==row.mode||old.unit!==row.unit)throw Error('immutable habit mode');
-  for(const key of ['rhythm','planning'] as const){
+  if(old.targetVersions&&(old.target!==row.target||!row.targetVersions))throw Error('immutable habit target baseline');
+  if(!bootstrap&&!old.targetVersions&&row.targetVersions&&old.target!==row.target)throw Error('immutable habit target baseline');
+  for(const key of ['rhythm','planning','targetVersions'] as const){
    const prior=old[key],next=row[key];
    if(prior&&(!next||next.length<prior.length||prior.some((r,i)=>r.from!==next[i].from||i<prior.length-1&&canonical(r)!==canonical(next[i]))))throw Error('immutable habit schedule changed');
   }
@@ -400,7 +402,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    for(const [,r] of prior){
     const n=rows.get(r.id);
     if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
-    checkImmutable(r,n);
+    checkImmutable(r,n,true);
     if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
    }
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
