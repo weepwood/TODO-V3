@@ -46,8 +46,9 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      else{assert.equal(await settings.count(),0);await p.getByText('在线演示 · 本机数据',{exact:true}).waitFor()}
      await p.locator('.task-body').filter({hasText:'整理今天的任务'}).waitFor();
      const initial=[...requested],raw=initial.reduce((n,f)=>n+statSync(resolve(dir,f)).size,0),gzip=initial.reduce((n,f)=>n+gzipSync(readFileSync(resolve(dir,f))).length,0);
-     assert.ok(raw<=2600000&&gzip<=800000,JSON.stringify({raw,gzip,initial}));
-     assert.ok(!initial.some(f=>f.includes('ActivityWorkspace-')||f.includes('note-workbench-')));
+     assert.ok(raw<=1800000&&gzip<=570000,JSON.stringify({raw,gzip,initial}));
+     assert.ok(!initial.some(f=>/ActivityWorkspace-|note-workbench-|PlanningWorkspace-|TimelineWorkspace-|BusinessWorkspace-|StatisticsWorkspace-|SmartLists-|WorkflowWorkspace-/.test(f)));
+     if(isHosted)assert.ok(!initial.some(f=>f.includes('WorkspaceSettings-')));
      const side=p.locator('.sidebar');const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
      await side.getByRole('button',{name:'活动分析',exact:true}).click();const activity=p.getByRole('region',{name:'活动分析',exact:true});
      await activity.getByRole('button',{name:'查看合成示例',exact:true}).click();await activity.getByRole('heading',{name:'软件排行',exact:true}).waitFor();

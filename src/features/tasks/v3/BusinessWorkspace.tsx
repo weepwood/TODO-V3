@@ -32,13 +32,10 @@ import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
 import type {Run} from './TaskOrganization.tsx';
 import type {FixedFrequency,FixedRule} from '../../../core/v3/recurrence.ts';
 
-export const moduleNames={series:'重复规则',habit:'习惯',focus:'专注',reward:'奖励',redemption:'兑换记录',calendar:'日历事件',template:'模板',stats:'统计'} as const;
-export type ModuleKind=keyof typeof moduleNames;
+import {moduleNames,localDay,type ModuleKind} from './workspace-metadata.ts';
 type BusinessKind=Exclude<ModuleKind,'stats'>;
 type Page=Awaited<ReturnType<V3Application['modulePage']>>;
-export function localDay(now=new Date()){
- return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
-}
+
 const int=(v:string,min:number,max:number)=>{
  if(!/^-?[0-9]+$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)<min||Number(v)>max)throw Error('请输入 '+min+' 至 '+max+' 的整数');
  return Number(v);

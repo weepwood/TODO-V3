@@ -23,7 +23,7 @@ import {newEntityId,temporalLabel} from './task-intents.ts';
 import {browseQuery} from './TaskOrganization.tsx';
 import type {Run} from './TaskOrganization.tsx';
 
-export const planningNames={month:'月历',week:'周历',day:'每日规划',timeline:'项目时间线',board:'看板',matrix:'四象限'} as const;
+import {planningNames} from './workspace-metadata.ts';
 const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
 const FIRST_BATCH:(PlanningToken|null)[]=[null];
 type Page=Extract<Awaited<ReturnType<V3Application['planningPage']>>,{status:'ok'}>;

@@ -1,6 +1,6 @@
 import {Menu} from '../../ui.jsx';
 import {MoreHorizontal} from 'lucide-react';
-import {useEffect,useRef,useState,useCallback,useMemo} from 'react';
+import {useEffect,useRef,useState,useCallback,useMemo,lazy,Suspense} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {cloud} from '../../cloud.jsx';
 import {CLOUD_URL,CLOUD_KEY} from '../../cloud-config.js';
@@ -15,7 +15,8 @@ import {DeviceManager} from './DeviceManager.tsx';
 import {QuickCapture} from './QuickCapture.tsx';
 import {PlatformTools} from './PlatformTools.tsx';
 import {useAppearance} from '../../appearance.jsx';
-import {V3WorkspaceSettings} from './WorkspaceSettings.tsx';
+import {WorkspaceLoadBoundary} from '../../features/tasks/v3/WorkspaceLoadBoundary.tsx';
+const V3WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.tsx').then(m=>({default:m.V3WorkspaceSettings})));
 import {SHORTCUT_KEY,loadShortcuts,validBinding,SHORTCUTS,defaults} from '../../core/shortcuts.js';
 import {GlisseContext,useGlisseRuntime} from '../../design-system/glisse-runtime.jsx';
 import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
@@ -35,7 +36,7 @@ function ordered<T>(fn:()=>Promise<T>):Promise<T>{
 export default function AuthenticatedHost({owner}:{owner:string}){
  const appearancePort=useMemo(()=>({getItem:(key:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');return window.localStorage.getItem('todo-account:'+owner+':'+key)},setItem:(key:string,value:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');window.localStorage.setItem('todo-account:'+owner+':'+key,value)}}),[owner]);
  const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
- const [settingsOpen,setSettingsOpen]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
+ const [settingsOpen,setSettingsOpen]=useState(false),[settingsRequested,setSettingsRequested]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
  const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[owner]);
  // Theme is a V3-only presentation preference, not a V2 domain snapshot.
  const themeKey='todo-v3-theme:'+owner;
@@ -48,7 +49,7 @@ export default function AuthenticatedHost({owner}:{owner:string}){
  const changeTheme=(v:string)=>{if(!['system','dark','light'].includes(v))return;try{window.localStorage.setItem(themeKey,v);setTheme(v);setThemeError('')}catch{setThemeError('主题未保存')}};
  const [shortcuts,setShortcuts]=useState(()=>{const next:Record<string,string>={...loadShortcuts(uiPreferences),undo:'Mod+Z',redo:'Mod+Shift+Z'};return SHORTCUTS.every(([id])=>!validBinding(id,next[id],next))?next:defaults()});
  const saveShortcuts=(value:ReturnType<typeof defaults>)=>{const next:Record<string,string>={...value,undo:'Mod+Z',redo:'Mod+Shift+Z'};if(!SHORTCUTS.every(([id])=>!validBinding(id,next[id],next)))return false;try{uiPreferences.setItem(SHORTCUT_KEY,JSON.stringify(next));setShortcuts(next);return true}catch{return false}};
- const openSettings=(section='account')=>{setSettingsSection(section);setSettingsOpen(true)};
+ const openSettings=(section='account')=>{setSettingsSection(section);setSettingsRequested(true);setSettingsOpen(true)};
  const handoff=(fn:()=>void)=>{setSettingsOpen(false);fn()};
 
  const [session,setSession]=useState<AccountHost|null>(null),[error,setError]=useState(''),[sync,setSync]=useState<AutoSyncState>({phase:'idle',message:''}),[attempt,setAttempt]=useState(0),[closing,setClosing]=useState(false),[devices,setDevices]=useState(false);
@@ -99,9 +100,9 @@ export default function AuthenticatedHost({owner}:{owner:string}){
    onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):openSettings()}
    headerActions={<><span className="v3-sync-label" role="status" title={sync.message??undefined}>{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}</span><Menu trigger={<button className="icon-button" aria-label="账号与同步" title="账号与同步"><MoreHorizontal size={19}/></button>} items={[{label:'重试同步',run:()=>retryRef.current?.(),disabled:closing},{label:'设备管理',run:()=>setDevices(true),disabled:closing},{label:'外观',run:()=>openSettings('appearance'),disabled:closing},{label:'快捷录入',run:()=>setCaptureSignal(n=>n+1),disabled:closing},{label:'通知与 CLI',run:()=>setNotificationsSignal(n=>n+1),disabled:closing},{label:'退出登录',danger:true,run:()=>void logout(),disabled:closing}]} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined}/></>}
    hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture hideTrigger host={session} openSignal={captureSignal} preferences={uiPreferences}/><PlatformTools hideTrigger host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}
- {session&&<V3WorkspaceSettings open={settingsOpen&&!closing} initialSection={settingsSection} onClose={()=>setSettingsOpen(false)} app={session.app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={saveShortcuts} preferences={uiPreferences}
+ {session&&settingsRequested&&<WorkspaceLoadBoundary title="设置" onBack={()=>setSettingsOpen(false)} fallback={settingsOpen&&!closing?<Modal open onClose={()=>setSettingsOpen(false)} title="设置暂不可用" description="请先保存其他编辑，再刷新页面重新加载设置。" onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><button className="secondary" onClick={()=>setSettingsOpen(false)}>关闭设置</button></Modal>:null}><Suspense fallback={settingsOpen&&!closing?<Modal open title="正在加载设置" onClose={()=>setSettingsOpen(false)} description="首次打开时加载设置模块。" onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><p role="status">正在加载…</p></Modal>:null}><V3WorkspaceSettings open={settingsOpen&&!closing} initialSection={settingsSection} onClose={()=>setSettingsOpen(false)} app={session.app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={saveShortcuts} preferences={uiPreferences}
  account={<><p role="status">同步：{sync.phase}{sync.message?' · '+sync.message:''}</p>{themeError&&<p role="alert">{themeError}</p>}<div className="button-grid"><button className="secondary" onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary" onClick={()=>handoff(()=>setDevices(true))}>设备管理</button><button className="secondary" onClick={()=>void logout()}>退出登录</button></div></>}
- platform={<><p className="muted">提醒仅在本会话运行期间检查；关闭应用后不保证投递。平台权限与 CLI 授权由现有专用入口管理。</p><button className="secondary" onClick={()=>handoff(()=>setNotificationsSignal(n=>n+1))}>通知与 CLI</button></>}/>}
+ platform={<><p className="muted">提醒仅在本会话运行期间检查；关闭应用后不保证投递。平台权限与 CLI 授权由现有专用入口管理。</p><button className="secondary" onClick={()=>handoff(()=>setNotificationsSignal(n=>n+1))}>通知与 CLI</button></>}/></Suspense></WorkspaceLoadBoundary>}
  </div></GlisseContext.Provider>;
 
 }

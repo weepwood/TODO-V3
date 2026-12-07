@@ -5,7 +5,7 @@ import type {V3Application} from '../../../services/v3/web-session.ts';
 import {nextCompletionDay,effectiveRecurrenceDay} from '../../../core/v3/recurrence.ts';
 import {validFieldValue,canonical} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
-import {localDay} from './BusinessWorkspace.tsx';
+import {localDay} from './workspace-metadata.ts';
 import type {Run} from './TaskOrganization.tsx';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
 import {AttachmentPanel} from './AttachmentPanel.tsx';

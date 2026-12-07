@@ -54,7 +54,11 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
  const m=JSON.parse(readFileSync(resolve(dir,'.vite/manifest.json')));
  const root='index.html',account=Object.keys(m).find(k=>m[k].name==='AccountRoot'&&m[k].file.endsWith('.js')),host=Object.keys(m).find(k=>m[k].name==='AuthenticatedHost'&&m[k].file.endsWith('.js'));
  assert.ok(m[root]?.isEntry&&account&&host);
- const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]);
+ const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host]);
+ const optional=Object.fromEntries(['PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
+ for(const [name,file] of Object.entries(optional)){assert.ok(file,name);assert.ok(!workspace.files.includes(file),name+' loaded eagerly')}
+ assert.ok(workspace.bytes<=1950000&&workspace.gzip<=610000,JSON.stringify(workspace));
+ console.log('V3_AUTHENTICATED_BUDGET_OK',JSON.stringify({bytes:workspace.bytes,gzip:workspace.gzip}));
  assert.ok(!gate.files.includes(m[host].file),'authenticated host is a static dependency of login');
  assert.ok(entry.bytes<=350000&&entry.gzip<=110000,JSON.stringify(entry));
  assert.ok(gate.bytes<=750000&&gate.gzip<=220000,JSON.stringify(gate));
@@ -74,8 +78,49 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).waitFor();
   assert.ok(requests.has(m[host].file));assert.ok(calls.includes('epoch2-connect-account')&&calls.includes('epoch2-bootstrap-page'));
   assert.equal(await p.locator('.app.v2').count(),0);
+  for(const file of Object.values(optional))assert.equal(requests.has(file),false,file);
+  const rail=p.locator('.rail'),side=p.locator('.sidebar');
+  const navNode=await rail.elementHandle();
+  let release,requested;
+  const held=new Promise(r=>release=r),started=new Promise(r=>requested=r);
+  await p.route('**/'+optional.PlanningWorkspace,async route=>{requested();await held;await route.continue()});
+  await rail.getByRole('button',{name:'日历',exact:true}).click();await started;
+  await p.getByText('正在加载月历',{exact:true}).waitFor();
+  assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  await rail.getByRole('button',{name:'任务',exact:true}).click();release();
+  await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();
+  await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
+  await rail.getByRole('button',{name:'日历',exact:true}).click();await p.getByRole('region',{name:'月历',exact:true}).waitFor();
+  assert.ok(requests.has(optional.PlanningWorkspace));assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  // Abort an actual module request; the error boundary must not replace the shell.
+  await p.route('**/'+optional.TimelineWorkspace,r=>r.abort());
+  const section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
+  await side.getByRole('button',{name:'项目时间线',exact:true}).click();
+  await p.getByText('项目时间线暂不可用',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'返回任务列表',exact:true}).click();await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('region',{name:'习惯',exact:true}).waitFor();assert.ok(requests.has(optional.BusinessWorkspace));
   await p.getByRole('button',{name:'账号与同步',exact:true}).click();await p.getByRole('menuitem',{name:'外观',exact:true}).click();await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor();
+  assert.ok(requests.has(optional.WorkspaceSettings));
+  await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
+  await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor({state:'hidden'});
+  console.log('V3_OPTIONAL_MODULE_BOUNDARY_OK',engine.name());
   await context.close();console.log('V3_ENTRY_AUTH_BOUNDARY_OK',engine.name());
+  // In a separate installed PWA context, even optional modules that have
+  // not been rendered yet must remain available in the offline cache.
+  const installed=await browser.newContext({serviceWorkers:'allow',viewport:{width:1440,height:900}});
+  const offlinePage=await installed.newPage();offlinePage.setDefaultTimeout(15000);
+  await offlinePage.goto(origin);
+  await offlinePage.getByLabel('邮箱',{exact:true}).fill(user.email);await offlinePage.getByLabel('密码',{exact:true}).fill('isolated-entry-password');await offlinePage.getByRole('button',{name:'登录',exact:true}).click();
+  await offlinePage.getByRole('button',{name:'Entry fixture inbox',exact:true}).waitFor();
+  await offlinePage.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+  const cached=await offlinePage.evaluate(async files=>(await Promise.all(files.map(f=>caches.match(new URL(f,location.href).href)))).every(Boolean),Object.values(optional));
+  assert.equal(cached,true);
+  await installed.setOffline(true);
+  await offlinePage.locator('.rail').getByRole('button',{name:'日历',exact:true}).click();
+  await offlinePage.getByRole('region',{name:'月历',exact:true}).waitFor();
+  await offlinePage.locator('.rail').getByRole('button',{name:'习惯',exact:true}).click();await offlinePage.getByRole('region',{name:'习惯',exact:true}).waitFor();
+  await offlinePage.getByRole('button',{name:'账号与同步',exact:true}).click();await offlinePage.getByRole('menuitem',{name:'外观',exact:true}).click();await offlinePage.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor();
+  await installed.close();console.log('V3_OFFLINE_OPTIONAL_MODULE_OK',engine.name());
  }finally{await browser.close()}
  }
  }finally{if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}

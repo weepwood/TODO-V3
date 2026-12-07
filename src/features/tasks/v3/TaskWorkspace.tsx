@@ -1,3 +1,4 @@
+import {WorkspaceLoadBoundary} from './WorkspaceLoadBoundary.tsx';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {TaskDetail,TaskPriorityProperty,TaskDateTimeProperties,TaskDeadlineProperty,TaskDurationProperty,TaskPointsProperty,TaskAdvancedPlan} from '../TaskDetail.jsx';
@@ -16,10 +17,10 @@ import {captureTaskCommand,parsedCapturePreview,parsedCaptureCommand,singleCaptu
 import {TaskPeriod} from '../TaskPeriod.jsx';
 import {dayProjector} from '../../../core/v3/planning.ts';
 import {ChildSection,ActivitySection,ChecklistSection} from './DetailSupplement.tsx';
-import {StatisticsWorkspace} from './StatisticsWorkspace.tsx';
+const StatisticsWorkspace=lazy(()=>import('./StatisticsWorkspace.tsx').then(m=>({default:m.StatisticsWorkspace})));
 import type {ActivityPort} from './ActivityWorkspace.tsx';
 const ActivityWorkspace=lazy(()=>import('./ActivityWorkspace.tsx').then(m=>({default:m.ActivityWorkspace})));
-import {TimelineWorkspace} from './TimelineWorkspace.tsx';
+const TimelineWorkspace=lazy(()=>import('./TimelineWorkspace.tsx').then(m=>({default:m.TimelineWorkspace})));
 import {TaskPlanEditor} from './TaskPlanEditor.tsx';
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import {statusOptions,effectiveStatus} from '../../../core/v3/task-status.ts';
@@ -42,7 +43,7 @@ import {defaults as shortcutDefaults,shortcutAction} from '../../../core/shortcu
 import {rowPresentation,rowScheduleCommand,canScheduleRow,canReorderRows,rowReorderCommand,canDragSectionRows,sectionDropCommand} from './row-presentation.ts';
 import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
 import {TaskReview} from '../../workspaces/TaskReview.jsx';
-import {WorkflowWorkspace} from './WorkflowWorkspace.tsx';
+const WorkflowWorkspace=lazy(()=>import('./WorkflowWorkspace.tsx').then(m=>({default:m.WorkflowWorkspace})));
 import {CommandPalette} from '../../../command-palette.jsx';
 import type {SearchHit,SearchScope} from '../../../core/v3/command-search.ts';
 import type {ReviewRange,ReviewModel} from '../../../core/v3/review.ts';
@@ -74,11 +75,11 @@ import type {Command,EntityId,TaskFields,TaskRow,TaskTiming,ListRow,Cursor,Prior
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
 import type {TaskPageQuery,TaskPageToken} from '../../../services/v3/repository.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import {PlanningWorkspace,planningNames} from './PlanningWorkspace.tsx';
+const PlanningWorkspace=lazy(()=>import('./PlanningWorkspace.tsx').then(m=>({default:m.PlanningWorkspace})));
 import type {PlanningMode} from '../../../core/v3/planning.ts';
-import {SmartLists} from './SmartLists.tsx';
-import {BusinessWorkspace,moduleNames} from './BusinessWorkspace.tsx';
-import type {ModuleKind} from './BusinessWorkspace.tsx';
+const SmartLists=lazy(()=>import('./SmartLists.tsx').then(m=>({default:m.SmartLists})));
+const BusinessWorkspace=lazy(()=>import('./BusinessWorkspace.tsx').then(m=>({default:m.BusinessWorkspace})));
+import {moduleNames,planningNames,type ModuleKind} from './workspace-metadata.ts';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
 import {TaskOrganizationEditor,browseQuery} from './TaskOrganization.tsx';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
@@ -724,7 +725,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {error&&<div role="alert" className="v3-notice">{error}</div>}
 
     {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy} onClick={()=>{if(window.confirm('将当前待同步队列全部移入冲突记录？原始操作和预测内容将保留。'))void run(()=>app.discardRejected(),()=>setConflictOpen(true))}}>保留冲突并恢复权威数据</Button></div>}
-    {activity&&<Suspense fallback={<WorkspaceState kind="loading" title="正在加载活动分析"/>}><ActivityWorkspace scope={activityScope} port={activityPort} today={localDay()} onOpenReview={date=>navigate('report',date)}/></Suspense>}
+    {(module||planning||smart||goals||report||workflow||activity)&&<WorkspaceLoadBoundary key={visualModule} title={toolbarTitle} onBack={()=>navigate('tasks')}>
+    <Suspense fallback={<WorkspaceState kind="loading" title={'正在加载'+toolbarTitle}/>}>
+    {activity&&<ActivityWorkspace scope={activityScope} port={activityPort} today={localDay()} onOpenReview={date=>navigate('report',date)}/>}
     {module==='stats'&&snapshot&&<StatisticsWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} busy={busy||reading||!!readError} onOpen={open} navigate={navigate}/>}
     {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} preferences={preferences} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
     {planning==='timeline'&&snapshot&&<TimelineWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} lists={snapshot.lists} busy={busy||reading||!!readError} onOpen={open} preferences={preferences} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)}/>}
@@ -733,6 +736,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {goals&&<GoalWorkspace data={undefined} today={localDay()} storage={preferences} onClose={()=>navigate("tasks")} onOpenReport={(date:string)=>navigate("report",date)} onEditingChange={onModuleDirty} progressSource={goalSource} progressVersion={reading||readError?undefined:snapshot?.viewVersion}/> }
     {report&&<TaskReview key={reportDate??"today"} storage={preferences} open page data={undefined} today={localDay()} initialDate={reportDate} onClose={()=>navigate("tasks")} select={open} schedule={undefined} closeout={undefined} blocked={busy||reading||!!readError} onEditingChange={onModuleDirty} reviewSource={reviewSource} progressSource={goalSource} progressVersion={reading||readError?undefined:snapshot?.viewVersion} onApplyCommands={(commands:ReviewModel['commands'],viewVersion:Cursor)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃任务详情草稿');return commands.length===1?app.executeFromView(commands[0],viewVersion):app.executeTransaction(commands,viewVersion)})}/>}
     {workflow&&<WorkflowWorkspace app={app} version={reading||readError?undefined:snapshot?.viewVersion} busy={busy||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onClose={()=>navigate('tasks')} today={localDay()} timeZone={goalZone}/>}
+    </Suspense></WorkspaceLoadBoundary>}
     {!module&&!planning&&!smart&&!goals&&!report&&!workflow&&!activity&&<>
     <SharedHeading title={trash?'回收站':heading} today={localDay()} query={query?.kind==='search'?query.text:''} summary={(activePage?' · '+(allLoaded?'':'本页 ')+displayed.length+' 项':'')+(activeFilter&&!filterOpen?' · 已筛选':'')} actions={headingActions}/>
     {canFilter&&filterOpen&&<form className="v3-filter-bar" aria-label="任务筛选" onSubmit={searchTasks}><SearchField inputRef={undefined} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder={query?.kind==="search"?"标题、备注、标签或清单":"标题或备注"}/>{query?.kind!=='search'&&<SharedSelect aria-label="优先级筛选" value={priority===null?'':String(priority)} onValueChange={value=>setPriority(value===''?null:priorityFromInput(value))}><Option value="">所有优先级</Option>{['无优先级','低优先级','中优先级','高优先级'].map((n,i)=><Option key={i} value={String(i)}>{n}</Option>)}</SharedSelect>}<Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&<Button type="button" disabled={busy||reading||!!readError||!!draftDirty.current||!!inlineId} onClick={openSaveSearch}>保存当前筛选为智能清单</Button>}{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>}
