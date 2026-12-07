@@ -44,3 +44,14 @@
 - 新增三项本地测试：36 条 100000 汉字备注合成记录分为两页；两个各18条记录的完整提交帧分两次拉取；单个30条记录的超预算帧明确 413；虚假 Content-Length 的流取消、8 MiB 边界、超限后全部持久记录逐字节不变（含已接受未确认回执）；空/伪造 bootstrap 锚点拒绝。TypeScript、架构检查、UI parity 静态门禁、539 常规及 164 本地/容量测试全部通过，Deno cached check 与生产构建通过（主包体积既有警告）。
 - 上轮 WebKit 日期重载失败：测试新增持久化日期断言以及真实可见日期文字等待，避免把详情进入动画中的 innerText 当作最终显示；未更改产品控件或动画。综合结果以本轮最终执行记录为准。
 - 本轮综合最终记录：独立 Chromium/WebKit IndexedDB planning UI 1/1 通过；PG 新建/升级基线与数据库业务专项通过，Chromium 完整 UI 通过；WebKit 已越过上轮离线重载日期断言，但在 pg-integration.test.mjs:1933 的 Board target 下拉项点击超时（其他 option 拦截 pointer events），未完成综合退出门禁。保留失败，不强制点击或放宽断言。未重跑 Rust / Pages，不部署、不推送。V2 HEAD 2762e0d 未变。
+
+## A03 第二阶段：PostgreSQL 内部读取预算
+
+- 新增 `sync-byte-budget.sql`，由独立 fresh schema 生成器在原子建库事务内安装；历史已部署 migration 不修改，临时升级测试库在旧数据/回执差分通过后应用同一文件。新库/升级库的 bootstrap、bootstrap_page、pull、预算函数定义比较一致。
+- 数据库按 JSONB 文本实际字节（包含空格、分隔符、信封和续页 UUID 预留）累计 8 MiB，仅生成连续实体或完整帧，直到第一个超限项；最多生成返回项及一个超限候选，不先聚合全部候选实体。保留原 workspace SHARE 锁、成员/设备 generation 授权、head/floor、游标连续及快照头变更重启。旧无分页 bootstrap 仅允许一次不超过100实体且在预算内的完整快照（客户端实际使用 bootstrap-page），否则明确拒绝。
+- SQLSTATE TV301 经 Edge 适配为 HTTP 413，不当作 503 进行重试。客户端持久记录及已接受未确认回执保持不变。预算函数仅授权后端角色；SQL 与 TS 的 8 MiB 常量由实际数据库查询自动比较，不由文档同步。
+- 双数据库专项 `sh tests/v3/check-postgres.sh --budget-only` 通过：36条100000汉字备注和1清单，37个实体，首批27项，第二批10项，无重漏；两个18实体提交帧独立返回，第三个30实体超限帧前的合法前缀正常返回，随后明确TV301，历史/head不变。实际 service_role 网关、错误设备世代、非法成员、未授权角色权限及无分页旁路同时验证。SQL专项使用可回滚的直接合成提交记录，不表示正常业务写入已产生这些超限帧。
+- 本地新增数据库拒绝→HTTP→同步引擎端到端适配测试，断言一次请求、不自动重试且所有持久记录逐字节一致。539 常规、165 本地/容量、TS、Deno cached check、架构及 UI parity 静态门禁、生产构建通过（既有主包体积警告）。
+- 限制：当前仍须解码候选单个完整 JSONB 帧以判定大小，未限制 PostgreSQL 峰值内存或单个提交的写入大小。超限单帧仍会阻塞消费；后续采用同一 immutable cursor 下按实体序号分片并验证完整帧后原子发布，禁止用无条件跳过帧替代恢复。固定快照、总内存/暂存容量及清理策略尚待实现。未连接真实 Supabase/PostgREST；8 MiB 是项目预算，不是托管平台的保障。新协议与旧满页客户端不兼容，独立 V3 上线前同步部署，不修改 V2。
+- 补充专项：人为制造提交序列缺口必须报错，恢复后 floor 前的 pull 必须返回 reset-required；双库均通过。首快照页实际 PostgreSQL JSONB 文本 8,115,588 字节（8 MiB = 8,388,608 字节）。完整综合第一轮 Chromium/WebKit UI 均通过（含之前看板点击失败点），后续旧无分页网关断言因超过100实体明确拒绝而失败；已将该验收改为验证拒绝且逐页直接 RPC 聚合结果与客户端全量镜像严格相等，未放宽权限或数据相等断言。
+- 第二轮完整综合最终通过：真实临时 PostgreSQL + HTTP + 5 个 SQLite 设备、Chromium/WebKit UI、账户绑定/撤销、真实 PWA 入口、归档导入恢复、回执/墓碑/历史压缩；V3_PG_FIVE_DEVICE_OK cursor=204 rows=111，综合 1/1 通过。未重跑 Rust 与 Pages 专项，未连接真实云服务。V2 保持 2762e0d。

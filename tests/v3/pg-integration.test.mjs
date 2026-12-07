@@ -17,7 +17,7 @@ import {createSyncEngine} from '../../src/services/v3/sync-engine.ts';
 import {collectRetiredAttachments} from '../../server/v3/attachment-gc.ts';
 import {createAttachmentHandler} from '../../server/v3/attachment-handler.ts';
 import {createV3AttachmentTransport} from '../../src/services/v3/attachment-transport.ts';
-import {createSyncHandler,AccessDenied,InvalidDatabaseRequest} from '../../server/v3/handler.ts';
+import {createSyncHandler,AccessDenied,InvalidDatabaseRequest,SyncResponseTooLarge} from '../../server/v3/handler.ts';
 import {sqliteFixture} from './sqlite-fixture.mjs';
 const w='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002';
 const user=n=>'20000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -29,7 +29,7 @@ const q=v=>"'"+String(v).replaceAll("'","''")+"'";
 function sql(statement,backend=false){
  // Hard fence: the runner supplies only a newly-created private Unix socket.
  if(!/^\/tmp\/todo-v3-pg-fixture\.[A-Za-z0-9]+\/socket$/.test(process.env.PGHOST??'')||process.env.PGPORT!=='55439'||process.env.PGDATABASE!=='postgres')throw Error('private V3 database required');
- try{return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',(backend?'SET ROLE todo_v3_backend; ':'')+statement],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}catch(e){if(/device or membership unauthorized|unknown workspace|permission denied|attachment unavailable/.test(String(e.stderr)))throw new AccessDenied('forbidden');if(/\b22023\b/.test(String(e.stderr)))throw new InvalidDatabaseRequest(String(e.stderr));throw Error(String(e.stderr))}
+ try{return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',(backend?'SET ROLE todo_v3_backend; ':'')+statement],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}catch(e){if(/device or membership unauthorized|unknown workspace|permission denied|attachment unavailable/.test(String(e.stderr)))throw new AccessDenied('forbidden');if(/\bTV301\b/.test(String(e.stderr)))throw new SyncResponseTooLarge('sync response exceeds database budget');if(/\b22023\b/.test(String(e.stderr)))throw new InvalidDatabaseRequest(String(e.stderr));throw Error(String(e.stderr))}
 }
 const pgJson=(statement)=>JSON.parse(sql(statement,true));
 const gateway=(actor,action,payload)=>JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_sync_epoch2('+[actor,action,JSON.stringify(payload)].map(q).join(',')+'::jsonb)'));
@@ -2151,7 +2151,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const epochGateway=legacyGateway.replace('todo_v3_sync(','todo_v3_sync_epoch2(');
   for(const role of ['anon','authenticated'])assert.throws(()=>sql('SET ROLE '+role+'; '+epochGateway),/forbidden|permission denied/);
   assert.throws(()=>sql('SET ROLE service_role; '+legacyGateway),/forbidden|permission denied/);
-  assert.deepEqual(JSON.parse(sql('SET ROLE service_role; '+epochGateway)),final);
+  // Unpaged diagnostic RPC is now deliberately bounded. Preserve the
+  // direct service-role equality check by traversing the real paged RPC.
+  assert.ok(final.rows.length>100);
+  assert.throws(()=>sql('SET ROLE service_role; '+epochGateway),SyncResponseTooLarge);
+  let directAfter=null,directExpected=null;const directRows=[];
+  do{
+   const p=gateway(user(1),'bootstrap-page',{...ident(1),expected:directExpected,afterId:directAfter,limit:100});
+   assert.equal(p.status,'ok');assert.equal(p.cursor,final.cursor);
+   directRows.push(...p.rows);directExpected=p.cursor;directAfter=p.next;
+   if(directAfter!==null)assert.equal(directAfter,p.rows.at(-1).id);
+  }while(directAfter!==null);
+  assert.deepEqual({workspaceId:w,cursor:directExpected,rows:directRows},final);
   for(const route of ['connect-account','handshake','devices','revoke','push','schedule','bootstrap','bootstrap-page','pull','ack','attachment-upload','attachment-download','epoch3-push']){
    const response=await fetch(url.href+'/'+route,{method:'POST',headers:{authorization:'Bearer one','content-type':'application/json'},body:JSON.stringify({...ident(1),cursor:final.cursor})});
    assert.equal(response.status,426,route);assert.deepEqual(await response.json(),{error:'client-upgrade-required'});

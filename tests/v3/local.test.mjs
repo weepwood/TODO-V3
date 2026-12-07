@@ -3013,3 +3013,18 @@ test('short bootstrap pages still reject empty and forged continuation anchors',
   await assert.rejects(transport.bootstrap(),/invalid bootstrap continuation/);
  }
 });
+
+test('database byte-budget rejection is a nonretryable HTTP 413 and retains the exact outbox',()=>use(async(repo,store)=>{
+ const {createSyncHandler,SyncResponseTooLarge}=await import('../../server/v3/handler.ts');
+ const {createV3Transport,SyncTransportError}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const request=await repo.execute(op(15200),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Awaiting bounded frame'}},at);
+ await repo.receiveReceipt(ack(request,'1','2'));
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const before=await snapshot();
+ let calls=0;
+ const handler=createSyncHandler({async pull(){calls++;throw new SyncResponseTooLarge('database limit')}},async()=>id(999));
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',(input,init)=>handler(new Request(input,init)));
+ await assert.rejects(createSyncEngine(repo,transport).sync(),e=>e instanceof SyncTransportError&&e.status===413&&!e.retryable);
+ assert.equal(calls,1);assert.deepEqual(await snapshot(),before);
+}));

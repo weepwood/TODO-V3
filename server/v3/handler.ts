@@ -20,6 +20,7 @@ export interface SyncDatabase{
 }
 export class AccessDenied extends Error{}
 export class InvalidDatabaseRequest extends Error{}
+export class SyncResponseTooLarge extends Error{}
 // Select only a contiguous prefix. A commit is indivisible; a nonempty
 // page can never become an empty successful page that stalls its cursor.
 function prefixWithinBudget<T>(items:T[],envelope:unknown):T[]{
@@ -113,6 +114,6 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
    const result=await call();
    const bounded=route==='bootstrap-page'?bootstrapPageResponse(result as BootstrapPage):route==='pull'?pullResponse(result as Pull):result;
    return bounded===null?oversized():json(bounded);
-  }catch(e){return e instanceof AccessDenied?json({error:'forbidden'},403):e instanceof InvalidDatabaseRequest?json({error:'invalid-request'},400):json({error:'sync-unavailable'},503)}
+  }catch(e){return e instanceof SyncResponseTooLarge?oversized():e instanceof AccessDenied?json({error:'forbidden'},403):e instanceof InvalidDatabaseRequest?json({error:'invalid-request'},400):json({error:'sync-unavailable'},503)}
  };
 }

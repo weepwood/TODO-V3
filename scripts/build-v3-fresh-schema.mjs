@@ -2,7 +2,7 @@
 // Never execute automatically; emit an auditable, single-transaction SQL artifact.
 import {readFileSync} from 'node:fs';
 const root=new URL('../supabase/schema/v3/',import.meta.url);
-const steps=['core.sql','backend-role.sql','edge-gateway.sql','sync-epoch2-gateway.sql'];
+const steps=['core.sql','backend-role.sql','edge-gateway.sql','sync-epoch2-gateway.sql','sync-byte-budget.sql'];
 function body(file){
  const lines=readFileSync(new URL(file,root),'utf8').replace(/\r\n/g,'\n').trim().split('\n');
  const begin=lines.indexOf('BEGIN;'),end=lines.lastIndexOf('COMMIT;');
