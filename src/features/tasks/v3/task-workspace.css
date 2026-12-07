@@ -92,3 +92,9 @@
 .v3-shell .v3-capture-chips>span{display:inline-flex;align-items:center;gap:4px;border-radius:var(--radius-small);background:var(--active);color:var(--accent-text);padding:3px 6px;max-width:100%}
 .v3-shell .v3-capture-preview>.text-link{flex:none;white-space:nowrap}
 @media(max-width:860px),(pointer:coarse){.v3-shell .v3-capture-preview{align-items:center}.v3-shell .v3-capture-preview>.text-link{min-height:44px}}
+
+/* Selection bar stays available during page scrolling; counts include hidden
+   selections explicitly. No floating layer intercepts list row gestures. */
+.v3-shell .v3-bulk-bar[data-has-selection=true]{position:sticky;top:0;z-index:3;box-shadow:0 2px 8px color-mix(in srgb,var(--text) 5%,transparent);border-radius:var(--radius-control);gap:6px}
+.v3-shell .v3-bulk-bar[data-has-selection=true]>[role=status]{font-variant-numeric:tabular-nums;font-size:var(--font-caption);color:var(--accent-text)}
+@media(max-width:860px){.v3-shell .v3-bulk-bar[data-has-selection=true]{position:static}.v3-shell .v3-bulk-bar[data-has-selection=true]>[role=status]{flex-basis:100%;order:-1}}
