@@ -29,7 +29,7 @@ const q=v=>"'"+String(v).replaceAll("'","''")+"'";
 function sql(statement,backend=false){
  // Hard fence: the runner supplies only a newly-created private Unix socket.
  if(!/^\/tmp\/todo-v3-pg-fixture\.[A-Za-z0-9]+\/socket$/.test(process.env.PGHOST??'')||process.env.PGPORT!=='55439'||process.env.PGDATABASE!=='postgres')throw Error('private V3 database required');
- try{return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',(backend?'SET ROLE todo_v3_backend; ':'')+statement],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}catch(e){if(/device or membership unauthorized|unknown workspace|permission denied|attachment unavailable/.test(String(e.stderr)))throw new AccessDenied('forbidden');if(/\bTV301\b/.test(String(e.stderr)))throw new SyncResponseTooLarge('sync response exceeds database budget');if(/\b22023\b/.test(String(e.stderr)))throw new InvalidDatabaseRequest(String(e.stderr));throw Error(String(e.stderr))}
+ try{return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',(backend?'SET ROLE todo_v3_backend; ':'')+statement],{encoding:'utf8',maxBuffer:12*1024*1024,stdio:['ignore','pipe','pipe']}).trim()}catch(e){if(/device or membership unauthorized|unknown workspace|permission denied|attachment unavailable/.test(String(e.stderr)))throw new AccessDenied('forbidden');if(/\bTV301\b/.test(String(e.stderr)))throw new SyncResponseTooLarge('sync response exceeds database budget');if(/\b22023\b/.test(String(e.stderr)))throw new InvalidDatabaseRequest(String(e.stderr));throw Error(String(e.stderr))}
 }
 const pgJson=(statement)=>JSON.parse(sql(statement,true));
 const gateway=(actor,action,payload)=>JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_sync_epoch2('+[actor,action,JSON.stringify(payload)].map(q).join(',')+'::jsonb)'));
@@ -43,7 +43,8 @@ const db={
  async bootstrap(actor,s){return gateway(actor,'bootstrap',s)},
  async push(actor,o){try{return gateway(actor,'push',o)}catch(e){if(!(e instanceof AccessDenied))console.error('synthetic command error',o.command.type,String(e.message));throw e}},
  async ack(actor,s,cursor){gateway(actor,'ack',{...s,cursor})},
- async pull(actor,s,cursor,limit){return gateway(actor,'pull',{...s,cursor,limit})}
+ async pull(actor,s,cursor,limit){return gateway(actor,'pull',{...s,cursor,limit})},
+ async commitFragment(actor,s,cursor,offset){return JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_commit_fragment_epoch2('+q(actor)+','+q(JSON.stringify({...s,cursor,offset}))+'::jsonb)'))}
 };
 const ident=(n,space=w)=>({workspaceId:space,deviceId:dev(n),generation:'1'});
 // A previously rendered footer may still say zero before React observes a new
@@ -2843,4 +2844,39 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   }
   console.log('V3_PG_FIVE_DEVICE_OK cursor='+final.cursor+' rows='+final.rows.length);
  }finally{if(appDist)rmSync(appDist,{recursive:true,force:true});for(const b of browsers)await b.browser.close();for(const s of stores)s.destroy();await new Promise(r=>http.close(r))}
+});
+
+test('large immutable commit crosses PostgreSQL RPC, HTTP handler and atomic SQLite application',async()=>{
+ const {SYNC_RESPONSE_BYTES}=await import('../../src/core/v3/sync-budget.ts');
+ const space='10000000-0000-4000-8000-000000099003',actor=user(1),device=dev(99);
+ const scope={workspaceId:space,deviceId:device,generation:'1'};
+ gateway(actor,'handshake',{protocolVersion:1,workspaceId:space,deviceId:device,createWorkspace:true});
+ const handler=createSyncHandler(db,async()=>actor);
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),pages=[];
+  const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+   const response=await handler(new Request(input,init));
+   const size=(await response.clone().arrayBuffer()).byteLength;
+   assert.ok(size<=SYNC_RESPONSE_BYTES);
+   if(String(input).endsWith('commit-fragment')){
+    const part=await response.clone().json();pages.push({offset:part.offset,next:part.next,size});
+    assert.equal((await repo.syncState()).cursor,'0');
+    assert.equal((await repo.list()).length,1);
+   }
+   return response;
+  });
+  const initial=await transport.bootstrap();assert.equal(initial.rows.length,1);await repo.bootstrap(initial);
+  const listId=initial.rows[0].id;
+  // Direct synthetic frame generation avoids sending huge SQL arguments.
+  sql("INSERT INTO todo_v3.entity_ids SELECT "+q(space)+",('40000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'task' FROM generate_series(99001,99030) i; "+
+   "INSERT INTO todo_v3.tasks(workspace_id,id,list_id,title,notes,priority,status,created_at,updated_at) SELECT "+q(space)+",id,"+q(listId)+",'large fragment fixture',repeat('汉',100000),0,'pending',date_trunc('milliseconds',now()),date_trunc('milliseconds',now()) FROM todo_v3.entity_ids WHERE workspace_id="+q(space)+" AND kind='task'; "+
+   "INSERT INTO todo_v3.commits SELECT "+q(space)+",1,jsonb_agg(todo_v3.task_json(t) ORDER BY id) FROM todo_v3.tasks t WHERE workspace_id="+q(space)+"; UPDATE todo_v3.workspaces SET head=1 WHERE id="+q(space));
+  await createSyncEngine(repo,transport).sync();
+  assert.ok(pages.length>1);assert.equal(pages[0].offset,0);assert.equal(pages.at(-1).next,null);
+  for(let i=1;i<pages.length;i++)assert.equal(pages[i].offset,pages[i-1].next);
+  assert.equal((await repo.syncState()).cursor,'1');
+  const local=await repo.list(),remote=await transport.bootstrap();assert.equal(local.length,31);assert.deepEqual([...local].sort((a,b)=>a.id.localeCompare(b.id)),[...remote.rows].sort((a,b)=>a.id.localeCompare(b.id)));
+  console.log('V3_LARGE_COMMIT_RPC_HTTP_SQLITE_OK '+JSON.stringify(pages));
+ }finally{store.destroy()}
 });

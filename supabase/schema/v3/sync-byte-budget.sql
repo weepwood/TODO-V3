@@ -29,6 +29,10 @@ BEGIN
  END LOOP;
  RETURN jsonb_build_object('status','ok','workspaceId',w,'cursor',h::text,'rows',to_jsonb(items),'next',CASE WHEN more THEN next_id ELSE NULL END);
 END $$;
+-- Bound a complete reassembled frame separately from each network response.
+CREATE FUNCTION todo_v3.sync_frame_bytes() RETURNS integer LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path='' AS $$ SELECT 67108864 $$;
+REVOKE EXECUTE ON FUNCTION todo_v3.sync_frame_bytes() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.sync_frame_bytes() TO todo_v3_backend;
 CREATE OR REPLACE FUNCTION todo_v3.pull(actor uuid,w uuid,d uuid,g bigint,after_cursor bigint,page_size integer) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE h bigint; f bigint; items jsonb[]:='{}'; entry record; body jsonb; bytes integer; n integer; last_cursor bigint;
 BEGIN
@@ -45,7 +49,10 @@ BEGIN
   body:=jsonb_build_object('workspaceId',w,'from',last_cursor::text,'to',entry.cursor::text,'changes',entry.changes);
   n:=octet_length(body::text)+CASE WHEN cardinality(items)>0 THEN 2 ELSE 0 END;
   IF bytes+n>todo_v3.sync_response_bytes() THEN
-   IF cardinality(items)=0 THEN RAISE EXCEPTION 'sync-response-too-large' USING ERRCODE='TV301';END IF;
+   IF cardinality(items)=0 THEN
+    IF n>todo_v3.sync_frame_bytes() THEN RAISE EXCEPTION 'sync-response-too-large' USING ERRCODE='TV301';END IF;
+    RETURN jsonb_build_object('status','fragment-required','head',h::text,'from',last_cursor::text,'to',entry.cursor::text,'total',jsonb_array_length(entry.changes),'fingerprint',encode(sha256(convert_to(entry.changes::text,'UTF8')),'hex'));
+   END IF;
    EXIT;
   END IF;
   items:=array_append(items,body);bytes:=bytes+n;last_cursor:=entry.cursor;

@@ -55,3 +55,13 @@
 - 限制：当前仍须解码候选单个完整 JSONB 帧以判定大小，未限制 PostgreSQL 峰值内存或单个提交的写入大小。超限单帧仍会阻塞消费；后续采用同一 immutable cursor 下按实体序号分片并验证完整帧后原子发布，禁止用无条件跳过帧替代恢复。固定快照、总内存/暂存容量及清理策略尚待实现。未连接真实 Supabase/PostgREST；8 MiB 是项目预算，不是托管平台的保障。新协议与旧满页客户端不兼容，独立 V3 上线前同步部署，不修改 V2。
 - 补充专项：人为制造提交序列缺口必须报错，恢复后 floor 前的 pull 必须返回 reset-required；双库均通过。首快照页实际 PostgreSQL JSONB 文本 8,115,588 字节（8 MiB = 8,388,608 字节）。完整综合第一轮 Chromium/WebKit UI 均通过（含之前看板点击失败点），后续旧无分页网关断言因超过100实体明确拒绝而失败；已将该验收改为验证拒绝且逐页直接 RPC 聚合结果与客户端全量镜像严格相等，未放宽权限或数据相等断言。
 - 第二轮完整综合最终通过：真实临时 PostgreSQL + HTTP + 5 个 SQLite 设备、Chromium/WebKit UI、账户绑定/撤销、真实 PWA 入口、归档导入恢复、回执/墓碑/历史压缩；V3_PG_FIVE_DEVICE_OK cursor=204 rows=111，综合 1/1 通过。未重跑 Rust 与 Pages 专项，未连接真实云服务。V2 保持 2762e0d。
+
+## A03 第三阶段：大提交帧分片与原子恢复
+
+- 保留 8 MiB 单响应预算；独立新库增加 64 MiB 完整帧 JSON 字节预算（SQL/TS 常量实际查询比较），普通 pull 继续返回完整连续帧；若首个待取帧超过单响应预算但未超过完整帧预算，返回 fragment-required manifest，含 from/to、head、total、服务端 SHA-256 指纹。先前可返回的连续完整帧仍优先返回。超过完整帧预算明确 TV301/413，不跳过历史。
+- 新增 `sync-commit-fragment.sql`，通过 service_role 专用 SECURITY INVOKER RPC `public.todo_v3_commit_fragment_epoch2` 读取同一 workspace、cursor 下按实体数组序号的有界连续前缀。每次重新校验成员与设备 generation，并使用原 workspace SHARE 锁；返回最多100项且 JSONB 文本不超过8 MiB，未授权角色无执行权限。独立新建与临时升级 fixture 安装同一文件，历史迁移及原网关函数保持不变。压缩到该游标之后则返回 reset-required；非法 offset/缺失提交拒绝。
+- 客户端验证 manifest、作用域、连续游标、offset/next、总行数、指纹一致性、head 单调、实体合法性、重复 ID 和累计字节；完整帧走原有 validateCommit/receiveCommit 本地事务，未收齐时不写入 confirmed/view、索引、cursor、回执或 outbox。断网后从该帧起始重新下载，不承诺跨重启的分片断点续传。fingerprint 是服务端完整 JSONB 指纹的跨分片一致性标识；客户端并未对 PostgreSQL 序列化字节独立重算 SHA-256，不能声称端到端加密或独立密码学内容证明。
+- SQL 新建库/升级库验证：30条100000汉字备注的合成帧从 manifest 多页重建与原始 JSONB 完全相等，非法 offset、压缩重置、错误设备世代、角色权限及旧分页/缺口边界通过。新增独立真实临时 PG RPC→HTTP handler→SQLite 测试：27/3 个实体，响应 8,114,642 / 901,829 字节，收齐前 cursor=0、仅初始清单，收齐后 cursor=1，31个实体与权威快照逐条相等。复现 `sh tests/v3/check-postgres.sh --fragment-only`；合成帧通过直接 SQL 构造，不代表真实业务写入吞吐测量。
+- 新增三个本地专项：中途失败、指纹不一致、分片 gap/duplicate、注入事务失败后所有 KV 记录逐字节不变，恢复后成功消费已接受回执且只 ack 完整游标；分片期间历史压缩及非法请求；单响应均有界但累计225条长备注超64 MiB时拒绝且全部记录不变。首轮 Deno 检查捕获新 RPC 适配漏传 actor/方法，修正后 Deno cached check 通过。539 常规、167本地/容量（后新增累计预算专项单独通过）、类型、架构、UI parity 静态门禁和生产构建通过，既有主包警告。
+- 仍待解决：64 MiB 为项目初始 JSON 字节阈值，不是客户端堆内存上限，也不是 Supabase 平台保证；目前完整帧仍在内存中组装，数据库仍需解码并序列化完整 JSONB 以算指纹，单实体超过8 MiB或单帧超过64 MiB仍需后续更严格的写入边界、持久化暂存/流式协议。固定快照、整库初始化总容量和跨崩溃断点仍未实现。旧客户端不能识别新 manifest，独立 V3 预上线客户端/服务端需配套升级。未操作真实云服务、V2、正式数据或部署。
+- 最终回归：完整本地与容量测试 168/168；完整临时 PostgreSQL 综合 2/2（包含原五设备、Chromium/WebKit UI、PWA 离线、归档恢复、权限及新增大帧链路）通过。原五设备最终 cursor=204、111实体；新大帧测试两次响应均在预算内。未重跑 Rust/Pages，未连接正式 Supabase；V2 仍为 2762e0d。

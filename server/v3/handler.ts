@@ -5,7 +5,7 @@ import {readSyncEpochRoute,SYNC_UPGRADE_REQUIRED} from '../../src/core/v3/sync-e
 import {exact,uuid,counter,validateOperation} from '../../src/core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,Cursor,EntityId,Operation,Receipt} from '../../src/core/v3/contracts.ts';
 import {checkScope} from '../../src/services/v3/transport.ts';
-import type {Scope,Pull,HandshakeRequest,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../src/services/v3/transport.ts';
+import type {Scope,PullResponse,CommitFragment,HandshakeRequest,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../src/services/v3/transport.ts';
 export interface SyncDatabase{
  devices(actor:string,scope:Scope,afterId:string|null,limit:number):Promise<DevicePage>;
  schedule(actor:string,scope:Scope):Promise<ScheduleResult>;
@@ -15,7 +15,8 @@ export interface SyncDatabase{
  bootstrap(actor:string,scope:Scope):Promise<Bootstrap>;
  bootstrapPage(actor:string,scope:Scope,expected:Cursor|null,afterId:EntityId|null,limit:number):Promise<BootstrapPage>;
  push(actor:string,operation:Operation):Promise<Receipt>;
- pull(actor:string,scope:Scope,cursor:Cursor,limit:number):Promise<Pull>;
+ pull(actor:string,scope:Scope,cursor:Cursor,limit:number):Promise<PullResponse>;
+ commitFragment(actor:string,scope:Scope,cursor:Cursor,offset:number):Promise<CommitFragment>;
  ack(actor:string,scope:Scope,cursor:Cursor):Promise<void>;
 }
 export class AccessDenied extends Error{}
@@ -46,7 +47,7 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
   if(!rows.length)return null;
   return {...page,rows,next:rows.length<page.rows.length?rows[rows.length-1].id:page.next};
  };
- const pullResponse=(page:Pull)=>{
+ const pullResponse=(page:PullResponse)=>{
   if(page.status!=='ok'||!page.commits.length)return page;
   const commits=prefixWithinBudget(page.commits,{...page,commits:[]});
   return commits.length?{...page,commits}:null;
@@ -102,6 +103,12 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
     if(!exact(input,['workspaceId','deviceId','generation','cursor']))throw Error('invalid acknowledgement');
     const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);
     const cursor=counter(input.cursor,'cursor');call=async()=>{await db.ack(actor,scope,cursor);return {ok:true}};
+   }else if(route==='commit-fragment'){
+    if(!exact(input,['workspaceId','deviceId','generation','cursor','offset']))throw Error('invalid fragment request');
+    const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);
+    const cursor=counter(input.cursor,'cursor'),offset=input.offset;
+    if(typeof offset!=='number'||!Number.isInteger(offset)||offset<0||offset>=1000)throw Error('invalid fragment offset');
+    call=()=>db.commitFragment(actor,scope,cursor,offset);
    }else if(route==='pull'){
     if(!exact(input,['workspaceId','deviceId','generation','cursor','limit']))throw Error('invalid pull');
     const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);
@@ -112,7 +119,7 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
   }catch{return json({error:'invalid-request'},400)}
   try{
    const result=await call();
-   const bounded=route==='bootstrap-page'?bootstrapPageResponse(result as BootstrapPage):route==='pull'?pullResponse(result as Pull):result;
+   const bounded=route==='bootstrap-page'?bootstrapPageResponse(result as BootstrapPage):route==='pull'?pullResponse(result as PullResponse):result;
    return bounded===null?oversized():json(bounded);
   }catch(e){return e instanceof SyncResponseTooLarge?oversized():e instanceof AccessDenied?json({error:'forbidden'},403):e instanceof InvalidDatabaseRequest?json({error:'invalid-request'},400):json({error:'sync-unavailable'},503)}
  };

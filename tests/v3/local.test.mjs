@@ -3028,3 +3028,78 @@ test('database byte-budget rejection is a nonretryable HTTP 413 and retains the 
  await assert.rejects(createSyncEngine(repo,transport).sync(),e=>e instanceof SyncTransportError&&e.status===413&&!e.retryable);
  assert.equal(calls,1);assert.deepEqual(await snapshot(),before);
 }));
+
+test('large commit fragments reassemble atomically; interruption, corruption and disk rollback preserve outbox',()=>use(async(repo,store)=>{
+ const {createSyncHandler}=await import('../../server/v3/handler.ts');
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const {SYNC_RESPONSE_BYTES}=await import('../../src/core/v3/sync-budget.ts');
+ const req=await repo.execute(op(15300),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Awaiting frame'}},at);
+ await repo.receiveReceipt(ack(req,'1','2'));
+ const changes=[{...task,revision:'2',title:'Awaiting frame'},...Array.from({length:30},(_,i)=>({...task,id:id(15301+i),notes:'汉'.repeat(100000)}))];
+ const frame={workspaceId:w,from:'0',to:'1',changes},manifest={status:'fragment-required',head:'1',from:'0',to:'1',total:changes.length,fingerprint:'a'.repeat(64)};
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const before=await snapshot();
+ let mode='interrupted',offsets=[],acks=[];
+ const handler=createSyncHandler({
+  async pull(actor,s,cursor){return cursor==='0'?manifest:{status:'ok',head:'1',commits:[]}},
+  async commitFragment(actor,s,cursor,offset){
+   offsets.push(offset);assert.deepEqual(await snapshot(),before);
+   if(offset>0&&mode==='interrupted')throw Error('connection lost');
+   const rows=changes.slice(offset,offset+16),next=offset+rows.length;
+   return {status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:changes.length,fingerprint:offset>0&&mode==='fingerprint'?'b'.repeat(64):manifest.fingerprint,offset,next:mode==='gap'?next+1:next===changes.length?null:next,changes:offset>0&&mode==='duplicate'?[changes[0],...rows.slice(1)]:rows};
+  },
+  async ack(actor,s,cursor){acks.push(cursor)}
+ },async()=>id(999));
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const response=await handler(new Request(input,init));assert.ok((await response.clone().arrayBuffer()).byteLength<=SYNC_RESPONSE_BYTES);return response;
+ });
+ const engine=createSyncEngine(repo,transport,{sleep:async()=>{}});
+ await assert.rejects(engine.sync(),/503/);assert.deepEqual(await snapshot(),before);assert.deepEqual(acks,[]);
+ for(const bad of ['fingerprint','gap','duplicate']){
+  mode=bad;await assert.rejects(engine.sync(),/invalid commit fragment|invalid fragment continuation|duplicate change/);assert.deepEqual(await snapshot(),before);assert.deepEqual(acks,[]);
+ }
+ mode='ok';store.failNext();await assert.rejects(engine.sync(),/injected/);assert.deepEqual(await snapshot(),before);
+ offsets=[];await engine.sync();assert.deepEqual(offsets,[0,16]);assert.deepEqual(acks,['1']);
+ assert.equal((await repo.syncState()).pendingCount,0);assert.equal((await repo.syncState()).cursor,'1');
+ for(const row of frame.changes)assert.deepEqual(await repo.find(row.id),row);
+}));
+
+test('fragment compaction resets instead of publishing a partial frame, and rejects invalid requests',async()=>{
+ const {createSyncHandler}=await import('../../server/v3/handler.ts');
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ let calls=0;
+ const manifest={status:'fragment-required',head:'1',from:'0',to:'1',total:2,fingerprint:'a'.repeat(64)};
+ const handler=createSyncHandler({
+  async pull(){return manifest},
+  async commitFragment(actor,s,cursor,offset){calls++;return offset?{status:'reset-required',head:'2'}:{status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:2,fingerprint:manifest.fingerprint,offset:0,next:1,changes:[task]}}
+ },async()=>id(999));
+ const base=new URL('https://fixture.invalid/v3/sync');
+ const transport=createV3Transport(base,scope,async()=>'fixture',(input,init)=>handler(new Request(input,init)));
+ assert.deepEqual(await transport.pull('0',50),{status:'reset-required',head:'2'});assert.equal(calls,2);
+ for(const offset of [-1,1000,1.5,'0']){
+  const r=await handler(new Request(base.href+'/epoch2-commit-fragment',{method:'POST',headers:{authorization:'Bearer fixture'},body:JSON.stringify({...scope,cursor:'0',offset})}));assert.equal(r.status,400);
+ }
+ assert.equal(calls,2);
+});
+
+test('fragment assembly has a total byte budget in addition to per-response limits',()=>use(async(repo,store)=>{
+ const {createV3Transport,SyncTransportError}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,jsonBytes}=await import('../../src/core/v3/sync-budget.ts');
+ const notes='汉'.repeat(100000),total=225,manifest={status:'fragment-required',head:'1',from:'0',to:'1',total,fingerprint:'a'.repeat(64)};
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const before=await snapshot();let parts=0,served=0;
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  if(String(input).endsWith('epoch2-pull'))return new Response(JSON.stringify(manifest));
+  assert.ok(String(input).endsWith('epoch2-commit-fragment'));
+  const {offset}=JSON.parse(init.body),length=Math.min(20,total-offset),next=offset+length;
+  const changes=Array.from({length},(_,i)=>({...task,id:id(16000+offset+i),notes}));
+  const reply={status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total,fingerprint:manifest.fingerprint,offset,next:next===total?null:next,changes};
+  assert.ok(jsonBytes(reply)<SYNC_RESPONSE_BYTES);
+  served+=changes.reduce((n,r)=>n+jsonBytes(r),0);parts++;
+  return new Response(JSON.stringify(reply));
+ });
+ await assert.rejects(createSyncEngine(repo,transport).sync(),e=>e instanceof SyncTransportError&&e.status===413&&!e.retryable);
+ assert.ok(served>SYNC_FRAME_BYTES);assert.equal(parts,12);assert.deepEqual(await snapshot(),before);
+}));

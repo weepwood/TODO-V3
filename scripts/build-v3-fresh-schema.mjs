@@ -2,7 +2,7 @@
 // Never execute automatically; emit an auditable, single-transaction SQL artifact.
 import {readFileSync} from 'node:fs';
 const root=new URL('../supabase/schema/v3/',import.meta.url);
-const steps=['core.sql','backend-role.sql','edge-gateway.sql','sync-epoch2-gateway.sql','sync-byte-budget.sql'];
+const steps=['core.sql','backend-role.sql','edge-gateway.sql','sync-epoch2-gateway.sql','sync-byte-budget.sql','sync-commit-fragment.sql'];
 function body(file){
  const lines=readFileSync(new URL(file,root),'utf8').replace(/\r\n/g,'\n').trim().split('\n');
  const begin=lines.indexOf('BEGIN;'),end=lines.lastIndexOf('COMMIT;');
@@ -14,6 +14,7 @@ const guard=`DO $$ BEGIN
  OR to_regclass('public.todo_workspaces') IS NOT NULL
  OR to_regprocedure('public.todo_v3_sync(uuid,text,jsonb)') IS NOT NULL
  OR to_regprocedure('public.todo_v3_sync_epoch2(uuid,text,jsonb)') IS NOT NULL
+ OR to_regprocedure('public.todo_v3_commit_fragment_epoch2(uuid,jsonb)') IS NOT NULL
  THEN RAISE EXCEPTION 'independent empty V3 database required';END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='todo_v3_backend') THEN
   CREATE ROLE todo_v3_backend NOLOGIN NOBYPASSRLS NOINHERIT NOCREATEDB NOCREATEROLE;
