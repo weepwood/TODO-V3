@@ -2,7 +2,7 @@ import type {UiPreferences} from './ui-preferences.ts';
 import type {EntityId,Priority,TaskInitial,Command,LeafCommand} from '../../../core/v3/contracts.ts';
 import {uuid,pointsValue,transactionCommand,validateCommand,TRANSACTION_LIMIT} from '../../../core/v3/contracts.ts';
 import type {TransactionMember} from '../../../core/v3/contracts.ts';
-import {previewCapture} from '../../../core/v3/capture.ts';
+import {previewCapture,parseSingleCapture} from '../../../core/v3/capture.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
 import {shiftDay,uniqueWallInstant} from '../../../core/v3/planning.ts';
 export const TASK_DEFAULTS_KEY='todo-v3-task-defaults-v1';
@@ -26,7 +26,8 @@ export function captureDefaultFields(storage:UiPreferences,listId:EntityId,today
  return {priority:v.priority,initial:{durationMinutes:v.duration,points:v.points,startDate:date,...(v.sectionId?{sectionId:v.sectionId}:{})}};
 }
 
-export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:string,id:EntityId,title:string,newId:()=>EntityId,now=Date.now(),context?:{today?:boolean;tagId?:EntityId;priority?:Priority}):Command{
+export type CaptureContext={today?:boolean;tagId?:EntityId;priority?:Priority};
+export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:string,id:EntityId,title:string,newId:()=>EntityId,now=Date.now(),context?:CaptureContext):Command{
  const task:LeafCommand={type:'task.create',id,listId,title,notes:'',...captureDefaultFields(storage,listId,today)};
  if(context?.today||context?.tagId){
   if(context.today&&!civilDay(today))throw Error('无效录入日期');
@@ -41,15 +42,28 @@ export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:s
  return transactionCommand([task,{type:'reminder.create',id:newId(),taskId:id,when:{kind:'instant',timestamp:new Date(stamp).toISOString()}}]);
 }
 
-export function parsedCapturePreview(storage:UiPreferences,listId:EntityId,today:string,text:string,now=Date.now()){
+function resolveParsedCapture(storage:UiPreferences,listId:EntityId,today:string,p:ReturnType<typeof parseSingleCapture>,now:number,context?:CaptureContext){
  const defaults=readCaptureDefaults(storage)[listId],base=captureDefaultFields(storage,listId,today);
- const rows=previewCapture(text,today).map(row=>{
-  const p=row.parsed,day=p.date||base.initial?.startDate||null;
-  const stamp=day&&defaults?.reminderTime?uniqueWallInstant(day,defaults.reminderTime):null;
-  const initial:TaskInitial={durationMinutes:base.initial?.durationMinutes??30,points:p.points??base.initial?.points??0,startDate:p.time?null:day,...(base.initial?.sectionId?{sectionId:base.initial.sectionId}:{}),...(day&&p.time?{start:{kind:'floating',dateTime:day+'T'+p.time}}:{})};
-  const reminder=stamp!==null&&stamp>now?new Date(stamp).toISOString():null;
-  return {...row,initial,priority:p.priority||base.priority,reminder};
- });
+ const day=p.date||(context?.today?today:base.initial?.startDate)||null;
+ const stamp=day&&defaults?.reminderTime?uniqueWallInstant(day,defaults.reminderTime):null;
+ const initial:TaskInitial={durationMinutes:base.initial?.durationMinutes??30,points:p.points??base.initial?.points??0,startDate:p.time?null:day,...(base.initial?.sectionId?{sectionId:base.initial.sectionId}:{}),...(context?.tagId?{tagIds:[context.tagId]}:{}),...(day&&p.time?{start:{kind:'floating',dateTime:day+'T'+p.time}}:{})};
+ const reminder=stamp!==null&&stamp>now?new Date(stamp).toISOString():null;
+ return {initial,priority:p.priority||(context?.priority??base.priority),reminder};
+}
+export function singleCapturePreview(storage:UiPreferences,listId:EntityId,today:string,text:string,now=Date.now(),context?:CaptureContext){
+ const parsed=parseSingleCapture(text,today);
+ if(!parsed.date&&!parsed.time&&!parsed.priority&&parsed.points===undefined)return null;
+ const resolved=resolveParsedCapture(storage,listId,today,parsed,now,context);
+ return {parsed,...resolved,error:!parsed.title||parsed.title.length>1000?'识别后标题为空或超出长度，请修改或按原文创建':parsed.date&&!civilDay(parsed.date)?'识别日期超出范围，请修改或按原文创建':''};
+}
+export function singleCaptureCommand(listId:EntityId,id:EntityId,preview:NonNullable<ReturnType<typeof singleCapturePreview>>,newId:()=>EntityId):Command{
+ if(preview.error)throw Error(preview.error);
+ const task:LeafCommand={type:'task.create',id,listId,title:preview.parsed.title,notes:'',priority:preview.priority,initial:preview.initial};
+ validateCommand(task);
+ return preview.reminder?transactionCommand([task,{type:'reminder.create',id:newId(),taskId:id,when:{kind:'instant',timestamp:preview.reminder}}]):task;
+}
+export function parsedCapturePreview(storage:UiPreferences,listId:EntityId,today:string,text:string,now=Date.now()){
+ const rows=previewCapture(text,today).map(row=>({...row,...resolveParsedCapture(storage,listId,today,row.parsed,now)}));
  const count=rows.reduce((n,r)=>n+1+Number(r.reminder!==null),0);
  if(count>TRANSACTION_LIMIT)throw Error('每批最多50条记录（含默认提醒），请减少任务数量');
  return rows;

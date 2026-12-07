@@ -3806,3 +3806,34 @@ test('contextual capture preserves list defaults while honoring today, tag and a
  const empty=captureTaskCommand(memoryPreferences(),list.id,'2026-12-05',tid,'Today',()=>id(28903),now,{today:true});
  assert.equal(empty.initial.startDate,'2026-12-05');assert.equal(empty.initial.durationMinutes,30);
 });
+
+test('single capture uses the existing parser, explicit context precedence and literal fallback',()=>use(async(repo,store)=>{
+ const {singleCapturePreview,singleCaptureCommand,captureTaskCommand,saveCaptureDefaults}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const prefs=memoryPreferences(),today='2026-12-05',now=Date.parse('2026-12-04T00:00:00.000Z');
+ const tag={kind:'tag',id:id(28920),workspaceId:w,revision:'1',name:'Capture'};
+ const group={kind:'section',id:id(28921),workspaceId:w,revision:'1',name:'Capture group',listId:list.id};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,tag,group]});
+ saveCaptureDefaults(prefs,list.id,{duration:45,priority:1,points:7,date:'tomorrow',sectionId:group.id,reminderTime:'20:00'});
+ const ctx={today:true,tagId:tag.id,priority:2};
+ const p=singleCapturePreview(prefs,list.id,today,'明天下午3点整理项目文档 !3 积分2',now,ctx);
+ assert.equal(p.error,'');assert.equal(p.parsed.title,'整理项目文档');assert.equal(p.priority,3);
+ assert.deepEqual(p.initial,{durationMinutes:45,points:2,startDate:null,sectionId:group.id,tagIds:[tag.id],start:{kind:'floating',dateTime:'2026-12-06T15:00'}});
+ assert.ok(p.reminder);
+ const c=singleCaptureCommand(list.id,id(28922),p,()=>id(28923));
+ assert.equal(c.type,'transaction.apply');
+ store.failNext();await assert.rejects(repo.execute(op(28922),c,at),/injected/);assert.equal(await repo.find(id(28922)),undefined);assert.equal(await repo.find(id(28923)),undefined);
+ await repo.execute(op(28922),c,at);
+ const r=await repo.find(id(28922));assert.equal(r.title,p.parsed.title);assert.equal(r.priority,3);assert.deepEqual(r.start,p.initial.start);assert.deepEqual(r.tagIds,[tag.id]);assert.equal(r.sectionId,group.id);assert.equal((await repo.find(id(28923))).taskId,r.id);
+ const relative=singleCapturePreview(prefs,list.id,today,'阅读 !2',now,ctx);
+ assert.equal(relative.initial.startDate,today);
+ const raw=captureTaskCommand(prefs,list.id,today,id(28924),'明天下午3点整理项目文档 !3',()=>id(28925),now,ctx);
+ assert.equal(raw.commands[0].title,'明天下午3点整理项目文档 !3');assert.equal(raw.commands[0].priority,2);assert.equal(raw.commands[0].initial.startDate,today);
+ for(const text of ['明天的计划','明天下午3点99分整理','明天下午3点到4点会议','明天下午13点整理','明天上午12点开会','明天晚上12点开会','明天中午9点开会','a'.repeat(800)])assert.equal(singleCapturePreview(prefs,list.id,today,text,now,ctx),null,text);
+ for(const [text,time,title] of [['明天下午3点半整理','15:30','整理'],['后天上午9点05分阅读','09:05','阅读'],['今天凌晨1点检查','01:00','检查'],['整理 09:30 !3','09:30','整理']]){
+  const value=singleCapturePreview(prefs,list.id,today,text,now,ctx);assert.equal(value.parsed.time,time);assert.equal(value.parsed.title,title);
+ }
+ const empty=singleCapturePreview(prefs,list.id,today,'明天 !3',now,ctx);assert.ok(empty.error);assert.throws(()=>singleCaptureCommand(list.id,id(28926),empty,()=>id(28927)),/标题为空/);
+ assert.notDeepEqual(singleCapturePreview(prefs,list.id,today,'阅读 明天',now,ctx),singleCapturePreview(prefs,list.id,'2026-12-06','阅读 明天',now,ctx));
+ assert.equal(singleCapturePreview(prefs,list.id,today,'阅读 明天',Date.parse('2026-12-09T00:00:00Z'),ctx).reminder,null);
+}));

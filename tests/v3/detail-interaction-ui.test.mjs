@@ -79,6 +79,26 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.locator('.sidebar').getByRole('button',{name:'今天',exact:true}).click();
    await capture.fill('Today capture');await capture.press('Enter');await page.locator('.task-body').filter({hasText:'Today capture'}).waitFor();
    assert.equal(await page.evaluate(async()=>{const app=window.fixture.app,l=(await app.listCatalog('list')).find(r=>r.name==='收集箱'),r=(await app.listActiveTasks(l.id)).find(r=>r.title==='Today capture');const n=new Date();return r.start?.kind==='date'&&r.start.date===[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-')}),true);
+   await page.locator('.sidebar').getByRole('button',{name:'收集箱',exact:true}).click();
+   const preview=page.locator('#v3-capture-preview');
+   const localTomorrow=await page.evaluate(()=>{const n=new Date();n.setDate(n.getDate()+1);return [n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-')});
+   await capture.fill('明天下午3点整理项目文档 !3 积分2');
+   await preview.getByText('整理项目文档',{exact:true}).waitFor();
+   await preview.getByText(localTomorrow+' 15:00',{exact:true}).waitFor();await preview.getByText('高优先级',{exact:true}).waitFor();await preview.getByText('2 积分',{exact:true}).waitFor();
+   await capture.press('Enter');await page.locator('.task-body').filter({hasText:'整理项目文档'}).waitFor();await preview.waitFor({state:'detached'});
+   const getTask=title=>page.evaluate(async title=>{const app=window.fixture.app,l=(await app.listCatalog('list')).find(r=>r.name==='收集箱');return (await app.listActiveTasks(l.id)).find(r=>r.title===title)},title);
+   const parsed=await getTask('整理项目文档');assert.deepEqual(parsed.start,{kind:'floating',dateTime:localTomorrow+'T15:00'});assert.equal(parsed.priority,3);assert.equal(parsed.points,2);
+   await capture.fill('保留 明天 !3');await preview.getByRole('button',{name:'保留原文',exact:true}).click();await preview.getByText('将按原文创建，不提取日期或属性',{exact:true}).waitFor();
+   assert.equal(await capture.inputValue(),'保留 明天 !3');await preview.getByRole('button',{name:'恢复识别',exact:true}).click();await preview.getByText('保留',{exact:true}).waitFor();
+   await capture.press('Escape');await preview.getByText('将按原文创建，不提取日期或属性',{exact:true}).waitFor();
+   await capture.press('Enter');await page.locator('.task-body').filter({hasText:'保留 明天 !3'}).waitFor();
+   assert.equal((await getTask('保留 明天 !3')).start,null);assert.equal((await getTask('保留 明天 !3')).priority,0);
+   await capture.fill('明天 !3');await preview.getByText(/识别后标题为空/).waitFor();assert.equal(await page.getByRole('button',{name:'创建任务',exact:true}).isDisabled(),true);
+   await capture.press('Enter');assert.equal(await capture.inputValue(),'明天 !3');await preview.getByRole('button',{name:'保留原文',exact:true}).click();await capture.press('Enter');await page.locator('.task-body').filter({hasText:'明天 !3'}).first().waitFor();
+   await capture.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'明天'})));await capture.fill('中文组字 明天');
+   assert.equal(await preview.count(),0);await capture.press('Enter');assert.equal(await capture.inputValue(),'中文组字 明天');
+   await capture.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'明天'})));await preview.getByText('中文组字',{exact:true}).waitFor();await capture.press('Enter');await page.locator('.task-body').filter({hasText:'中文组字'}).waitFor();
+   console.log('V3_SMART_CAPTURE_PREVIEW_LITERAL_IME_OK '+engine.name());
    assert.deepEqual(errors,[]);await page.close();console.log('V3_DETAIL_CONTENT_FIRST_DISCLOSURE_AUTOSAVE_CAPTURE_OK '+engine.name());
    const phone=await browser.newPage({viewport:{width:390,height:844},timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});phone.setDefaultTimeout(10000);
    await phone.goto('http://127.0.0.1:'+server.address().port+'/');await phone.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await phone.evaluate(()=>window.fixtureError),undefined);
@@ -93,7 +113,13 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await mobileDetail.getByText('已保存到本机',{exact:true}).waitFor();
    await mobileDetail.getByRole('button',{name:'关闭详情',exact:true}).click();await mobileDetail.waitFor({state:'detached'});
    await phone.locator('.task-body').filter({hasText:'Mobile autosave'}).waitFor();
+   const mobileCapture=phone.getByRole('textbox',{name:'新任务名称',exact:true});
+   await mobileCapture.fill('明天下午3点半整理一份较长的项目文档 !3 积分2');
+   await phone.locator('#v3-capture-preview').getByText('整理一份较长的项目文档',{exact:true}).waitFor();
    assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await phone.locator('#v3-capture-preview').getByRole('button',{name:'保留原文',exact:true}).click();
+   await mobileCapture.press('Enter');await phone.locator('.task-body').filter({hasText:'明天下午3点半整理一份较长的项目文档 !3 积分2'}).waitFor();
+
    await phone.close();console.log('V3_DETAIL_AUTOSAVE_MOBILE_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
