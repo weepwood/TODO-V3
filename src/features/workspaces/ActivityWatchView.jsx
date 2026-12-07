@@ -30,7 +30,7 @@ function TimelineAxis({start,end}){
  const length=end-start;
  return <div className="aw-axis aw-timeline-axis">{[0,.25,.5,.75,1].map((f,i)=><span key={i}>{i===4&&new Date(start).getDate()!==new Date(end).getDate()?'次日 ':''}{time(start+length*f)}</span>)}</div>
 }
-export function ActivityWatchView({data,today,connect=()=>invoke('native_activitywatch_status'),load=args=>invoke('native_activitywatch_report',args),supported=desktopNative,scope="guest",initialDay,onOpenReview}){
+export function ActivityWatchView({data,today,connect=()=>invoke('native_activitywatch_status'),load=args=>invoke('native_activitywatch_report',args),supported=desktopNative,scope="guest",initialDay,onOpenReview,appsOnly=false,taskComparisonAvailable=true}){
  const [day,setDay]=useState(initialDay||today),[source,setSource]=useState(null),[report,setReport]=useState(null),[example,setExample]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [includeWeb,setIncludeWeb]=useState(false);
  const [mode,setMode]=useState('day'),[kind,setKind]=useState('apps'),[subject,setSubject]=useState(''),[progress,setProgress]=useState(null);
@@ -50,7 +50,7 @@ export function ActivityWatchView({data,today,connect=()=>invoke('native_activit
   const chunks=activityChunks(period.bounds),id=++request.current;
   setReport(null);setExample(false);setSubject('');setBusy(true);setError('');setProgress([0,chunks.length]);
   try{
-   const result=await readActivityPeriod(period,mode,load,()=>id===request.current,(done,total)=>setProgress([done,total]),includeWeb);
+   const result=await readActivityPeriod(period,mode,load,()=>id===request.current,(done,total)=>setProgress([done,total]),appsOnly?false:includeWeb);
    if(result&&id===request.current)setReport(result);
   }catch(e){if(id===request.current){setError(typeof e==='string'?e:e instanceof Error?e.message:'读取失败');setReport(null);setSource(null);setIncludeWeb(false)}}
   finally{inFlight.current=false;setPending(false);if(id===request.current){setBusy(false);setProgress(null)}}
@@ -80,8 +80,8 @@ export function ActivityWatchView({data,today,connect=()=>invoke('native_activit
    {busy&&<div className="aw-actions"><p role="status">{progress?'正在读取 '+progress[0]+'/'+progress[1]+' 个分段…':'正在请求本地服务…'}</p><button type="button" className="secondary compact" onClick={reset}>取消读取</button></div>}{error&&<p role="alert" className="task-warning">{error}</p>}
   </section>
   {report&&<>
-    <WorkspaceMetrics className="aw-metrics" label="活动概览" items={[{label:'有效应用时间',value:report.known_ms?duration(report.active_ms):'未知'},{label:'已识别网站时间',value:report.website_available&&report.known_ms?duration(report.website_ms):'未知'},{label:'共同覆盖率',value:coverage+'%'}]}/>
-    <section className="module-card aw-card"><div className="aw-source-head"><h2>{mode==='day'?'活动时间线':'活动趋势'}</h2><Segmented label="活动类型" value={kind} options={[{value:'apps',label:'软件'},{value:'websites',label:'网站'}]} onValueChange={k=>select(k)}/></div>
+    <WorkspaceMetrics className="aw-metrics" label="活动概览" items={[{label:'有效应用时间',value:report.known_ms?duration(report.active_ms):'未知'},...(!appsOnly?[{label:'已识别网站时间',value:report.website_available&&report.known_ms?duration(report.website_ms):'未知'}]:[]),{label:'共同覆盖率',value:coverage+'%'}]}/>
+    <section className="module-card aw-card"><div className="aw-source-head"><h2>{mode==='day'?'活动时间线':'活动趋势'}</h2>{!appsOnly&&<Segmented label="活动类型" value={kind} options={[{value:'apps',label:'软件'},{value:'websites',label:'网站'}]} onValueChange={k=>select(k)}/>}</div>
      <div className="aw-actions"><label>筛选{kind==='apps'?'软件':'网站'} <select aria-label="活动主体筛选" value={subject} onChange={e=>setSubject(e.target.value)}><option value="">全部</option>{rows.map(r=><option key={r.subject} value={r.subject}>{r.subject}</option>)}</select></label>{subject&&<button className="secondary compact" onClick={()=>setSubject('')}>清除筛选</button>}</div>
      {mode==='day'?<>
       <p className="muted">仅计入已确认的有效区间。空白不等于空闲。</p>
@@ -92,11 +92,11 @@ export function ActivityWatchView({data,today,connect=()=>invoke('native_activit
       <div className="aw-events">{events.slice(0,100).map((r,i)=><div key={i}><span>{time(r.start)}–{time(r.end)}</span><span className="aw-event-subject"><SubjectIcon subject={r.subject} kind={kind}/>{r.subject}</span><strong>{duration(r.end-r.start)}</strong></div>)}{events.length>100&&<p className="muted">仅展示前 100 个区间。</p>}</div>
      </>:<ActivityTrend rows={trend} mode={mode} color={subject?activityColor(subject):'var(--accent)'} onDay={d=>{reset();setMode('day');setDay(d)}}/>}
     </section>
-    <div className="aw-grid"><Ranking title="软件排行" rows={report.apps} total={report.active_ms} available={report.known_ms>0} selected={kind==='apps'?subject:''} onSelect={s=>select('apps',s)}/><Ranking kind="websites" title="网站排行" rows={report.websites} total={report.website_ms} available={report.website_available} selected={kind==='websites'?subject:''} onSelect={s=>select('websites',s)}/></div>
-    <React.Suspense fallback={<p className="muted">加载活动分析…</p>}><ActivityWatchAnalysis key={String(example)+':'+report.start+':'+report.end} report={report} day={day} mode={mode} kind={kind} example={example} scope={scope} data={example?activityExample(day).data:data} load={load} includeWeb={includeWeb} onOpenReview={onOpenReview}/></React.Suspense>
-    {(example||includeWeb)&&report.days.some(d=>!d.website_available)&&<p className="muted">所选周期中 {report.days.filter(d=>!d.website_available).length} 天没有可确认的网站记录；已识别网站时长仅为已观测部分。</p>}
+    <div className="aw-grid"><Ranking title="软件排行" rows={report.apps} total={report.active_ms} available={report.known_ms>0} selected={kind==='apps'?subject:''} onSelect={s=>select('apps',s)}/>{!appsOnly&&<Ranking kind="websites" title="网站排行" rows={report.websites} total={report.website_ms} available={report.website_available} selected={kind==='websites'?subject:''} onSelect={s=>select('websites',s)}/>}</div>
+    <React.Suspense fallback={<p className="muted">加载活动分析…</p>}><ActivityWatchAnalysis key={String(example)+':'+report.start+':'+report.end} report={report} day={day} mode={mode} kind={kind} example={example} scope={scope} data={example?activityExample(day).data:data} load={load} includeWeb={appsOnly?false:includeWeb} appsOnly={appsOnly} taskComparisonAvailable={taskComparisonAvailable} onOpenReview={onOpenReview}/></React.Suspense>
+    {!appsOnly&&(example||includeWeb)&&report.days.some(d=>!d.website_available)&&<p className="muted">所选周期中 {report.days.filter(d=>!d.website_available).length} 天没有可确认的网站记录；已识别网站时长仅为已观测部分。</p>}
     {report.warnings.map((w,i)=><p className="muted" key={i}>{w}</p>)}
-    <p className="muted">网站时间是有效应用时间的子集。统计仅覆盖当前设备与受支持的浏览器，缺失记录不会回填。覆盖率分母为所选周期已过去的查询区间。</p>
+    <p className="muted">{appsOnly?'仅统计本设备已确认的软件与空闲数据，不读取网站或窗口标题。':'网站时间是有效应用时间的子集。统计仅覆盖当前设备与受支持的浏览器。'} 缺失记录不会回填。覆盖率分母为所选周期已过去的查询区间。</p>
   </>}
  </div>;
 }

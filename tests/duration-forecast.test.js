@@ -24,3 +24,13 @@ test('正向计时与番茄钟均纳入，预测采用最近500项',()=>{
  const samples=[...Array.from({length:501},()=>({actual:1,estimate:30})),...Array.from({length:500},()=>({actual:60,estimate:30}))];
  assert.equal(durationForecast(samples,30).median,60);assert.equal(durationForecast(samples,30).count,500);
 });
+
+test('真实结束时刻与有效时长分离，暂停跨越任务完成时间不纳入，重叠墙钟区间排除',()=>{
+ const task={id:'a',status:'completed',duration:30,completedAt:today+'T12:00:00'};
+ const paused={taskId:'a',mode:'focus',seconds:600,startedAt:today+'T09:00:00',endedAt:today+'T10:00:00'};
+ const after={...paused,startedAt:today+'T11:30:00',endedAt:today+'T12:30:00'};
+ const data={tasks:[task],sessions:[],forecastSessions:[paused,after]};
+ assert.equal(durationSamples(data,today)[0].actual,10);
+ assert.equal(durationSamples({...data,forecastSessions:[paused,{...paused,startedAt:today+'T09:30:00',endedAt:today+'T09:40:00'}]},today).length,0);
+ for(const malformed of [{...paused,endedAt:null},{...paused,endedAt:'bad'},{...paused,seconds:3601}])assert.equal(durationSamples({...data,forecastSessions:[malformed]},today).length,0);
+});

@@ -1080,6 +1080,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     const stats=await selectModule('统计');
     await stats.getByRole('heading',{name:'任务概览',exact:true}).waitFor();
+    await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();
+    await stats.getByText('当前数据层没有完整的历史属性前后值',{exact:false}).waitFor();
     await stats.getByRole('region',{name:'积分统计',exact:true}).waitFor();
     const wallet=stats.getByRole('region',{name:'积分兑换',exact:true});
     assert.equal(await wallet.locator('.wallet-grid strong').textContent(),String(await page.evaluate(()=>window.ui.app.pointsBalance())));

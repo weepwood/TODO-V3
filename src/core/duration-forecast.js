@@ -7,11 +7,19 @@ export function durationSamples(data,today,list='all'){
  if(!validDate(today))return [];
  const since=shiftDay(today,-179),eligible=new Map();
  for(const t of data.tasks){const date=dateOf(t.completedAt);if(!t.deletedAt&&t.status==='completed'&&date>=since&&date<=today&&(list==='all'||t.listId===list)&&Number.isFinite(t.duration)&&t.duration>0)eligible.set(t.id,{id:t.id,date,completedAt:Date.parse(t.completedAt),estimate:t.duration,actual:0,intervals:[]})}
- for(const s of data.sessions){const t=eligible.get(s.taskId),start=Date.parse(s.startedAt);if(t&&(s.mode==='focus'||s.mode==='stopwatch')&&Number.isFinite(s.seconds)&&s.seconds>0&&Number.isFinite(start)&&start<=t.completedAt&&start+s.seconds*1000<=t.completedAt)t.intervals.push([start,start+s.seconds*1000])}
+ // V3 provides the true wall-clock end and effective active seconds. Do not
+ // infer pause placement or treat start + active seconds as the real end.
+ for(const s of data.forecastSessions??data.sessions){
+  const t=eligible.get(s.taskId),start=Date.parse(s.startedAt);
+  if(!t||!['focus','stopwatch'].includes(s.mode)||!Number.isFinite(s.seconds)||s.seconds<=0||!Number.isFinite(start))continue;
+  const explicit=Object.hasOwn(s,'endedAt'),active=explicit?Math.round(s.seconds*1000):s.seconds*1000,end=explicit?Date.parse(s.endedAt):start+active;
+  if(!Number.isFinite(end)||end<=start||active<=0||active>end-start||end>t.completedAt)continue;
+  t.intervals.push([start,end,active]);
+ }
  return [...eligible.values()].flatMap(({intervals,...t})=>{
   intervals.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);let end=-Infinity;
   // Overlapping session records cannot safely identify elapsed focus time.
-  for(const [a,b] of intervals){if(a<end)return [];end=b;t.actual+=(b-a)/60000}
+  for(const [a,b,active] of intervals){if(a<end)return [];end=b;t.actual+=active/60000}
   return t.actual>0&&Number.isFinite(t.actual)?[{...t,firstFocus:intervals[0][0]}]:[];
  }).sort((a,b)=>a.completedAt-b.completedAt||a.id.localeCompare(b.id));
 }

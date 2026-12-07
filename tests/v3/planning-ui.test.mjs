@@ -17,6 +17,7 @@ import {openV3WebSession} from './src/services/v3/web-session.ts';
 import {accountUiPreferences} from './src/platform/v3/ui-preferences.ts';
 import {V3TaskWorkspace} from './src/features/tasks/v3/TaskWorkspace.tsx';
 import './tests/v3/ui-entry.tsx';
+import {activityPeriodExample} from './src/core/activitywatch-summary.js';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001',owner='30000000-0000-4000-8000-000000000001';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z';
 const scope={workspaceId:w,deviceId:d,generation:'1'},list={kind:'list',id:id(1),workspaceId:w,revision:'1',name:'Planning fixture',folderId:null};
@@ -36,8 +37,14 @@ const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
- window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id};
- createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)}/>);
+ const activityCalls=[];
+ const activityPort=new URLSearchParams(location.search).has('activity')?{connect:async()=>{activityCalls.push({kind:'status'});return {version:'synthetic',app:true,afk:true}},load:async args=>{
+  activityCalls.push({kind:'report',args});
+  const r=activityPeriodExample({bounds:args.bounds,start:args.start,end:args.end});
+  return {...r,website_ms:0,website_available:false,websites:[],website_timeline:[],days:r.days.map(d=>({...d,website_ms:0,website_available:false,websites:[]}))};
+ }}:undefined;
+ window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,activityCalls};
+ createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
 test('V3 original calendar, matrix and timeline use the real IndexedDB application',async()=>{
@@ -52,6 +59,47 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError),undefined);
    const taskId=await page.evaluate(()=>window.fixture.taskId);
+   await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
+   const activity=page.getByRole('region',{name:'活动分析',exact:true});
+   assert.equal(await activity.getByRole('button',{name:'检测本地连接',exact:true}).isDisabled(),true);
+   await activity.getByRole('button',{name:'上一周期',exact:true}).click();
+   await activity.getByRole('button',{name:'查看合成示例',exact:true}).click();
+   await activity.getByRole('heading',{name:'软件排行',exact:true}).waitFor();
+   await activity.getByRole('heading',{name:'分类堆叠趋势',exact:true}).waitFor();
+   assert.equal(await activity.getByRole('heading',{name:'网站排行',exact:true}).count(),0);
+   assert.equal(await activity.getByLabel('活动类型',{exact:true}).count(),0);
+   await activity.getByText('当前 V3 暂未接入精确任务活动对照',{exact:false}).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.fixture.activityCalls),[]);
+   assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('todo-activity-rules-v1:'))),false);
+   // Explicitly injected synthetic desktop port; no real ActivityWatch traffic.
+   const activityPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});
+   try{
+    await activityPage.goto('http://127.0.0.1:'+server.address().port+'/?activity=1');
+    await activityPage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await activityPage.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
+    const a=activityPage.getByRole('region',{name:'活动分析',exact:true});
+    assert.deepEqual(await activityPage.evaluate(()=>window.fixture.activityCalls),[]);
+    await a.getByRole('button',{name:'上一周期',exact:true}).click();
+    await a.getByRole('button',{name:'检测本地连接',exact:true}).click();
+    await a.getByRole('button',{name:'断开并清除结果',exact:true}).waitFor();
+    assert.deepEqual(await activityPage.evaluate(()=>window.fixture.activityCalls),[{kind:'status'}]);
+    await a.getByRole('button',{name:'授权读取所选日期',exact:true}).click();
+    await a.getByRole('heading',{name:'分类堆叠趋势',exact:true}).waitFor();
+    const calls=await activityPage.evaluate(()=>window.fixture.activityCalls);
+    assert.equal(calls.length,2);assert.equal(calls[1].args.includeWeb,false);assert.equal(calls[1].args.consent,true);
+    await a.getByText('软件分类规则',{exact:false}).first().click();
+    await a.getByLabel('新分类名称',{exact:true}).fill('Synthetic category');
+    await a.getByRole('button',{name:'添加分类',exact:true}).click();
+    await a.getByRole('button',{name:'保存本机规则',exact:true}).click();
+    const rules=await activityPage.evaluate(()=>Object.entries(localStorage).filter(([k])=>k.startsWith('todo-activity-rules-v1:')));
+    assert.equal(rules.length,1);assert.ok(decodeURIComponent(rules[0][0]).includes('v3:30000000-0000-4000-8000-000000000001'));
+    const saved=JSON.parse(rules[0][1]);assert.deepEqual(Object.keys(saved).sort(),['categories','mappings']);assert.ok(saved.categories.some(c=>c.name==='Synthetic category'));
+    assert.equal((await activityPage.evaluate(()=>window.fixture.app.syncState())).pendingCount,0);
+    await a.getByRole('button',{name:'断开并清除结果',exact:true}).click();
+    assert.equal(await a.getByRole('heading',{name:'软件排行',exact:true}).count(),0);
+    console.log('V3_ACTIVITYWATCH_PRIVACY_UI_OK '+engine.name());
+   }finally{await activityPage.close()}
+
    await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
    await month.getByLabel('规划日期').fill('2026-12-06');
    const event=month.locator('[data-planning-event="task:'+taskId+'"]').first();await event.waitFor();

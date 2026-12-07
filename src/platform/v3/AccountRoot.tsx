@@ -4,7 +4,7 @@ import type {Session} from '@supabase/supabase-js';
 import {invoke} from '@tauri-apps/api/core';
 import {cloud,useAccount} from '../../cloud.jsx';
 import {CLOUD_URL,CLOUD_KEY} from '../../cloud-config.js';
-import {native} from '../runtime.js';
+import {native,desktopNative} from '../runtime.js';
 import {useNativeQuit} from '../desktop/native.jsx';
 import {AccountPanel} from '../../components/AccountPanel.jsx';
 import {openAccountHost,webAccountBinding} from '../../services/v3/account-host.ts';
@@ -96,7 +96,7 @@ function AuthenticatedHost({owner}:{owner:string}){
  };
  return <GlisseContext.Provider value={runtime}><div className="v3-account-host">{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}
   {error&&<section className="account-gate"><p role="alert">{error}</p><button className="primary" disabled={closing} onClick={()=>setAttempt(n=>n+1)}>重新打开</button></section>}
-  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace app={session.app} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
+  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace key={owner} app={session.app} activityScope={owner} activityPort={desktopNative?{connect:()=>invoke('native_activitywatch_status'),load:args=>{if(args.consent!==true||args.includeWeb!==false)throw Error('活动读取未授权或范围不允许');return invoke('native_activitywatch_report',{...args,includeWeb:false})}}:undefined} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
    onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):openSettings()}
    headerActions={<><span className="v3-sync-label" role="status">{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}{sync.message?' · '+sync.message:''}</span><button className="secondary compact" disabled={closing} onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary compact" disabled={closing} onClick={()=>setDevices(true)}>设备管理</button><button className="secondary compact" disabled={closing} onClick={()=>openSettings('appearance')}>外观</button><button className="secondary compact" disabled={closing} onClick={()=>void logout()}>退出登录</button></>}
    hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture host={session} openSignal={captureSignal} preferences={uiPreferences}/><PlatformTools host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}

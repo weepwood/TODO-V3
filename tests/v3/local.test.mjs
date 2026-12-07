@@ -2332,3 +2332,17 @@ test('section migration refuses oversized membership and incoming concurrent mem
  await repo.bootstrap({workspaceId:w,cursor:'3',rows});
  await assert.rejects(repo.sectionMigration(section.id,await repo.catalogVersion()),/100个任务/);
 }));
+
+test('statistics forecast includes old sessions of recent completed tasks and preserves true paused end, excludes break',()=>use(async repo=>{
+ const done={...task,revision:'2',status:'completed',completedAt:'2026-12-06T12:00:00.000Z',updatedAt:'2026-12-06T12:00:00.000Z'};
+ const first={kind:'focus',id:id(17000),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2025-01-01T00:00:00.000Z',endedAt:'2025-01-01T00:30:00.000Z',status:'finished'};
+ const paused={...first,id:id(17001),startedAt:'2026-12-04T09:00:00.000Z',endedAt:'2026-12-04T10:00:00.000Z',clock:{pausedAt:null,pausedMs:3000000,changedAt:'2026-12-04T10:00:00.000Z'}};
+ const rest={...paused,id:id(17002),targetMinutes:10,cycle:{focusMinutes:25,shortBreakMinutes:10,longBreakMinutes:15,longEvery:4,rounds:2,phase:'break',round:1}};
+ const late={...paused,id:id(17003),startedAt:'2026-12-06T11:30:00.000Z',endedAt:'2026-12-06T12:30:00.000Z',clock:{...paused.clock,changedAt:'2026-12-06T12:30:00.000Z'}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,done,first,paused,rest,late]});
+ const r=await repo.statisticsWorkspace('2026-12-06',Intl.DateTimeFormat().resolvedOptions().timeZone,(await repo.contentImage()).viewVersion);
+ assert.equal(r.data.sessions.length,2);assert.equal(r.data.forecastSessions.length,3);
+ assert.deepEqual(r.data.forecastSessions.find(s=>s.id===paused.id),{id:paused.id,taskId:done.id,startedAt:paused.startedAt,endedAt:paused.endedAt,seconds:600,mode:'stopwatch'});
+ const {durationSamples}=await import('../../src/core/duration-forecast.js');
+ assert.equal(durationSamples(r.data,'2026-12-06')[0].actual,40);
+}));
