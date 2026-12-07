@@ -201,6 +201,16 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    console.log('V3_TIMELINE_PERIOD_POINTER_AND_CALENDAR_OK '+engine.name());
    await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
    await page.locator('.task-body').filter({hasText:'Future fixture'}).click();
+   const inspector=page.locator('aside.details [data-inspector=true]');
+   await inspector.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+   assert.equal(await inspector.locator('[data-detail-shared=check]').count(),1);
+   assert.equal(await inspector.locator('.detail-title [data-detail-shared=title]').inputValue(),'Future fixture');
+   assert.equal(await inspector.locator('.detail-mode-summary').textContent(),'任务概览');
+   assert.deepEqual(await inspector.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['plan','organization','notes','checklist','children','relations','resources','activity']);
+   await inspector.getByRole('combobox',{name:'优先级',exact:true}).waitFor();
+   assert.equal(await inspector.getByRole('combobox',{name:'优先级',exact:true}).evaluate(el=>el.tagName),'BUTTON');
+   assert.equal(await inspector.locator('.detail-actions').getByRole('button',{name:'保存模板',exact:true}).count(),1);
+   console.log('V3_ORIGINAL_DETAIL_LAYOUT_OK '+engine.name());
    const checks=page.locator('[data-detail-section=checklist]');
    const expand=checks.getByRole('button',{name:'展开检查清单',exact:true});
    if(await expand.count())await expand.click();
@@ -593,6 +603,23 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.equal(timer.queuePlan.split,true);assert.equal(timer.queuePlan.members[0].minutes,5);assert.ok(timer.queuePlan.members[1].minutes>5);assert.ok(timer.queuePlan.members.length>2);assert.equal(timer.targetMinutes,5);assert.equal(timer.habitCredit,undefined);
     console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_UI_OK '+engine.name());
    }finally{await boundQueuePage.close()}
+   const detailPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});detailPage.setDefaultTimeout(10000);
+   try{
+    await detailPage.goto('http://127.0.0.1:'+server.address().port+'/');await detailPage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await detailPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+    await detailPage.locator('.task-body').filter({hasText:'Calendar drag fixture'}).click();
+    const inspector=detailPage.locator('aside.details [data-inspector=true]');
+    await inspector.getByRole('textbox',{name:'任务标题',exact:true}).fill('Original detail edit');
+    await inspector.getByRole('combobox',{name:'优先级',exact:true}).click();
+    await detailPage.getByRole('option',{name:'中优先级',exact:true}).click();
+    await inspector.getByRole('button',{name:'保存全部任务属性',exact:true}).click();
+    await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture,t=await app.find(taskId);return t.title==='Original detail edit'&&t.priority===2&&t.revision==='2'});
+    await inspector.getByRole('button',{name:'完成任务',exact:true}).click();
+    await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture;return (await app.find(taskId)).status==='completed'});
+    await inspector.getByRole('button',{name:'取消完成任务',exact:true}).click();
+    await waitForState(detailPage,async()=>{const {app,taskId}=window.fixture;return (await app.find(taskId)).status==='pending'});
+    console.log('V3_ORIGINAL_DETAIL_WRITE_OK '+engine.name());
+   }finally{await detailPage.close()}
    const recoveryPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});recoveryPage.setDefaultTimeout(10000);
    try{
     await recoveryPage.goto('http://127.0.0.1:'+server.address().port+'/?recovery=1');await recoveryPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await recoveryPage.evaluate(()=>window.fixtureError),undefined);

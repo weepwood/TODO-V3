@@ -916,7 +916,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('heading',{name:'UI Project',exact:true}).waitFor();
     await page.getByLabel('新任务名称').fill('Offline original');await page.getByRole('button',{name:'创建任务',exact:true}).click();
     await page.getByLabel('任务标题').waitFor();await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
-    await page.getByLabel('优先级',{exact:true}).selectOption('2');
+    await page.getByRole('combobox',{name:'优先级',exact:true}).click();await page.getByRole('option',{name:'中优先级',exact:true}).click();
     await page.getByLabel('开始类型').selectOption('date');await page.getByLabel('开始',{exact:true}).fill('2026-12-06');
     await page.getByLabel('积分',{exact:true}).fill('20');
     await page.getByRole('button',{name:'任务进度',exact:true}).click();

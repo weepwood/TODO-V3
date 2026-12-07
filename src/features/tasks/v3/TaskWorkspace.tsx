@@ -1,3 +1,4 @@
+import {TaskDetail,TaskPriorityProperty} from '../TaskDetail.jsx';
 import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
 import {ColorControl} from '../../../components/ColorControl.jsx';
 import {validListAppearance} from '../../../core/v3/contracts.ts';
@@ -28,8 +29,7 @@ import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Und
 import {ActionButton,Empty,Menu,ContextMenu,InlineTitle,Modal} from '../../../ui.jsx';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
-import {DetailSection,DetailSectionStack} from '../../../components/DetailSection.jsx';
-import {DetailNavigation} from '../../../components/DetailNavigation.jsx';
+import {DetailSection} from '../../../components/DetailSection.jsx';
 import {useDetailDensity} from '../../../components/useDetailDensity.js';
 import {TaskTitle} from '../../../components/TaskTitle.jsx';
 import {useCompactLayout} from '../../../components/useCompactLayout.js';
@@ -65,6 +65,7 @@ import {memoryPreferences} from './ui-preferences.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
 
+import {PropertyGrid} from '../../../components/EditableProperty.jsx';
 import {CheckInput,SearchField} from '../../../design-system/Controls.jsx';
 import {canonical,nextCounter} from '../../../core/v3/contracts.ts';
 import type {Command,EntityId,TaskFields,TaskRow,TaskTiming,ListRow,Cursor,Priority,CatalogRow,SmartFilter} from '../../../core/v3/contracts.ts';
@@ -83,6 +84,8 @@ import {newEntityId,editTask,patchTask,organizeTask,taskFields,taskTiming,schedu
 import './task-workspace.css';
 
 type CatalogDialog={kind:'list'|'folder'|'tag'|'section';listId?:EntityId;mode:'create'|'rename'|'move'|'appearance';row?:ListRow|CatalogRow;version:Cursor};
+const OriginalDetail=TaskDetail as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalPriority=TaskPriorityProperty as unknown as ComponentType<{priority:Priority;locked:boolean;onChange:(value:Priority)=>void}>;
 const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
 function EditCatalog({dialog,folders,busy,stale,onSave,onClose}:{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null,appearance?:ListAppearance|null)=>void;onClose:()=>void}){
@@ -193,25 +196,23 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
   });
  };
  const guardClose=()=>{if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))onClose()};
- const lifecycle=task.status==='deleted'?'task.restore':task.status==='completed'?'task.reopen':'task.complete';
  const [densities,changeDensity,sectionOrder,reorderSection]=useDetailDensity(preferences) as [Record<string,string>,(id:string,mode:string)=>void,string[],(id:string,over:string)=>void];
  const inspectorSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
  const visibleSections=sectionOrder.filter((id:string)=>['plan','organization','notes','checklist','children','relations','resources','activity'].includes(id));
  const density=(id:string)=>densities[id]||'full';
  const moveSection=(id:string,delta:number)=>{const target=visibleSections[visibleSections.indexOf(id)+delta];if(target)reorderSection(id,target)};
  const Section=DetailSection as unknown as ComponentType<{id:string;title:string;icon:typeof ListTodo;children:ReactNode;meta?:ReactNode;summary?:ReactNode;density:string;onDensityChange:(mode:string)=>void;onMove:(delta:number)=>void}>;
- const Stack=DetailSectionStack as unknown as ComponentType<{sensors:typeof inspectorSensors;order:string[];cards:React.ReactElement[];onReorder:(active:string,over:string)=>void}>;
- const Navigation=DetailNavigation as unknown as ComponentType<{order:string[];onReveal:(id:string)=>void}>;
+ const detailRef=useRef<HTMLDivElement>(null);
+ const lifecycleBlocked=busy||waiting||unsaved||stale;
+ const act=(type:'task.complete'|'task.reopen'|'task.restore'|'task.delete')=>{if(!lifecycleBlocked&&(type==='task.delete'||type==='task.restore'||task.occurrence?.mode!=='completion')&&(type!=='task.complete'||!detail.blockers.length))void run(()=>execute({type,id:task.id,baseRevision:task.revision}))};
+ const revealPlan=(action:string)=>{changeDensity('plan','full');requestAnimationFrame(()=>{if(action==='date')detailRef.current?.querySelector<HTMLSelectElement>('[aria-label="开始类型"]')?.focus()})};
  const section=(id:string,title:string,icon:typeof ListTodo,body:ReactNode,summary?:ReactNode,meta?:ReactNode)=><Section key={id} id={id} title={title} icon={icon} density={density(id)} onDensityChange={mode=>changeDensity(id,mode)} onMove={delta=>moveSection(id,delta)} summary={summary} meta={meta}>{body}</Section>;
 
  return <DetailSurface compact={compact} closing={false} onClose={guardClose} title="任务详情" className="v3-inspector" resizeHandle={resizeHandle} onMotionTouch={onMotionTouch}>
-  <div className="detail-content" data-inspector="true">
-   {stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('')}}}>载入新版本</Button></div>}
-   {task.status==='deleted'&&<p className="muted">已移入回收站</p>}
-   <div className="detail-title" data-detail-task-id={task.id}><TaskTitle maxLength={1000} value={fields.title} readOnly={blocked} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/></div>
-   <div className="detail-mode-bar"><span className="detail-mode-summary">{task.status==='deleted'?'只读详情':'任务概览'}</span></div>
-   {compact&&<Navigation order={visibleSections} onReveal={id=>{if(density(id)!=='full')changeDensity(id,'full')}}/>}
-   <Stack sensors={inspectorSensors} order={visibleSections} onReorder={reorderSection} cards={[
+  <OriginalDetail source={{task,locked:task.status!=='pending',compactLayout:compact,detailRef,sectionOrder:visibleSections,sensors:inspectorSensors,effectiveDensity:density,changeDensity,reorderSection,revealPlan,focusAvailable:false,actionsDisabled:lifecycleBlocked,completeDisabled:task.occurrence?.mode==='completion'||task.status==='pending'&&detail.blockers.length>0,reopenDisabled:task.occurrence?.mode==='completion',finish:()=>act('task.complete'),reopen:()=>act('task.reopen'),restore:()=>act('task.restore'),remove:()=>act('task.delete'),saveTemplate:()=>void run(()=>saveTaskTemplate(app,task,detail.viewVersion,newEntityId()),onTemplateSaved),onClose:guardClose,
+   notice:<>{stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('')}}}>载入新版本</Button></div>}{task.status==='deleted'&&<p className="muted">已移入回收站</p>}</>,
+   titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/>,
+   sectionCards:[
     section('plan','时间、提醒与计划',CalendarDays,<>   <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('timing')}}>
     <h3>计划与截止</h3>
     <TemporalInput label="开始" value={timing.start} disabled={blocked||!!task.plan?.locked} onChange={start=>setTiming(t=>({...t,start}))}/>
@@ -225,7 +226,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
    </div>
    {planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}
 </>,[temporalLabel(task.start),'截止 '+temporalLabel(task.deadline)].join(' · ')),
-    section('organization','任务属性',Layers,<><div className="v3-form"><label>优先级<select aria-label="优先级" value={fields.priority} disabled={blocked} onChange={e=>setFields(f=>({...f,priority:priorityFromInput(e.target.value)}))}>{['无','低','中','高'].map((n,i)=><option key={i} value={i}>{n}</option>)}</select></label></div>   <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
+    section('organization','组织与状态',Layers,<><PropertyGrid><OriginalPriority priority={fields.priority} locked={blocked||task.status!=='pending'} onChange={priority=>setFields(f=>({...f,priority}))}/></PropertyGrid>   <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
    <div className="v3-form">
     <h3>任务进度</h3>
     <TaskProgressEditor task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable disabled={blocked||task.status!=='pending'} onChange={(value:number|undefined,expected:number|undefined)=>{if(!blocked&&task.status==='pending'&&(progress??undefined)===expected)setProgress(value??null)}}/>
@@ -241,7 +242,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     {detail.blockers.length>0&&<p role="status" className="muted">还有 {detail.blockers.length} 个未完成前置任务</p>}
    </div>
 </>,detail.list.name),
-    section('notes','备注',FileText,<><div className="v3-form"><MarkdownNotes label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/><Button variant="primary" onClick={()=>void commit('fields')} disabled={blocked||notesExpanded||canonical(fields)===canonical(taskFields(base))||!fields.title.trim()}>保存任务</Button></div></>,fields.notes?'已有备注':'暂无备注'),
+    section('notes','备注与标签',FileText,<><div className="v3-form"><MarkdownNotes label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/><Button variant="primary" onClick={()=>void commit('fields')} disabled={blocked||notesExpanded||canonical(fields)===canonical(taskFields(base))||!fields.title.trim()}>保存任务</Button></div></>,fields.notes?'已有备注':'暂无备注'),
     section('checklist','检查清单',ListChecks,<><ChecklistSection app={app} task={task} rows={detail.checklist} version={detail.viewVersion} complete={detail.checklistSummary?.total===detail.checklist.length&&!detail.nextChecklist} orderReady={detail.checklistOrderReady} previous={detail.previousChecklist} following={detail.followingChecklist} disabled={blocked||dirty} run={run} item={item} onItem={setItem} onCreated={()=>setItem('')}/>
     {detail.nextChecklist&&<Button disabled={busy} onClick={()=>onChecklistPage(detail.nextChecklist!)}>下一页检查项</Button>}
     <Button disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button></>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),
@@ -249,17 +250,11 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
     section('relations','关联任务',Link2,<>   <Button disabled={busy} onClick={()=>setOrganizationOpen(v=>!v)} aria-expanded={organizationOpen}>组织关系</Button>
    {organizationOpen&&<TaskOrganizationEditor app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} onFilterTag={onFilterTag}/>}
 </>,task.dependsOn.length+' 项前置任务'),
-    section('resources','高级属性与资源',Paperclip,<>   <Button disabled={busy} aria-expanded={extensionsOpen} onClick={()=>{if(!extensionsOpen||!extensionsDirty||window.confirm('放弃尚未保存的属性草稿？'))setExtensionsOpen(v=>!v)}}>高级任务属性</Button>
+    section('resources','链接与附件',Paperclip,<>   <Button disabled={busy} aria-expanded={extensionsOpen} onClick={()=>{if(!extensionsOpen||!extensionsDirty||window.confirm('放弃尚未保存的属性草稿？'))setExtensionsOpen(v=>!v)}}>高级任务属性</Button>
    {extensionsOpen&&<TaskExtensionsEditor attachments={attachments} app={app} task={task} version={detail.viewVersion} disabled={blocked||dirty||!!item.trim()} run={run} onDirty={setExtensionsDirty}/>}
 </>),
     section('activity','活动与系列历史',History,<ActivitySection app={app} task={task} version={detail.viewVersion}/>)
-   ]}/>
-   <div className="v3-actions detail-actions">
-    {task.status==='pending'&&<Button disabled={blocked||unsaved} onClick={()=>void run(()=>saveTaskTemplate(app,task,detail.viewVersion,newEntityId()),onTemplateSaved)}><Copy size={15}/> 保存模板</Button>}
-    <Button disabled={busy||waiting||unsaved||stale||task.occurrence?.mode==='completion'&&lifecycle!=='task.restore'||lifecycle==='task.complete'&&detail.blockers.length>0} onClick={()=>void run(()=>execute({type:lifecycle,id:task.id,baseRevision:task.revision}))}>{lifecycle==='task.restore'?'恢复任务':lifecycle==='task.reopen'?'取消完成':'完成任务'}</Button>
-    {task.status!=='deleted'&&<Button variant="danger" disabled={busy||waiting||unsaved||stale} onClick={()=>void run(()=>execute({type:'task.delete',id:task.id,baseRevision:task.revision}))}>移入回收站</Button>}
-   </div>
-  </div>
+   ]}}/>
  </DetailSurface>;
 }
 

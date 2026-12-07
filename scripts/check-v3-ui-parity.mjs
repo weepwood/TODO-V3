@@ -57,10 +57,10 @@ function renderedOriginal(entry){
 for(const page of report.pageRoots){
  if(!existsSync(resolve(root,page.original))||!existsSync(resolve(root,page.adapter)))throw Error('Missing V2 page root or adapter');
  const reused=renderedOriginal(page);
- console.log('V3_PAGE_ROOT '+(reused?'REUSED':'NOT_REUSED')+' '+page.original+'#'+page.export+' ← '+page.adapter);
- if(!reused){
+ console.log('V3_PAGE_ROOT '+(reused?(page.migrationStage==='shared-layout'?'SHARED_LAYOUT_ONLY':'REUSED'):'NOT_REUSED')+' '+page.original+'#'+page.export+' ← '+page.adapter);
+ if(!reused||page.migrationStage==='shared-layout'){
   rootMismatches.push(page);
-  if(report.modules.find(m=>m.id===page.module)?.status==='verified')throw Error('Page root is not reused: '+page.original+'#'+page.export);
+  if(report.modules.find(m=>m.id===page.module)?.status==='verified')throw Error('Page root is not fully migrated: '+page.original+'#'+page.export);
  }
 }
 if(process.argv.includes('--original-ui')&&rootMismatches.length)process.exitCode=1;
