@@ -1,3 +1,8 @@
+import {useMemo,useState} from 'react';
+import {useAppearance} from '../../../src/appearance.jsx';
+import {defaults} from '../../../src/core/shortcuts.js';
+import {V3WorkspaceSettings} from '../../../src/platform/v3/WorkspaceSettings.tsx';
+import type {V3Application} from '../../../src/services/v3/web-session.ts';
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
 import {accountUiPreferences} from '../../../src/platform/v3/ui-preferences.ts';
@@ -34,8 +39,14 @@ const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),wo
 const events:EntityRow[]=[{kind:'calendar',id:id(500),workspaceId:w,revision,title:'本周项目回顾',start:{kind:'date',date:localDay(1)},end:{kind:'date',date:localDay(2)},archived:false}];
 const checklist=['检查任务记录','验证索引一致性','记录测试结论'].map((text,i)=>({kind:'checklist' as const,id:id(600+i),workspaceId:w,revision,taskId:tasks[1].id,text,done:i===0,sortKey:(0x1000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')}));
 const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
+function SettingsFixture({app}:{app:V3Application}){
+ const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
+ const appearance=useAppearance(preferences),[theme,setTheme]=useState('light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(true);
+ const changeTheme=(value:string)=>{setTheme(value);document.documentElement.dataset.theme=value==='dark'?'dark':'light'};
+ return <><V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} headerActions={<button onClick={()=>setOpen(true)}>设置</button>}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>隔离合成账号</p>} platform={<p>隔离测试平台</p>} preferences={preferences}/></>
+}
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
  Object.assign(window,{fixture:{app:session.app,close:session.close}});
- createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/>);
+ createRoot(document.getElementById('root')!).render(!hosted&&loopback&&new URLSearchParams(location.search).has("settings")?<SettingsFixture app={session.app}/>:<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

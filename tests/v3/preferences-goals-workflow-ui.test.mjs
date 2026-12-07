@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+const root=fileURLToPath(new URL('../../',import.meta.url));
+test('V3 settings categories, goal editing and compact workflow cards',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'preferences-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
+ const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
+ const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+ const browser=await engine.launch({headless:true});
+ try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+ const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(10000);
+ try{
+ await p.goto('http://127.0.0.1:'+server.address().port+'/?settings');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+ const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true}),nav=settings.getByRole('navigation',{name:'设置分类'});await settings.waitFor();
+ const category=async(name,id)=>{await nav.getByRole('button',{name,exact:true}).click();await settings.locator('#settings-'+id).waitFor();assert.equal(await settings.locator('.settings-section:visible').count(),1);assert.equal(await nav.getByRole('button',{name,exact:true}).getAttribute('aria-current'),'location')};
+ assert.equal(await settings.locator('.settings-section:visible').count(),1);
+ assert.equal(await nav.getByRole('button',{name:'外观与布局',exact:true}).getAttribute('aria-current'),'location');
+ await settings.getByRole('button',{name:'深色',exact:true}).click();assert.equal(await p.locator('html').getAttribute('data-theme'),'dark');
+ await category('任务默认属性','tasks');
+ const select=settings.getByRole('combobox',{name:'默认优先级',exact:true});await select.click();await p.getByRole('option',{name:'高优先级',exact:true}).click();
+ await category('外观与布局','appearance');assert.equal(await settings.getByRole('button',{name:'深色',exact:true}).getAttribute('aria-pressed'),'true');
+ await settings.getByRole('button',{name:'浅色',exact:true}).click();
+ await category('任务默认属性','tasks');assert.match(await select.textContent(),/高优先级/);
+ const geometry=async(label,selector)=>{const g=await p.evaluate(sel=>{const e=document.querySelector(sel);return {width:innerWidth,doc:document.documentElement.scrollWidth,client:e.clientWidth,scroll:e.scrollWidth}},selector);assert.ok(g.doc<=g.width+1&&g.scroll<=g.client+1,JSON.stringify(g));console.log('V3_PREFERENCES_LAYOUT',engine.name(),viewport.width,label,JSON.stringify(g))};
+ await geometry('settings','.settings-sections');
+ await category('外观与布局','appearance');await p.screenshot({path:'/tmp/todo-v3-preferences-'+engine.name()+'-'+viewport.width+'.png'});
+ await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
+ const openTool=async(name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();await side.getByRole('button',{name,exact:true}).click()};
+ await openTool('目标管理');const goals=p.getByRole('region',{name:'目标管理',exact:true});await goals.locator('.goal-panel-standalone').waitFor();await geometry('goals','.task-content');
+ await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();await goals.getByLabel('月度完成目标',{exact:true}).fill('42');await goals.getByLabel('月度完成目标',{exact:true}).press('Enter');await goals.getByRole('button',{name:'保存目标',exact:true}).click();
+ const progress=goals.getByRole('progressbar',{name:'完成任务目标进度',exact:true});await progress.waitFor();assert.equal(await progress.getAttribute('max'),'42');
+ await openTool('自动化工作台');const workflow=p.getByRole('region',{name:'任务工作流自动化',exact:true});
+ await workflow.getByRole('button',{name:'添加规则',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Fixture rule');
+ await workflow.getByRole('button',{name:'保存规则',exact:true}).click();await workflow.getByText('规则已保存',{exact:true}).waitFor();await geometry('workflow','.task-content');
+ await workflow.getByRole('button',{name:'折叠规则 1',exact:true}).click();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).isVisible(),false);
+ await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Unsaved fixture draft');
+ p.once('dialog',d=>d.dismiss());await openTool('目标管理');assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Unsaved fixture draft');
+ p.once('dialog',d=>d.accept());
+ // The drawer stays open after a denied navigation; do not toggle it again.
+ const side=p.locator('.sidebar');if(viewport.width<860&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ await side.getByRole('button',{name:'目标管理',exact:true}).click();await progress.waitFor();await openTool('自动化工作台');
+ await workflow.getByRole('button',{name:'展开规则 1',exact:true}).waitFor();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).isVisible(),false);
+ await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Fixture rule');
+ await workflow.getByRole('button',{name:'执行预览',exact:true}).click();await workflow.getByRole('heading',{name:/执行预览/}).waitFor();
+ console.log('V3_PREFERENCES_GOALS_WORKFLOW_OK',engine.name(),viewport.width);
+ await p.evaluate(()=>window.fixture.close());
+ }finally{await p.close()}
+ }}finally{await browser.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});

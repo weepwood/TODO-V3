@@ -1760,6 +1760,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Unsaved workflow name');
     page.once('dialog',d=>d.accept());await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
     await page.locator('.sidebar').getByRole('button',{name:'自动化工作台',exact:true}).click();
+    await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();
     assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Move fixture overdue');
     await workflow.getByRole('button',{name:'执行记录',exact:true}).click();
     await workflow.getByText(/ · 已撤销/).waitFor();
