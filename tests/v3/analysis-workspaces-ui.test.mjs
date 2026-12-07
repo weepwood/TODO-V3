@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+const root=fileURLToPath(new URL('../../',import.meta.url));
+
+test('V3 statistics and review use compact surfaces and retain the previous statistics while refreshing',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'analysis-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
+ const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
+ const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+  const browser=await engine.launch({headless:true});
+  try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+   const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(12000);
+   try{
+    await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+    if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+    const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
+    if(await section.getAttribute('aria-expanded')==='false')await section.click();
+    await side.getByRole('button',{name:'统计',exact:true}).click();
+    const stats=p.getByRole('region',{name:'统计',exact:true}),tabs=stats.getByRole('group',{name:'统计视图',exact:true});
+    await tabs.waitFor();
+    const check=async name=>{const g=await p.evaluate(()=>{const c=document.querySelector('.task-content');return{width:innerWidth,doc:document.documentElement.scrollWidth,content:c.clientWidth,scroll:c.scrollWidth,height:c.scrollHeight}});assert.ok(g.doc<=g.width+1&&g.scroll<=g.content+1,JSON.stringify(g));console.log('V3_ANALYSIS_LAYOUT',engine.name(),viewport.width,name,JSON.stringify(g))};
+    assert.equal(await stats.getByRole('button',{name:'回顾报告',exact:true}).count(),0);
+    assert.equal(await stats.locator('.v3-forecast-disclosure').evaluate(e=>e.open),false);
+    assert.equal(await stats.locator('.points-dashboard').isVisible(),false);
+    await check('overview');await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-overview-'+viewport.width+'.png'});
+    await stats.locator('.v3-forecast-disclosure summary').click();await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();await stats.locator('.v3-forecast-disclosure summary').click();
+    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();
+    const heat=stats.getByRole('group',{name:'热力图指标',exact:true}).getByRole('button',{name:'专注时间',exact:true});await heat.click();
+    await stats.locator('.activity-drill').waitFor();await check('activity');
+    await tabs.getByRole('button',{name:'任务积分',exact:true}).click();await stats.getByRole('region',{name:'积分兑换',exact:true}).waitFor();await check('points');
+    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();assert.equal(await heat.getAttribute('aria-pressed'),'true');
+    // A synthetic write invalidates the statistic without unmounting its filters.
+    await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace;window.fixture.statsProbe={original,holds:[],node:document.querySelector('.stats')};app.statisticsWorkspace=async(...args)=>{const data=await original(...args);return new Promise((resolve,reject)=>window.fixture.statsProbe.holds.push({resolve:()=>resolve(data),reject:()=>reject(Error('synthetic stats read failure'))}))};const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Synthetic refresh',notes:'',priority:0})});
+    await p.waitForFunction(()=>window.fixture.statsProbe.holds.length>0);
+    assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node&&document.querySelector('.stats').parentElement.inert),true);
+    assert.equal(await stats.locator('.stats').getAttribute('data-analysis-panel'),'activity');
+    await p.evaluate(()=>window.fixture.statsProbe.holds.at(-1).reject());await stats.getByRole('alert').filter({hasText:'synthetic stats read failure'}).waitFor();
+    assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node&&document.querySelector('.stats').parentElement.inert),true);
+    await p.evaluate(()=>window.fixture.app.statisticsWorkspace=window.fixture.statsProbe.original);
+    await stats.getByRole('button',{name:'重新读取',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('.stats')?.parentElement.inert);
+    assert.equal(await heat.getAttribute('aria-pressed'),'true');
+    assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node),true);
+    await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
+    const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');
+    await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-review-'+viewport.width+'.png'});
+    assert.equal(await review.locator('.closeout-section').evaluate(e=>e.open),false);
+    await review.locator('.closeout-section summary').click();await review.getByRole('button',{name:'选择全部可安排任务',exact:true}).waitFor();await review.locator('.closeout-section summary').click();
+    await review.getByRole('button',{name:'保存快照',exact:true}).click();await review.getByText('已保存本机快照',{exact:true}).waitFor();
+    await p.evaluate(()=>window.fixture.close());
+   }finally{await p.close()}
+  }}finally{await browser.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});

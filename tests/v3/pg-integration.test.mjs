@@ -1392,12 +1392,12 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
     const stats=await selectModule('统计');
     await stats.getByRole('heading',{name:'任务概览',exact:true}).waitFor();
-    await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();
+    await stats.locator('.v3-forecast-disclosure summary').click();await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();
     await stats.getByText('当前数据层没有完整的历史属性前后值',{exact:false}).waitFor();
-    await stats.getByRole('region',{name:'积分统计',exact:true}).waitFor();
+    await stats.getByRole('group',{name:'统计视图',exact:true}).getByRole('button',{name:'任务积分',exact:true}).click();await stats.getByRole('region',{name:'积分统计',exact:true}).waitFor();
     const wallet=stats.getByRole('region',{name:'积分兑换',exact:true});
     assert.equal(await wallet.locator('.wallet-grid strong').textContent(),String(await page.evaluate(()=>window.ui.app.pointsBalance())));
-    await stats.getByRole('group',{name:'热力图指标',exact:true}).getByRole('button',{name:'专注时间',exact:true}).click();
+    await stats.getByRole('group',{name:'统计视图',exact:true}).getByRole('button',{name:'活动分析',exact:true}).click();await stats.getByRole('group',{name:'热力图指标',exact:true}).getByRole('button',{name:'专注时间',exact:true}).click();
     await stats.getByRole('region',{name:'最近52周专注热力图，可横向滚动',exact:true}).waitFor();
     assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
     console.log('V3_REACT_ORIGINAL_LIFE_STATS_OK '+engine.name());
