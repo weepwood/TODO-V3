@@ -1,6 +1,6 @@
 [package]
 name = "todo"
-version = "1.2.0-alpha.3"
+version = "1.2.0-alpha.4"
 description = "TODO personal task workbench"
 edition = "2024"
 default-run = "todo"
