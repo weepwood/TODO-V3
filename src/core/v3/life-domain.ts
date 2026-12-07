@@ -30,6 +30,14 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row.mode==='binary'&&c.target!==1)return reject('binary-target');
   if(row.lifecycle&&row.archived!==c.archived)return reject('habit-lifecycle-required');
   return row.name===c.name&&row.target===c.target&&row.archived===c.archived?ok():ok({...row,name:c.name,target:c.target,archived:c.archived,revision:version(row)});
+ case 'habit.reminder':{
+  if(row?.kind!=='habit')return reject('habit-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  if(c.time!==null&&habitStatus(row)!=='active')return reject('habit-not-active');
+  if((row.reminderTime??null)===c.time)return ok();
+  const {reminderTime:_,...rest}=row;
+  return ok({...rest,...(c.time===null?{}:{reminderTime:c.time}),revision:version(row)});
+ }
  case 'habit.rhythm':case 'habit.plan':{
   if(row?.kind!=='habit'||!habitCanRecord(row,c.day))return reject('habit-not-active');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');

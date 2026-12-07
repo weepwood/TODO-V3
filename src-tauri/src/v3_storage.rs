@@ -80,13 +80,50 @@ pub fn rotate_binding(c:&mut Connection,owner:&str,endpoint:&str,expected:&str,n
  tx.commit().map_err(err)
 }
 pub fn due_notification(c:&Connection,owner:&str,scope:&str,id:&str,identity:&str,now:chrono::DateTime<chrono::Local>)->Result<Option<(String,String)>>{
- use chrono::{TimeZone,Local,LocalResult};
+ use chrono::{TimeZone,Local,LocalResult,Datelike};
  if !canonical_uuid(id)||identity.len()>1024{return Err("invalid reminder identity".into())}
  let read=|id:&str|->Result<Option<serde_json::Value>>{
   let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("view:{id}")],|r|r.get(0)).optional().map_err(err)?;
   raw.map(|s|serde_json::from_str(&s).map_err(err)).transpose()
  };
  let Some(r)=read(id)? else{return Ok(None)};
+ // Habit notifications use a daily identity rather than a mutable time.
+ // The native boundary re-reads actual saved state in the active scope.
+ if r["kind"]=="habit"{
+  let day=now.format("%Y-%m-%d").to_string();
+  let expected:serde_json::Value=serde_json::from_str(identity).map_err(err)?;
+  if r["id"]!=id||expected!=serde_json::json!([id,"habit",day]){return Ok(None)}
+  let Some(time)=r["reminderTime"].as_str() else{return Ok(None)};
+  if time.len()!=5||time.as_bytes()[2]!=b':'{return Ok(None)}
+  let state=|date:Option<&str>|->Option<&str>{
+   if r["lifecycle"].is_null(){return r["archived"].as_bool().map(|b|if b{"archived"}else{"active"})}
+   let changes=r["lifecycle"]["changes"].as_array()?;
+   changes.iter().rev().find(|v|date.is_none_or(|d|v["from"].as_str().is_some_and(|f|f<=d))).map(|v|v["status"].as_str()).unwrap_or_else(||r["lifecycle"]["initial"].as_str())
+  };
+  if state(None)!=Some("active")||state(Some(&day))!=Some("active"){return Ok(None)}
+  if !r["rhythm"].is_null(){
+   let Some(versions)=r["rhythm"].as_array() else{return Ok(None)};
+   if let Some(v)=versions.iter().rev().find(|v|v["from"].as_str().is_some_and(|f|f<=day.as_str())){
+    if !v["days"].as_array().is_some_and(|days|days.iter().any(|d|d.as_u64()==Some(now.weekday().num_days_from_sunday() as u64))){return Ok(None)}
+   }
+  }
+  let Some(at)=chrono::NaiveDateTime::parse_from_str(&format!("{day}T{time}"),"%Y-%m-%dT%H:%M").ok().and_then(|d|match Local.from_local_datetime(&d){LocalResult::Single(d)=>Some(d.timestamp_millis()),_=>None}) else{return Ok(None)};
+  if at>now.timestamp_millis(){return Ok(None)}
+  let raw:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("view-business:checkin:{id}:{day}")],|row|row.get(0)).optional().map_err(err)?;
+  let Some(target)=r["target"].as_u64().filter(|n|*n>0) else{return Ok(None)};
+  if let Some(raw)=raw{
+   let checkin_id:String=serde_json::from_str(&raw).map_err(err)?;if !canonical_uuid(&checkin_id){return Ok(None)}
+   let Some(checkin)=read(&checkin_id)? else{return Ok(None)};
+   if checkin["kind"]!="checkin"||checkin["id"]!=checkin_id||checkin["habitId"]!=id||checkin["day"]!=day{return Ok(None)}
+   let Some(amount)=checkin["amount"].as_u64() else{return Ok(None)};
+   if amount>=checkin["targetAtRecord"].as_u64().unwrap_or(target){return Ok(None)}
+  }
+  // Also honor the WebView high-water delivery day, including local clock rollback.
+  let delivered:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("delivered-habit:{id}")],|row|row.get(0)).optional().map_err(err)?;
+  if let Some(raw)=delivered{let prior:String=serde_json::from_str(&raw).map_err(err)?;if prior>=day{return Ok(None)}}
+  let Some(name)=r["name"].as_str() else{return Ok(None)};
+  return Ok(Some((expected.to_string(),format!("习惯提醒：{name}"))))
+ }
  let when=&r["when"];
  let expected:serde_json::Value=serde_json::from_str(identity).map_err(err)?;
  if r["kind"]!="reminder"||r["id"]!=id||r["enabled"]!=true||expected!=serde_json::json!([id,when]){return Ok(None)}
@@ -254,6 +291,30 @@ mod tests{
   assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()-Duration::hours(1)).unwrap().is_none());
   c.execute("UPDATE v3_local_records SET body=json_set(body,'$.status','completed') WHERE key=?1",[format!("view:{task}")]).unwrap();
   assert!(due_notification(&c,owner,S,reminder,&identity,now).unwrap().is_none());
+ }
+ #[test]fn native_habit_notification_checks_local_day_schedule_target_and_scope(){
+  use chrono::{Local,Datelike,TimeZone};
+  let c=Connection::open_in_memory().unwrap();schema(&c).unwrap();
+  let owner="10000000-0000-4000-8000-000000000001";let other="10000000-0000-4000-8000-000000000002";
+  let habit="20000000-0000-4000-8000-000000000011";let checkin="20000000-0000-4000-8000-000000000012";
+  let now=Local.with_ymd_and_hms(2026,12,7,12,0,0).single().unwrap();let day=now.format("%Y-%m-%d").to_string();
+  let identity=serde_json::json!([habit,"habit",day]).to_string();
+  let body=serde_json::json!({"kind":"habit","id":habit,"name":"Read","target":20,"archived":false,"reminderTime":"09:00"});
+  c.execute("INSERT INTO v3_local_heads VALUES(?1,?2,1)",params![owner,S]).unwrap();
+  let save=|body:&serde_json::Value|{c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4) ON CONFLICT(owner,scope,key) DO UPDATE SET body=excluded.body",params![owner,S,format!("view:{habit}"),body.to_string()]).unwrap();};
+  let due=||due_notification(&c,owner,S,habit,&identity,now.clone()).unwrap();
+  save(&body);assert_eq!(due().unwrap().1,"习惯提醒：Read");
+  assert!(due_notification(&c,other,S,habit,&identity,now.clone()).unwrap().is_none());
+  assert!(due_notification(&c,owner,S,habit,&serde_json::json!([habit,"habit","2026-12-06"]).to_string(),now.clone()).unwrap().is_none());
+  let mut altered=body.clone();altered["rhythm"]=serde_json::json!([{"from":day,"days":[(now.weekday().num_days_from_sunday()+1)%7],"goal":1}]);save(&altered);assert!(due().is_none());
+  altered=body.clone();altered["lifecycle"]=serde_json::json!({"initial":"active","changes":[{"from":day,"status":"paused"}]});save(&altered);assert!(due().is_none());
+  altered=body.clone();altered["reminderTime"]=serde_json::json!("13:00");save(&altered);assert!(due().is_none());
+  save(&body);
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("view-business:checkin:{habit}:{day}"),serde_json::json!(checkin).to_string()]).unwrap();
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("view:{checkin}"),serde_json::json!({"kind":"checkin","id":checkin,"habitId":habit,"day":day,"amount":10,"targetAtRecord":10}).to_string()]).unwrap();
+  assert!(due().is_none());
+  c.execute("UPDATE v3_local_records SET body=json_set(body,'$.amount',5) WHERE key=?1",[format!("view:{checkin}")]).unwrap();assert!(due().is_some());
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("delivered-habit:{habit}"),serde_json::json!(day).to_string()]).unwrap();assert!(due().is_none());
  }
  const S:&str=r#"["10000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000001","1"]"#;
  fn put(key:&str,body:&str)->Write{Write{key:key.into(),body:Some(body.into())}}

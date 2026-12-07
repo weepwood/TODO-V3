@@ -44,3 +44,5 @@
 补充：habit-lifecycle-upgrade.sql 追加习惯可选日期生命周期及校验，整批 Epoch2 组件再增加一项。旧习惯不回填，已有 archived 字段继续兼容；存在生命周期后必须用 habit.lifecycle 改变归档状态。未部署至真实数据库。
 
 补充：habit-schedule-upgrade.sql 追加可选习惯周期与每日规划版本序列，纳入整批待部署 Epoch2 升级；旧习惯无规则不回填，规划默认不启用。未部署生产。
+
+补充：habit-reminder-upgrade.sql 追加可选习惯提醒时间及严格 revision 命令，纳入统一 Epoch2；不回填旧习惯，不修改历史迁移。投递身份和去重记录仅在设备本机，原生宿主需要同步升级以识别习惯通知。未部署生产。

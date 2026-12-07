@@ -110,7 +110,8 @@ export const habitPlanAt=(r:HabitRow,day:string)=>r.planning?.findLast(v=>v.from
 export const habitPlanned=(r:HabitRow,day:string)=>{const p=habitPlanAt(r,day);return habitStatus(r,day)==='active'&&!!p?.enabled&&p.days.includes(civilWeekday(day))};
 export const habitRest=(r:HabitRow,day:string)=>{const p=habitRhythmAt(r,day);return !!p&&!p.days.includes(civilWeekday(day))};
 export const nextHabitMonday=(day:string)=>shiftDay(day,7-(civilWeekday(day)+6)%7);
-export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle;rhythm?:HabitRhythmVersion[];planning?:HabitPlanVersion[]};
+export const validHabitReminderTime=(v:unknown):v is string=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle;rhythm?:HabitRhythmVersion[];planning?:HabitPlanVersion[];reminderTime?:string};
 export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
 export type FocusCycleConfig={focusMinutes:number;shortBreakMinutes:number;longBreakMinutes:number;longEvery:number;rounds:number};
 export type FocusCycle=FocusCycleConfig&{phase:'focus'|'break';round:number};
@@ -236,6 +237,7 @@ export type LeafCommand=
  |{type:'attachment.archive';id:EntityId;baseRevision:Revision;archived:boolean}
  |{type:'habit.create';id:EntityId;name:string;mode:'binary'|'quantity';target:number;unit:string}
  |{type:'habit.edit';id:EntityId;baseRevision:Revision;name:string;target:number;archived:boolean}
+ |{type:'habit.reminder';id:EntityId;baseRevision:Revision;time:string|null}
  |{type:'habit.rhythm';id:EntityId;baseRevision:Revision;day:string;days:number[];goal:number}
  |{type:'habit.plan';id:EntityId;baseRevision:Revision;day:string;days:number[];enabled:boolean}
  |{type:'habit.lifecycle';id:EntityId;baseRevision:Revision;day:string;status:HabitStatus}
@@ -371,6 +373,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','name','mode','target','unit'])||!habitFields(c))throw Error('invalid habit');return;
  case 'habit.edit':
   if(!exact(c,['type','id','baseRevision','name','target','archived'])||!validText(c.name,200,true)||!quantityValue(c.target)||c.target===0||typeof c.archived!=='boolean')throw Error('invalid habit edit');counter(c.baseRevision,'revision');return;
+ case 'habit.reminder':
+  if(!exact(c,['type','id','baseRevision','time'])||c.time!==null&&!validHabitReminderTime(c.time))throw Error('invalid habit reminder');counter(c.baseRevision,'revision');return;
  case 'habit.rhythm':case 'habit.plan':
   if(!exact(c,['type','id','baseRevision','day','days',c.type==='habit.rhythm'?'goal':'enabled'])||!civilDay(c.day)||!validHabitWeekdays(c.days)||c.type==='habit.rhythm'&&(typeof c.goal!=='number'||!Number.isInteger(c.goal)||c.goal<1||c.goal>c.days.length)||c.type==='habit.plan'&&typeof c.enabled!=='boolean')throw Error('invalid habit schedule');counter(c.baseRevision,'revision');return;
  case 'habit.lifecycle':
@@ -501,7 +505,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','name','size','sha256','archived'])||!attachmentFields(v)||typeof v.archived!=='boolean')throw Error('invalid attachment row');uuid(v.taskId,'entity');return;
  }
  if(v.kind==='habit'){
-  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[]),...(Object.hasOwn(v,'rhythm')?['rhythm']:[]),...(Object.hasOwn(v,'planning')?['planning']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived)||Object.hasOwn(v,'rhythm')&&!validHabitVersions(v.rhythm,true)||Object.hasOwn(v,'planning')&&!validHabitVersions(v.planning,false))throw Error('invalid habit row');return;
+  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[]),...(Object.hasOwn(v,'rhythm')?['rhythm']:[]),...(Object.hasOwn(v,'planning')?['planning']:[]),...(Object.hasOwn(v,'reminderTime')?['reminderTime']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived)||Object.hasOwn(v,'rhythm')&&!validHabitVersions(v.rhythm,true)||Object.hasOwn(v,'planning')&&!validHabitVersions(v.planning,false)||Object.hasOwn(v,'reminderTime')&&!validHabitReminderTime(v.reminderTime))throw Error('invalid habit row');return;
  }
  if(v.kind==='checkin'){
   if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;

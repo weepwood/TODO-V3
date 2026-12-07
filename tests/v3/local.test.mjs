@@ -2429,3 +2429,54 @@ test('habit rhythm and planning keep independent effective dates, reject stale r
  assert.equal((await repo.plannedHabits('2026-12-06',(await repo.contentImage()).viewVersion)).rows.length,0);
  assert.equal((await repo.find(record)).amount,10);
 }));
+
+test('habit reminder is daily, respects lifecycle rhythm and saved target, retries failure and survives restart',async()=>{
+ const {dueHabitReminder}=await import('../../src/core/v3/reminder-delivery.ts');
+ const {localDate}=await import('../../src/core/wall-time.ts');
+ const now=Date.now(),day=localDate(new Date(now)),h={kind:'habit',id:id(18300),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false,reminderTime:'00:00'};
+ const identity=canonical([h.id,'habit',day]),store=sqliteFixture();
+ const transport={async bootstrap(){return {...initial,rows:[list,task,h]}}};
+ let app;
+ try{
+  assert.equal(dueHabitReminder(h,null,now).identity,identity);
+  assert.equal(dueHabitReminder({...h,archived:true},null,now),null);
+  assert.equal(dueHabitReminder({...h,rhythm:[{from:day,days:[(new Date(now).getDay()+1)%7],goal:1}]},null,now),null);
+  const record={kind:'checkin',id:id(18301),workspaceId:w,revision:'1',habitId:h.id,day,amount:10,targetAtRecord:10,targetRevision:'1'};
+  assert.equal(dueHabitReminder(h,record,now),null);
+  app=await openV3Application(store,scope,transport);
+  assert.equal((await app.habitReminderPage(now)).rows[0].identity,identity);
+  await assert.rejects(app.deliverHabitReminder(h.id,identity,async()=>{throw Error('injected habit reminder failure')}),/injected/);
+  let sends=0,release,started;const entered=new Promise(resolve=>started=resolve);
+  const first=app.deliverHabitReminder(h.id,identity,async()=>{sends++;started();await new Promise(resolve=>release=resolve)});
+  await entered;assert.equal(await app.deliverHabitReminder(h.id,identity,async()=>{sends++}),false);release();assert.equal(await first,true);
+  assert.equal((await app.habitReminderPage(now)).rows.length,0);
+  await app.execute({type:'habit.reminder',id:h.id,baseRevision:'1',time:'00:01'});
+  await app.dispose();store.close();store.reopen();app=await openV3Application(store,scope,transport);
+  assert.equal(await app.deliverHabitReminder(h.id,identity,async()=>{sends++}),false);assert.equal(sends,1);
+  await app.execute({type:'habit.reminder',id:h.id,baseRevision:'2',time:null});
+  assert.equal((await app.find(h.id)).reminderTime,undefined);
+ }finally{await app?.dispose();store.destroy()}
+});
+test('cycle statistics count scheduled days and completed full weeks without backfilling or counting rest days',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18310),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:30,unit:'分钟',archived:false,rhythm:[{from:'2026-11-23',days:[1,3,5],goal:2},{from:'2026-11-30',days:[1,3,5],goal:3}]};
+ const days=['2026-11-23','2026-11-25','2026-11-27','2026-11-30','2026-12-02','2026-12-04','2026-12-05','2026-12-06'];
+ const records=days.map((day,i)=>({kind:'checkin',id:id(18320+i),workspaceId:w,revision:'1',habitId:h.id,day,amount:10,targetAtRecord:10,targetRevision:'1'}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,...records]});
+ const version=(await repo.contentImage()).viewVersion;
+ assert.deepEqual((await repo.habitStatistics(h.id,'2026-12-06',version)).stats,{streak:6,weeks:2,weekCompleted:3,goal:3,fullWeek:true});
+ assert.equal((await repo.habitStatistics(h.id,'2026-11-22',version)).stats,null);
+ await repo.execute(op(18300),{type:'habit.correct',id:records[5].id,baseRevision:'1',amount:0},at);
+ await assert.rejects(repo.habitStatistics(h.id,'2026-12-06',version),/view-changed/);
+ const next=(await repo.habitStatistics(h.id,'2026-12-06',(await repo.contentImage()).viewVersion)).stats;
+ assert.equal(next.streak,0);assert.equal(next.weekCompleted,2);assert.equal(next.weeks,1);
+}));
+
+test('habit reminder scanner does not starve later candidates after a failed delivery',async()=>{
+ const {startV3HabitReminders}=await import('../../src/services/v3/reminder-service.ts');
+ const candidates=[{habit:{id:id(18340)},identity:'first'},{habit:{id:id(18341)},identity:'second'}],delivered=[],errors=[];
+ let done;const completed=new Promise(resolve=>done=resolve);
+ const service=startV3HabitReminders({async habitReminderPage(){return {rows:candidates,next:null}},async deliverHabitReminder(id,identity,send){await send(candidates.find(c=>c.habit.id===id));return true}},async c=>{
+  if(c.identity==='first')throw Error('first reminder failed');delivered.push(c.identity);done();
+ },e=>errors.push(e),60000);
+ try{await completed;assert.deepEqual(delivered,['second']);assert.equal(errors.length,1);assert.match(errors[0],/first reminder failed/)}finally{await service.close()}
+});

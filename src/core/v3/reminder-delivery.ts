@@ -1,3 +1,6 @@
+import {localDate,uniqueWallInstant} from '../wall-time.ts';
+import {habitCanRecord,habitRest} from './contracts.ts';
+import type {HabitRow,CheckinRow} from './contracts.ts';
 import type {ReminderRow,TaskRow} from './contracts.ts';
 import type {TemporalValue} from './temporal.ts';
 import {canonical} from './contracts.ts';
@@ -15,3 +18,12 @@ export function dueReminder(row:ReminderRow,task:TaskRow,now:number){
  return row.enabled&&task.status==='pending'&&at!==null&&at<=now&&at>=now-REMINDER_WINDOW;
 }
 export const reminderIdentity=(row:ReminderRow)=>canonical([row.id,row.when]);
+
+// Daily reminder follows device civil date, not the UTC date. Once per habit
+// per local day even if time is edited; no catch-up for yesterday.
+export function dueHabitReminder(h:HabitRow,checkin:CheckinRow|null,now:number){
+ const day=localDate(new Date(now));
+ if(!h.reminderTime||!habitCanRecord(h,day)||habitRest(h,day)||(checkin?.amount??0)>=(checkin?.targetAtRecord??h.target))return null;
+ const at=uniqueWallInstant(day,h.reminderTime);
+ return at!==null&&at<=now?{habit:h,day,identity:canonical([h.id,'habit',day])}:null;
+}

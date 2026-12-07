@@ -281,6 +281,17 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await stage(18206,{type:'habit.lifecycle',id:scheduledHabit,baseRevision:'4',day:'2026-12-06',status:'paused'});
   assert.equal((await repos[0].plannedHabits('2026-12-06',(await repos[0].contentImage()).viewVersion)).rows.some(r=>r.habit.id===scheduledHabit),false);
   console.log('V3_HABIT_SCHEDULE_OK');
+  const reminderHabit=id(18300);
+  await stage(18300,{type:'habit.create',id:reminderHabit,name:'Daily reminder',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18301,{type:'habit.reminder',id:reminderHabit,baseRevision:'1',time:'09:30'});
+  await engines[1].sync();assert.equal((await repos[1].find(reminderHabit)).reminderTime,'09:30');
+  assert.equal((await direct(18302,{type:'habit.reminder',id:reminderHabit,baseRevision:'1',time:'10:30'})).reason,'revision-conflict');
+  await stage(18303,{type:'habit.lifecycle',id:reminderHabit,baseRevision:'2',day:'2026-12-06',status:'paused'});
+  assert.equal((await direct(18304,{type:'habit.reminder',id:reminderHabit,baseRevision:'3',time:'10:30'})).reason,'habit-not-active');
+  await stage(18305,{type:'habit.reminder',id:reminderHabit,baseRevision:'3',time:null});
+  assert.equal((await repos[0].find(reminderHabit)).reminderTime,undefined);
+  console.log('V3_HABIT_REMINDER_OK');
+
 
 
   const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1,periodDays:3};
@@ -1030,6 +1041,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await planDialog.getByRole('button',{name:'保存规划设置',exact:true}).click();await syncUi();
     const planHabit=(await remote.bootstrap()).rows.find(r=>r.id===habit.id);
     assert.equal(planHabit.planning[0].enabled,true);
+    await habitPanel.getByRole('button',{name:'习惯提醒',exact:true}).click();
+    const reminderDialog=page.getByRole('dialog',{name:'Drink water UI · 习惯提醒',exact:true});
+    await reminderDialog.getByLabel('习惯提醒时间',{exact:true}).fill('09:30');
+    await reminderDialog.getByRole('button',{name:'保存提醒',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).reminderTime,'09:30');
+    await habitPanel.getByRole('button',{name:'查看周期统计',exact:true}).click();
+    await habitPanel.getByText('个计划日 · 连续达标',{exact:false}).waitFor();
+    await habitPanel.getByRole('button',{name:'习惯提醒',exact:true}).click();
+    await reminderDialog.getByRole('button',{name:'清除提醒时间',exact:true}).click();
+    await reminderDialog.getByRole('button',{name:'保存提醒',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).reminderTime,undefined);
+    console.log('V3_HABIT_REMINDER_STATS_UI_OK '+engine.name());
     const dailyHabitPanel=await selectModule('每日规划');
     await dailyHabitPanel.getByLabel('规划日期',{exact:true}).fill(planHabit.planning[0].from);
     const plannedHabit=page.getByRole('region',{name:'规划习惯',exact:true});

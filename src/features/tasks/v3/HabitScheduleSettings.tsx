@@ -3,25 +3,30 @@ import type {ComponentType} from 'react';
 import {HabitWeekdays} from '../../../components/HabitRhythm.jsx';
 import {Modal,Field,NumberField} from '../../../ui.jsx';
 import {CheckInput} from '../../../design-system/Controls.jsx';
-import {habitCanRecord,habitRhythmAt,habitPlanAt,nextHabitMonday,canonical} from '../../../core/v3/contracts.ts';
-import type {HabitRow,Command} from '../../../core/v3/contracts.ts';
+import {habitCanRecord,habitRhythmAt,habitPlanAt,nextHabitMonday,canonical,validHabitReminderTime} from '../../../core/v3/contracts.ts';
+import type {V3Application} from '../../../services/v3/web-session.ts';
+import type {HabitRow,Command,Cursor} from '../../../core/v3/contracts.ts';
 const Weekdays=HabitWeekdays as unknown as ComponentType<Record<string,unknown>>,Dialog=Modal as unknown as ComponentType<Record<string,unknown>>,Number=NumberField as unknown as ComponentType<Record<string,unknown>>,Label=Field as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
-export function HabitScheduleSettings({row,today,disabled,execute,onDirty}:{row:HabitRow;today:string;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
- const [draft,setDraft]=useState<{kind:'rhythm'|'plan';base:HabitRow;days:number[];goal:number;enabled:boolean}|null>(null);
+export function HabitScheduleSettings({app,version,row,today,disabled,execute,onDirty}:{app:V3Application;version:Cursor;row:HabitRow;today:string;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
+ const [draft,setDraft]=useState<{kind:'rhythm'|'plan'|'reminder';base:HabitRow;days:number[];goal:number;enabled:boolean;time:string}|null>(null);
+ const [showStats,setShowStats]=useState(false),[stats,setStats]=useState<Awaited<ReturnType<V3Application['habitStatistics']>>|null>(null),[statsError,setStatsError]=useState('');
+ useEffect(()=>{if(!showStats)return;const abort=new AbortController();setStats(null);setStatsError('');app.habitStatistics(row.id,today,version,abort.signal).then(r=>{if(!abort.signal.aborted)setStats(r)}).catch(e=>{if(!abort.signal.aborted)setStatsError(String(e))});return()=>abort.abort()},[app,row.id,today,version,showStats]);
  const active=habitCanRecord(row,today),rhythm=habitRhythmAt(row,today),plan=habitPlanAt(row,today),pending=row.rhythm?.at(-1),stale=!!draft&&canonical(draft.base)!==canonical(row);
  const key='habit-schedule:'+row.id;
  useEffect(()=>{onDirty(key,!!draft);return()=>onDirty(key,false)},[key,!!draft,onDirty]);
- function open(kind:'rhythm'|'plan'){const current=kind==='rhythm'?pending:row.planning?.at(-1);setDraft({kind,base:row,days:[...(current?.days??[1,2,3,4,5,6,0])],goal:Math.min(current?.days.length??7,pending?.goal??7),enabled:plan?.enabled??false})}
+ function open(kind:'rhythm'|'plan'|'reminder'){const current=kind==='rhythm'?pending:row.planning?.at(-1);setDraft({kind,base:row,days:[...(current?.days??[1,2,3,4,5,6,0])],goal:Math.min(current?.days.length??7,pending?.goal??7),enabled:plan?.enabled??false,time:row.reminderTime??''})}
  return <div className="habit-rhythm"><button type="button" className="text-link" disabled={disabled||!active} onClick={()=>open('rhythm')}>习惯周期</button>
  {rhythm&&<small>每周 {rhythm.goal} / {rhythm.days.length} 个计划日</small>}{pending&&pending.from>today&&<small>{pending.from} 起采用新周期</small>}
+ {rhythm&&<><button type="button" className="text-link" onClick={()=>setShowStats(v=>!v)}>{showStats?'隐藏周期统计':'查看周期统计'}</button>{showStats&&(statsError?<p role="alert">{statsError}</p>:stats?.viewVersion===version&&stats.stats?<small>连续 {stats.stats.streak} 个计划日 · 连续达标 {stats.stats.weeks} 周 · 本周 {stats.stats.weekCompleted}/{stats.stats.goal}{!stats.stats.fullWeek?'（不完整周不计连续周）':''}；旧打卡目标按当前值估算。</small>:<small role="status">正在读取周期历史…</small>)}</>}
  <button type="button" className="text-link" disabled={disabled||!active} onClick={()=>open('plan')}>每日规划设置</button><small>{plan?.enabled?'已加入每日规划':'未加入每日规划'}</small>
- {draft&&<Dialog open onClose={()=>setDraft(null)} title={row.name+' · '+(draft.kind==='rhythm'?'习惯周期':'每日规划设置')}>
+ <button type="button" className="text-link" disabled={disabled||!active&&!row.reminderTime} onClick={()=>open('reminder')}>习惯提醒</button><small>{row.reminderTime?row.reminderTime+' · '+(active?'本机日程提醒':'已暂停投递'):'未设置提醒'}</small>
+ {draft&&<Dialog open onClose={()=>setDraft(null)} title={row.name+' · '+(draft.kind==='rhythm'?'习惯周期':draft.kind==='plan'?'每日规划设置':'习惯提醒')}>
  {stale&&<p role="alert">习惯已变化，请取消后重新编辑。</p>}
  {draft.kind==='plan'&&<label className="compact-checkbox"><Check checked={draft.enabled} disabled={disabled||stale} onChange={(e:{target:{checked:boolean}})=>setDraft({...draft,enabled:e.target.checked})}/> 加入每日规划</label>}
- <Weekdays days={draft.days} disabled={disabled||stale} label={draft.kind==='rhythm'?'习惯计划星期':'规划星期'} prefix={draft.kind==='rhythm'?'习惯星期':'规划星期'} onChange={(days:number[])=>setDraft({...draft,days,goal:Math.min(draft.goal,days.length)})}/>
+ {draft.kind==='reminder'?<><label>每日提醒时间<input type="time" aria-label="习惯提醒时间" value={draft.time} disabled={disabled||stale||!active} onChange={e=>setDraft({...draft,time:e.target.value})}/></label><button type="button" className="secondary" disabled={disabled||stale} onClick={()=>setDraft({...draft,time:''})}>清除提醒时间</button><p className="muted small">需在通知与 CLI 中启用本机提醒。仅在有效计划日尚未达标时提醒，每台设备每日最多一次，不补发昨日提醒。</p></>:<Weekdays days={draft.days} disabled={disabled||stale} label={draft.kind==='rhythm'?'习惯计划星期':'规划星期'} prefix={draft.kind==='rhythm'?'习惯星期':'规划星期'} onChange={(days:number[])=>setDraft({...draft,days,goal:Math.min(draft.goal,days.length)})}/>}
  {draft.kind==='rhythm'&&<Label label="完整周目标天数"><Number label="周期每周目标" min={1} max={draft.days.length} value={draft.goal} onCommit={(goal:number)=>setDraft({...draft,goal})}/></Label>}
- <p>生效日期：{draft.kind==='rhythm'&&draft.base.rhythm?nextHabitMonday(today):today}</p>
- <p className="muted small">{draft.kind==='rhythm'?'首次设置今天生效，后续从下周一生效；休息日额外打卡不计周期目标。':'仅引用习惯打卡，不创建任务或占用时间块；规划星期独立于习惯周期。'}</p>
- <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setDraft(null)}>取消</button><button type="button" className="primary" disabled={disabled||stale||!active} onClick={()=>execute(()=>draft.kind==='rhythm'?{type:'habit.rhythm',id:row.id,baseRevision:draft.base.revision,day:today,days:draft.days,goal:draft.goal}:{type:'habit.plan',id:row.id,baseRevision:draft.base.revision,day:today,days:draft.days,enabled:draft.enabled},()=>setDraft(null))}>{draft.kind==='rhythm'?'保存周期':'保存规划设置'}</button></div>
+ {draft.kind!=='reminder'&&<><p>生效日期：{draft.kind==='rhythm'&&draft.base.rhythm?nextHabitMonday(today):today}</p>
+ <p className="muted small">{draft.kind==='rhythm'?'首次设置今天生效，后续从下周一生效；休息日额外打卡不计周期目标。':'仅引用习惯打卡，不创建任务或占用时间块；规划星期独立于习惯周期。'}</p></>}
+ <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setDraft(null)}>取消</button><button type="button" className="primary" disabled={disabled||stale||(!active&&(draft.kind!=='reminder'||!!draft.time))||draft.kind==='reminder'&&!!draft.time&&!validHabitReminderTime(draft.time)} onClick={()=>execute(()=>draft.kind==='reminder'?{type:'habit.reminder',id:row.id,baseRevision:draft.base.revision,time:draft.time||null}:draft.kind==='rhythm'?{type:'habit.rhythm',id:row.id,baseRevision:draft.base.revision,day:today,days:draft.days,goal:draft.goal}:{type:'habit.plan',id:row.id,baseRevision:draft.base.revision,day:today,days:draft.days,enabled:draft.enabled},()=>setDraft(null))}>{draft.kind==='rhythm'?'保存周期':draft.kind==='plan'?'保存规划设置':'保存提醒'}</button></div>
  </Dialog>}</div>;
 }
