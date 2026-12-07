@@ -2,7 +2,7 @@ import {inspectContentArchive} from '../../core/v3/content-archive.ts';
 import type {ContentArchive,RestoreSelection} from '../../core/v3/content-archive.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
 import type {WorkflowRule} from '../../core/workflow.types.ts';
-import {uuid,transactionCommand,canonical} from '../../core/v3/contracts.ts';
+import {uuid,transactionCommand,canonical,counter} from '../../core/v3/contracts.ts';
 import type {Command,OperationId,Cursor,TransactionMember,EntityId} from '../../core/v3/contracts.ts';
 import type {RecordStore} from './record-store.ts';
 import type {Scope,Transport} from './transport.ts';
@@ -12,7 +12,7 @@ import {createSyncEngine} from './sync-engine.ts';
 // credentials; a returning device can open offline without a network probe.
 export async function openV3Application(store:RecordStore,scope:Scope,transport:Transport,clock=()=>new Date().toISOString()){
  const repository=createV3Repository(store,scope);
- if(!await repository.openLocalFormat())await repository.bootstrap(await transport.bootstrap());
+ if(!await repository.openLocalFormat()){if(transport.bootstrapInto)await transport.bootstrapInto(repository,counter('0','cursor'));else await repository.bootstrap(await transport.bootstrap())}
  const engine=createSyncEngine(repository,transport);
  const listeners=new Set<()=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();

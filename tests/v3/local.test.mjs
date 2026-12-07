@@ -3146,3 +3146,71 @@ test('invalid fixed snapshot pages never publish partial images and close their 
   assert.equal(closed,1);assert.deepEqual(await snapshot(),before);
  }
 }));
+
+test('durable snapshot download resumes after SQLite reopen and publishes atomically with pending outbox',()=>use(async(repo,store)=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const {snapshotRows,snapshotMeta}=await import('../../src/services/v3/snapshot-stage.ts');
+ const req=await repo.execute(op(18000),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'local intent'}},at);
+ await repo.receiveReceipt(ack(req,'1','2'));
+ const rows=[list,{...task,revision:'2',title:'local intent'},...Array.from({length:3},(_,i)=>({...task,id:id(18001+i)}))];
+ const sid=id(18000),manifest={workspaceId:w,snapshotId:sid,cursor:'1',total:rows.length};
+ const scoped=canonical([w,d,'1']);
+ const live=()=>store.transact(scoped,'readonly',async tx=>(await tx.scan('')).filter(([k])=>!k.startsWith('snapshot-stage:')));
+ const before=await live();let mode='interrupt',opens=0,closes=0,anchors=[];
+ const transport=()=>createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const route=String(input).split('/').at(-1),body=JSON.parse(init.body);let p;
+  if(route==='epoch2-bootstrap-page')p={status:'ok',workspaceId:w,cursor:'1',rows:rows.slice(0,2),next:rows[1].id};
+  else if(route==='epoch2-snapshot-open'){opens++;p=manifest}
+  else if(route==='epoch2-snapshot-close'){closes++;p={ok:true}}
+  else if(route==='epoch2-snapshot-page'){
+   anchors.push(body.afterId);
+   const offset=body.afterId===null?0:rows.findIndex(r=>r.id===body.afterId)+1;
+   if(mode==='interrupt'&&offset>0)return new Response('{}',{status:503});
+   const next=Math.min(offset+2,rows.length);
+   p={status:'ok',...manifest,rows:rows.slice(offset,next),next:next===rows.length?null:rows[next-1].id};
+  }else throw Error('unexpected route '+route);
+  return new Response(JSON.stringify(p));
+ });
+ await assert.rejects(transport().bootstrapInto(repo,'1'),/503/);
+ assert.deepEqual(await live(),before);
+ assert.equal((await repo.snapshotProgress()).count,2);assert.equal(closes,0);
+ store.close();store.reopen();
+ const reopened=createV3Repository(store,scope);
+ mode='resume';anchors=[];
+ const failing={...reopened,async publishSnapshot(p){store.failNext();await reopened.publishSnapshot(p)}};
+ // New authority head may be higher; the retained snapshot can still be resumed.
+ await assert.rejects(transport().bootstrapInto(failing,'2','0'),/injected/);
+ assert.deepEqual(await live(),before);
+ assert.deepEqual(anchors,[rows[1].id,rows[3].id]);assert.equal(opens,1);
+ assert.equal((await reopened.snapshotProgress()).complete,true);
+ store.close();store.reopen();
+ const finalRepo=createV3Repository(store,scope);anchors=[];
+ await transport().bootstrapInto(finalRepo,'1');
+ assert.deepEqual(anchors,[rows.at(-1).id]);assert.equal(opens,1);assert.equal(closes,1);
+ assert.equal(await finalRepo.snapshotProgress(),null);
+ assert.equal((await finalRepo.syncState()).cursor,'1');assert.equal((await finalRepo.syncState()).pendingCount,0);
+ assert.deepEqual((await finalRepo.list()).sort((a,b)=>a.id.localeCompare(b.id)),rows);
+ assert.equal(await store.transact(scoped,'readonly',tx=>tx.get(snapshotMeta)),undefined);
+ assert.deepEqual(await store.transact(scoped,'readonly',tx=>tx.scan(snapshotRows)),[]);
+}));
+
+test('snapshot page checkpoint rolls back together with rows and fresh workspace remains uninitialized',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);
+  const m={workspaceId:w,snapshotId:id(18100),cursor:'0',total:2};
+  const first=await repo.beginSnapshot(m);
+  const page={status:'ok',...m,rows:[list],next:list.id};
+  store.failNext();await assert.rejects(repo.appendSnapshot(first,page),/injected/);
+  assert.deepEqual(await repo.snapshotProgress(),first);
+  assert.equal(await repo.isInitialized(),false);
+  const next=await repo.appendSnapshot(first,page);
+  await assert.rejects(repo.appendSnapshot(first,page),/stage changed/);
+  assert.equal(await repo.openLocalFormat(),false);
+  await assert.rejects(repo.publishSnapshot(next),/incomplete/);
+  const complete=await repo.appendSnapshot(next,{status:'ok',...m,rows:[task],next:null});
+  await repo.publishSnapshot(complete);
+  assert.equal(await repo.isInitialized(),true);assert.deepEqual(await repo.list(),initial.rows);
+  assert.equal(await repo.snapshotProgress(),null);
+ }finally{store.destroy()}
+});

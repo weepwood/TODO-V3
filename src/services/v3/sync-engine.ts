@@ -27,7 +27,7 @@ export function createSyncEngine(repo:Repo,transport:Transport,policy:{sleep?:(m
    const first=state.first,op=first&&!first.receipt&&!first.blocked?first.operation:null;
    if(op){await repo.receiveReceipt(await retry(()=>transport.push(op)));continue}
    const page=await retry(()=>transport.pull(state.cursor,50));
-   if(page.status==='reset-required'){const b=await retry(()=>transport.bootstrap());if(BigInt(counter(b.cursor,'cursor'))<BigInt(page.head))throw Error('stale recovery bootstrap');await repo.bootstrap(b);continue}
+   if(page.status==='reset-required'){if(transport.bootstrapInto)await retry(()=>transport.bootstrapInto!(repo,page.head,state.cursor));else{const b=await retry(()=>transport.bootstrap());if(BigInt(counter(b.cursor,'cursor'))<BigInt(page.head))throw Error('stale recovery bootstrap');await repo.bootstrap(b)}continue}
    if(page.commits.length===0){
     if(page.head!==state.cursor||state.first?.receipt?.status==='accepted')throw Error('missing committed changes');
     // Only after user outbox has settled. A server maintenance call is not

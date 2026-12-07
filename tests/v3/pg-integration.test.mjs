@@ -2894,8 +2894,9 @@ test('fixed snapshot survives concurrent writes between pages and catches up ato
  sql("INSERT INTO todo_v3.entity_ids SELECT "+q(space)+",('40000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'task' FROM generate_series(99100,99204) i; "+
  "INSERT INTO todo_v3.tasks(workspace_id,id,list_id,title,notes,priority,status,created_at,updated_at) SELECT "+q(space)+",id,"+q(l)+",'before','',0,'pending',date_trunc('milliseconds',now()),date_trunc('milliseconds',now()) FROM todo_v3.entity_ids WHERE workspace_id="+q(space)+" AND kind='task'");
  const store=sqliteFixture(),handler=createSyncHandler(db,async()=>actor);
- let pages=0,opens=0,closes=0;
+ let pages=0,opens=0,closes=0,interrupt=true;const anchors=[];
  const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  if(String(input).endsWith('snapshot-page')){const anchor=JSON.parse(init.body).afterId;anchors.push(anchor);if(interrupt&&anchor!==null)return new Response('{}',{status:503})}
   const response=await handler(new Request(input,init));
   assert.equal(response.status,200);
   if(String(input).endsWith('snapshot-open'))opens++;
@@ -2911,11 +2912,18 @@ test('fixed snapshot survives concurrent writes between pages and catches up ato
   return response;
  });
  try{
-  const repo=createV3Repository(store,scope),image=await transport.bootstrap();
+  const firstRepo=createV3Repository(store,scope);
+  await assert.rejects(transport.bootstrapInto(firstRepo,'0'),/503/);
+  assert.equal(await firstRepo.isInitialized(),false);assert.equal((await firstRepo.snapshotProgress()).count,100);
+  const checkpoint=(await firstRepo.snapshotProgress()).afterId;
+  store.close();store.reopen();interrupt=false;
+  const repo=createV3Repository(store,scope);
+  await transport.bootstrapInto(repo,'0');
+  assert.deepEqual(anchors,[null,checkpoint,checkpoint]);
   assert.equal(opens,1);assert.equal(pages,2);assert.equal(closes,1);
-  assert.equal(image.cursor,'0');assert.equal(image.rows.length,106);
-  assert.equal(image.rows.find(r=>r.id===id(99204)).title,'before');
-  await repo.bootstrap(image);
+  assert.equal((await repo.syncState()).cursor,'0');assert.equal((await repo.list()).length,106);
+  assert.equal((await repo.find(id(99204))).title,'before');
+  assert.equal(await repo.snapshotProgress(),null);
   await createSyncEngine(repo,transport).sync();
   assert.equal((await repo.syncState()).cursor,'1');
   assert.equal((await repo.find(id(99204))).title,'after snapshot');

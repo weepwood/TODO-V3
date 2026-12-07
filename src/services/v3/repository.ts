@@ -32,6 +32,10 @@ import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operati
 import {businessKey,requestedBusinessKey,walletContribution,focusNextStage} from '../../core/v3/life-domain.ts';
 import {decide,relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
+import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
+import type {SnapshotProgress} from './snapshot-stage.ts';
+import type {SnapshotManifest,SnapshotPage} from './transport.ts';
+import {jsonBytes} from '../../core/v3/sync-budget.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
@@ -398,11 +402,16 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  async function bootstrap(b:Bootstrap){
   return write(async t=>{
    if(!exact(b,['workspaceId','cursor','rows'])||b.workspaceId!==space||!Array.isArray(b.rows))throw Error('invalid bootstrap');
-   const cursor=counter(b.cursor,'cursor'),raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
-   if(!old)await requireEmpty(t);
-   if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
    const rows=new Map<EntityId,EntityRow>();
    for(const r of b.rows){validateRow(r,space);if(rows.has(r.id))throw Error('duplicate bootstrap row');rows.set(r.id,r)}
+   await applyBootstrap(t,counter(b.cursor,'cursor'),rows);
+   await clearSnapshot(t);
+  });
+ }
+ async function applyBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
+   const raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
+   if(!old)await requireEmpty(t);
+   if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
    const chainDone=new Set<EntityId>();
    for(const r of rows.values()){
     if(r.kind!=='task'||r.occurrence?.mode!=='completion')continue;
@@ -430,8 +439,47 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const priorTasks=new Set(prior.filter(([,r])=>r.kind==='task').map(([,r])=>r.id));
    for(const r of rows.values()){if(r.kind==='task-tombstone'&&priorTasks.has(r.id))await observeTaskChange(t,undefined,r,cursor);await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
    const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
-  });
  }
+ async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
+  const p=await get<unknown>(t,snapshotMeta);
+  if(p===undefined){if((await t.scan(snapshotRows,1)).length)throw Error('orphan snapshot stage');return null}
+  checkSnapshotProgress(p,space);return p;
+ }
+ async function clearSnapshot(t:RecordTransaction){
+  let after:string|undefined;
+  for(;;){const batch=await t.scan(snapshotRows,100,after);for(const [k] of batch)await t.remove(k);if(batch.length<100)break;after=batch.at(-1)![0]}
+  await t.remove(snapshotMeta);
+ }
+ async function matchSnapshot(t:RecordTransaction,expected:SnapshotProgress){
+  const current=await readSnapshot(t);if(!current||canonical(current)!==canonical(expected))throw Error('snapshot stage changed');return current;
+ }
+ const snapshotProgress=()=>read(readSnapshot);
+ const beginSnapshot=(m:SnapshotManifest)=>write(async t=>{
+  checkSnapshotManifest(m,space,counter('0','cursor'));
+  if(await readSnapshot(t))throw Error('snapshot stage already exists');
+  const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
+  const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};await put(t,snapshotMeta,p);return p;
+ });
+ const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>write(async t=>{
+  const current=await matchSnapshot(t,expected),next=advanceSnapshot(current,page);
+  if(page.status!=='ok'||current.complete&&page.rows.length)throw Error('invalid snapshot append');
+  for(const row of page.rows){const k=snapshotRows+row.id;if(await t.get(k)!==undefined)throw Error('duplicate staged row');await put(t,k,row)}
+  await put(t,snapshotMeta,next);return next;
+ });
+ const discardSnapshot=(expected:SnapshotProgress)=>write(async t=>{await matchSnapshot(t,expected);await clearSnapshot(t)});
+ const publishSnapshot=(expected:SnapshotProgress)=>write(async t=>{
+  const p=await matchSnapshot(t,expected);if(!p.complete)throw Error('incomplete snapshot stage');
+  // The download is bounded per page. Final validation still needs an entity
+  // map for synchronous cross-entity constraints; use the original atomic oracle.
+  const rows=new Map<EntityId,EntityRow>();let after:string|undefined,bytes=0,last:EntityId|null=null;
+  for(;;){
+   const batch=await t.scan(snapshotRows,100,after);
+   for(const [k,raw] of batch){const r:unknown=JSON.parse(raw);validateRow(r,space);if(k!==snapshotRows+r.id||rows.has(r.id)||last!==null&&r.id<=last)throw Error('invalid staged entity');rows.set(r.id,r);last=r.id;bytes+=jsonBytes(r)+2;if(rows.size>p.count||bytes>p.bytes)throw Error('snapshot stage exceeds manifest')}
+   if(batch.length<100)break;after=batch.at(-1)![0];
+  }
+  if(rows.size!==p.count||bytes!==p.bytes||last!==p.afterId)throw Error('snapshot stage mismatch');
+  await applyBootstrap(t,p.cursor,rows);await clearSnapshot(t);
+ });
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
   const snapshot=structuredClone(command);
   return write(t=>stage(t,operationId,snapshot,at,source,expectedView));
@@ -1718,5 +1766,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

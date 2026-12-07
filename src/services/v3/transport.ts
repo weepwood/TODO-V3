@@ -1,4 +1,6 @@
 import {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,SYNC_SNAPSHOT_BYTES,jsonBytes} from '../../core/v3/sync-budget.ts';
+import {checkSnapshotManifest} from './snapshot-stage.ts';
+import type {SnapshotTarget} from './snapshot-stage.ts';
 import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
 import {counter,exact,nextCounter,validateCommit,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,EntityId,EntityRow,Commit,Cursor,DeviceId,Operation,Receipt,WorkspaceId} from '../../core/v3/contracts.ts';
@@ -18,6 +20,7 @@ export type ScheduleResult={created:number;examined:number};
 export interface Transport{
  schedule?():Promise<ScheduleResult>;
  bootstrap():Promise<Bootstrap>;
+ bootstrapInto?(target:SnapshotTarget,minimum:Cursor,resumeMinimum?:Cursor):Promise<void>;
  push(op:Operation):Promise<Receipt>;
  pull(cursor:Cursor,limit:number):Promise<Pull>;
  ack(cursor:Cursor):Promise<void>;
@@ -108,7 +111,47 @@ export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>
   }
   throw Error('snapshot expired repeatedly');
  };
+ const closeSnapshot=async(snapshotId:string)=>{try{await call('snapshot-close',{...scope,snapshotId})}catch{/* TTL limits abandoned image access */}};
+ const bootstrapInto=async(target:SnapshotTarget,minimum:Cursor,resumeMinimum:Cursor=minimum)=>{
+  let progress=await target.snapshotProgress();
+  // A saved snapshot may precede the newly observed head. The server checks
+  // its floor and authorization on every page; only the live local cursor
+  // is an absolute minimum for resuming an already opened snapshot.
+  if(progress&&BigInt(progress.cursor)<BigInt(resumeMinimum)){await target.discardSnapshot(progress);await closeSnapshot(progress.snapshotId);progress=null}
+  if(!progress){
+   const p=await call<BootstrapPage>('bootstrap-page',{...scope,expected:null,afterId:null,limit:100});
+   if(!exact(p,['status','workspaceId','cursor','rows','next'])||p.status!=='ok'||p.workspaceId!==scope.workspaceId||BigInt(counter(p.cursor,'cursor'))<BigInt(minimum)||!Array.isArray(p.rows)||p.rows.length>100)throw Error('invalid bootstrap page');
+   let last:EntityId|null=null;
+   for(const row of p.rows){validateRow(row,scope.workspaceId);if(last!==null&&row.id<=last)throw Error('bootstrap order mismatch');last=row.id}
+   if(p.next===null){await target.bootstrap({workspaceId:scope.workspaceId,cursor:p.cursor,rows:p.rows});return}
+   if(!p.rows.length||uuid(p.next,'entity')!==last)throw Error('invalid bootstrap continuation');
+   minimum=p.cursor;
+  }
+  for(let attempt=0;attempt<3;attempt++){
+   if(!progress){
+    const m=await call<SnapshotManifest>('snapshot-open',scope);checkSnapshotManifest(m,scope.workspaceId,minimum);
+    try{progress=await target.beginSnapshot(m)}catch(e){await closeSnapshot(m.snapshotId);throw e}
+   }
+   const sid=progress.snapshotId;
+   // Even a completed stage must revalidate the server lease before publish.
+   // Each committed page and its checkpoint are persisted in one local transaction.
+   for(let page=0;page<100001;page++){
+    const response=await call<SnapshotPage>('snapshot-page',{...scope,snapshotId:sid,afterId:progress.afterId});
+    if(response.status==='expired'){
+     if(!exact(response,['status','workspaceId','snapshotId'])||response.workspaceId!==scope.workspaceId||response.snapshotId!==sid)throw Error('invalid snapshot expiration');
+     if(BigInt(progress.cursor)>BigInt(minimum))minimum=progress.cursor;await target.discardSnapshot(progress);await closeSnapshot(sid);progress=null;break;
+    }
+    // Malformed responses never overwrite previously verified pages. Keep the
+    // checkpoint so transient transport or storage failures can resume.
+    progress=await target.appendSnapshot(progress,response);
+    if(progress.complete){await target.publishSnapshot(progress);await closeSnapshot(sid);return}
+    if(page===100000)throw Error('snapshot page limit reached');
+   }
+  }
+  throw Error('snapshot expired repeatedly');
+ };
  return {
+  bootstrapInto,
   async devices(afterId=null,limit=50){
    if(afterId!==null)uuid(afterId,'device');if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid device page');
    const p=await call<DevicePage>('devices',{...scope,afterId,limit});
