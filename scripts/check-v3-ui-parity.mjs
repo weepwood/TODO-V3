@@ -1,6 +1,7 @@
-import {readFileSync,existsSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {readFileSync,existsSync,readdirSync} from 'node:fs';
+import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parse} from '@babel/parser';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const report=JSON.parse(readFileSync(resolve(root,'docs/v3-ui-parity.json'),'utf8'));
 const required=['shell','organization','tasks','detail','notes','search','schedule','planning','habits','goals','automation','review','templates','settings','platform'];
@@ -11,9 +12,61 @@ for(const m of report.modules){
  if(m.status==='verified'&&(m.remaining.length||!Array.isArray(m.evidence)||!m.evidence.length))throw Error('Verified module requires evidence and zero outstanding requirements: '+m.id);
  if(m.status!=='verified'&&!m.remaining.length)throw Error('Missing outstanding requirements: '+m.id);
 }
+// Page identity is a necessary condition, never sufficient proof of visual equivalence.
+const inventory=readdirSync(resolve(root,'src/features/tasks/v3')).filter(f=>f.endsWith('.tsx'));
+const unreviewed=inventory.filter(f=>!report.transitionRenderFiles.includes(f));
+if(unreviewed.length)throw Error('Unreviewed V3 render entry: '+unreviewed.join(', ')+'. Adapt the original V2 page instead of adding another rendering tree.');
+const rootMismatches=[];
+function renderedOriginal(entry){
+ const adapter=resolve(root,entry.adapter),original=resolve(root,entry.original);
+ const ast=parse(readFileSync(adapter,'utf8'),{sourceType:'module',plugins:['typescript','jsx']});
+ const bindings=new Set();
+ for(const statement of ast.program.body){
+  if(statement.type!=='ImportDeclaration'||!statement.source.value.startsWith('.')||resolve(dirname(adapter),statement.source.value)!==original)continue;
+  for(const specifier of statement.specifiers){
+   if(entry.export==='default'?specifier.type==='ImportDefaultSpecifier':specifier.type==='ImportSpecifier'&&specifier.imported.name===entry.export)bindings.add(specifier.local.name);
+  }
+ }
+ // TS adapters often give the original component a typed alias.
+ function unwrap(node){
+  while(node&&['TSAsExpression','TSSatisfiesExpression','TSNonNullExpression','ParenthesizedExpression'].includes(node.type))node=node.expression;
+  return node;
+ }
+ let changed=true;
+ while(changed){
+  changed=false;
+  for(const statement of ast.program.body){
+   if(statement.type!=='VariableDeclaration'||statement.kind!=='const')continue;
+   for(const declaration of statement.declarations){
+    const init=unwrap(declaration.init);
+    if(declaration.id.type==='Identifier'&&init?.type==='Identifier'&&bindings.has(init.name)&&!bindings.has(declaration.id.name)){
+     bindings.add(declaration.id.name);changed=true;
+    }
+   }
+  }
+ }
+ let rendered=false;
+ function visit(node){
+  if(!node||typeof node!=='object')return;
+  if(node.type==='JSXOpeningElement'&&node.name.type==='JSXIdentifier'&&bindings.has(node.name.name))rendered=true;
+  for(const value of Object.values(node))if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object')visit(value);
+ }
+ visit(ast.program);
+ return rendered;
+}
+for(const page of report.pageRoots){
+ if(!existsSync(resolve(root,page.original))||!existsSync(resolve(root,page.adapter)))throw Error('Missing V2 page root or adapter');
+ const reused=renderedOriginal(page);
+ console.log('V3_PAGE_ROOT '+(reused?'REUSED':'NOT_REUSED')+' '+page.original+'#'+page.export+' ← '+page.adapter);
+ if(!reused){
+  rootMismatches.push(page);
+  if(report.modules.find(m=>m.id===page.module)?.status==='verified')throw Error('Page root is not reused: '+page.original+'#'+page.export);
+ }
+}
+if(process.argv.includes('--original-ui')&&rootMismatches.length)process.exitCode=1;
 const outstanding=report.modules.filter(m=>m.status!=='verified');
 console.log('V3_UI_PARITY '+(required.length-outstanding.length)+'/'+required.length+' complete modules; '+outstanding.filter(m=>m.status==='partial').length+' partial; '+outstanding.filter(m=>m.status==='blocked').length+' blocked');
-if(process.argv.includes('--release')&&outstanding.length){
+if(process.argv.includes('--release')&&(outstanding.length||rootMismatches.length)){
  for(const m of outstanding)console.error(m.name+'：'+m.remaining.join('；'));
  process.exitCode=1;
 }
