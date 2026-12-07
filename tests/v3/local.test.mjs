@@ -2643,3 +2643,43 @@ test('automatic queue rechecks a dependency reopened on another device before st
  await repo.execute(op(18821),stop.command,new Date(due).toISOString());
  assert.equal(await repo.find(id(18824)),undefined);
 }));
+
+test('focus session history aggregates complete chains beyond focus pages with independent paging and stale view fences',()=>use(async repo=>{
+ const second={...task,id:id(18900),title:'Second'};
+ const config={focusMinutes:5,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ const sessions=Array.from({length:23},(_,i)=>{
+  const root=id(18910+i*3),start=Date.parse(at)+i*86400000,stamp=n=>new Date(start+n*60000).toISOString();
+  const queuePlan={sessionId:root,members:[{taskId:task.id,revision:'1'},{taskId:second.id,revision:'1'}]};
+  const common={kind:'focus',workspaceId:w,revision:'2',ownerDeviceId:d,status:'finished',queuePlan};
+  return [
+   {...common,id:root,taskId:task.id,startedAt:stamp(0),endedAt:stamp(6),clock:{pausedAt:null,pausedMs:60000,changedAt:stamp(6)},targetMinutes:5,cycle:{...config,phase:'focus',round:1}},
+   {...common,id:id(18911+i*3),taskId:task.id,startedAt:stamp(6),endedAt:stamp(7),targetMinutes:1,cycle:{...config,phase:'break',round:1}},
+   {...common,id:id(18912+i*3),taskId:second.id,startedAt:stamp(7),endedAt:stamp(i===0?9:12),targetMinutes:5,cycle:{...config,phase:'focus',round:2}}
+  ];
+ });
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,...sessions.flat()]});
+ const version=(await repo.contentImage()).viewVersion;
+ const page=await repo.focusSessionHistory(version);
+ assert.equal(page.total,23);assert.equal(page.rows.length,20);assert.equal(page.rows[0].id,sessions[22][0].id);
+ const first=page.rows[0];assert.equal(first.status,'goal-reached');assert.equal(first.focusMs,600000);assert.equal(first.breakMs,60000);assert.equal(first.completed,2);assert.equal(first.phases.length,3);
+ assert.deepEqual(first.tasks.map(t=>[t.title,t.focusMs]),[['Task',300000],['Second',300000]]);
+ const next=await repo.focusSessionHistory(version,page.next);assert.equal(next.rows.length,3);assert.equal(next.next,null);assert.equal(next.rows.at(-1).status,'ended');assert.equal(next.rows.at(-1).focusMs,420000);
+ await assert.rejects(repo.focusSessionHistory(version,sessions[0][1].id),/invalid session history anchor/);
+ const abort=new AbortController();abort.abort();await assert.rejects(repo.focusSessionHistory(version,undefined,abort.signal));
+ await repo.execute(op(18900),{type:'task.edit',id:second.id,baseRevision:'1',patch:{title:'Renamed'}},at);
+ await assert.rejects(repo.focusSessionHistory(version),/view-changed/);
+ const changed=await repo.focusSessionHistory((await repo.contentImage()).viewVersion);
+ assert.equal(changed.rows[0].tasks[1].title,'Renamed');assert.equal(changed.rows[0].tasks[1].revision,'1');
+}));
+test('session summary refuses incomplete or duplicate chains and distinguishes cancelled and active phases',async()=>{
+ const {focusSessionSummary}=await import('../../src/core/v3/focus-session-history.ts');
+ const rootId=id(19000),cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ const queuePlan={sessionId:rootId,members:[{taskId:task.id,revision:'1'},{taskId:id(19001),revision:'1'}]};
+ const root={kind:'focus',id:rootId,workspaceId:w,revision:'2',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:new Date(Date.parse(at)+60000).toISOString(),status:'finished',targetMinutes:1,cycle:{...cfg,phase:'focus',round:1},queuePlan};
+ const rest={...root,id:id(19002),revision:'1',startedAt:root.endedAt,endedAt:null,status:'running',cycle:{...cfg,phase:'break',round:1}};
+ assert.equal(focusSessionSummary(root,[root,rest]).status,'running');
+ assert.equal(focusSessionSummary(root,[root,{...rest,status:'cancelled',endedAt:rest.startedAt}]).status,'cancelled');
+ assert.equal(focusSessionSummary(root,[root]).status,'ended');
+ assert.throws(()=>focusSessionSummary(root,[root,root]),/invalid focus session chain/);
+ assert.throws(()=>focusSessionSummary(root,[root,{...rest,cycle:{...cfg,phase:'focus',round:2},taskId:id(19001)}]),/invalid focus session chain/);
+});

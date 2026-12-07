@@ -1,3 +1,4 @@
+import {focusSessionSummary} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
 import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
@@ -910,6 +911,40 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000)})),choices,matched,backlog,backlogCount};
  }
+ async function focusSessionHistory(expectedVersion:Cursor,after?:EntityId,signal?:AbortSignal){
+  counter(expectedVersion,'cursor');if(after)uuid(after,'entity');
+  const anchor=after?await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   const r=await get<EntityRow>(t,key('view:',after));validateRow(r,space);
+   if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid session history anchor');return focusTimeIndex(r)!;
+  }):null;
+  // Retain at most one page of roots; do not materialize the entire history.
+  const roots:FocusRow[]=[];let scanned=0,total=0;
+  for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+   signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
+   if(r.kind!=='focus')throw Error('invalid focus history index');
+   if(r.queuePlan?.sessionId!==r.id)continue;
+   total++;if(anchor&&focusTimeIndex(r)!<=anchor)continue;
+   roots.push(r);roots.sort((a,b)=>focusTimeIndex(a)!.localeCompare(focusTimeIndex(b)!));if(roots.length>21)roots.pop();
+  }
+  const page=roots.slice(0,20),selected=new Map(page.map(r=>[r.id,[] as FocusRow[]]));
+  if(page.length){
+   scanned=0;
+   for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+    signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
+    if(r.kind!=='focus')throw Error('invalid focus history index');
+    const bucket=r.queuePlan&&selected.get(r.queuePlan.sessionId);
+    if(bucket){if(bucket.length>=39)throw Error('invalid focus session phase count');bucket.push(r)}
+   }
+  }
+  const summaries=page.map(root=>focusSessionSummary(root,selected.get(root.id)!)),titles=new Map<EntityId,string>();
+  for(const id of new Set(summaries.flatMap(r=>r.tasks.map(t=>t.id)))){
+   signal?.throwIfAborted();
+   titles.set(id,await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',id));return r?.kind==='task'?r.title:'任务已不可读取'}));
+  }
+  await checkReportVersion(expectedVersion);signal?.throwIfAborted();
+  return {viewVersion:expectedVersion,total,next:roots.length>20?page.at(-1)!.id:null,rows:summaries.map(r=>({...r,tasks:r.tasks.map(t=>({...t,title:titles.get(t.id)!}))}))};
+ }
  async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
   for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
@@ -1625,5 +1660,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

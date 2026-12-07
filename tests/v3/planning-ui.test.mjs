@@ -525,6 +525,15 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.deepEqual(state.running.queuePlan.members.map(m=>m.taskId),state.ids);assert.equal(state.running.cycle.rounds,2);assert.equal(state.running.taskId,state.ids[0]);assert.equal(state.pending,1);
     await queue.getByText('连续队列 · 第 1/2 项 · 专注',{exact:true}).waitFor();
     assert.equal(await queue.getByRole('button',{name:'启动连续会话',exact:true}).isDisabled(),true);
+    const history=autoQueuePage.locator('.queue-history');
+    await history.locator('summary').first().click();
+    await history.getByText('连续会话历史 · 1 次',{exact:true}).waitFor();
+    await history.getByText('0/2 项达到阶段目标',{exact:false}).waitFor();
+    await history.locator('details.focus-history-day > summary').click();
+    await history.getByText('1. Calendar drag fixture',{exact:true}).waitFor();
+    await history.getByText('2. Future fixture',{exact:true}).waitFor();
+    assert.equal(await history.getByRole('button',{name:'下一页会话',exact:true}).isDisabled(),true);
+    console.log('V3_FOCUS_SESSION_HISTORY_UI_OK '+engine.name());
     console.log('V3_FOCUS_QUEUE_AUTO_UI_OK '+engine.name());
    }finally{await autoQueuePage.close()}
 
