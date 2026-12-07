@@ -913,9 +913,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const mount=p=>p.evaluate(async ({owner,scope})=>{window.ui=await TodoV3UI.mount(owner,scope,'one')},{owner:user(1),scope:uiScope});
     await init(page);await mount(page);
     await page.getByRole('button',{name:'Inbox',exact:true}).waitFor();
-    // A second real tab cannot open the same account/device workspace.
+    // A second real tab shares the same account/device workspace.
     const second=await context.newPage();await init(second);
-    await assert.rejects(mount(second),/already open/);await second.close();
+    await mount(second);await second.getByRole('button',{name:'Inbox',exact:true}).waitFor();await second.evaluate(()=>window.ui.close());await second.close();
     offline=true;
     await page.getByRole('button',{name:'新建分类',exact:true}).click();await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();await page.getByLabel('新清单名称').fill('UI Project');await page.getByRole('button',{name:'创建清单',exact:true}).click();
     await page.getByRole('heading',{name:'UI Project',exact:true}).waitFor();
@@ -2653,7 +2653,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      await page.getByRole('button',{name:'Inbox',exact:true}).waitFor();
      await page.waitForFunction(()=>window.account.state()==='idle');
      const second=await context.newPage();await init(second);
-     await assert.rejects(mount(second,user(1),'one',true),/account already open/);await second.close();
+     assert.deepEqual(await mount(second,user(1),'one',true),first);await second.getByRole('button',{name:'Inbox',exact:true}).waitFor();await second.evaluate(()=>window.account.close());await second.close();
      // Persist offline task and reopen without any server call, after
      // independently clearing localStorage. Device identity lives in IDB.
      offline=true;await page.evaluate(()=>window.account.setOnline(false));await page.waitForFunction(()=>window.account.state()==='offline');

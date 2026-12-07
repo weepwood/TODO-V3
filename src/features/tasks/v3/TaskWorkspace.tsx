@@ -199,12 +199,21 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
     command=patchTask(base,fields,timing,n,progress);
    }
    if(!command)return;
-   await execute(command);
+   let savedAgainst=detail.viewVersion;
+   try{await execute(command)}catch(e){
+    // A different tab may have committed an unrelated task since this view
+    // was read. Retry once only after an atomic fresh detail read confirms
+    // this task's original revision and all editable domain fields.
+    if(!(e instanceof Error)||e.message!=='view-changed')throw e;
+    const latest=await app.taskDetail(base.id);
+    if(!latest||taskEditFingerprint(latest.task)!==taskEditFingerprint(base))throw e;
+    await app.executeFromView(command,latest.viewVersion);savedAgainst=latest.viewVersion;
+   }
    // Only advance to our predicted revision. Do not silently rebase other
    // unsaved sections onto a newer remote row. The next read validates it.
    const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='all'?{...fields,...timing,points:Number(points)}:kind==='fields'?fields:kind==='timing'?timing:kind==='points'?{points:Number(points)}:{})};
    if(kind==='progress'||kind==='all'){if(progress===null)delete expected.manualProgress;else expected.manualProgress=progress}
-   setAwaitView(detail.viewVersion);setBase(expected);
+   setAwaitView(savedAgainst);setBase(expected);
    if(kind==='fields'||kind==='all')setFields(taskFields(expected));
    if(kind==='timing'||kind==='all')setTiming(taskTiming(expected));
    if(kind==='points'||kind==='all')setPoints(String(expected.points));

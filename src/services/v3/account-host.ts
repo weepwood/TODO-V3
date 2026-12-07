@@ -2,6 +2,7 @@ import {canonical,exact,uuid} from '../../core/v3/contracts.ts';
 import type {DeviceId} from '../../core/v3/contracts.ts';
 import {checkScope,connectV3Account,createV3Transport} from './transport.ts';
 import type {Scope,Transport} from './transport.ts';
+import {createV3Repository} from './repository.ts';
 import {openV3IndexedDB} from './indexeddb.ts';
 import {openV3WebSession} from './web-session.ts';
 import type {V3Session} from './web-session.ts';
@@ -34,8 +35,10 @@ export async function openAccountHost(options:{owner:string;base:URL;storage:Sto
  let resolveReady!:(s:AccountHost)=>void,rejectReady!:(e:unknown)=>void,release!:()=>void;
  const ready=new Promise<AccountHost>((res,rej)=>{resolveReady=res;rejectReady=rej});
  const held=new Promise<void>(res=>{release=res});
- const lock=locks.request(key,{mode:'exclusive',ifAvailable:true},async lease=>{
+ const shared=!options.openSession;
+ const lock=locks.request(key,{mode:shared?'shared':'exclusive',ifAvailable:true},async lease=>{
   if(!lease)throw Error('V3 account already open');
+  const initialize=async()=>{
   await token();
   const raw=await storage.getItem(key);let binding:Binding;
   if(raw===null){
@@ -54,6 +57,9 @@ export async function openAccountHost(options:{owner:string;base:URL;storage:Sto
   const transport=createV3Transport(base,scope,token,options.fetcher,options.publishableKey);
   const session=await (options.openSession??openV3WebSession)(owner,scope,transport);
   if(!current()){await session.close();throw new AccountChanged('account session changed')}
+  return {binding,scope,transport,session};
+  };
+  const {binding,scope,transport,session}=shared?await locks.request(key+':initialize',{mode:'exclusive'},initialize):await initialize();
   const attachments=boundAttachmentService(session.app,owner,scope,base,token,options.fetcher,options.publishableKey,current);
   let closing:Promise<void>|undefined;
   const close=()=>closing??=(async()=>{active=false;try{await attachments.close();await session.close()}finally{release()}await lock})();
@@ -68,7 +74,27 @@ export async function openAccountHost(options:{owner:string;base:URL;storage:Sto
      await session.close();
      if(!current())throw new AccountChanged('account session changed');
      const next:Binding={owner,endpoint,deviceId:uuid(crypto.randomUUID(),'device'),scope:null};
-     await storage.replaceItem(key,canonical({...binding,scope}),canonical(next));
+     if(shared){
+      // Never rotate the durable binding while another tab retains a lease.
+      // Close this tab before attempting exclusive acquisition; if another
+      // tab wins the race the rotation is rejected, not silently forced.
+      release();await lock;
+      await locks.request(key,{mode:'exclusive',ifAvailable:true},async exclusive=>{
+       if(!exclusive)throw Error('请先关闭其他标签页，再重新绑定设备');
+       if(!current())throw new AccountChanged('account session changed');
+       const workspaceKey='todo-v3-session:'+canonical([owner,scope.workspaceId,scope.deviceId]);
+       await locks.request(workspaceKey,{mode:'exclusive',ifAvailable:true},async workspaceLease=>{
+        if(!workspaceLease)throw Error('请先关闭其他工作空间标签页');
+        const db=await openV3IndexedDB(owner);
+        try{
+         const repository=createV3Repository(db,scope);
+         if((await repository.syncState()).pendingCount!==0||(await repository.conflicts()).length!==0)throw Error('未同步或冲突操作仍在旧设备中，禁止重新绑定');
+         if(!current())throw new AccountChanged('account session changed');
+         await storage.replaceItem!(key,canonical({...binding,scope}),canonical(next));
+        }finally{db.close()}
+       });
+      });
+     }else await storage.replaceItem(key,canonical({...binding,scope}),canonical(next));
     }finally{await close()}
    }
   });

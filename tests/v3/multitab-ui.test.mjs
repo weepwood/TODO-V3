@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+const root=fileURLToPath(new URL('../../',import.meta.url));
+test('shared V3 tabs edit, invalidate and preserve conflicting drafts',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'multitab-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
+ const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
+ const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+  const browser=await engine.launch({headless:true});
+  try{
+   const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});
+   const a=await context.newPage(),b=await context.newPage();
+   const init=async p=>{p.setDefaultTimeout(12000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);await p.locator('.task-body').filter({hasText:'整理今天的任务'}).waitFor()};
+   await Promise.all([init(a),init(b)]);
+   const row=(p,title)=>p.locator('.task-body').filter({hasText:title}),title=p=>p.locator('.details').getByRole('textbox',{name:'任务标题',exact:true});
+   await row(a,'整理今天的任务').click();await row(b,'制定本周计划').click();
+   await Promise.all([title(a).fill('Tab A task'),title(b).fill('Tab B task')]);
+   await Promise.all([a.locator('.details').getByText('已保存到本机',{exact:true}).waitFor(),b.locator('.details').getByText('已保存到本机',{exact:true}).waitFor()]);
+   for(const p of [a,b]){await row(p,'Tab A task').waitFor();await row(p,'Tab B task').waitFor()}
+   // Same task: hold B's draft with manual mode, let A commit, and
+   // verify B observes the conflict without overwriting A.
+   await b.locator('.details').getByRole('button',{name:'自动保存：开',exact:true}).click();
+   await row(b,'Tab A task').click();await title(b).fill('Tab B conflicting draft');
+   await title(a).fill('Tab A newer revision');
+   await a.locator('.details').getByText('已保存到本机',{exact:true}).waitFor();
+   await b.locator('.details').getByText('版本已变化',{exact:true}).waitFor();
+   assert.equal(await title(b).inputValue(),'Tab B conflicting draft');
+   assert.equal(await b.evaluate(async()=>{const a=window.fixture.app;return (await a.find('40000000-0000-4000-8000-000000000100')).title}),'Tab A newer revision');
+   await a.evaluate(()=>window.fixture.close());await a.close();
+   await b.locator('.details').getByRole('button',{name:'自动保存：关',exact:true}).waitFor();
+   const c=await context.newPage();await initExisting(c);
+   async function initExisting(p){p.setDefaultTimeout(12000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);await row(p,'Tab A newer revision').waitFor();await row(p,'Tab B task').waitFor()}
+   await c.evaluate(()=>window.fixture.close());await c.close();await b.evaluate(()=>window.fixture.close());await b.close();
+   console.log('V3_MULTITAB_REAL_IDB_UI_OK '+engine.name());
+  }finally{await browser.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});
+
+test('shared V3 browser sessions serialize initialization, sync, reminders and binding rotation',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:['tests/v3/fixtures/multitab-coordination.ts'],bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',logLevel:'error'});
+ const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else{res.setHeader('Content-Type','text/html');res.end('<!doctype html><script src="/fixture.js"></script>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+  const browser=await engine.launch({headless:true});
+  try{
+   const context=await browser.newContext(),a=await context.newPage(),b=await context.newPage();
+   for(const p of [a,b]){p.setDefaultTimeout(10000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.probe)}
+   const counts=key=>Promise.all([a,b].map(p=>p.evaluate(k=>window.probe[k],key)));
+   await Promise.all([a,b].map(p=>p.evaluate(()=>window.openFixture())));
+   assert.equal((await counts('bootstraps')).reduce((x,y)=>x+y),1);
+   await a.evaluate(()=>{window.probe.hold=true;window.pendingSync=window.syncFixture()});
+   await a.waitForFunction(()=>window.probe.pulls===1);
+   await b.evaluate(()=>{window.pendingSync=window.syncFixture()});
+   await b.waitForFunction(async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':sync'))});
+   assert.deepEqual(await counts('pulls'),[1,0]);
+   await a.evaluate(()=>{window.probe.hold=false;window.probe.release()});
+   await Promise.all([a,b].map(p=>p.evaluate(()=>window.pendingSync)));
+   assert.deepEqual(await counts('pulls'),[1,1]);
+   // Idle synchronization produces local status updates but no peer loop.
+   await a.waitForTimeout(150);assert.deepEqual(await counts('notifications'),[1,1]);
+   await a.evaluate(()=>{window.pendingDelivery=window.deliverFixture(true)});
+   await a.waitForFunction(()=>window.probe.deliveries===1);
+   await b.evaluate(()=>{window.pendingDelivery=window.deliverFixture()});
+   await b.waitForFunction(async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':delivery'))});
+   assert.deepEqual(await counts('deliveries'),[1,0]);
+   await a.evaluate(()=>window.probe.deliveryRelease());
+   assert.deepEqual(await Promise.all([a,b].map(p=>p.evaluate(()=>window.pendingDelivery))),[true,false]);
+   assert.deepEqual(await counts('deliveries'),[1,0]);
+   // Old exclusive clients cannot coexist with the new shared leases.
+   assert.equal(await a.evaluate(()=>navigator.locks.request('todo-v3-session:'+JSON.stringify(['30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001']),{ifAvailable:true},lock=>!!lock)),false);
+   await Promise.all([a,b].map(p=>p.evaluate(()=>window.closeFixture())));
+   await a.evaluate(()=>window.reserveBinding());
+   const scopes=await Promise.all([a,b].map(p=>p.evaluate(()=>window.openHost())));
+   assert.deepEqual(scopes[0],scopes[1]);assert.equal((await counts('connects')).reduce((x,y)=>x+y),1);
+   const original=await a.evaluate(()=>window.readBinding());
+   await assert.rejects(a.evaluate(()=>window.rebindHost()),/请先关闭其他标签页/);
+   assert.equal(await b.evaluate(()=>window.readBinding()),original);
+   await b.evaluate(()=>window.closeHost());
+   await a.evaluate(()=>window.openHost());
+   await a.evaluate(()=>window.rebindHost());
+   const rotated=JSON.parse(await a.evaluate(()=>window.readBinding()));assert.equal(rotated.scope,null);assert.notEqual(rotated.deviceId,scopes[0].deviceId);
+   console.log('V3_MULTITAB_COORDINATION_OK '+engine.name());
+  }finally{await browser.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});

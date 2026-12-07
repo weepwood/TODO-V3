@@ -8,7 +8,7 @@ npm run check:contracts
 node scripts/check-v3-ui-parity.mjs
 npm test
 node --import=tsx --test tests/v3/local.test.mjs tests/v3/scale.test.mjs
-node --test tests/v3/planning-ui.test.mjs tests/v3/snapshot-stage-browser.test.mjs tests/v3/detail-interaction-ui.test.mjs
+node --test tests/v3/planning-ui.test.mjs tests/v3/snapshot-stage-browser.test.mjs tests/v3/detail-interaction-ui.test.mjs tests/v3/multitab-ui.test.mjs
 sh tests/v3/check-postgres.sh
 deno check --cached-only --no-lock supabase/functions/todo-v3-sync/index.ts
 npm run build

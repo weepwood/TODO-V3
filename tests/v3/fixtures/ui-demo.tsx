@@ -31,6 +31,6 @@ const checklist=['检查任务记录','验证索引一致性','记录测试结�
 const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
- Object.assign(window,{fixture:{app:session.app}});
+ Object.assign(window,{fixture:{app:session.app,close:session.close}});
  createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});
