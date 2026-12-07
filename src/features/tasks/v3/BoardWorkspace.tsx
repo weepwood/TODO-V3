@@ -32,7 +32,7 @@ type Source={
  canMove?:(id:EntityId)=>boolean;
  canComplete:(id:EntityId)=>boolean;hasProgress:(id:EntityId)=>boolean;
 };
-const OriginalBoard=BoardView as ComponentType<{data:{tasks:Card[];lists:ListRow[];tags:CatalogRow[]};source:Source;scopeListId:EntityId|null;scopeRows:Card[];scopeShowCompleted:boolean;onScopeShowCompleted:(v:boolean)=>void;blocked:boolean;compactLayout:boolean;preferencesStorage:UiPreferences;showCustomStatuses:boolean;showTaskPeriods:boolean;showCustomFields:boolean;showProgress:boolean;select:(id:EntityId)=>void;mode:'board'|'matrix';today:string}>;
+const OriginalBoard=BoardView as ComponentType<{data:{tasks:Card[];lists:ListRow[];tags:CatalogRow[]};source:Source;quiet?:boolean;scopeListId:EntityId|null;scopeRows:Card[];scopeShowCompleted:boolean;onScopeShowCompleted:(v:boolean)=>void;blocked:boolean;compactLayout:boolean;preferencesStorage:UiPreferences;showCustomStatuses:boolean;showTaskPeriods:boolean;showCustomFields:boolean;showProgress:boolean;select:(id:EntityId)=>void;mode:'board'|'matrix';today:string}>;
 export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,partial,run,onOpen,preferences,mode='board',today='',zone='UTC'}:{app:V3Application;rows:TaskRow[];owners:ListRow[];tags:CatalogRow[];lists:ListRow[];listId:EntityId|null;version:Cursor;busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;preferences:UiPreferences;mode?:'board'|'matrix';today?:string;zone?:string}){
  const [showCompleted,setShowCompleted]=useState(true),compact=useCompactLayout();
  const allLists=useMemo(()=>Array.from(new Map([...lists,...owners].map(l=>[l.id,l])).values()),[lists,owners]);
@@ -60,5 +60,5 @@ export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,p
   canComplete:id=>{const row=rowMap.get(id);return !!row&&row.occurrence?.mode!=='completion'},
   hasProgress:id=>{const row=rowMap.get(id);return !!row&&(row.manualProgress!==undefined||row.status==='completed')},
  };
- return <OriginalBoard data={{tasks:cards,lists:allLists,tags}} source={source} scopeListId={listId} scopeRows={cards} scopeShowCompleted={showCompleted} onScopeShowCompleted={setShowCompleted} blocked={busy} compactLayout={compact} preferencesStorage={preferences} showCustomStatuses showCustomFields={false} showTaskPeriods={false} showProgress select={onOpen} mode={mode} today={today}/>;
+ return <OriginalBoard quiet data={{tasks:cards,lists:allLists,tags}} source={source} scopeListId={listId} scopeRows={cards} scopeShowCompleted={showCompleted} onScopeShowCompleted={setShowCompleted} blocked={busy} compactLayout={compact} preferencesStorage={preferences} showCustomStatuses showCustomFields={false} showTaskPeriods={false} showProgress select={onOpen} mode={mode} today={today}/>;
 }
