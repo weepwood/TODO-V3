@@ -2949,3 +2949,67 @@ test('seeded independent edit projection is byte-identical to full replay, inclu
   }finally{for(const s of stores)s.destroy()}
  }
 });
+
+test('sync response byte budget paginates UTF-8 rows and complete commit frames without losing continuation',async()=>{
+ const {createSyncHandler}=await import('../../server/v3/handler.ts');
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const {SYNC_RESPONSE_BYTES}=await import('../../src/core/v3/sync-budget.ts');
+ const rows=Array.from({length:36},(_,i)=>({...task,id:id(15000+i),notes:'汉'.repeat(100000)}));
+ const frames=[{workspaceId:w,from:'0',to:'1',changes:rows.slice(0,18)},{workspaceId:w,from:'1',to:'2',changes:rows.slice(18)}];
+ const handler=createSyncHandler({
+  async bootstrapPage(actor,s,expected,afterId,limit){
+   const remaining=rows.filter(r=>afterId===null||r.id>afterId),page=remaining.slice(0,limit);
+   return {status:'ok',workspaceId:w,cursor:'2',rows:page,next:remaining.length>page.length?page.at(-1).id:null};
+  },
+  async pull(actor,s,cursor,limit){return {status:'ok',head:'2',commits:frames.filter(f=>BigInt(f.from)>=BigInt(cursor)).slice(0,limit)}}
+ },async()=>id(999));
+ const pages=[];
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const result=await handler(new Request(input,init));assert.equal(result.status,200);
+  const body=await result.clone().arrayBuffer();assert.ok(body.byteLength<=SYNC_RESPONSE_BYTES);
+  if(String(input).endsWith('bootstrap-page'))pages.push(JSON.parse(new TextDecoder().decode(body)));
+  return result;
+ });
+ const image=await transport.bootstrap();assert.deepEqual(image.rows,rows);assert.equal(image.cursor,'2');
+ assert.equal(pages.length,2);assert.ok(pages[0].rows.length<36);assert.equal(pages[0].next,pages[0].rows.at(-1).id);assert.equal(pages[1].next,null);
+ const first=await transport.pull('0',50),second=await transport.pull('1',50);
+ assert.deepEqual(first,{status:'ok',head:'2',commits:[frames[0]]});
+ assert.deepEqual(second,{status:'ok',head:'2',commits:[frames[1]]});
+ assert.deepEqual(await transport.pull('2',50),{status:'ok',head:'2',commits:[]});
+});
+
+test('oversized indivisible commit and dishonest streamed response fail closed without deleting accepted outbox',()=>use(async(repo,store)=>{
+ const {createSyncHandler}=await import('../../server/v3/handler.ts');
+ const {createV3Transport,SyncTransportError}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const {SYNC_RESPONSE_BYTES}=await import('../../src/core/v3/sync-budget.ts');
+ const request=await repo.execute(op(15100),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Waiting for authority'}},at);
+ await repo.receiveReceipt(ack(request,'1','2'));
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const before=await snapshot();
+ const rows=Array.from({length:30},(_,i)=>({...task,id:id(15100+i),notes:'汉'.repeat(100000)}));
+ const handler=createSyncHandler({async pull(){return {status:'ok',head:'1',commits:[{workspaceId:w,from:'0',to:'1',changes:rows}]}}},async()=>id(999));
+ const base=new URL('https://fixture.invalid/v3/sync');
+ const transport=createV3Transport(base,scope,async()=>'fixture',(input,init)=>handler(new Request(input,init)));
+ const raw=await handler(new Request(base.href+'/epoch2-pull',{method:'POST',headers:{authorization:'Bearer fixture'},body:JSON.stringify({...scope,cursor:'0',limit:50})}));
+ assert.equal(raw.status,413);assert.deepEqual(await raw.json(),{error:'sync-response-too-large'});
+ const isOversized=e=>e instanceof SyncTransportError&&e.status===413&&!e.retryable;
+ await assert.rejects(createSyncEngine(repo,transport).sync(),isOversized);assert.deepEqual(await snapshot(),before);
+ let cancelled=false;
+ const chunk=new Uint8Array(1024*1024);
+ const dishonest=createV3Transport(base,scope,async()=>'fixture',async()=>new Response(new ReadableStream({pull(controller){controller.enqueue(chunk)},cancel(){cancelled=true}}),{headers:{'content-length':'1'}}));
+ await assert.rejects(dishonest.pull('0',50),isOversized);assert.ok(cancelled);assert.deepEqual(await snapshot(),before);
+ // Exact budget is accepted by the stream reader (padding is legal JSON).
+ const message=JSON.stringify({status:'ok',head:'0',commits:[]});
+ const exact=createV3Transport(base,scope,async()=>'fixture',async()=>new Response(message+' '.repeat(SYNC_RESPONSE_BYTES-message.length)));
+ assert.deepEqual(await exact.pull('0',50),{status:'ok',head:'0',commits:[]});
+}));
+
+test('short bootstrap pages still reject empty and forged continuation anchors',async()=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const base=new URL('https://fixture.invalid/v3/sync');
+ for(const page of [{rows:[],next:id(2)},{rows:[task],next:id(3)}]){
+  const transport=createV3Transport(base,scope,async()=>'fixture',async()=>new Response(JSON.stringify({status:'ok',workspaceId:w,cursor:'1',...page})));
+  await assert.rejects(transport.bootstrap(),/invalid bootstrap continuation/);
+ }
+});

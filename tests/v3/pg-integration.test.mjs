@@ -938,7 +938,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.evaluate(()=>window.ui.close());await init(page);await mount(page);
     await page.getByRole('button',{name:'UI Project',exact:true}).click();await page.locator('.task-body').filter({hasText:'Offline edited'}).press('Enter');
     assert.equal(await page.getByLabel('备注',{exact:true}).inputValue(),'Persistent notes');
-    assert.match(await page.getByRole('button',{name:'计划日期',exact:true}).innerText(),/2026-12-06/);
+    // React can mount the detail before the entering panel is visible.
+    // Require the persisted date and a visible matching value, not a transient
+    // innerText measurement during WebKit's entrance animation.
+    assert.equal(await page.evaluate(async id=>(await window.ui.app.find(id)).start.date,localId),'2026-12-06');
+    const restoredDate=page.getByRole('button',{name:'计划日期',exact:true}).locator('span').filter({hasText:'2026-12-06'});
+    await restoredDate.waitFor({state:'visible'});
+    assert.match(await restoredDate.innerText(),/2026-12-06/);
     if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();assert.equal(await page.getByRole('spinbutton',{name:'任务积分',exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
     offline=false;
     await page.getByRole('button',{name:'同步',exact:true}).click();

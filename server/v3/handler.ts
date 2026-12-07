@@ -1,3 +1,4 @@
+import {SYNC_REQUEST_BYTES,SYNC_RESPONSE_BYTES,jsonBytes} from '../../src/core/v3/sync-budget.ts';
 import {readSyncEpochRoute,SYNC_UPGRADE_REQUIRED} from '../../src/core/v3/sync-epoch.ts';
 // Transport-neutral HTTP handler for a verified-auth server. Never trust an
 // actor in the request body. Backend credentials must not reach the browser.
@@ -19,8 +20,36 @@ export interface SyncDatabase{
 }
 export class AccessDenied extends Error{}
 export class InvalidDatabaseRequest extends Error{}
+// Select only a contiguous prefix. A commit is indivisible; a nonempty
+// page can never become an empty successful page that stalls its cursor.
+function prefixWithinBudget<T>(items:T[],envelope:unknown):T[]{
+ let size=jsonBytes(envelope);let count=0;
+ for(const item of items){
+  const next=jsonBytes(item)+(count?1:0);
+  if(size+next>SYNC_RESPONSE_BYTES)break;
+  size+=next;count++;
+ }
+ return items.slice(0,count);
+}
 export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise<string|null>){
- const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+ const response=(body:string,status:number)=>new Response(body,{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+ const oversized=()=>response(JSON.stringify({error:'sync-response-too-large'}),413);
+ const json=(body:unknown,status=200)=>{
+  const serialized=JSON.stringify(body);
+  return new TextEncoder().encode(serialized).byteLength>SYNC_RESPONSE_BYTES?oversized():response(serialized,status);
+ };
+ const bootstrapPageResponse=(page:BootstrapPage)=>{
+  if(page.status!=='ok'||!page.rows.length)return page;
+  // Reserve a UUID continuation even for a terminal source page.
+  const rows=prefixWithinBudget(page.rows,{...page,rows:[],next:page.rows[0].id});
+  if(!rows.length)return null;
+  return {...page,rows,next:rows.length<page.rows.length?rows[rows.length-1].id:page.next};
+ };
+ const pullResponse=(page:Pull)=>{
+  if(page.status!=='ok'||!page.commits.length)return page;
+  const commits=prefixWithinBudget(page.commits,{...page,commits:[]});
+  return commits.length?{...page,commits}:null;
+ };
  return async(req:Request):Promise<Response>=>{
   if(req.method!=='POST')return json({error:'method-not-allowed'},405);
   const token=req.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/)?.[1];
@@ -35,7 +64,7 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
   try{
    const reader=req.body?.getReader();if(!reader)throw Error('missing body');
    const chunks:Uint8Array[]=[];let size=0;
-   for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>1024*1024){await reader.cancel();return json({error:'body-too-large'},413)}chunks.push(value)}
+   for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>SYNC_REQUEST_BYTES){await reader.cancel();return json({error:'body-too-large'},413)}chunks.push(value)}
    const bytes=new Uint8Array(size);let i=0;for(const c of chunks){bytes.set(c,i);i+=c.length}
    input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   }catch{return json({error:'invalid-json'},400)}
@@ -80,6 +109,10 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
     call=()=>db.pull(actor,scope,cursor,limit);
    }else return json({error:'not-found'},404)
   }catch{return json({error:'invalid-request'},400)}
-  try{return json(await call())}catch(e){return e instanceof AccessDenied?json({error:'forbidden'},403):e instanceof InvalidDatabaseRequest?json({error:'invalid-request'},400):json({error:'sync-unavailable'},503)}
+  try{
+   const result=await call();
+   const bounded=route==='bootstrap-page'?bootstrapPageResponse(result as BootstrapPage):route==='pull'?pullResponse(result as Pull):result;
+   return bounded===null?oversized():json(bounded);
+  }catch(e){return e instanceof AccessDenied?json({error:'forbidden'},403):e instanceof InvalidDatabaseRequest?json({error:'invalid-request'},400):json({error:'sync-unavailable'},503)}
  };
 }

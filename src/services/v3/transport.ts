@@ -1,3 +1,4 @@
+import {SYNC_RESPONSE_BYTES} from '../../core/v3/sync-budget.ts';
 import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
 import {counter,exact,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,EntityId,EntityRow,Commit,Cursor,DeviceId,Operation,Receipt,WorkspaceId} from '../../core/v3/contracts.ts';
@@ -37,9 +38,25 @@ function requester(base:URL,token:()=>Promise<string>,fetcher:typeof fetch,publi
   catch(e){if(e instanceof TypeError||e instanceof DOMException&&['TimeoutError','NetworkError'].includes(e.name))throw new SyncTransportError('sync network failure',true);throw e}
   if(!r.ok){
    const value=r.headers.get('retry-after');const seconds=value!==null&&/^[0-9]+$/.test(value)?Number(value):null;
-   throw new SyncTransportError('sync HTTP '+r.status+([404,426].includes(r.status)?'：客户端与同步服务版本不兼容，请升级后重试（本机数据及待同步操作保留）':''),[408,429,502,503,504].includes(r.status),r.status,seconds===null?undefined:seconds*1000);
+   throw new SyncTransportError('sync HTTP '+r.status+([404,426].includes(r.status)?'：客户端与同步服务版本不兼容，请升级后重试（本机数据及待同步操作保留）':r.status===413?'：同步数据超出字节预算（本机数据及待同步操作保留）':''),[408,429,502,503,504].includes(r.status),r.status,seconds===null?undefined:seconds*1000);
   }
-  return await r.json() as T;
+  // Content-Length may be absent, compressed, or dishonest. Bound the
+  // decoded stream before parsing; never publish a partially received page.
+  const reader=r.body?.getReader();if(!reader)throw Error('missing sync response');
+  const chunks:Uint8Array[]=[];let size=0;
+  try{
+   for(;;){
+    const {done,value}=await reader.read();if(done)break;
+    size+=value.byteLength;
+    if(size>SYNC_RESPONSE_BYTES){void reader.cancel().catch(()=>{});throw new SyncTransportError('同步响应超出字节预算；本机数据及待同步操作保留',false,413)}
+    chunks.push(value);
+   }
+  }catch(e){
+   if(e instanceof TypeError||e instanceof DOMException&&['TimeoutError','NetworkError','AbortError'].includes(e.name))throw new SyncTransportError('sync network failure',true);
+   throw e;
+  }finally{reader.releaseLock()}
+  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as T;
  };
  return call;
 }
@@ -83,7 +100,7 @@ export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>
      expected=cursor;
      for(const row of p.rows){validateRow(row,scope.workspaceId);if(afterId!==null&&row.id<=afterId)throw Error('bootstrap order mismatch');rows.push(row);afterId=row.id}
      if(p.next===null)return {workspaceId:scope.workspaceId,cursor,rows};
-     if(p.rows.length!==100||uuid(p.next,'entity')!==afterId)throw Error('invalid bootstrap continuation');
+     if(p.rows.length===0||uuid(p.next,'entity')!==afterId)throw Error('invalid bootstrap continuation');
      if(page===9999)throw Error('bootstrap page limit reached');
     }
    }

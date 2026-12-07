@@ -35,3 +35,12 @@
 - PostgreSQL 综合首次因原版界面迁移后完成任务只读而旧夹具直接编辑失败；测试改为检查只读→恢复待办→编辑/撤销→重新完成，重新验收积分不变。第二次发现原备注区旧名称，修正定位为备注与标签；不改变产品代码或放宽断言。综合最终状态另记。
 - 可复现: node --import=tsx scripts/benchmark-v3-architecture.mjs [--full]；node scripts/build-v3-fresh-schema.mjs > /tmp/todo-v3-fresh-review.sql（只生成，不应用）。原 V2 仓库保持 2762e0d，未修改。
 - 最终本轮：独立无预置 backend 角色的新临时 PostgreSQL 安装通过，确认受限角色及网关执行权限（service_role可调用、authenticated不可调用）。539常规、161本地/容量、1独立双浏览器综合共701项不同测试通过。PG第三轮新基线、升级一致性、数据库业务专项及完整 Chromium UI 通过，但 WebKit 在离线重载后计划日期按钮 innerText 为空（pg-integration.test.mjs:941），未完成五设备综合/PWA最终退出门禁；不能确认是动画时序还是UI缺陷，留待专项复现。未重跑 Rust、Pages、真实部署，不宣称全量通过。
+
+## A03 第一阶段：同步 HTTP 字节预算
+
+- 统一请求 1 MiB / 响应 8 MiB 的 UTF-8 JSON 预算（含 JSON 转义与信封）；bootstrap-page 保留连续实体前缀和最后一个实际返回 ID，pull 保留连续完整提交帧与权威 head。允许非空短页继续；拒绝空页 continuation、错误 ID 及旧有游标/作用域错误。不拆帧，不返回无法推进游标的成功空页。
+- 客户端对实际响应流计数，不依赖 Content-Length；超限取消读取，返回不可自动重试的 413，既有本机事务、回执与 outbox 不变。合法单帧若超预算仍会阻塞同步，需要专门的大帧恢复/分块传输协议；本次不自动跳过提交或删除待同步记录。8 MiB 是本地工程初始参数，不是 Supabase 平台保证。
+- 目前限制 HTTP 输出及客户端单响应读取，而非 PostgreSQL 到 Edge 的内部 RPC 大小、整个 bootstrap 的累积内存或固定快照。后续 A03 继续推进数据库内预算、分片暂存/快照 generation、原子发布和大帧恢复；尚未完成端到端容量治理。此前未上线的客户端和服务需配套更新，旧客户端会拒绝非满的 bootstrap 继续页。
+- 新增三项本地测试：36 条 100000 汉字备注合成记录分为两页；两个各18条记录的完整提交帧分两次拉取；单个30条记录的超预算帧明确 413；虚假 Content-Length 的流取消、8 MiB 边界、超限后全部持久记录逐字节不变（含已接受未确认回执）；空/伪造 bootstrap 锚点拒绝。TypeScript、架构检查、UI parity 静态门禁、539 常规及 164 本地/容量测试全部通过，Deno cached check 与生产构建通过（主包体积既有警告）。
+- 上轮 WebKit 日期重载失败：测试新增持久化日期断言以及真实可见日期文字等待，避免把详情进入动画中的 innerText 当作最终显示；未更改产品控件或动画。综合结果以本轮最终执行记录为准。
+- 本轮综合最终记录：独立 Chromium/WebKit IndexedDB planning UI 1/1 通过；PG 新建/升级基线与数据库业务专项通过，Chromium 完整 UI 通过；WebKit 已越过上轮离线重载日期断言，但在 pg-integration.test.mjs:1933 的 Board target 下拉项点击超时（其他 option 拦截 pointer events），未完成综合退出门禁。保留失败，不强制点击或放宽断言。未重跑 Rust / Pages，不部署、不推送。V2 HEAD 2762e0d 未变。
