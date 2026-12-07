@@ -992,6 +992,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await page.evaluate(()=>window.ui.app.pointsBalance()),20);
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).press('Enter');
+    assert.equal(await page.getByLabel('备注',{exact:true}).isEditable(),false);
+    await page.locator('aside.details').getByRole('button',{name:'取消完成任务',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('textarea[aria-label="备注"]')?.readOnly===false);
     await page.getByLabel('备注',{exact:true}).fill('Temporary note');await page.getByRole('button',{name:'保存任务',exact:true}).click();
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -1003,6 +1006,12 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     assert.equal((await remote.bootstrap()).rows.find(r=>r.id===localId).notes,'Persistent notes');
+    await page.locator('aside.details').getByRole('button',{name:'完成任务',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('textarea[aria-label="备注"]')?.readOnly===true);
+    await page.getByRole('button',{name:'同步',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===localId).status,'completed');
+    assert.equal(await page.evaluate(()=>window.ui.app.pointsBalance()),20);
 
     // Search views and bounded organization, then atomic batch from actual UI.
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
@@ -1978,10 +1987,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.locator('#sidebar-section-favorites').getByRole('button',{name:'Original row fixture',exact:true}).waitFor();
     await firstRow.locator('.task-body').press('Enter');
     const notesSection=page.locator('[data-detail-section=notes]');await notesSection.waitFor();
-    await notesSection.getByRole('button',{name:'折叠备注',exact:true}).click();
-    assert.equal(await notesSection.getByRole('button',{name:'展开备注',exact:true}).getAttribute('aria-expanded'),'false');
-    await notesSection.getByRole('button',{name:'展开备注',exact:true}).click();
-    await notesSection.getByRole('button',{name:'拖动 备注',exact:true}).press('ArrowUp');
+    await notesSection.getByRole('button',{name:'折叠备注与标签',exact:true}).click();
+    assert.equal(await notesSection.getByRole('button',{name:'展开备注与标签',exact:true}).getAttribute('aria-expanded'),'false');
+    await notesSection.getByRole('button',{name:'展开备注与标签',exact:true}).click();
+    await notesSection.getByRole('button',{name:'拖动 备注与标签',exact:true}).press('ArrowUp');
     await page.waitForFunction(()=>{const ids=[...document.querySelectorAll('.detail-section-stack [data-detail-section]')].map(x=>x.dataset.detailSection);return ids.includes('notes')&&ids.indexOf('notes')<ids.indexOf('organization')});
     assert.equal((await page.evaluate(()=>window.ui.app.syncState())).pendingCount,0);
     console.log('V3_REACT_SHARED_SIDEBAR_LIST_DETAIL_OK '+engine.name());

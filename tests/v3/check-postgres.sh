@@ -44,10 +44,23 @@ cmp "$base/legacy-probe" "$base/epoch2-probe"
 echo V3_EPOCH2_EXISTING_DATA_RECEIPT_OK
 # Fresh installations must expose exactly the same new gateway and roster.
 psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE v3_fresh"
-PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/core.sql"
-PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/backend-role.sql"
-PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/edge-gateway.sql"
-PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/../../supabase/schema/v3/sync-epoch2-gateway.sql"
+node "$(dirname "$0")/../../scripts/build-v3-fresh-schema.mjs" > "$base/fresh.sql"
+# A fresh baseline must roll back as a unit even on a late failure.
+sed '$i\
+SELECT 1/0;\
+' "$base/fresh.sql" > "$base/fresh-failure.sql"
+if PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$base/fresh-failure.sql" > "$base/fresh-rollback.log" 2>&1; then echo 'fresh failure accepted' >&2; exit 1; fi
+grep -q 'division by zero' "$base/fresh-rollback.log"
+test "$(PGDATABASE=v3_fresh psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT to_regnamespace('todo_v3') IS NULL AND to_regprocedure('public.todo_v3_sync_epoch2(uuid,text,jsonb)') IS NULL")" = t
+# Explicitly reject the original V2 schema, even if no V3 objects exist.
+PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -c "CREATE TABLE public.todo_workspaces(id integer)"
+if PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$base/fresh.sql" > "$base/fresh-v2.log" 2>&1; then echo 'fresh schema accepted in V2' >&2; exit 1; fi
+grep -q 'independent empty V3 database required' "$base/fresh-v2.log"
+PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -c "DROP TABLE public.todo_workspaces"
+PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$base/fresh.sql"
+if PGDATABASE=v3_fresh psql -X -v ON_ERROR_STOP=1 -f "$base/fresh.sql" > "$base/fresh-repeat.log" 2>&1; then echo 'fresh schema accepted on existing database' >&2; exit 1; fi
+grep -q 'independent empty V3 database required' "$base/fresh-repeat.log"
+echo V3_FRESH_ATOMIC_BASELINE_OK
 for db in postgres v3_fresh; do
  PGDATABASE="$db" psql -X -At -v ON_ERROR_STOP=1 -c "SELECT pg_get_functiondef('todo_v3.focus_stage_target(jsonb,jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_focus_stage(jsonb,jsonb,integer)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_focus_queue_plan(jsonb,integer)'::regprocedure); SELECT pg_get_functiondef('todo_v3.focus_queue_task_ready(uuid,jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.habit_journal_append(jsonb,integer,bigint,text,integer,text)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_habit_journal(jsonb,integer,bigint)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_habit_targets(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.habit_target_at(jsonb,integer,date)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_habit_versions(jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_habit_lifecycle(jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.habit_status(jsonb,boolean,date)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_list_appearance(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_focus_cycle_config(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.focus_cycle_target(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_focus_cycle(jsonb,integer)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_execution_period(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_task_plan(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.valid_status_config(jsonb)'::regprocedure); SELECT pg_get_functiondef('todo_v3.list_json(todo_v3.lists)'::regprocedure); SELECT pg_get_functiondef('todo_v3.catalog_json(uuid,uuid)'::regprocedure); SELECT pg_get_functiondef('todo_v3.bootstrap(uuid,uuid,uuid,bigint)'::regprocedure); SELECT pg_get_functiondef('todo_v3.life_apply(uuid,uuid,jsonb,timestamp with time zone)'::regprocedure); SELECT pg_get_functiondef('todo_v3.life_json(uuid,uuid)'::regprocedure); SELECT pg_get_functiondef('todo_v3.extension_json(uuid,uuid)'::regprocedure); SELECT pg_get_functiondef('todo_v3.extension_apply(uuid,jsonb,timestamp with time zone)'::regprocedure); SELECT pg_get_functiondef('todo_v3.template_expand(text,text,text,text)'::regprocedure); SELECT pg_get_functiondef('todo_v3.schedule_due(uuid,uuid,uuid,bigint)'::regprocedure); SELECT pg_get_functiondef('todo_v3.inherited_period(integer,date)'::regprocedure); SELECT pg_get_functiondef('todo_v3.task_json(todo_v3.tasks)'::regprocedure); SELECT pg_get_functiondef('todo_v3.push(uuid,jsonb,boolean)'::regprocedure); SELECT pg_get_functiondef('todo_v3.device_page(uuid,uuid,uuid,bigint,uuid,integer)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync(uuid,text,jsonb)'::regprocedure); SELECT pg_get_functiondef('public.todo_v3_sync_epoch2(uuid,text,jsonb)'::regprocedure);" > "$base/$db.functions"
 done

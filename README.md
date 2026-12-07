@@ -7,6 +7,7 @@
 - `npm run dev`：默认 V3 Web 入口，127.0.0.1:4198。
 - `npm run build`：默认 V3 Web 构建；未配置独立云端时仅显示安全配置提示，不连接 V2。
 - `VITE_TODO_V3_HOST=0 npm run build`：仅用于历史 V2 界面回归。
+- `node scripts/build-v3-fresh-schema.mjs > /tmp/todo-v3-fresh-review.sql`：生成独立新库初始 schema（仅审查，不自动执行）；旧升级链仅作历史回归。
 - 独立 Supabase、GitHub 远程、应用包名、OAuth/CLI/更新源尚未启用或验收；禁止直接执行原继承的发布流程。
 
 详细边界见 [分离记录](docs/v3-project-separation.md)。原产品说明保留如下，仅作为继承历史与功能参考。

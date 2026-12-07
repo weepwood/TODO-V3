@@ -346,8 +346,17 @@ async function planCommand(t:RecordTransaction,c:Command,space:WorkspaceId,at:st
  }
  return {decision:{status:'accepted' as const,rows},original};
 }
-async function rebuild(t:RecordTransaction,identity:Identity,m:Meta,changed:EntityId[]=[]){
- const pending=await checkedPending(t,identity,m);
+async function rebuild(t:RecordTransaction,identity:Identity,m:Meta,changed:EntityId[]=[],incremental=false){
+ const all=await checkedPending(t,identity,m);
+ // Deliberately narrow proof: task.edit only reads its own row, modifies
+ // title/notes/priority, and does not mutate any shared business invariant.
+ // If even one other command is present, use the full replay oracle.
+ // Include settled receipts even if their target was absent from this frame.
+ const affectedIds=new Set(changed);
+ const isolated=incremental&&all.every(([,p])=>p.operation.command.type==='task.edit');
+ if(isolated)for(const [,p] of all)if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(m.cursor))affectedIds.add(p.operation.command.id);
+ const pending=isolated?all.filter(([,p])=>affectedIds.has(p.operation.command.id)):all;
+
  // Only the affected entities are reconstructed, not the entire workspace.
  const affected=new Set<EntityId>(changed);
  for(const [,p] of pending)for(const row of p.predicted)affected.add(row.id);
@@ -379,7 +388,8 @@ async function rebuild(t:RecordTransaction,identity:Identity,m:Meta,changed:Enti
   for(const r of d.rows)await writeView(t,r);
  }
 }
-export function createV3Repository(store:RecordStore,identity:Identity){
+export function createV3Repository(store:RecordStore,identity:Identity,policy:{projection?:'full'|'incremental'}={}){
+ const incremental=policy.projection!=='full';
  const {workspaceId:space,deviceId:device,generation}=identity;
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
@@ -487,7 +497,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    if(p.receipt&&canonical(p.receipt)!==canonical(receipt))throw Error('receipt changed');
    p.receipt=receipt;
    if(receipt.status!=='accepted')p.blocked=receipt.reason;
-   await put(t,k,p);await rebuild(t,identity,m);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   await put(t,k,p);await rebuild(t,identity,m,incremental&&pending.every(([,item])=>item.operation.command.type==='task.edit')?[p.operation.command.id]:[],incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
  async function receiveCommit(commit:Commit){
@@ -563,7 +573,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
     }
    }
    for(const row of commit.changes){const old=await get<EntityRow>(t,key('confirmed:',row.id));await observeTaskChange(t,old,row,commit.to);await updateBusiness(t,'confirmed-business:',old,row);await put(t,key('confirmed:',row.id),row)}
-   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id));m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
  const focusClockState=()=>read(async t=>{

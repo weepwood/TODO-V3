@@ -2875,3 +2875,77 @@ test('original detail civil controls preserve time semantics and reject conversi
  assert.deepEqual(civilDeadlineChange(null,'2026-12-05'),date);assert.deepEqual(civilDeadlineChange(date,'2026-12-05T13:25'),floating);assert.equal(civilDeadlineChange(date,''),null);
  assert.throws(()=>civilEditorChange(date,'time','25:00'),/invalid floating time/);assert.throws(()=>civilDeadlineChange(null,'2026-02-30'),/invalid civil date/);
 });
+
+test('incremental edit projection matches full replay across interleaved commits, receipts and conflicts',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
+ const localScope=canonical([w,d,'1']);
+ const image=s=>s.transact(localScope,'readonly',t=>t.scan(''));
+ const equal=async()=>assert.deepEqual(await image(stores[0]),await image(stores[1]));
+ const both=async(fn)=>{const values=[];for(const r of repos)values.push(await fn(r));assert.deepEqual(values[0],values[1]);await equal();return values[0]};
+ try{
+  {
+   const rows=[list,...Array.from({length:8},(_,i)=>({...task,id:id(21000+i),title:'Task '+i}))];
+   await both(r=>r.bootstrap({workspaceId:w,cursor:'0',rows}));
+   const stage=(n,k,rev,title)=>both(r=>r.execute(op(n),{type:'task.edit',id:id(21000+k),baseRevision:rev,patch:{title}},at));
+   const a=await stage(21000,0,'1','A');
+   const b=await stage(21001,1,'1','B');
+   const c=await stage(21002,0,'2','A2');
+   const noop=await stage(21003,2,'1','Task 2');
+   const e=await stage(21004,3,'1','E');
+   let cursor=0;
+   const frame=async changes=>{const from=String(cursor++),to=String(cursor);await both(r=>r.receiveCommit({workspaceId:w,from,to,changes}));};
+   await frame([{...rows[8],revision:'2',title:'Unrelated'}]);
+   await both(r=>r.receiveReceipt(ack(a,'2','2')));
+   await frame([{...rows[1],revision:'2',title:'A'}]);
+   // Commit before its receipt, with other pending edits retained.
+   await frame([{...rows[2],revision:'2',title:'B'}]);
+   await both(r=>r.receiveReceipt(ack(b,'3','2')));
+   await both(r=>r.receiveReceipt(ack(c,'4','3')));
+   await frame([{...rows[1],revision:'3',title:'A2'}]);
+   // Accepted no-op receipt is settled without a new frame.
+   await both(r=>r.receiveReceipt(ack(noop,'4','1')));
+   await frame([{...rows[4],revision:'2',title:'Remote E'}]);
+   await both(r=>r.receiveReceipt({...ack(e,'5','2'),status:'conflict',reason:'revision-conflict',entityRevision:null}));
+   await both(r=>r.discardRejected());
+   // A mixed queue deliberately uses the full replay path.
+   await stage(21005,4,'1','Mixed edit');
+   await both(r=>r.execute(op(21006),{type:'task.complete',id:id(21005),baseRevision:'1'},at));
+   await frame([{...rows[7],revision:'2',title:'Mixed unrelated'}]);
+   assert.equal((await repos[0].find(id(21004))).title,'Mixed edit');
+   assert.equal((await repos[0].find(id(21005))).status,'completed');
+  }
+ }finally{for(const s of stores)s.destroy()}
+});
+
+test('seeded independent edit projection is byte-identical to full replay, including failed transactions',async()=>{
+ for(const seed of [1,7,42,20261207]){
+  const stores=[sqliteFixture(),sqliteFixture()],repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
+  const localScope=canonical([w,d,'1']),image=s=>s.transact(localScope,'readonly',t=>t.scan(''));
+  let state=seed>>>0,cursor=0,serial=22000;const rnd=n=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state%n};
+  const rows=Array.from({length:12},(_,i)=>({...task,id:id(22000+i),title:'Task '+i}));
+  const both=async fn=>{const results=[];for(const repo of repos)results.push(await fn(repo));assert.deepEqual(results[0],results[1]);assert.deepEqual(await image(stores[0]),await image(stores[1]));return results[0]};
+  try{
+   await both(r=>r.bootstrap({workspaceId:w,cursor:'0',rows:[list,...rows]}));
+   for(let i=0;i<32;i++){
+    const k=rnd(rows.length),target=rows[k],current=await repos[0].find(target.id);
+    const operationId=op(serial++);const req=await both(r=>r.execute(operationId,{type:'task.edit',id:target.id,baseRevision:current.revision,patch:{title:'edit '+seed+' '+i}},at));
+    const other=(k+1+rnd(rows.length-1))%rows.length;
+    const remote={...rows[other],revision:nextCounter(rows[other].revision,'revision'),title:'remote '+i};
+    const frame={workspaceId:w,from:String(cursor),to:String(cursor+1),changes:[remote]};
+    if(i%8===0){
+     const prior=await image(stores[0]);for(const s of stores)s.failNext();
+     for(const r of repos)await assert.rejects(r.receiveCommit(frame),/injected/);
+     for(const s of stores)assert.deepEqual(await image(s),prior);
+    }
+    await both(r=>r.receiveCommit(frame));rows[other]=remote;cursor++;
+    const confirmed={...target,revision:nextCounter(target.revision,'revision'),title:'edit '+seed+' '+i};
+    const accepted=ack(req,String(cursor+1),confirmed.revision);
+    if(rnd(2))await both(r=>r.receiveReceipt(accepted));
+    const gotReceipt=(await repos[0].syncState()).first.receipt!==null;
+    await both(r=>r.receiveCommit({workspaceId:w,from:String(cursor),to:String(cursor+1),changes:[confirmed]}));cursor++;rows[k]=confirmed;
+    if(!gotReceipt)await both(r=>r.receiveReceipt(accepted));
+   }
+  }finally{for(const s of stores)s.destroy()}
+ }
+});
