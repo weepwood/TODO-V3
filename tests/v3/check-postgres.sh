@@ -87,6 +87,10 @@ for db in postgres v3_fresh; do
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-retention.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/receipt-fingerprint-probe.sql"
 done
+if [ "${1:-}" = "--capacity-only" ]; then
+ PGDATABASE=v3_fresh node "$(dirname "$0")/storage-capacity-bench.mjs"
+ exit 0
+fi
 if [ "${1:-}" = "--budget-only" ]; then exit 0; fi
 if [ "${1:-}" = "--snapshot-only" ]; then
  node --import=tsx --test --test-name-pattern="fixed snapshot survives concurrent writes" "$(dirname "$0")/pg-integration.test.mjs"
