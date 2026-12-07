@@ -1602,7 +1602,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('分类名称',{exact:true}).fill('Integrated folder');
     await page.getByRole('button',{name:'保存分类',exact:true}).click();
     await page.locator('.sidebar').getByRole('button',{name:'Integrated folder',exact:true}).waitFor();
-    await page.getByRole('button',{name:'清单操作 UI Project',exact:true}).click();
+    await page.locator('.sidebar').getByRole('button',{name:'UI Project',exact:true}).hover();await page.getByRole('button',{name:'清单操作 UI Project',exact:true}).click();
     await page.getByRole('menuitem',{name:'移动到文件夹',exact:true}).click();
     await page.getByRole('combobox',{name:'所属文件夹',exact:true}).click();
     await page.getByRole('option',{name:'Integrated folder',exact:true}).click();
@@ -2004,7 +2004,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'折叠分组 未分组',exact:true}).click();
     await page.waitForFunction(()=>!document.querySelector('.task-group .task-row[data-row-id]'));
     await page.getByRole('button',{name:'展开分组 未分组',exact:true}).click();await waitOrder([rowFixture.second,rowFixture.first]);
-    await page.getByRole('button',{name:'清单操作 Original row fixture',exact:true}).click();await page.getByRole('menuitem',{name:'收藏清单',exact:true}).click();
+    await page.locator('.sidebar').getByRole('button',{name:'Original row fixture',exact:true}).hover();await page.getByRole('button',{name:'清单操作 Original row fixture',exact:true}).click();await page.getByRole('menuitem',{name:'收藏清单',exact:true}).click();
     await page.locator('#sidebar-section-favorites').getByRole('button',{name:'Original row fixture',exact:true}).waitFor();
     await firstRow.locator('.task-body').press('Enter');
     const notesSection=page.locator('[data-detail-section=notes]');await notesSection.waitFor();

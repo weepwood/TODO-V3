@@ -1,5 +1,11 @@
 /* Existing workspace, typography and control tokens are shared with V2. */
 .v3-workspace{min-height:0}
+.v3-shell{--v3-heading-size:25px;--v3-heading-gap:var(--space-3)}
+.v3-shell.compact-mobile{--v3-heading-size:22px}
+:root[data-font=large] .v3-shell{--v3-heading-size:27px}
+:root[data-font=large] .v3-shell.compact-mobile{--v3-heading-size:24px}
+:root[data-font=small] .v3-shell{--v3-heading-size:23px}
+:root[data-font=small] .v3-shell.compact-mobile{--v3-heading-size:20px}
 
 
 
@@ -113,7 +119,7 @@
 .v3-shell .task-content[data-workspace-module=tasks]{padding-top:18px}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:0;padding:0;margin:0 0 16px;min-width:0}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .workspace-title{min-width:0}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:25px;line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:4px}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .v3-shell .v3-view-tool[data-active=true]{background:var(--active);color:var(--accent-text)}
@@ -137,7 +143,6 @@
 @media(max-width:860px){
  .v3-shell .task-content[data-workspace-module=tasks]{padding-top:10px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading{gap:8px;margin-bottom:12px}
- .v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:22px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{gap:0;flex-wrap:nowrap}
  .v3-shell .task-content[data-workspace-module=tasks] .task-row{min-height:44px}
  .v3-shell .toolbar .v3-sync-label{max-width:64px}
@@ -148,9 +153,9 @@
 
 /* V2 hid semantic headings in favor of breadcrumbs. V3 has only one
    visible content heading, including in compact mode. */
-.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]{position:relative;inset:auto;width:auto;height:auto;clip-path:none;overflow:visible;margin:0 0 14px}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]{position:relative;inset:auto;width:auto;height:auto;clip-path:none;overflow:visible;margin:0 0 var(--v3-heading-gap)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .workspace-title{position:static;width:auto;height:auto;margin:0;padding:0;overflow:visible;clip-path:none;white-space:normal;flex:1}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] h1{position:static;width:auto;height:auto;margin:0;padding:0;clip-path:none;overflow:visible;white-space:normal}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] h1{position:static;width:auto;height:auto;margin:0;padding:0;clip-path:none;overflow:visible;white-space:normal;font-size:var(--v3-heading-size);line-height:1.25;letter-spacing:-.025em}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .view-toolbar{margin:0 0 0 auto;justify-content:flex-end;flex:none}
 .v3-shell .sidebar .sidebar-sections{gap:3px}
 .v3-shell .sidebar .sidebar-section-heading{padding:2px 4px;min-height:30px}
@@ -168,18 +173,17 @@
 }
 @container work-area (max-width:420px){
  .v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .view-toolbar{flex-wrap:wrap;max-width:48%}
- .v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] h1{font-size:22px}
 }
 /* Creation is a primary sidebar affordance, not a hover-only action. */
 .v3-shell .sidebar .section-label.sidebar-section-heading>.icon-button[aria-label="新建分类"]{opacity:1}
 
 /* Life workspaces: one primary action per section. */
-.v3-shell .v3-life-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
-.v3-shell .v3-life-heading h2{margin:0;font-size:25px;line-height:1.25;font-weight:650;letter-spacing:-.025em}
+.v3-shell .v3-life-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--v3-heading-gap)}
+.v3-shell .v3-life-heading h2{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
 .v3-shell .v3-life-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .v3-shell .v3-habit-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .v3-shell .v3-habit-toolbar>label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);min-width:0}
-.v3-shell .v3-habit-toolbar input[type=date]{border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg);min-height:32px;padding-inline:8px;color:var(--text)}
+.v3-shell .v3-habit-toolbar input[type=date]{border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg);min-height:var(--control-height);padding-inline:var(--space-2);color:var(--text);font-size:var(--control-font)}
 .v3-shell .habits-view .workspace-metrics{margin-bottom:12px}
 .v3-shell .habits-view .habit-row{grid-template-columns:minmax(0,1fr) minmax(240px,0.85fr);gap:12px 20px;background:transparent;box-shadow:none;padding:16px;border:1px solid var(--line);align-items:start}
 .v3-shell .habits-view .habit-info h3{margin:0 0 3px;font-size:15px}
@@ -204,7 +208,6 @@
 .v3-shell .focus-view .v3-focus-metrics>div>strong{display:block;margin-top:5px}
 .v3-shell .focus-view .focus-history-day{border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;padding-inline:0;margin:0}
 @media(max-width:860px){
- .v3-shell .v3-life-heading h2{font-size:22px}
  .v3-shell .habits-view .habit-row{grid-template-columns:minmax(0,1fr);padding:12px;gap:10px}
  .v3-shell .habits-view .habit-progress>.habit-days{width:100%}
  .v3-shell .habits-view .habit-progress>.habit-days button{min-height:44px}
@@ -213,25 +216,24 @@
 }
 
 /* Planning surfaces: one title, one date/filter toolbar, content-first grids. */
-.v3-shell .v3-planning-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px}
-.v3-shell .v3-planning-heading h1{margin:0;font-size:25px;line-height:1.25;font-weight:650;letter-spacing:-.025em}
+.v3-shell .v3-planning-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap)}
+.v3-shell .v3-planning-heading h1{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
 .v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
 .v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px;min-width:0}
 .v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
-.v3-shell .v3-planning-date-nav input[type=date]{border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg);min-height:32px;padding-inline:8px;color:var(--text);min-width:0}
+.v3-shell .v3-planning-date-nav input[type=date]{border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg);min-height:var(--control-height);padding-inline:var(--space-2);color:var(--text);font-size:var(--control-font);min-width:0}
 .v3-shell .v3-planning-state{min-height:20px;font-size:11px;color:var(--muted);line-height:20px;margin-inline-start:auto}
 .v3-shell .v3-planning-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--danger);font-size:12px}
 .v3-shell .v3-planning .calendar-productivity-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
 .v3-shell .v3-calendar-layer-options{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .v3-shell .v3-planning .board-status-toolbar{gap:6px;align-items:center}
-.v3-shell .v3-planning .board-grid .board-column{border:1px solid var(--line);border-radius:9px;background:var(--surface-subtle);box-shadow:none;padding:10px}
+.v3-shell .v3-planning .board-grid .board-column{border:var(--surface-border);border-radius:var(--radius-surface);background:var(--surface-subtle);box-shadow:none;padding:var(--space-2)}
 .v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{border-color:var(--accent);background:var(--active)}
-.v3-shell .v3-planning .board-grid .board-task-card{box-shadow:none;border-radius:7px}
-.v3-shell .v3-planning .board-grid .board-task-card .smart-select-trigger{font-size:11px}
+.v3-shell .v3-planning .board-grid .board-task-card{box-shadow:none;border-radius:var(--radius-control)}
+.v3-shell .v3-planning .board-grid .board-task-card .smart-select-trigger{font-size:var(--control-font)}
 .v3-shell .v3-planning .board-grid .board-column h3{margin-bottom:10px}
 @media(max-width:860px){
- .v3-shell .v3-planning-heading h1{font-size:22px}
  .v3-shell .v3-planning-date-nav input[type=date]{min-height:44px}
  .v3-shell .v3-planning-date-nav>.icon-button{min-width:40px}
  .v3-shell .v3-planning-toolbar{gap:6px}
@@ -351,8 +353,8 @@
 }
 
 /* V3 analytical workspaces: separate intent, keep controls and data stable. */
-.v3-shell .v3-analysis-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 0 12px;min-width:0}
-.v3-shell .v3-analysis-heading h1{margin:0;font-size:25px;font-weight:650;line-height:1.25;letter-spacing:-.025em}
+.v3-shell .v3-analysis-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap);min-width:0}
+.v3-shell .v3-analysis-heading h1{margin:0;font-size:var(--v3-heading-size);font-weight:650;line-height:1.25;letter-spacing:-.025em}
 .v3-shell .v3-analysis-heading p{font-size:12px;color:var(--muted);margin:5px 0 0}
 .v3-shell .v3-analysis-notes{color:var(--muted);font-size:12px;min-width:0}
 .v3-shell .v3-analysis-notes summary{cursor:pointer;line-height:1.7}
@@ -391,7 +393,6 @@
  .v3-shell .v3-statistics-workspace .stats>.v3-analysis-tabs{margin:0}
 }
 @media(max-width:860px){
- .v3-shell .v3-analysis-heading h1{font-size:22px}
  .v3-shell .v3-statistics-workspace .stats-toolbar{display:flex;flex-wrap:wrap}
  .v3-shell .v3-statistics-workspace .stats-jump{width:auto}
  .v3-shell .v3-statistics-workspace .v3-analysis-tabs{width:100%;margin-top:8px}
@@ -439,11 +440,11 @@
 .v3-shell .workflow-dialog .workflow-rule-editor input{width:100%;min-width:0}
 
 /* Templates: content first, compact card actions, no permanent create form. */
-.v3-shell .v3-templates{display:grid;gap:12px;align-content:start;min-width:0}
+.v3-shell .v3-templates{display:grid;gap:var(--surface-gap);align-content:start;min-width:0}
 .v3-shell .v3-template-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .v3-shell .v3-template-toolbar>input{min-width:0;max-width:100%;width:240px;border:var(--control-border);border-radius:var(--radius-control);padding:8px 10px;min-height:var(--control-height);background:var(--bg)}
 .v3-shell .v3-template-toolbar>small{color:var(--muted);margin-inline-start:auto}
-.v3-shell .v3-template-card{border:var(--surface-border);border-radius:var(--radius-surface);padding:16px;gap:8px;background:var(--bg);box-shadow:none}
+.v3-shell .v3-template-card{border:var(--surface-border);border-radius:var(--radius-surface);padding:var(--surface-padding);gap:var(--space-2);background:var(--bg);box-shadow:none}
 .v3-shell .v3-template-card>strong{font-size:var(--font-heading)}
 .v3-shell .v3-template-summary{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
 .v3-shell .v3-template-summary small{color:var(--muted)}
@@ -511,8 +512,8 @@
 }
 
 /* Secondary workspaces use the same heading, list rhythm and state surfaces. */
-.v3-shell .v3-smart-workspace{display:grid;gap:12px;align-content:start;min-width:0}
-.v3-shell .v3-smart-card{display:flex;align-items:center;gap:10px;min-width:0;padding:12px;border:var(--surface-border);border-radius:var(--radius-surface);background:var(--bg)}
+.v3-shell .v3-smart-workspace{display:grid;gap:var(--surface-gap);align-content:start;min-width:0}
+.v3-shell .v3-smart-card{display:flex;align-items:center;gap:10px;min-width:0;padding:var(--space-3);border:var(--surface-border);border-radius:var(--radius-surface);background:var(--bg)}
 .v3-shell .v3-smart-card-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border-radius:var(--radius-control);background:var(--surface-subtle);color:var(--muted)}
 .v3-shell .v3-smart-card-main{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
 .v3-shell .v3-smart-name{font-weight:600;text-align:start;padding:0;justify-self:start;max-width:100%;overflow-wrap:anywhere}
@@ -521,15 +522,15 @@
 .v3-smart-editor .v3-form{display:grid;gap:12px}
 .v3-smart-editor .v3-form>label{display:grid;gap:5px}
 .v3-smart-editor .v3-form input{min-width:0;width:100%;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
-.v3-shell .v3-workspace-state{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;border-radius:var(--radius-control);color:var(--muted);background:var(--surface-subtle)}
+.v3-shell .v3-workspace-state{display:flex;align-items:center;gap:var(--space-2);min-width:0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);color:var(--muted);background:var(--surface-subtle)}
 .v3-shell .v3-workspace-state>svg{flex:none}
 .v3-shell .v3-workspace-state>div{flex:1;min-width:0;overflow-wrap:anywhere}
-.v3-shell .v3-workspace-state h3{margin:0;font-size:13px;font-weight:550;color:var(--text)}
+.v3-shell .v3-workspace-state h3{margin:0;font-size:var(--font-body);font-weight:550;color:var(--text)}
 .v3-shell .v3-workspace-state p{margin:4px 0 0;font-size:12px}
 .v3-shell .v3-workspace-state[data-kind=error]{color:var(--danger)}
 .v3-shell .v3-workspace-state[data-kind=empty]{flex-direction:column;justify-content:center;text-align:center;min-height:170px;background:transparent;padding:24px 12px}
 .v3-shell .v3-workspace-state[data-kind=empty]>div{flex:none}
-.v3-shell .v3-workspace-state[data-kind=empty] h3{font-size:15px}
+.v3-shell .v3-workspace-state[data-kind=empty] h3{font-size:var(--font-heading)}
 .v3-shell .v3-trash-hint{font-size:12px;color:var(--muted);margin:0 0 10px}
 .v3-shell .v3-activity-workspace .aw-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
 .v3-shell .v3-activity-workspace .aw-metrics>div{background:var(--surface-subtle);border-color:transparent}
@@ -546,4 +547,20 @@
 @media(max-width:860px){
  .v3-shell .v3-series-instance>label{flex:1 1 140px}
  .v3-shell .v3-series-instance>button{min-height:44px}
+}
+
+
+/* Shared page rhythm: grid workspaces already supply the heading gap.
+   Form portals are outside the shell; scope by their explicit dialog classes. */
+.v3-shell :is(.v3-templates,.v3-smart-workspace)>.v3-life-heading{margin-bottom:0}
+.v3-shell :is(.v3-life-heading,.v3-planning-heading,.v3-analysis-heading)>:is(h1,h2){min-width:0;overflow-wrap:anywhere}
+.v3-shell :is(.v3-habit-toolbar,.v3-planning-date-nav,.v3-series-instance) input[type=date]{box-sizing:border-box;min-height:var(--control-height);font-size:var(--control-font);font-variant-numeric:tabular-nums}
+:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){box-sizing:border-box;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);color:var(--text);font-size:var(--control-font);min-height:var(--control-height)}
+:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form>label{gap:var(--space-1);font-size:var(--font-body)}
+:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form{gap:var(--space-3)}
+.v3-shell :is(.v3-life-heading,.v3-planning-heading)>.primary svg{flex:none}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell :is(.v3-habit-toolbar,.v3-planning-date-nav,.v3-series-instance) input[type=date]{min-height:var(--control-touch-height)}
+ :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){min-height:var(--control-touch-height)}
+ .v3-shell .v3-series-instance>label{flex:1 1 140px}
 }

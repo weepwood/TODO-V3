@@ -458,7 +458,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    try{
     await stylePage.goto('http://127.0.0.1:'+server.address().port);
     await stylePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await stylePage.evaluate(()=>window.fixtureError),undefined);
-    const openStyle=async()=>{await stylePage.getByRole('button',{name:'清单操作 Planning fixture',exact:true}).click();await stylePage.getByRole('menuitem',{name:'清单外观',exact:true}).click();return stylePage.getByRole('dialog',{name:'清单外观'})};
+    const openStyle=async()=>{await stylePage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).hover();await stylePage.getByRole('button',{name:'清单操作 Planning fixture',exact:true}).click();await stylePage.getByRole('menuitem',{name:'清单外观',exact:true}).click();return stylePage.getByRole('dialog',{name:'清单外观'})};
     const dialog=await openStyle();
     await dialog.getByRole('button',{name:'阅读',exact:true}).click();
     await dialog.getByRole('button',{name:'颜色',exact:true}).click();
@@ -480,7 +480,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      await stylePage.getByRole('button',{name:color,exact:true}).click();
      await create.getByRole('button',{name:'保存分类'}).click();
      await waitForState(stylePage,async ({kind,name,color})=>(await window.fixture.app.listCatalog(kind)).some(r=>r.name===name&&r.color===color),{kind,name,color});
-     if(kind==='tag')await expandSidebarSection(stylePage,'标签');await stylePage.getByRole('button',{name:label+'操作 '+name,exact:true}).click();
+     if(kind==='tag')await expandSidebarSection(stylePage,'标签');const action=stylePage.getByRole('button',{name:label+'操作 '+name,exact:true});await action.focus();await action.click();
      await stylePage.getByRole('menuitem',{name:label+'外观',exact:true}).click();
      const edit=stylePage.getByRole('dialog',{name:label+'外观'});
      await edit.getByRole('button',{name:'恢复默认外观',exact:true}).click();

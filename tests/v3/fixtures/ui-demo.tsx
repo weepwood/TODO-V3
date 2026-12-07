@@ -1,4 +1,7 @@
 import {useMemo,useState} from 'react';
+import {GlisseContext,useGlisseRuntime} from '../../../src/design-system/glisse-runtime.jsx';
+import {GlisseBackdrop} from '../../../src/design-system/GlisseBackdrop.jsx';
+import {useCompactLayout} from '../../../src/components/useCompactLayout.js';
 import {useAppearance} from '../../../src/appearance.jsx';
 import {defaults} from '../../../src/core/shortcuts.js';
 import {V3WorkspaceSettings} from '../../../src/platform/v3/WorkspaceSettings.tsx';
@@ -42,8 +45,9 @@ const offline=async()=>{throw Error('本地隔离演示，不连接远程服务'
 function SettingsFixture({app}:{app:V3Application}){
  const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
  const appearance=useAppearance(preferences),[theme,setTheme]=useState('light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(true);
+ const compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const changeTheme=(value:string)=>{setTheme(value);document.documentElement.dataset.theme=value==='dark'?'dark':'light'};
- return <><V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} headerActions={<button onClick={()=>setOpen(true)}>设置</button>}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>隔离合成账号</p>} platform={<p>隔离测试平台</p>} preferences={preferences}/></>
+ return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={theme}/>}<V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} headerActions={<button onClick={()=>setOpen(true)}>设置</button>}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>隔离合成账号</p>} platform={<p>隔离测试平台</p>} preferences={preferences}/></GlisseContext.Provider>
 }
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
