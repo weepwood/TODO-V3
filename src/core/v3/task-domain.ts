@@ -30,6 +30,10 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  }
  if(row.kind==='focus'){
   if(row.taskId&&!kind(row.taskId,'task'))return 'task-not-found';
+  if(row.queuePlan&&row.id!==row.queuePlan.sessionId){
+   const root=lookup(row.queuePlan.sessionId);
+   if(root?.kind!=='focus'||root.workspaceId!==row.workspaceId||root.status!=='finished'||canonical(root.queuePlan??null)!==canonical(row.queuePlan)||!root.cycle||!row.cycle||canonical({...root.cycle,phase:'focus',round:1})!==canonical({...row.cycle,phase:'focus',round:1}))return 'invalid-focus-queue-root';
+  }
   if(row.habitCredit){const h=lookup(row.habitCredit.habitId),c=lookup(row.habitCredit.checkinId);if(h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode!=='quantity'||h.unit!=='分钟'||c?.kind!=='checkin'||c.workspaceId!==row.workspaceId||c.habitId!==h.id||c.day!==row.habitCredit.day)return 'invalid-focus-habit-reference'}
   return null;
  }

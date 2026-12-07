@@ -72,4 +72,6 @@ REVOKE EXECUTE ON FUNCTION todo_v3.valid_habit_targets(jsonb),todo_v3.habit_targ
 GRANT EXECUTE ON FUNCTION todo_v3.valid_habit_targets(jsonb),todo_v3.habit_target_at(jsonb,integer,date) TO todo_v3_backend;
 REVOKE EXECUTE ON FUNCTION todo_v3.habit_journal_append(jsonb,integer,bigint,text,integer,text),todo_v3.valid_habit_journal(jsonb,integer,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.habit_journal_append(jsonb,integer,bigint,text,integer,text),todo_v3.valid_habit_journal(jsonb,integer,bigint) TO todo_v3_backend;
+REVOKE EXECUTE ON FUNCTION todo_v3.valid_focus_queue_plan(jsonb,integer),todo_v3.focus_queue_task_ready(uuid,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.valid_focus_queue_plan(jsonb,integer),todo_v3.focus_queue_task_ready(uuid,jsonb) TO todo_v3_backend;
 COMMIT;

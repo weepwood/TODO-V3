@@ -1,7 +1,7 @@
 import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
 import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT} from './contracts.ts';
-import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
+import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow,FocusQueueMember} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
 export type BusinessLookup=(key:string)=>EntityRow|undefined;
@@ -15,6 +15,20 @@ export function requestedBusinessKey(c:Command,get:Lookup):string|null{
  return null;
 }
 export const walletContribution=(r:EntityRow)=>r.kind==='task'&&r.status==='completed'?r.points:r.kind==='redemption'&&r.refundedAt===null?-r.cost:0;
+export function focusQueueTaskReady(member:FocusQueueMember,get:Lookup){
+ const row=get(member.taskId);
+ return row?.kind==='task'&&row.status==='pending'&&row.revision===member.revision&&row.dependsOn.every(id=>{const dep=get(id);return dep?.kind==='task'&&dep.status==='completed'});
+}
+export function focusNextStage(row:FocusRow,get:Lookup){
+ if(!row.cycle)return null;
+ const next=nextFocusCycle(row.cycle);if(!next)return null;
+ if(row.queuePlan){
+  if(!focusQueueTaskReady(row.queuePlan.members[row.cycle.round-1],get)||!focusQueueTaskReady(row.queuePlan.members[next.round-1],get))return null;
+  return {cycle:next,taskId:row.queuePlan.members[next.round-1].taskId};
+ }
+ const task=row.taskId?get(row.taskId):null;
+ return row.taskId&&(task?.kind!=='task'||task.status!=='pending')?null:{cycle:next,taskId:row.taskId};
+}
 export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,device:DeviceId,business:BusinessLookup,balance:number):Decision|null{
  const row=get(c.id),base={id:c.id,workspaceId:space,revision:counter('1','revision')};
  const ok=(...rows:EntityRow[]):Decision=>({status:'accepted',rows});
@@ -109,7 +123,8 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row)return conflict('identity-reserved');
   if(duplicate())return conflict('timer-already-running');
   if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted'||c.cycle&&t.status!=='pending')return reject('task-not-active')}
-  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{}),...(c.cycle?{cycle:{...c.cycle,phase:'focus' as const,round:1}}:{})});
+  if(c.taskRevision&&c.taskId&&!focusQueueTaskReady({taskId:c.taskId,revision:c.taskRevision},get)||c.queuePlan&&!c.queuePlan.members.every(m=>focusQueueTaskReady(m,get)))return conflict('focus-queue-task-conflict');
+  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{}),...(c.cycle?{cycle:{...c.cycle,phase:'focus' as const,round:1}}:{}),...(c.queuePlan?{queuePlan:c.queuePlan}:{})});
  }
  case 'focus.advance':{
   if(row?.kind!=='focus'||!row.cycle||!row.targetMinutes)return reject('focus-cycle-required');
@@ -120,11 +135,11 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const boundary=Date.parse(row.startedAt)+(row.clock?.pausedMs??0)+target;
   if(elapsed<target||elapsed>target+60000||Date.parse(c.at)<boundary||boundary<Date.parse(row.clock?.changedAt??row.startedAt))return reject('focus-transition-window');
   const stamp=new Date(boundary).toISOString();if(stamp.length!==24)return reject('invalid-focus-duration');
-  const task=row.taskId?get(row.taskId):null,next=row.taskId&&(task?.kind!=='task'||task.status!=='pending')?null:nextFocusCycle(row.cycle);
+  const next=focusNextStage(row,get);
   if(!!next!==!!c.nextId)return conflict('focus-cycle-next-conflict');
   if(c.nextId&&get(c.nextId))return conflict('identity-reserved');
   const finished:FocusRow={...row,status:'finished',endedAt:stamp,...(row.clock?{clock:{...row.clock,pausedAt:null,changedAt:stamp}}:{}),revision:version(row)};
-  return next&&c.nextId?ok(finished,{...base,id:c.nextId,kind:'focus',taskId:row.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next),cycle:next}):ok(finished);
+  return next&&c.nextId?ok(finished,{...base,id:c.nextId,kind:'focus',taskId:next.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next.cycle),cycle:next.cycle,...(row.queuePlan?{queuePlan:row.queuePlan}:{})}):ok(finished);
  }
  case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.finishHabit':case 'focus.cancel':case 'focus.takeover':{
   if(row?.kind!=='focus')return reject('focus-not-found');

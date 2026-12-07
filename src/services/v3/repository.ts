@@ -28,7 +28,7 @@ import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operation,OperationId,Receipt,WorkspaceId,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,HabitRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
-import {businessKey,requestedBusinessKey,walletContribution} from '../../core/v3/life-domain.ts';
+import {businessKey,requestedBusinessKey,walletContribution,focusNextStage} from '../../core/v3/life-domain.ts';
 import {decide,relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
@@ -93,7 +93,7 @@ function checkImmutable(old:EntityRow,row:EntityRow,bootstrap=false){
   if(!bootstrap&&!prior&&next&&next.base!==old.amount)throw Error('invalid habit journal baseline');
  }
  if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
- if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
+ if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||canonical(old.queuePlan??null)!==canonical(row.queuePlan??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
  if(old.kind==='redemption'&&row.kind==='redemption'&&(old.rewardId!==row.rewardId||old.name!==row.name||old.cost!==row.cost||old.createdAt!==row.createdAt||old.refundedAt!==null&&old.refundedAt!==row.refundedAt))throw Error('immutable redemption changed');
 }
 async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
@@ -266,8 +266,10 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='task.create')for(const id of c.initial?.tagIds??[])await load(id);
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'||c.type==='habit.logAdjust'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
- if(c.type==='focus.start'&&c.taskId)await load(c.taskId);
- if(c.type==='focus.advance'){const row=found.get(c.id);if(row?.kind==='focus'&&row.taskId)await load(row.taskId)}
+ const loadFocusTask=async(id:EntityId)=>{const row=await load(id);if(row?.kind==='task')for(const dep of row.dependsOn)await load(dep)};
+ if(c.type==='focus.start'){if(c.taskId)await loadFocusTask(c.taskId);for(const m of c.queuePlan?.members??[])await loadFocusTask(m.taskId)}
+ if(c.type==='focus.advance'){const row=found.get(c.id);if(row?.kind==='focus'&&row.taskId)await loadFocusTask(row.taskId);if(row?.kind==='focus'&&row.queuePlan&&row.cycle&&row.cycle.round<row.cycle.rounds)await loadFocusTask(row.queuePlan.members[row.cycle.round].taskId)}
+
  if(c.type==='series.materialize'){const r=await load(c.seriesId);if(r?.kind==='series')await load(r.listId)}
  if(c.type==='series.advance'){const task=found.get(c.id);if(task?.kind==='task'&&task.occurrence){const r=await load(task.occurrence.seriesId);if(r?.kind==='series')await load(r.listId);for(const id of task.dependsOn)await load(id)}}
  if(c.type==='reward.redeem')await load(c.rewardId);
@@ -504,6 +506,10 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      }
     }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
     if(old)checkImmutable(old,row);
+    if(!old&&row.kind==='focus'&&row.queuePlan&&row.id!==row.queuePlan.sessionId){
+     const previous=commit.changes.find(r=>r.kind==='focus'&&r.status==='finished'&&r.queuePlan?.sessionId===row.queuePlan!.sessionId);
+     if(previous?.kind!=='focus'||!previous.cycle||canonical(previous.queuePlan)!==canonical(row.queuePlan)||canonical(nextFocusCycle(previous.cycle))!==canonical(row.cycle)||row.startedAt<previous.endedAt!)throw Error('invalid atomic focus queue stage');
+    }
     if(row.kind==='checkin'&&row.journal){
      const latest=row.journal.entries.at(-1)!;
      if(latest.kind==='focus'){
@@ -516,7 +522,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      if(old?.kind!=='focus'||old.status!=='running'||record?.kind!=='checkin'||record.amount!==(prior?.kind==='checkin'?prior.amount:0)+credit.minutes||record.journal&&(record.journal.entries.at(-1)?.kind!=='focus'||record.journal.entries.at(-1)?.source!==row.id))throw Error('invalid atomic focus credit');
     }
     const context=new Map<EntityId,EntityRow>(rows);
-    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
+    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[]),...(r.queuePlan?[r.queuePlan.sessionId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
     const queue=refs(row),seen=new Set<EntityId>([row.id]);
     for(let i=0;i<queue.length;i++){
      const id=queue[i];if(seen.has(id))continue;seen.add(id);
@@ -574,9 +580,18 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(!confirmed||canonical(confirmed)!==canonical(row)||await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)return null;
   const elapsed=focusActiveMs(row,now),target=row.targetMinutes*60000;
   if(elapsed<target||elapsed>target+60000)return null;
-  const bound=row.taskId?await get<EntityRow>(t,key('view:',row.taskId)):null;
-  if(row.taskId&&(await t.get(key('tail:',row.taskId))!==undefined||await t.get(key('batch-lock:',row.taskId))!==undefined))return null;
-  const next=row.taskId&&(bound?.kind!=='task'||bound.status!=='pending')?null:nextFocusCycle(row.cycle);
+  const related=new Map<EntityId,EntityRow>();
+  const ids=[...(row.taskId?[row.taskId]:[]),...(row.queuePlan&&row.cycle.round<row.cycle.rounds?[row.queuePlan.members[row.cycle.round].taskId]:[])];
+  for(const id of new Set(ids)){
+   if(await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)return null;
+   const task=await get<EntityRow>(t,key('view:',id));if(task)related.set(id,task);
+   if(row.queuePlan&&task?.kind==='task')for(const dep of task.dependsOn){
+    if(await t.get(key('tail:',dep))!==undefined||await t.get(key('batch-lock:',dep))!==undefined)return null;
+    const d=await get<EntityRow>(t,key('view:',dep));if(d)related.set(dep,d);
+   }
+  }
+  const next=focusNextStage(row,id=>related.get(id));
+
   const command:Command={type:'focus.advance',id,baseRevision:row.revision,at:new Date(now).toISOString(),nextId:next?nextId:null};
   return {viewVersion:m.viewVersion,command};
  });
@@ -864,10 +879,13 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    const rows=[];
    for(const id of ids){
     signal?.throwIfAborted();const row=await get<EntityRow>(t,key('view:',id));
-    if(!row||row.kind!=='task'){rows.push({id,title:'已移除任务',status:'missing' as const,budget:0,blocked:true});continue}
+    if(!row||row.kind!=='task'){rows.push({id,title:'已移除任务',status:'missing' as const,budget:0,blocked:true,revision:null,confirmed:false});continue}
     validateRow(row,space);let blocked=false;
-    for(const dep of row.dependsOn){const r=await get<EntityRow>(t,key('view:',dep));if(r?.kind!=='task'||r.status!=='completed'){blocked=true;break}}
-    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked});
+    const confirmedRow=async(r:EntityRow)=>canonical(await get<EntityRow>(t,key('confirmed:',r.id))??null)===canonical(r)&&await t.get(key('tail:',r.id))===undefined&&await t.get(key('batch-lock:',r.id))===undefined;
+    let confirmed=await confirmedRow(row);
+    for(const dep of row.dependsOn){const r=await get<EntityRow>(t,key('view:',dep));if(r?.kind!=='task'||r.status!=='completed'){blocked=true;break}if(!await confirmedRow(r))confirmed=false}
+    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked,revision:row.revision,confirmed});
+
    }
    const runningId=await get<EntityId>(t,'view-business:focus:running');let switchReady=false;
    if(runningId){

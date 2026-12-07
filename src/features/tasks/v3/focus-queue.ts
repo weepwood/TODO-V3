@@ -1,5 +1,5 @@
 import {exact,uuid,focusActiveMs,transactionCommand} from '../../../core/v3/contracts.ts';
-import type {Command,EntityId,FocusRow} from '../../../core/v3/contracts.ts';
+import type {Command,EntityId,FocusRow,Revision,FocusCycleConfig} from '../../../core/v3/contracts.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 export const FOCUS_QUEUE_KEY='todo-v3-focus-queue-v1';
@@ -17,13 +17,20 @@ export function moveQueue(q:Queue,id:EntityId,delta:-1|1):Queue{
  const i=q.items.findIndex(x=>x.id===id),to=i+delta;if(i<0||to<0||to>=q.items.length)return q;
  const items=[...q.items];items.splice(to,0,items.splice(i,1)[0]);return {...q,items};
 }
-type QueueFact={id:EntityId;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;skipped:boolean};
+type QueueFact={id:EntityId;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;skipped:boolean;revision?:Revision|null;confirmed?:boolean};
 export function queueEligible(r:QueueFact){return r.status==='pending'&&!r.blocked&&!r.skipped&&r.budget-r.actual>=60}
 export function queueStartCommand(r:QueueFact,running:FocusRow|null,device:string,minutes:number,id:EntityId,at:string):Command{
  if(!queueEligible(r)||!Number.isInteger(minutes)||minutes<1||minutes>180)throw Error('队列任务不可执行');
- const start={type:'focus.start' as const,id,taskId:r.id,startedAt:at,targetMinutes:Math.min(minutes,Math.floor((r.budget-r.actual)/60))};
+ const start={type:'focus.start' as const,id,taskId:r.id,startedAt:at,targetMinutes:Math.min(minutes,Math.floor((r.budget-r.actual)/60)),...(r.revision?{taskRevision:r.revision}:{})};
  if(!running)return start;
  const elapsed=focusActiveMs(running,Date.parse(at));
  if(running.ownerDeviceId!==device||running.taskId===r.id||running.cycle||elapsed<60000||elapsed>86400000)throw Error('当前专注不可原子切换，请先结束或接管');
  return transactionCommand([{type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:at},start]);
+}
+
+export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string):Command{
+ const selected=items.filter(queueEligible);
+ if(selected.length<2||selected.length>20||selected.some(r=>!r.confirmed||!r.revision))throw Error('连续会话须包含2–20项已确认可执行任务');
+ const focusMinutes=Math.min(config.focusMinutes,...selected.map(r=>Math.floor((r.budget-r.actual)/60)));
+ return {type:'focus.start',id,taskId:selected[0].id,startedAt:at,targetMinutes:focusMinutes,cycle:{...config,focusMinutes,rounds:selected.length},queuePlan:{sessionId:id,members:selected.map(r=>({taskId:r.id,revision:r.revision!}))}};
 }

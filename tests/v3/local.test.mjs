@@ -2590,3 +2590,56 @@ test('habit journal rejects forged sources, history rewrite, negative totals and
  await assert.rejects(repo.execute(op(18711),{type:'habit.increment',id:id(18713),baseRevision:'256',delta:1},at),/habit-journal-limit/);
  assert.equal((await repo.find(id(18713))).amount,256);
 }));
+
+test('automatic focus queue preserves snapshot across stages and stops on changed task revision',()=>use(async(repo,store)=>{
+ const {queueSessionCommand}=await import('../../src/features/tasks/v3/focus-queue.ts');
+ const other={...task,id:id(18800),title:'Second',durationMinutes:12};
+ const third={...task,id:id(18801),title:'Third',durationMinutes:10};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,other,third]});
+ const version=(await repo.contentImage()).viewVersion;
+ const model=await repo.focusQueueModel([task.id,other.id,third.id],'2026-12-05','UTC','',version);
+ const items=model.rows.map(r=>({...r,skipped:false}));
+ const cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:4};
+ const start=queueSessionCommand(items,cfg,id(18802),at);
+ assert.equal(start.cycle.rounds,3);assert.equal(start.queuePlan.members.length,3);
+ await assert.rejects(repo.execute(op(18800),{...start,queuePlan:{...start.queuePlan,members:[start.queuePlan.members[0],{...start.queuePlan.members[1],revision:'2'},start.queuePlan.members[2]]}},at),/focus-queue-task-conflict/);
+ const time=s=>new Date(Date.parse(at)+s*1000).toISOString();
+ const confirm=async(req,changes)=>{const from=(await repo.status()).cursor,to=String(Number(from)+1);await repo.receiveReceipt(ack(req,to,changes[0].revision));await repo.receiveCommit({workspaceId:w,from,to,changes})};
+ let req=await repo.execute(op(18800),start,at);await confirm(req,[await repo.find(id(18802))]);
+ const advance=async(from,to,seconds)=>{
+  const c=await repo.focusCycleCandidate(Date.parse(time(seconds)),id(to));assert.ok(c);assert.equal(c.command.nextId,id(to));
+  req=await repo.execute(op(to),c.command,time(seconds));
+  const old=await repo.find(id(from)),next=await repo.find(id(to));assert.equal(old.status,'finished');assert.deepEqual(next.queuePlan,start.queuePlan);
+  await confirm(req,[old,next]);return next;
+ };
+ assert.equal((await advance(18802,18803,60)).taskId,task.id);
+ assert.equal((await advance(18803,18804,120)).taskId,other.id);
+ assert.equal((await advance(18804,18805,180)).cycle.phase,'break');
+ const change=await repo.execute(op(18806),{type:'task.edit',id:third.id,baseRevision:'1',patch:{title:'Changed'}},time(180));
+ await confirm(change,[await repo.find(third.id)]);
+ const stop=await repo.focusCycleCandidate(Date.parse(time(300)),id(18807));assert.equal(stop.command.nextId,null);
+ req=await repo.execute(op(18807),stop.command,time(300));await confirm(req,[await repo.find(id(18805))]);
+ assert.equal(await repo.focusClockState(),null);assert.equal(await repo.find(id(18807)),undefined);assert.equal((await repo.find(other.id)).status,'pending');
+ store.close();store.reopen();assert.deepEqual((await repo.find(id(18804))).queuePlan,start.queuePlan);
+ const content=await repo.contentImage();
+ const invalid=content.rows.map(r=>r.id===id(18804)?{...r,queuePlan:{...r.queuePlan,members:r.queuePlan.members.map((m,i)=>i===2?{...m,revision:'3'}:m)}}:r);
+ await assert.rejects(repo.bootstrap({workspaceId:w,cursor:String(Number((await repo.status()).cursor)+1),rows:invalid}),/invalid-focus-queue-root/);
+
+}));
+
+test('automatic queue rechecks a dependency reopened on another device before starting its task',()=>use(async repo=>{
+ const dep={...task,id:id(18820),title:'Prerequisite',status:'completed',completedAt:at};
+ const next={...task,id:id(18821),title:'Next',dependsOn:[dep.id]};
+ const queuePlan={sessionId:id(18822),members:[{taskId:task.id,revision:'1'},{taskId:next.id,revision:'1'}]};
+ const cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ const root={kind:'focus',id:queuePlan.sessionId,workspaceId:w,revision:'2',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:new Date(Date.parse(at)+60000).toISOString(),status:'finished',targetMinutes:1,cycle:{...cfg,phase:'focus',round:1},queuePlan};
+ const rest={...root,id:id(18823),revision:'1',startedAt:root.endedAt,endedAt:null,status:'running',cycle:{...cfg,phase:'break',round:1}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,dep,next,root,rest]});
+ const due=Date.parse(at)+120000;
+ assert.equal((await repo.focusCycleCandidate(due,id(18824))).command.nextId,id(18824));
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...dep,revision:'2',status:'pending',completedAt:null,updatedAt:root.endedAt}]});
+ const stop=await repo.focusCycleCandidate(due,id(18824));assert.ok(stop);assert.equal(stop.command.nextId,null);
+ await assert.rejects(repo.execute(op(18820),{...stop.command,nextId:id(18824)},new Date(due).toISOString()),/focus-cycle-next-conflict/);
+ await repo.execute(op(18821),stop.command,new Date(due).toISOString());
+ assert.equal(await repo.find(id(18824)),undefined);
+}));

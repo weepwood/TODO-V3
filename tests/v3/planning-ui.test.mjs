@@ -507,6 +507,27 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.deepEqual(await queuePage.evaluate(()=>JSON.parse(Object.entries(localStorage).find(([k])=>k.endsWith('todo-v3-focus-queue-v1'))[1]).items.map(i=>i.id)),await queuePage.evaluate(()=>[window.fixture.lockedId,window.fixture.futureId]));
     console.log('V3_FOCUS_QUEUE_UI_OK '+engine.name());
    }finally{await queuePage.close()}
+   const autoQueuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});autoQueuePage.setDefaultTimeout(10000);
+   try{
+    await autoQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?autoQueue=1');
+    await autoQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);
+    assert.equal(await autoQueuePage.evaluate(()=>window.fixtureError),undefined);
+    await autoQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const queue=autoQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
+    for(const title of ['Calendar drag fixture','Future fixture']){
+     await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await autoQueuePage.getByRole('option',{name:title,exact:true}).click();
+     await queue.getByRole('button',{name:'加入队列',exact:true}).click();await queue.getByText(title,{exact:true}).waitFor();
+    }
+    autoQueuePage.once('dialog',d=>d.accept());
+    await queue.getByRole('button',{name:'启动连续会话',exact:true}).click();
+    await waitForState(autoQueuePage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return p.running?.queuePlan?.members.length===2});
+    const state=await autoQueuePage.evaluate(async()=>{const {app,taskId,futureId}=window.fixture,p=await app.modulePage('focus','2026-12-05');return {running:p.running,ids:[taskId,futureId],pending:(await app.syncState()).pendingCount}});
+    assert.deepEqual(state.running.queuePlan.members.map(m=>m.taskId),state.ids);assert.equal(state.running.cycle.rounds,2);assert.equal(state.running.taskId,state.ids[0]);assert.equal(state.pending,1);
+    await queue.getByText('连续队列 · 第 1/2 项 · 专注',{exact:true}).waitFor();
+    assert.equal(await queue.getByRole('button',{name:'启动连续会话',exact:true}).isDisabled(),true);
+    console.log('V3_FOCUS_QUEUE_AUTO_UI_OK '+engine.name());
+   }finally{await autoQueuePage.close()}
+
 
 
 

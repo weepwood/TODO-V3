@@ -166,7 +166,15 @@ function validFocusCycle(v:unknown,target:unknown):v is FocusCycle{
 }
 export type FocusClock={pausedAt:string|null;pausedMs:number;changedAt:string};
 export type FocusHabitCredit={habitId:EntityId;checkinId:EntityId;day:string;minutes:number};
-export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled';clock?:FocusClock;targetMinutes?:number;cycle?:FocusCycle;habitCredit?:FocusHabitCredit};
+export type FocusQueueMember={taskId:EntityId;revision:Revision};
+export type FocusQueuePlan={sessionId:EntityId;members:FocusQueueMember[]};
+export function validFocusQueuePlan(v:unknown,rounds:number):v is FocusQueuePlan{
+ if(!exact(v,['sessionId','members'])||!Array.isArray(v.members)||v.members.length!==rounds||rounds<2||rounds>20)return false;
+ const session=uuid(v.sessionId,'entity'),seen=new Set<string>();
+ for(const m of v.members){if(!exact(m,['taskId','revision']))return false;const id=uuid(m.taskId,'entity');counter(m.revision,'revision');if(id===session||seen.has(id))return false;seen.add(id)}
+ return true;
+}
+export type FocusRow=BaseRow&{kind:'focus';taskId:EntityId|null;ownerDeviceId:DeviceId;startedAt:string;endedAt:string|null;status:'running'|'finished'|'cancelled';clock?:FocusClock;targetMinutes?:number;cycle?:FocusCycle;habitCredit?:FocusHabitCredit;queuePlan?:FocusQueuePlan};
 export type SeriesRow=BaseRow&FixedRule&TaskFields&{kind:'series';listId:EntityId;archived:boolean;periodDays?:number};
 export type RewardRow=BaseRow&{kind:'reward';name:string;cost:number;archived:boolean};
 export type RedemptionRow=BaseRow&{kind:'redemption';rewardId:EntityId;name:string;cost:number;createdAt:string;refundedAt:string|null};
@@ -281,7 +289,7 @@ export type LeafCommand=
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
  |{type:'habit.logAdjust';id:EntityId;baseRevision:Revision;entryRevision:Revision;amount:number}
  |{type:'habit.increment';id:EntityId;baseRevision:Revision;delta:number}
- |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number;cycle?:FocusCycleConfig}
+ |{type:'focus.start';id:EntityId;taskId:EntityId|null;startedAt:string;targetMinutes?:number;cycle?:FocusCycleConfig;taskRevision?:Revision;queuePlan?:FocusQueuePlan}
  |{type:'focus.finishHabit';id:EntityId;baseRevision:Revision;endedAt:string;habitId:EntityId;habitRevision:Revision;day:string;checkinId:EntityId;checkinRevision:Revision|null}
  |{type:'focus.advance';id:EntityId;baseRevision:Revision;at:string;nextId:EntityId|null}
  |{type:'focus.pause'|'focus.resume';id:EntityId;baseRevision:Revision;at:string}
@@ -428,7 +436,9 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'habit.correct':
   if(!exact(c,['type','id','baseRevision','amount'])||!quantityValue(c.amount))throw Error('invalid correction');counter(c.baseRevision,'revision');return;
  case 'focus.start':
-  if(!exact(c,['type','id','taskId','startedAt',...(Object.hasOwn(c,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(c,'cycle')?['cycle']:[])])||Object.hasOwn(c,'targetMinutes')&&!focusTargetValid(c.targetMinutes)||Object.hasOwn(c,'cycle')&&(!validFocusCycleConfig(c.cycle)||c.targetMinutes!==c.cycle.focusMinutes)||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);return;
+  if(!exact(c,['type','id','taskId','startedAt',...(Object.hasOwn(c,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(c,'cycle')?['cycle']:[]),...(Object.hasOwn(c,'taskRevision')?['taskRevision']:[]),...(Object.hasOwn(c,'queuePlan')?['queuePlan']:[])])||Object.hasOwn(c,'targetMinutes')&&!focusTargetValid(c.targetMinutes)||Object.hasOwn(c,'cycle')&&(!validFocusCycleConfig(c.cycle)||c.targetMinutes!==c.cycle.focusMinutes)||!instant(c.startedAt)||!civilDay(c.startedAt.slice(0,10)))throw Error('invalid focus start');nullableId(c.taskId);
+  if(Object.hasOwn(c,'taskRevision')){if(!c.taskId||c.queuePlan!==undefined)throw Error('invalid focus task fence');counter(c.taskRevision,'revision')}
+  if(Object.hasOwn(c,'queuePlan')&&(!validFocusCycleConfig(c.cycle)||!validFocusQueuePlan(c.queuePlan,c.cycle.rounds)||c.queuePlan.sessionId!==c.id||c.queuePlan.members[0].taskId!==c.taskId))throw Error('invalid focus queue plan');return;
  case 'focus.finishHabit':
   if(!exact(c,['type','id','baseRevision','endedAt','habitId','habitRevision','day','checkinId','checkinRevision'])||!instant(c.endedAt)||!civilDay(c.endedAt.slice(0,10))||!civilDay(c.day)||new Set([c.id,c.habitId,c.checkinId]).size!==3)throw Error('invalid focus habit finish');
   uuid(c.habitId,'entity');uuid(c.checkinId,'entity');counter(c.baseRevision,'revision');counter(c.habitRevision,'revision');if(c.checkinRevision!==null)counter(c.checkinRevision,'revision');return;
@@ -556,8 +566,10 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[]),...(Object.hasOwn(v,'journal')?['journal']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}if(Object.hasOwn(v,'journal')&&!validHabitJournal(v.journal,v.amount,counter(v.revision,'revision')))throw Error('invalid habit journal');return;
  }
  if(v.kind==='focus'){
-  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(v,'cycle')?['cycle']:[]),...(Object.hasOwn(v,'habitCredit')?['habitCredit']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||Object.hasOwn(v,'cycle')&&!validFocusCycle(v.cycle,v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
+  if(!exact(v,['kind','id','workspaceId','revision','taskId','ownerDeviceId','startedAt','endedAt','status',...(Object.hasOwn(v,'clock')?['clock']:[]),...(Object.hasOwn(v,'targetMinutes')?['targetMinutes']:[]),...(Object.hasOwn(v,'cycle')?['cycle']:[]),...(Object.hasOwn(v,'habitCredit')?['habitCredit']:[]),...(Object.hasOwn(v,'queuePlan')?['queuePlan']:[])])||Object.hasOwn(v,'targetMinutes')&&!focusTargetValid(v.targetMinutes)||Object.hasOwn(v,'cycle')&&!validFocusCycle(v.cycle,v.targetMinutes)||!instant(v.startedAt)||!civilDay(v.startedAt.slice(0,10))||typeof v.status!=='string'||!['running','finished','cancelled'].includes(v.status))throw Error('invalid focus row');
   nullableId(v.taskId);uuid(v.ownerDeviceId,'device');
+  if(Object.hasOwn(v,'queuePlan')){if(!validFocusCycle(v.cycle,v.targetMinutes)||!validFocusQueuePlan(v.queuePlan,v.cycle.rounds)||v.queuePlan.members[v.cycle.round-1].taskId!==v.taskId||(v.queuePlan.sessionId===v.id)!==(v.cycle.round===1&&v.cycle.phase==='focus'))throw Error('invalid focus queue row')}
+
   if(v.status==='running'?v.endedAt!==null:!instant(v.endedAt)||!civilDay(v.endedAt.slice(0,10))||v.endedAt<v.startedAt )throw Error('invalid focus duration');
   if(Object.hasOwn(v,'clock')&&!validFocusClock(v.clock,v.startedAt,v.endedAt,v.status))throw Error('invalid focus clock');
   if(v.status==='finished'){const ms=focusActiveMs(v as unknown as FocusRow);if(ms<60000||ms>86400000)throw Error('invalid focus duration')}

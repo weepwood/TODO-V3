@@ -400,6 +400,23 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[0].find(id(18000))).status,'pending');
   await stage(18005,{type:'focus.cancel',id:id(18003),baseRevision:'1',endedAt});
   console.log('V3_FOCUS_QUEUE_SWITCH_OK');
+  const autoConfig={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+  const autoStart={type:'focus.start',id:id(18800),taskId:id(18000),startedAt:iso,targetMinutes:1,cycle:autoConfig,queuePlan:{sessionId:id(18800),members:[{taskId:id(18000),revision:'1'},{taskId:id(18001),revision:'1'}]}};
+  assert.equal((await direct(18800,{...autoStart,queuePlan:{...autoStart.queuePlan,members:[autoStart.queuePlan.members[0],{...autoStart.queuePlan.members[1],revision:'2'}]}})).reason,'focus-queue-task-conflict');
+  await stage(18801,autoStart);
+  await stage(18802,{type:'focus.advance',id:id(18800),baseRevision:'1',at:cycleTime(60),nextId:id(18801)});
+  await stage(18803,{type:'focus.advance',id:id(18801),baseRevision:'1',at:cycleTime(120),nextId:id(18802)});
+  await engines[1].sync();assert.equal((await repos[1].find(id(18802))).taskId,id(18001));assert.deepEqual((await repos[1].find(id(18802))).queuePlan,autoStart.queuePlan);
+  await stage(18804,{type:'focus.advance',id:id(18802),baseRevision:'1',at:cycleTime(180),nextId:null});
+  await stage(18805,{...autoStart,id:id(18803),queuePlan:{...autoStart.queuePlan,sessionId:id(18803)}});
+  await stage(18806,{type:'focus.advance',id:id(18803),baseRevision:'1',at:cycleTime(60),nextId:id(18804)});
+  await stage(18807,{type:'task.edit',id:id(18001),baseRevision:'1',patch:{title:'Queue next revised'}});
+  assert.equal((await direct(18808,{type:'focus.advance',id:id(18804),baseRevision:'1',at:cycleTime(120),nextId:id(18805)})).reason,'focus-cycle-next-conflict');
+  await stage(18809,{type:'focus.advance',id:id(18804),baseRevision:'1',at:cycleTime(120),nextId:null});
+  assert.equal((await repos[0].modulePage('focus','2026-12-05')).running,null);
+  assert.equal((await direct(18810,{type:'focus.start',id:id(18806),taskId:id(18001),taskRevision:'1',startedAt:iso,targetMinutes:1})).reason,'focus-queue-task-conflict');
+  console.log('V3_FOCUS_QUEUE_AUTO_OK');
+
   const creditHabit=id(18400),creditTimer=id(18401),creditRecord=id(18402);
   await stage(18400,{type:'habit.create',id:creditHabit,name:'Focus reading',mode:'quantity',target:20,unit:'分钟'});
   await stage(18401,{type:'focus.start',id:creditTimer,taskId:null,startedAt:'2026-12-05T10:00:00.000Z'});
