@@ -580,13 +580,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await boundQueuePage.getByRole('option',{name:title,exact:true}).click();
      await queue.getByRole('button',{name:'加入队列',exact:true}).click();await queue.getByText(title,{exact:true}).waitFor();
     }
+    await queue.getByRole('checkbox',{name:'按剩余预算拆分多轮',exact:true}).check();
     await queue.getByRole('button',{name:'绑定习惯并启动连续会话',exact:true}).click();
     const dialog=boundQueuePage.getByRole('dialog',{name:'绑定习惯并启动连续会话',exact:true});
     await dialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();await boundQueuePage.getByRole('option',{name:'Cycle minutes fixture',exact:true}).click();
     await dialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();
     await waitForState(boundQueuePage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return !!p.running?.queuePlan&&!!p.running.habitBinding});
     const timer=await boundQueuePage.evaluate(async()=> (await window.fixture.app.modulePage('focus','2026-12-05')).running);
-    assert.equal(timer.queuePlan.members[0].minutes,5);assert.ok(timer.queuePlan.members[1].minutes>5);assert.equal(timer.targetMinutes,5);assert.equal(timer.habitCredit,undefined);
+    assert.equal(timer.queuePlan.split,true);assert.equal(timer.queuePlan.members[0].minutes,5);assert.ok(timer.queuePlan.members[1].minutes>5);assert.ok(timer.queuePlan.members.length>2);assert.equal(timer.targetMinutes,5);assert.equal(timer.habitCredit,undefined);
     console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_UI_OK '+engine.name());
    }finally{await boundQueuePage.close()}
 

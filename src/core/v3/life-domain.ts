@@ -124,6 +124,11 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(duplicate())return conflict('timer-already-running');
   if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted'||c.cycle&&t.status!=='pending')return reject('task-not-active')}
   if(c.taskRevision&&c.taskId&&!focusQueueTaskReady({taskId:c.taskId,revision:c.taskRevision},get)||c.queuePlan&&!c.queuePlan.members.every(m=>focusQueueTaskReady(m,get)))return conflict('focus-queue-task-conflict');
+  if(c.queuePlan?.split){
+   const totals=new Map<EntityId,number>();
+   for(const m of c.queuePlan.members)totals.set(m.taskId,(totals.get(m.taskId)??0)+m.minutes!);
+   for(const [id,minutes] of totals){const task=get(id);if(task?.kind!=='task'||minutes>task.durationMinutes)return reject('focus-queue-budget-exceeded')}
+  }
   if(c.habitBinding){
    const h=get(c.habitBinding.habitId);
    if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,c.habitBinding.day))return reject('habit-not-active-minutes');

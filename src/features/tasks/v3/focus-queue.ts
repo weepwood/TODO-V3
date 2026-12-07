@@ -28,13 +28,20 @@ export function queueStartCommand(r:QueueFact,running:FocusRow|null,device:strin
  return transactionCommand([{type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:at},start]);
 }
 
-export function queueSessionPlan(items:QueueFact[],config:FocusCycleConfig){
+export function queueSessionRounds(items:QueueFact[],config:FocusCycleConfig,split=false){
+ return items.filter(queueEligible).reduce((n,r)=>n+(split?Math.ceil(Math.floor((r.budget-r.actual)/60)/config.focusMinutes):1),0);
+}
+export function queueSessionPlan(items:QueueFact[],config:FocusCycleConfig,split=false){
  const selected=items.filter(queueEligible);
  if(selected.length<2||selected.length>20||selected.some(r=>!r.confirmed||!r.revision))throw Error('连续会话须包含2–20项已确认可执行任务');
- const members=selected.map(r=>({taskId:r.id,revision:r.revision!,minutes:Math.min(config.focusMinutes,Math.floor((r.budget-r.actual)/60))}));
- return {members,cycle:{...config,rounds:members.length}};
+ if(queueSessionRounds(items,config,split)>20)throw Error('会话超过20个专注阶段，请缩小队列或增大单轮时长');
+ const members=selected.flatMap(r=>{
+  const remaining=Math.floor((r.budget-r.actual)/60),count=split?Math.ceil(remaining/config.focusMinutes):1;
+  return Array.from({length:count},(_,i)=>({taskId:r.id,revision:r.revision!,minutes:Math.min(config.focusMinutes,remaining-i*config.focusMinutes)}));
+ });
+ return {members,cycle:{...config,rounds:members.length},...(split?{split:true as const}:{})};
 }
-export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string):Command{
- const {members,cycle}=queueSessionPlan(items,config);
- return {type:'focus.start',id,taskId:members[0].taskId,startedAt:at,targetMinutes:members[0].minutes,cycle,queuePlan:{sessionId:id,members}};
+export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string,split=false):Command{
+ const {members,cycle}=queueSessionPlan(items,config,split);
+ return {type:'focus.start',id,taskId:members[0].taskId,startedAt:at,targetMinutes:members[0].minutes,cycle,queuePlan:{sessionId:id,members,...(split?{split:true as const}:{})}};
 }

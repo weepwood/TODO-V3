@@ -29,19 +29,19 @@ export function FocusHabitFinish({app,row,version,disabled,execute,onDirty}:{app
  </Dialog>}</>;
 }
 
-export function FocusHabitStart({app,version,taskId,targetMinutes,cycle,queueMembers,disabled,execute,onDirty}:{app:V3Application;version:Cursor;taskId:EntityId|null;targetMinutes?:number;cycle?:FocusCycleConfig;queueMembers?:FocusQueueMember[];disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
+export function FocusHabitStart({app,version,taskId,targetMinutes,cycle,queueMembers,queueSplit,disabled,execute,onDirty}:{app:V3Application;version:Cursor;taskId:EntityId|null;targetMinutes?:number;cycle?:FocusCycleConfig;queueMembers?:FocusQueueMember[];queueSplit?:true;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
  const [snapshot,setSnapshot]=useState('');
- const planKey=canonical([taskId,targetMinutes??null,cycle??null,queueMembers??null]);
+ const planKey=canonical([taskId,targetMinutes??null,cycle??null,queueMembers??null,queueSplit??null]);
  const dirtyKey=queueMembers?'focus-queue-habit-start':'focus-habit-start';
  const [day,setDay]=useState<string|null>(null),[model,setModel]=useState<Awaited<ReturnType<V3Application['focusHabitOptions']>>|null>(null),[choice,setChoice]=useState(''),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[error,setError]=useState('');
  useEffect(()=>{onDirty(dirtyKey,day!==null);return()=>onDirty(dirtyKey,false)},[day,onDirty,dirtyKey]);
  useEffect(()=>{if(!day)return;const abort=new AbortController();setModel(null);setError('');app.focusHabitOptions(null,day,version,query,abort.signal).then(v=>{if(!abort.signal.aborted)setModel(v)}).catch(e=>{if(!abort.signal.aborted)setError(String(e))});return()=>abort.abort()},[app,day,version,query]);
  const selected=model?.rows.find(r=>r.habit.id===choice);
  const ready=!!day&&model?.viewVersion===version&&model.day===day&&model.fence&&!!selected?.ready&&!error&&!disabled&&snapshot===planKey;
- const start=()=>{if(!ready||!selected||!day)return;const now=new Date();if(localDate(now)!==day){setError('日期已变化，请取消后重新选择。');return}const id=newEntityId();execute(()=>({type:'focus.start',id,taskId,startedAt:now.toISOString(),...(targetMinutes!==undefined?{targetMinutes}:{}),...(cycle?{cycle}:{}),...(queueMembers?{queuePlan:{sessionId:id,members:queueMembers}}:{}),habitBinding:{habitId:selected.habit.id,day},habitRevision:selected.habit.revision}),()=>setDay(null))};
+ const start=()=>{if(!ready||!selected||!day)return;const now=new Date();if(localDate(now)!==day){setError('日期已变化，请取消后重新选择。');return}const id=newEntityId();execute(()=>({type:'focus.start',id,taskId,startedAt:now.toISOString(),...(targetMinutes!==undefined?{targetMinutes}:{}),...(cycle?{cycle}:{}),...(queueMembers?{queuePlan:{sessionId:id,members:queueMembers,...(queueSplit?{split:queueSplit}:{})}}:{}),habitBinding:{habitId:selected.habit.id,day},habitRevision:selected.habit.revision}),()=>setDay(null))};
  return <><button className="secondary" type="button" disabled={disabled} onClick={()=>{setChoice('');setSearch('');setQuery('');setSnapshot(planKey);setDay(localDate(new Date()))}}>{queueMembers?'绑定习惯并启动连续会话':'绑定习惯后开始'}</button>{day&&<Dialog open title={queueMembers?'绑定习惯并启动连续会话':'绑定习惯并开始专注'} onClose={()=>setDay(null)}>
  <p>本次计时固定关联所选分钟型习惯，打卡归属 {day}。{cycle?'每个完整专注阶段自动计入，休息不计入；习惯失效或冲突时停止自动推进，可仅保存计时。':'结束时可确认计入或仅保存专注，取消计时不会贡献数量。'}</p>
- {snapshot!==planKey&&<p role="alert">会话计划已变化，请取消后重新选择。</p>}{queueMembers&&<p>共 {queueMembers.length} 项任务，计划有效专注 {queueMembers.reduce((sum,m)=>sum+(m.minutes??cycle?.focusMinutes??0),0)} 分钟。</p>}
+ {snapshot!==planKey&&<p role="alert">会话计划已变化，请取消后重新选择。</p>}{queueMembers&&<p>共 {new Set(queueMembers.map(m=>m.taskId)).size} 项任务、{queueMembers.length} 个专注阶段，计划有效专注 {queueMembers.reduce((sum,m)=>sum+(m.minutes??cycle?.focusMinutes??0),0)} 分钟。</p>}
  <form onSubmit={e=>{e.preventDefault();setChoice('');setQuery(search.trim())}}><input aria-label="搜索绑定习惯" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" className="secondary">搜索习惯</button></form>
  {error&&<p role="alert">{error}</p>}{!model&&!error&&<p role="status">正在读取习惯…</p>}
  <small>显示 {model?.rows.length??0}/{model?.matched??0} 项候选。</small>

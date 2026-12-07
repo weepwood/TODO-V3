@@ -619,17 +619,20 @@ EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 ALTER TABLE todo_v3.checkins ADD CONSTRAINT checkin_journal_valid CHECK(journal IS NULL OR mode='quantity' AND todo_v3.valid_habit_journal(journal,amount,revision));
 CREATE FUNCTION todo_v3.valid_focus_queue_plan(q jsonb,rounds integer) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
-DECLARE m jsonb; session_id uuid; member_id uuid; ids uuid[]:='{}'; variable boolean;
+DECLARE m jsonb; session_id uuid; member_id uuid; ids uuid[]:='{}'; variable boolean; split_plan boolean; previous_id uuid; prior_versions jsonb:='{}';
 BEGIN
- IF NOT coalesce(todo_v3.exact(q,ARRAY['sessionId','members']),false) OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR rounds NOT BETWEEN 2 AND 20 OR jsonb_array_length(q->'members')<>rounds THEN RETURN false;END IF;
+ IF NOT coalesce(todo_v3.exact(q,ARRAY['sessionId','members']||CASE WHEN q?'split' THEN ARRAY['split'] ELSE '{}'::text[] END),false) OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR rounds NOT BETWEEN 2 AND 20 OR jsonb_array_length(q->'members')<>rounds THEN RETURN false;END IF;
+ IF q?'split' AND q->'split' IS DISTINCT FROM 'true'::jsonb THEN RETURN false;END IF;split_plan:=coalesce(q->'split'='true'::jsonb,false);
  session_id:=todo_v3.wire_id(q->'sessionId');
  SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(q->'members') e WHERE e?'minutes') INTO variable;
+ IF split_plan AND NOT variable THEN RETURN false;END IF;
  FOR m IN SELECT value FROM jsonb_array_elements(q->'members') LOOP
   IF NOT coalesce(todo_v3.exact(m,ARRAY['taskId','revision']||CASE WHEN variable THEN ARRAY['minutes'] ELSE '{}'::text[] END),false) THEN RETURN false;END IF;
   IF variable THEN PERFORM todo_v3.wire_int(m->'minutes',1,180);END IF;
   member_id:=todo_v3.wire_id(m->'taskId');PERFORM todo_v3.wire_revision(m->'revision');
-  IF member_id=session_id OR member_id=ANY(ids) THEN RETURN false;END IF;ids:=array_append(ids,member_id);
- END LOOP;RETURN true;
+  IF member_id=session_id OR (member_id=ANY(ids) AND (NOT split_plan OR previous_id IS DISTINCT FROM member_id OR prior_versions->>member_id::text IS DISTINCT FROM m->>'revision')) THEN RETURN false;END IF;
+  IF NOT member_id=ANY(ids) THEN ids:=array_append(ids,member_id);prior_versions:=prior_versions||jsonb_build_object(member_id::text,m->>'revision');END IF;previous_id:=member_id;
+ END LOOP;RETURN cardinality(ids)>=2;
 EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 CREATE FUNCTION todo_v3.focus_queue_task_ready(w uuid,m jsonb) RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
@@ -808,6 +811,10 @@ BEGIN
    FOR queue_member IN SELECT value FROM jsonb_array_elements(queue_body->'members') LOOP
     IF NOT todo_v3.focus_queue_task_ready(w,queue_member) THEN RETURN todo_v3.life_result('conflict','focus-queue-task-conflict',NULL,NULL);END IF;
    END LOOP;
+   IF queue_body->'split'='true'::jsonb AND EXISTS(
+    SELECT 1 FROM (SELECT (e->>'taskId')::uuid AS task_id,sum((e->>'minutes')::int) AS total FROM jsonb_array_elements(queue_body->'members') e GROUP BY (e->>'taskId')::uuid) planned
+    JOIN todo_v3.tasks queue_task ON queue_task.workspace_id=w AND queue_task.id=planned.task_id WHERE planned.total>queue_task.duration_minutes
+   ) THEN RETURN todo_v3.life_result('rejected','focus-queue-budget-exceeded',NULL,NULL);END IF;
   END IF;
   IF c?'habitBinding' THEN
    binding_body:=c->'habitBinding';

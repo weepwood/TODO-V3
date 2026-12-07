@@ -479,6 +479,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const variableHistory=await repos[0].focusSessionHistory((await repos[0].contentImage()).viewVersion);
   const variableSummary=variableHistory.rows.find(r=>r.id===variableRoot);assert.equal(variableSummary.focusMs,420000);assert.equal(variableSummary.goalMs,420000);assert.equal(variableSummary.completed,2);
   console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_OK');
+  const splitRoot=id(19402),splitPlan={sessionId:splitRoot,split:true,members:[{taskId:id(18000),revision:'1',minutes:2},{taskId:id(18000),revision:'1',minutes:1},{taskId:id(18001),revision:'2',minutes:2}]};
+  const splitStart={...variableStart,id:splitRoot,startedAt:'2026-12-05T14:00:00.000Z',cycle:{...variableStart.cycle,rounds:3},queuePlan:splitPlan};
+  await stage(19400,splitStart);
+  for(const [i,n] of [2,3,4,6,8].entries()){
+   const focus=i%2===0,next=i===4?null:id(19403+i);
+   await stage(19401+i,{type:'focus.advance',id:id(19402+i),baseRevision:'1',at:new Date(Date.parse(splitStart.startedAt)+n*60000).toISOString(),nextId:next,...(focus?{credit:{...cycleCredit,checkinRevision:String(4+Math.floor(i/2))}}:{})});
+  }
+  await engines[1].sync();assert.equal((await repos[1].find(cycleRecord)).amount,14);
+  const splitSummary=(await repos[1].focusSessionHistory((await repos[1].contentImage()).viewVersion)).rows.find(r=>r.id===splitRoot);
+  assert.equal(splitSummary.taskCount,2);assert.equal(splitSummary.roundCount,3);assert.equal(splitSummary.completed,2);assert.equal(splitSummary.focusMs,300000);assert.deepEqual(splitSummary.tasks.map(t=>t.focusMs),[180000,120000]);
+  console.log('V3_FOCUS_QUEUE_SPLIT_OK');
+
 
 
 

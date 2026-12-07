@@ -167,12 +167,19 @@ function validFocusCycle(v:unknown,target:unknown,queue?:unknown):v is FocusCycl
 export type FocusClock={pausedAt:string|null;pausedMs:number;changedAt:string};
 export type FocusHabitCredit={habitId:EntityId;checkinId:EntityId;day:string;minutes:number};
 export type FocusQueueMember={taskId:EntityId;revision:Revision;minutes?:number};
-export type FocusQueuePlan={sessionId:EntityId;members:FocusQueueMember[]};
+export type FocusQueuePlan={sessionId:EntityId;members:FocusQueueMember[];split?:true};
 export function validFocusQueuePlan(v:unknown,rounds:number,maxMinutes=180):v is FocusQueuePlan{
- if(!exact(v,['sessionId','members'])||!Array.isArray(v.members)||v.members.length!==rounds||rounds<2||rounds>20)return false;
- const session=uuid(v.sessionId,'entity'),seen=new Set<string>();
- const variable=v.members.some(m=>isRecord(m)&&Object.hasOwn(m,'minutes'));
- for(const m of v.members){if(!exact(m,['taskId','revision',...(variable?['minutes']:[])])||variable&&!bounded(m.minutes,1,maxMinutes))return false;const id=uuid(m.taskId,'entity');counter(m.revision,'revision');if(id===session||seen.has(id))return false;seen.add(id)}
+ if(!exact(v,['sessionId','members',...(isRecord(v)&&Object.hasOwn(v,'split')?['split']:[])])||Object.hasOwn(v,'split')&&v.split!==true||!Array.isArray(v.members)||v.members.length!==rounds||rounds<2||rounds>20)return false;
+ const session=uuid(v.sessionId,'entity'),seen=new Map<string,string>();
+ const split=v.split===true,variable=v.members.some(m=>isRecord(m)&&Object.hasOwn(m,'minutes'));let previous:string|undefined;
+ if(split&&!variable)return false;
+ for(const m of v.members){
+  if(!exact(m,['taskId','revision',...(variable?['minutes']:[])])||variable&&!bounded(m.minutes,1,maxMinutes))return false;
+  const id=uuid(m.taskId,'entity'),revision=counter(m.revision,'revision');
+  if(id===session||seen.has(id)&&(!split||previous!==id||seen.get(id)!==revision))return false;
+  seen.set(id,revision);previous=id;
+ }
+ if(seen.size<2)return false;
  return true;
 }
 export function focusStageTarget(c:FocusCycle,q?:FocusQueuePlan){return c.phase==='focus'?(q?.members[c.round-1]?.minutes??c.focusMinutes):cycleTarget(c)}

@@ -60,3 +60,5 @@
 补充：focus-cycle-habit-upgrade.sql 扩展已有 habit_binding / habit_credit 约束及 focus.advance 可选贡献字段，纳入待统一部署 Epoch2；旧无绑定周期行为不变，生产未部署。
 
 补充：focus-queue-budget-upgrade.sql 支持可选全成员独立分钟目标，保留旧等长会话语义；纳入统一待部署 Epoch2，生产未部署。
+
+补充：focus-queue-split-upgrade.sql 扩展已存在的冻结队列验证与启动累计预算校验，显式 split:true 允许同任务连续多轮；保留旧计划语义，纳入统一待部署 Epoch2。生产未部署。

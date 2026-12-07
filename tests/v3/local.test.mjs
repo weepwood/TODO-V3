@@ -2784,3 +2784,31 @@ test('variable queue budgets use each remaining duration and credit each exact p
  const history=await repo.focusSessionHistory((await repo.contentImage()).viewVersion);
  assert.equal(history.rows[0].goalMs,420000);assert.equal(history.rows[0].focusMs,420000);assert.equal(history.rows[0].completed,2);assert.deepEqual(history.rows[0].tasks.map(t=>t.goalMs),[120000,300000]);
 }));
+
+test('split queue plans validate contiguous rounds and aggregate repeated tasks and habit credit',()=>use(async repo=>{
+ const {queueSessionCommand,queueSessionPlan}=await import('../../src/features/tasks/v3/focus-queue.ts');
+ const first={...task,revision:'2',durationMinutes:7},second={...task,id:id(19400),durationMinutes:2},h={kind:'habit',id:id(19401),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,first,second,h]});
+ const model=await repo.focusQueueModel([first.id,second.id],'2026-12-05','UTC','',(await repo.contentImage()).viewVersion);
+ const facts=model.rows.map(r=>({...r,skipped:false})),cfg={focusMinutes:5,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:4},time='2026-12-05T10:00:00.000Z',stamp=n=>new Date(Date.parse(time)+n*60000).toISOString();
+ const start={...queueSessionCommand(facts,cfg,id(19402),time,true),habitBinding:{habitId:h.id,day:'2026-12-05'},habitRevision:'1'};
+ assert.deepEqual(start.queuePlan.members.map(m=>m.minutes),[5,2,2]);assert.equal(start.queuePlan.split,true);
+ assert.throws(()=>queueSessionPlan(facts.map(f=>({...f,budget:60000})),cfg,true),/超过20/);
+ const [a,b,c]=start.queuePlan.members;
+ for(const members of [[a,c,b],[a,{...b,revision:'1'},c]])await assert.rejects(repo.execute(op(19400),{...start,queuePlan:{...start.queuePlan,members}},time),/invalid focus queue plan/);
+ await assert.rejects(repo.execute(op(19400),{...start,queuePlan:{...start.queuePlan,members:[a,{...b,minutes:3},c]}},time),/focus-queue-budget-exceeded/);
+ const confirm=async(req,changes)=>{const from=(await repo.status()).cursor,to=String(Number(from)+1);await repo.receiveReceipt(ack(req,to,changes[0].revision));await repo.receiveCommit({workspaceId:w,from,to,changes})};
+ let req=await repo.execute(op(19400),start,time);await confirm(req,[await repo.find(start.id)]);
+ let recordId;
+ for(const [i,n] of [5,6,8,10,12].entries()){
+  const from=id(19402+i),to=id(19403+i),candidate=await repo.focusCycleCandidate(Date.parse(stamp(n)),to);assert.ok(candidate);
+  const cmd=candidate.command;req=await repo.execute(op(19410+i),cmd,stamp(n));const changes=[await repo.find(from)];
+  if(cmd.credit){recordId=cmd.credit.checkinId;changes.push(await repo.find(recordId))}
+  if(cmd.nextId)changes.push(await repo.find(cmd.nextId));
+  await confirm(req,changes);
+  if(i===0){const summary=(await repo.focusSessionHistory((await repo.contentImage()).viewVersion)).rows[0];assert.equal(summary.completed,0);assert.equal(summary.completedRounds,1);assert.equal(summary.taskCount,2);}
+ }
+ const summary=(await repo.focusSessionHistory((await repo.contentImage()).viewVersion)).rows[0];
+ assert.equal(summary.completed,2);assert.equal(summary.roundCount,3);assert.equal(summary.goalMs,540000);assert.equal(summary.focusMs,540000);assert.deepEqual(summary.tasks.map(t=>[t.rounds,t.focusMs]),[[2,420000],[1,120000]]);
+ const record=await repo.find(recordId);assert.equal(record.amount,9);assert.deepEqual(record.journal.entries.map(e=>e.delta),[5,2,2]);
+}));
