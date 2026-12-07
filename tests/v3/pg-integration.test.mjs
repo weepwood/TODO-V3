@@ -2858,8 +2858,9 @@ test('large immutable commit crosses PostgreSQL RPC, HTTP handler and atomic SQL
  const handler=createSyncHandler(db,async()=>actor);
  const store=sqliteFixture();
  try{
-  const repo=createV3Repository(store,scope),pages=[];
+  let repo=createV3Repository(store,scope);const pages=[],attempts=[];let interrupt=true;
   const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+   if(String(input).endsWith('commit-fragment')){const offset=JSON.parse(init.body).offset;attempts.push(offset);if(interrupt&&offset>0)return new Response('{}',{status:503})}
    const response=await handler(new Request(input,init));
    const size=(await response.clone().arrayBuffer()).byteLength;
    assert.ok(size<=SYNC_RESPONSE_BYTES);
@@ -2876,7 +2877,13 @@ test('large immutable commit crosses PostgreSQL RPC, HTTP handler and atomic SQL
   sql("INSERT INTO todo_v3.entity_ids SELECT "+q(space)+",('40000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'task' FROM generate_series(99001,99030) i; "+
    "INSERT INTO todo_v3.tasks(workspace_id,id,list_id,title,notes,priority,status,created_at,updated_at) SELECT "+q(space)+",id,"+q(listId)+",'large fragment fixture',repeat('汉',100000),0,'pending',date_trunc('milliseconds',now()),date_trunc('milliseconds',now()) FROM todo_v3.entity_ids WHERE workspace_id="+q(space)+" AND kind='task'; "+
    "INSERT INTO todo_v3.commits SELECT "+q(space)+",1,jsonb_agg(todo_v3.task_json(t) ORDER BY id) FROM todo_v3.tasks t WHERE workspace_id="+q(space)+"; UPDATE todo_v3.workspaces SET head=1 WHERE id="+q(space));
+  await assert.rejects(createSyncEngine(repo,transport,{sleep:async()=>{}}).sync(),/503/);
+  assert.equal(pages.length,1);assert.equal((await repo.syncState()).cursor,'0');
+  const checkpoint=pages[0].next;assert.ok(checkpoint>0);
+  store.close();store.reopen();repo=createV3Repository(store,scope);interrupt=false;attempts.length=0;
   await createSyncEngine(repo,transport).sync();
+  assert.equal(attempts[0],checkpoint);assert.ok(attempts.every(n=>n>0));
+  assert.equal(await store.transact(JSON.stringify([scope.workspaceId,scope.deviceId,scope.generation]),'readonly',t=>t.get('fragment-stage:meta')),undefined);
   assert.ok(pages.length>1);assert.equal(pages[0].offset,0);assert.equal(pages.at(-1).next,null);
   for(let i=1;i<pages.length;i++)assert.equal(pages[i].offset,pages[i-1].next);
   assert.equal((await repo.syncState()).cursor,'1');

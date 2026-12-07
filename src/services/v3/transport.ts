@@ -1,16 +1,17 @@
 import {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,SYNC_SNAPSHOT_BYTES,jsonBytes} from '../../core/v3/sync-budget.ts';
 import {checkSnapshotManifest} from './snapshot-stage.ts';
 import type {SnapshotTarget} from './snapshot-stage.ts';
+import {checkFragmentManifest,FragmentBudgetExceeded} from './fragment-stage.ts';
+import type {FragmentManifest,FragmentTarget} from './fragment-stage.ts';
 import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
-import {counter,exact,nextCounter,validateCommit,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
+import {counter,exact,validateCommit,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,EntityId,EntityRow,Commit,Cursor,DeviceId,Operation,Receipt,WorkspaceId} from '../../core/v3/contracts.ts';
 export type Scope={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
 export type HandshakeRequest={protocolVersion:1;workspaceId:WorkspaceId;deviceId:DeviceId;createWorkspace:boolean};
 export type Handshake=Scope&{protocolVersion:1};
 export type AccountHandshake=Handshake&{owner:string};
 export type Pull={status:'ok';head:Cursor;commits:Commit[]}|{status:'reset-required';head:Cursor};
-type FragmentRequired={status:'fragment-required';head:Cursor;from:Cursor;to:Cursor;total:number;fingerprint:string};
-export type PullResponse=Pull|FragmentRequired;
+export type PullResponse=Pull|FragmentManifest;
 export type CommitFragment={status:'ok';workspaceId:WorkspaceId;head:Cursor;from:Cursor;to:Cursor;total:number;fingerprint:string;offset:number;next:number|null;changes:EntityRow[]}|{status:'reset-required';head:Cursor};
 export type SnapshotManifest={workspaceId:WorkspaceId;snapshotId:string;cursor:Cursor;total:number};
 export type SnapshotPage=({status:'ok';rows:EntityRow[];next:EntityId|null}&SnapshotManifest)|{status:'expired';workspaceId:WorkspaceId;snapshotId:string};
@@ -22,7 +23,7 @@ export interface Transport{
  bootstrap():Promise<Bootstrap>;
  bootstrapInto?(target:SnapshotTarget,minimum:Cursor,resumeMinimum?:Cursor):Promise<void>;
  push(op:Operation):Promise<Receipt>;
- pull(cursor:Cursor,limit:number):Promise<Pull>;
+ pull(cursor:Cursor,limit:number,target?:FragmentTarget):Promise<Pull>;
  ack(cursor:Cursor):Promise<void>;
 }
 export function checkScope(v:unknown):asserts v is Scope{
@@ -192,12 +193,29 @@ export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>
   },
   async ack(cursor){counter(cursor,'cursor');await call('ack',{...scope,cursor})},
   push(op){validateOperation(op);if(op.workspaceId!==scope.workspaceId||op.deviceId!==scope.deviceId||op.generation!==scope.generation)throw Error('scope mismatch');return call<Receipt>('push',op)},
-  async pull(cursor,limit){
+  async pull(cursor,limit,target){
    counter(cursor,'cursor');if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid page size');
    const p=await call<PullResponse>('pull',{...scope,cursor,limit});
    if(p.status==='fragment-required'){
-    const to=nextCounter(cursor,'cursor'),head=counter(p.head,'cursor');
-    if(!exact(p,['status','head','from','to','total','fingerprint'])||p.from!==cursor||p.to!==to||BigInt(head)<BigInt(to)||!Number.isInteger(p.total)||p.total<1||p.total>1000||typeof p.fingerprint!=='string'||!(/^[a-f0-9]{64}$/).test(p.fingerprint))throw Error('invalid fragment manifest');
+    checkFragmentManifest(p,cursor);
+    const {to,head}=p;
+    if(target){
+     let progress=await target.beginFragment(p);
+     while(progress.offset<progress.total){
+      const part=await call<CommitFragment>('commit-fragment',{...scope,cursor,offset:progress.offset});
+      if(part.status==='reset-required'){
+       if(!exact(part,['status','head'])||BigInt(counter(part.head,'cursor'))<BigInt(progress.head))throw Error('invalid fragment reset');
+       return part;
+      }
+      try{progress=await target.appendFragment(progress,part)}catch(e){
+       if(e instanceof FragmentBudgetExceeded)throw new SyncTransportError('完整提交帧超出暂存预算；本机数据及待同步操作保留',false,413);
+       throw e;
+      }
+     }
+     const frame=await target.stagedCommit(progress);
+     validateCommit(frame,scope.workspaceId,cursor);
+     return {status:'ok',head:progress.head,commits:[frame]};
+    }
     const changes:EntityRow[]=[],seen=new Set<EntityId>();let offset=0,latestHead=head,bytes=jsonBytes({workspaceId:scope.workspaceId,from:cursor,to,changes:[]});
     // No fragment is exposed to the repository. A retry restarts the entire
     // immutable frame; compaction triggers the existing bootstrap recovery.

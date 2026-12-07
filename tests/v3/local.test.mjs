@@ -3038,7 +3038,7 @@ test('large commit fragments reassemble atomically; interruption, corruption and
  await repo.receiveReceipt(ack(req,'1','2'));
  const changes=[{...task,revision:'2',title:'Awaiting frame'},...Array.from({length:30},(_,i)=>({...task,id:id(15301+i),notes:'汉'.repeat(100000)}))];
  const frame={workspaceId:w,from:'0',to:'1',changes},manifest={status:'fragment-required',head:'1',from:'0',to:'1',total:changes.length,fingerprint:'a'.repeat(64)};
- const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',async tx=>(await tx.scan('')).filter(([k])=>!k.startsWith('fragment-stage:')));
  const before=await snapshot();
  let mode='interrupted',offsets=[],acks=[];
  const handler=createSyncHandler({
@@ -3060,7 +3060,7 @@ test('large commit fragments reassemble atomically; interruption, corruption and
   mode=bad;await assert.rejects(engine.sync(),/invalid commit fragment|invalid fragment continuation|duplicate change/);assert.deepEqual(await snapshot(),before);assert.deepEqual(acks,[]);
  }
  mode='ok';store.failNext();await assert.rejects(engine.sync(),/injected/);assert.deepEqual(await snapshot(),before);
- offsets=[];await engine.sync();assert.deepEqual(offsets,[0,16]);assert.deepEqual(acks,['1']);
+ offsets=[];store.close();store.reopen();const reopened=createV3Repository(store,scope);await createSyncEngine(reopened,transport,{sleep:async()=>{}}).sync();assert.deepEqual(offsets,[16]);assert.deepEqual(acks,['1']);
  assert.equal((await repo.syncState()).pendingCount,0);assert.equal((await repo.syncState()).cursor,'1');
  for(const row of frame.changes)assert.deepEqual(await repo.find(row.id),row);
 }));
@@ -3088,7 +3088,7 @@ test('fragment assembly has a total byte budget in addition to per-response limi
  const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
  const {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,jsonBytes}=await import('../../src/core/v3/sync-budget.ts');
  const notes='汉'.repeat(100000),total=225,manifest={status:'fragment-required',head:'1',from:'0',to:'1',total,fingerprint:'a'.repeat(64)};
- const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',async tx=>(await tx.scan('')).filter(([k])=>!k.startsWith('fragment-stage:')));
  const before=await snapshot();let parts=0,served=0;
  const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
   if(String(input).endsWith('epoch2-pull'))return new Response(JSON.stringify(manifest));
@@ -3319,4 +3319,67 @@ test('active image survives a discarded candidate and direct single-page bootstr
  assert.equal(await store.transact(scoped,'readonly',t=>t.get('view:'+task.id)),undefined);
  await assert.rejects(repo.bootstrap(initial),/stale bootstrap/);
  assert.equal((await repo.find(task.id)).title,'new title');
+}));
+
+test('durable commit stage keeps completed frame on final transaction failure, resumes with manifest only and clears atomically',()=>use(async(repo,store)=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const {fragmentMeta,fragmentRows,fragmentIds}=await import('../../src/services/v3/fragment-stage.ts');
+ const request=await repo.execute(op(18600),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Durable frame'}},at);
+ await repo.receiveReceipt(ack(request,'1','2'));
+ const changes=[{...task,revision:'2',title:'Durable frame'}, {...task,id:id(18601)}];
+ const manifest={status:'fragment-required',head:'1',from:'0',to:'1',total:2,fingerprint:'c'.repeat(64)};
+ const scoped=canonical([w,d,'1']),live=()=>store.transact(scoped,'readonly',async t=>(await t.scan('')).filter(([k])=>!k.startsWith('fragment-stage:')));
+ const before=await live();let offsets=[],acks=[],pulls=0;
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const route=String(input).split('/').at(-1),body=JSON.parse(init.body);
+  let p;
+  if(route==='epoch2-pull'){pulls++;p=body.cursor==='0'?manifest:{status:'ok',head:'1',commits:[]}}
+  else if(route==='epoch2-commit-fragment'){offsets.push(body.offset);p={status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:2,fingerprint:manifest.fingerprint,offset:body.offset,next:body.offset===0?1:null,changes:[changes[body.offset]]}}
+  else if(route==='epoch2-ack'){acks.push(body.cursor);p={ok:true}}
+  else throw Error('unexpected '+route);
+  return new Response(JSON.stringify(p));
+ });
+ const failing={...repo,async receiveCommit(frame){store.failNext();await repo.receiveCommit(frame)}};
+ await assert.rejects(createSyncEngine(failing,transport).sync(),/injected/);
+ assert.deepEqual(await live(),before);assert.deepEqual(acks,[]);assert.deepEqual(offsets,[0,1]);
+ const complete=JSON.parse(await store.transact(scoped,'readonly',t=>t.get(fragmentMeta)));assert.equal(complete.offset,2);
+ store.close();store.reopen();offsets=[];pulls=0;
+ const reopened=createV3Repository(store,scope);await createSyncEngine(reopened,transport).sync();
+ assert.deepEqual(offsets,[]);assert.equal(pulls,2);assert.deepEqual(acks,['1']);
+ assert.equal((await reopened.syncState()).pendingCount,0);assert.equal((await reopened.syncState()).cursor,'1');
+ assert.deepEqual(await reopened.find(task.id),changes[0]);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(fragmentMeta)),undefined);
+ for(const prefix of [fragmentRows,fragmentIds])assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan(prefix)),[]);
+}));
+
+test('fragment checkpoint atomicity, immutable manifest and compaction recovery preserve accepted operation',()=>use(async(repo,store)=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const {createSyncEngine}=await import('../../src/services/v3/sync-engine.ts');
+ const {fragmentMeta,fragmentRows,fragmentIds}=await import('../../src/services/v3/fragment-stage.ts');
+ const request=await repo.execute(op(18700),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Recovered'}},at);
+ await repo.receiveReceipt(ack(request,'1','2'));
+ const m={status:'fragment-required',head:'1',from:'0',to:'1',total:2,fingerprint:'d'.repeat(64)};
+ const p=await repo.beginFragment(m),updated={...task,revision:'2',title:'Recovered'};
+ const page={status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:2,fingerprint:m.fingerprint,offset:0,next:1,changes:[updated]};
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ const before=await raw();store.failNext();await assert.rejects(repo.appendFragment(p,page),/injected/);assert.deepEqual(await raw(),before);
+ const next=await repo.appendFragment(p,page);await assert.rejects(repo.appendFragment(p,page),/stage changed/);
+ await assert.rejects(repo.beginFragment({...m,fingerprint:'e'.repeat(64)}),/manifest changed/);
+ assert.equal(next.offset,1);assert.equal((await repo.syncState()).cursor,'0');
+ let acks=[];
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const route=String(input).split('/').at(-1),body=JSON.parse(init.body);let result;
+  if(route==='epoch2-pull')result=body.cursor==='0'?m:{status:'ok',head:'2',commits:[]};
+  else if(route==='epoch2-commit-fragment'){assert.equal(body.offset,1);result={status:'reset-required',head:'2'}}
+  else if(route==='epoch2-bootstrap-page')result={status:'ok',workspaceId:w,cursor:'2',rows:[list,updated],next:null};
+  else if(route==='epoch2-ack'){acks.push(body.cursor);result={ok:true}}
+  else throw Error('unexpected '+route);
+  return new Response(JSON.stringify(result));
+ });
+ await createSyncEngine(repo,transport).sync();
+ assert.equal((await repo.syncState()).cursor,'2');assert.equal((await repo.syncState()).pendingCount,0);assert.deepEqual(acks,['2']);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(fragmentMeta)),undefined);
+ for(const prefix of [fragmentRows,fragmentIds])assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan(prefix)),[]);
+ assert.deepEqual(await repo.find(task.id),updated);
 }));

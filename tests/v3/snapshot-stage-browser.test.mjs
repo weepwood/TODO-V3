@@ -9,6 +9,7 @@ const fixture=`
 import {openV3IndexedDB} from './src/services/v3/indexeddb.ts';
 import {createV3Repository} from './src/services/v3/repository.ts';
 import {createV3Transport} from './src/services/v3/transport.ts';
+import {createSyncEngine} from './src/services/v3/sync-engine.ts';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001',owner='30000000-0000-4000-8000-000000000001';
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z';
 const scope={workspaceId:w,deviceId:d,generation:'1'};
@@ -18,6 +19,27 @@ const rows=[list,task,{...task,id:id(3)}],manifest={workspaceId:w,snapshotId:id(
 window.readActive=async()=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope);
  try{return {initialized:await repo.openLocalFormat(),rows:await repo.list(),indexed:await repo.listTasks(list.id)}}finally{store.close()}
+};
+window.runFragment=async(interrupt)=>{
+ const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope),offsets=[],acks=[];
+ const changes=[{...task,revision:'2',title:'Committed title'},{...task,id:id(4)}];
+ const frameManifest={status:'fragment-required',head:'1',from:'0',to:'1',total:2,fingerprint:'e'.repeat(64)};
+ const transport=createV3Transport(new URL(location.origin+'/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const route=String(input).split('/').at(-1),body=JSON.parse(init.body);let result;
+  if(route==='epoch2-pull')result=body.cursor==='0'?frameManifest:{status:'ok',head:'1',commits:[]};
+  else if(route==='epoch2-commit-fragment'){
+   offsets.push(body.offset);
+   if(interrupt&&body.offset===1)return new Response('{}',{status:503});
+   result={status:'ok',workspaceId:w,head:'1',from:'0',to:'1',total:2,fingerprint:frameManifest.fingerprint,offset:body.offset,next:body.offset===0?1:null,changes:[changes[body.offset]]};
+  }else if(route==='epoch2-ack'){acks.push(body.cursor);result={ok:true}}
+  else throw Error('unexpected route '+route);
+  return new Response(JSON.stringify(result));
+ });
+ try{
+  let error=null;try{await createSyncEngine(repo,transport,{sleep:async()=>{}}).sync()}catch(e){error=String(e)}
+  const stage=await store.transact(JSON.stringify([w,d,'1']),'readonly',t=>t.scan('fragment-stage:'));
+  return {error,offsets,acks,stage:stage.length,cursor:(await repo.syncState()).cursor,rows:await repo.list(),indexed:await repo.listTasks(list.id)};
+ }finally{store.close()}
 };
 window.run=async(interrupt)=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope),requests=[];
@@ -39,7 +61,7 @@ window.run=async(interrupt)=>{
  }finally{store.close()}
 };
 `;
-test('Chromium and WebKit persist snapshot checkpoint across page reload and atomically publish',async()=>{
+test('Chromium and WebKit persist snapshot and frame checkpoints across page reload and atomically publish',async()=>{
  const bundle=await build({stdin:{contents:fixture,loader:'ts',resolveDir:root},bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',logLevel:'error'});
  const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else{res.setHeader('Content-Type','text/html');res.end('<!doctype html><script src="/fixture.js"></script>')}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -59,6 +81,12 @@ test('Chromium and WebKit persist snapshot checkpoint across page reload and ato
    const active=await page.evaluate(()=>window.readActive());
    assert.equal(active.initialized,true);assert.deepEqual(active.rows,second.rows);assert.equal(active.indexed.length,2);
    console.log('V3_DURABLE_SNAPSHOT_INDEXEDDB_OK '+engine.name());
+   const partial=await page.evaluate(()=>window.runFragment(true));
+   assert.match(partial.error,/503/);assert.deepEqual(partial.rows,active.rows);assert.equal(partial.cursor,'0');assert.equal(partial.stage,3);assert.deepEqual(partial.offsets,[0,1,1,1]);assert.deepEqual(partial.acks,[]);
+   await page.reload();await page.waitForFunction(()=>typeof window.runFragment==='function');
+   const resumed=await page.evaluate(()=>window.runFragment(false));
+   assert.equal(resumed.error,null);assert.equal(resumed.cursor,'1');assert.equal(resumed.stage,0);assert.deepEqual(resumed.offsets,[1]);assert.deepEqual(resumed.acks,['1']);assert.equal(resumed.rows.length,4);assert.equal(resumed.indexed.length,3);assert.ok(resumed.rows.some(r=>r.title==='Committed title'));
+   console.log('V3_DURABLE_FRAGMENT_INDEXEDDB_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });

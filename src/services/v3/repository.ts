@@ -36,6 +36,9 @@ import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows
 import type {SnapshotProgress} from './snapshot-stage.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
+import {advanceFragment,checkFragmentManifest,checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds,fragmentRowKey,matchFragmentManifest,newFragment} from './fragment-stage.ts';
+import type {FragmentManifest,FragmentProgress} from './fragment-stage.ts';
+import type {CommitFragment} from './transport.ts';
 import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
@@ -429,7 +432,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(!exact(b,['workspaceId','cursor','rows'])||b.workspaceId!==space||!Array.isArray(b.rows))throw Error('invalid bootstrap');
    const rows=new Map<EntityId,EntityRow>();
    for(const r of b.rows){validateRow(r,space);if(rows.has(r.id))throw Error('duplicate bootstrap row');rows.set(r.id,r)}
-   await applyBootstrap(t,counter(b.cursor,'cursor'),rows);
+   await applyBootstrap(t,counter(b.cursor,'cursor'),rows);await clearFragment(t);
    const p=await readSnapshot(raw);if(p){await retireCandidate(raw,p);await clearLegacySnapshot(raw)}
   });
   await bestEffortCollect();
@@ -547,7 +550,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(imageTransaction(t,prior),p.cursor,rows);
    // Shared history, outbox and identities are not copied. Rebase them in
    // the same transaction as the pointer and synchronization cursor.
-   await finishBootstrap(candidate,p.cursor,old,retired);
+   await finishBootstrap(candidate,p.cursor,old,retired);await clearFragment(t);
    await put(t,activeImageKey,p.snapshotId);await put(t,retiredImageKey,prior);await t.remove(snapshotMeta);
   });
   await bestEffortCollect();
@@ -620,6 +623,55 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    await put(t,k,p);await rebuild(t,identity,m,incremental&&pending.every(([,item])=>item.operation.command.type==='task.edit')?[p.operation.command.id]:[],incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
+ async function readFragment(t:RecordTransaction):Promise<FragmentProgress|null>{
+  const p=await get<unknown>(t,fragmentMeta);if(p===undefined)return null;
+  checkFragmentProgress(p,space);return p;
+ }
+ async function clearFragment(t:RecordTransaction){
+  const p=await readFragment(t);if(!p)return;
+  // Exactly one bounded frame per workspace/device; delete only its staging
+  // keys, within the same transaction that applies the authoritative image.
+  for(let offset=0;offset<p.offset;offset++)await t.remove(fragmentRowKey(offset));
+  for(const [k] of await t.scan(fragmentIds,1001))await t.remove(k);
+  await t.remove(fragmentMeta);
+ }
+ async function matchProgress(t:RecordTransaction,expected:FragmentProgress){
+  const p=await readFragment(t);if(!p||canonical(p)!==canonical(expected)||p.from!==(await meta(t)).cursor)throw Error('fragment stage changed');return p;
+ }
+ const beginFragment=(manifest:FragmentManifest)=>write(async t=>{
+  const m=await meta(t);checkFragmentManifest(manifest,m.cursor);
+  const current=await readFragment(t);
+  if(current){
+   matchFragmentManifest(current,manifest);
+   if(current.head===manifest.head)return current;
+   const next={...current,head:manifest.head};await put(t,fragmentMeta,next);return next;
+  }
+  if((await t.scan(fragmentRows,1)).length||(await t.scan(fragmentIds,1)).length)throw Error('orphan fragment stage');
+  const p=newFragment(space,manifest);await put(t,fragmentMeta,p);return p;
+ });
+ const appendFragment=(expected:FragmentProgress,page:CommitFragment)=>write(async t=>{
+  const current=await matchProgress(t,expected),next=advanceFragment(current,page);
+  if(page.status!=='ok')throw Error('invalid commit fragment');
+  for(let i=0;i<page.changes.length;i++){
+   const row=page.changes[i],offset=current.offset+i,k=fragmentRowKey(offset),idKey=fragmentIds+row.id;
+   if(await t.get(k)!==undefined||await t.get(idKey)!==undefined)throw Error('duplicate change');
+   await put(t,k,row);await put(t,idKey,offset);
+  }
+  await put(t,fragmentMeta,next);return next;
+ });
+ const stagedCommit=(expected:FragmentProgress)=>read(async t=>{
+  const p=await matchProgress(t,expected);if(p.offset!==p.total)throw Error('incomplete fragment stage');
+  const changes:EntityRow[]=[];let bytes=newFragment(space,{...p,status:'fragment-required'}).bytes;
+  // Read the exact offsets in order, not an unbounded scan of raw records.
+  for(let offset=0;offset<p.total;offset++){
+   const row=await get<unknown>(t,fragmentRowKey(offset));validateRow(row,space);
+   if(await get<number>(t,fragmentIds+row.id)!==offset)throw Error('invalid staged change identity');
+   changes.push(row);bytes+=jsonBytes(row)+(offset?1:0);
+   if(bytes>p.bytes)throw Error('fragment stage exceeds manifest');
+  }
+  if(bytes!==p.bytes)throw Error('fragment stage mismatch');
+  const frame={workspaceId:space,from:p.from,to:p.to,changes};validateCommit(frame,space,p.from);return frame;
+ });
  async function receiveCommit(commit:Commit){
   return write(async t=>{
    const m=await meta(t);validateCommit(commit,space,m.cursor);
@@ -693,7 +745,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     }
    }
    for(const row of commit.changes){const old=await get<EntityRow>(t,key('confirmed:',row.id));await observeTaskChange(t,old,row,commit.to);await updateBusiness(t,'confirmed-business:',old,row);await put(t,key('confirmed:',row.id),row)}
-   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
   });
  }
  const focusClockState=()=>read(async t=>{
@@ -1838,5 +1890,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
