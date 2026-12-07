@@ -2863,3 +2863,15 @@ test('recovery deducts later saved focus before calculating a new plan and rejec
  await repo.bootstrap({...initial,cursor:'2',rows:[list,task,second,root,later,first,rest,last]});
  await assert.rejects(repo.focusRecoveryModel(otherId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion),/已达计划目标/);
 }));
+
+test('original detail civil controls preserve time semantics and reject conversion of absolute timestamps',async()=>{
+ const {civilEditorValue,civilEditorChange,civilDeadlineChange}=await import('../../src/features/tasks/v3/task-intents.ts');
+ const date={kind:'date',date:'2026-12-05'},floating={kind:'floating',dateTime:'2026-12-05T13:25'},instant={kind:'instant',timestamp:'2026-12-05T04:25:00.000Z'},zoned={kind:'zoned',dateTime:'2026-12-05T13:25',timeZone:'Asia/Tokyo',timestamp:instant.timestamp};
+ assert.deepEqual(civilEditorChange(date,'time','13:25'),floating);
+ assert.deepEqual(civilEditorChange(floating,'date','2026-12-06'),{kind:'floating',dateTime:'2026-12-06T13:25'});
+ assert.deepEqual(civilEditorChange(floating,'time',''),date);assert.equal(civilEditorChange(floating,'date',''),null);
+ assert.throws(()=>civilEditorChange(null,'time','13:25'),/先设置计划日期/);
+ for(const value of [instant,zoned]){assert.equal(civilEditorValue(value).absolute,true);assert.throws(()=>civilEditorChange(value,'date','2026-12-06'),/绝对时间/);assert.throws(()=>civilDeadlineChange(value,''),/绝对时间/)}
+ assert.deepEqual(civilDeadlineChange(null,'2026-12-05'),date);assert.deepEqual(civilDeadlineChange(date,'2026-12-05T13:25'),floating);assert.equal(civilDeadlineChange(date,''),null);
+ assert.throws(()=>civilEditorChange(date,'time','25:00'),/invalid floating time/);assert.throws(()=>civilDeadlineChange(null,'2026-02-30'),/invalid civil date/);
+});

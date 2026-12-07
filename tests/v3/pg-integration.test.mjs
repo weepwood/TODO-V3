@@ -917,8 +917,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('新任务名称').fill('Offline original');await page.getByRole('button',{name:'创建任务',exact:true}).click();
     await page.getByLabel('任务标题').waitFor();await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
     await page.getByRole('combobox',{name:'优先级',exact:true}).click();await page.getByRole('option',{name:'中优先级',exact:true}).click();
-    await page.getByLabel('开始类型').selectOption('date');await page.getByLabel('开始',{exact:true}).fill('2026-12-06');
-    await page.getByLabel('积分',{exact:true}).fill('20');
+    await page.getByRole('button',{name:'计划日期',exact:true}).click();const startPicker=page.getByRole('dialog',{name:'计划日期选择器',exact:true});await startPicker.getByText('手动输入日期',{exact:true}).click();await startPicker.getByLabel('计划日期直接输入').fill('2026-12-06');await startPicker.getByRole('button',{name:'应用',exact:true}).click();await startPicker.getByRole('button',{name:'确定',exact:true}).click();
+    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();await page.getByRole('spinbutton',{name:'任务积分',exact:true}).fill('20');await page.getByRole('spinbutton',{name:'任务积分',exact:true}).press('Enter');
     await page.getByRole('button',{name:'任务进度',exact:true}).click();
     await page.getByRole('button',{name:'手动 · 百分比',exact:true}).click();
     await page.getByLabel('手动任务进度',{exact:true}).fill('100');
@@ -938,8 +938,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.evaluate(()=>window.ui.close());await init(page);await mount(page);
     await page.getByRole('button',{name:'UI Project',exact:true}).click();await page.locator('.task-body').filter({hasText:'Offline edited'}).press('Enter');
     assert.equal(await page.getByLabel('备注',{exact:true}).inputValue(),'Persistent notes');
-    assert.equal(await page.getByLabel('开始',{exact:true}).inputValue(),'2026-12-06');
-    assert.equal(await page.getByLabel('积分',{exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
+    assert.match(await page.getByRole('button',{name:'计划日期',exact:true}).innerText(),/2026-12-06/);
+    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();assert.equal(await page.getByRole('spinbutton',{name:'任务积分',exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
     offline=false;
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -1774,6 +1774,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     console.log('V3_REACT_ORIGINAL_CUSTOM_STATUS_OK '+engine.name());
     {
     await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).press('Enter');
+    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
     const planDialog=page.getByRole('dialog',{name:'规划时间块',exact:true});
     await planDialog.getByLabel('主时间块长度',{exact:true}).fill('75');
@@ -1797,6 +1798,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     blockRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);assert.equal(blockRow.plan.segments[0].dateTime,'2026-12-06T10:15');
     await timeline.getByRole('button',{name:'V3 custom status fixture 10:15–11:15',exact:true}).click();
+    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
     await planDialog.getByLabel('锁定计划',{exact:true}).check();
     await planDialog.getByRole('button',{name:'保存时间块',exact:true}).click();await planDialog.waitFor({state:'hidden'});
@@ -2019,6 +2021,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const childrenSection=page.locator('[data-detail-section=children]');
     const childLink=childrenSection.getByRole('button',{name:/Original row second/});await childLink.waitFor();
     const planSection=page.locator('[data-detail-section=plan]');
+    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await planSection.getByRole('button',{name:'任务周期',exact:true}).click();
     const periodDialog=page.getByRole('dialog',{name:'任务周期',exact:true});
     await periodDialog.getByLabel('周期开始日期',{exact:true}).fill('2026-12-06');

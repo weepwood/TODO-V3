@@ -1,6 +1,6 @@
 import {canonical,uuid,validateCommand,transactionCommand,validPriority} from '../../../core/v3/contracts.ts';
 import type {Command,TaskRow,TaskFields,TaskTiming,TaskPatch,EntityId,Priority,ListRow,Cursor,ChecklistRow,TransactionMember,CatalogRow} from '../../../core/v3/contracts.ts';
-import type {TemporalValue} from '../../../core/v3/temporal.ts';
+import {validateTemporal,type TemporalValue} from '../../../core/v3/temporal.ts';
 export function newEntityId(){return uuid(crypto.randomUUID(),'entity')}
 export function editTask(base:TaskRow,draft:TaskFields):Command|null{
  const patch:Partial<TaskFields>={};
@@ -134,4 +134,22 @@ export function bulkPropertyPlan(tasks:readonly TaskRow[],fields:BulkPropertyFie
  }
  const command=commands.length===0?null:commands.length===1?commands[0]:transactionCommand(commands);
  return {command,rows};
+}
+
+// Civil controls must never round-trip absolute timestamps into floating time.
+export function civilEditorValue(value:TemporalValue|null){
+ if(value?.kind==='instant'||value?.kind==='zoned')return {date:'',time:'',absolute:true,label:temporalLabel(value)};
+ return {date:value?.kind==='date'?value.date:value?.kind==='floating'?value.dateTime.slice(0,10):'',time:value?.kind==='floating'?value.dateTime.slice(11):'',absolute:false,label:null};
+}
+export function civilEditorChange(value:TemporalValue|null,part:'date'|'time',next:string):TemporalValue|null{
+ const prior=civilEditorValue(value);if(prior.absolute)throw Error('绝对时间不可通过本地日期控件转换');
+ const date=part==='date'?next:prior.date,time=part==='time'?next:prior.time;
+ if(!date){if(part==='time'&&time)throw Error('请先设置计划日期');return null}
+ const result:TemporalValue=time?{kind:'floating',dateTime:date+'T'+time}:{kind:'date',date};
+ validateTemporal(result);return result;
+}
+export function civilDeadlineChange(value:TemporalValue|null,text:string):TemporalValue|null{
+ if(civilEditorValue(value).absolute)throw Error('绝对时间不可通过本地日期控件转换');
+ if(!text)return null;
+ const result:TemporalValue=text.includes('T')?{kind:'floating',dateTime:text}:{kind:'date',date:text};validateTemporal(result);return result;
 }

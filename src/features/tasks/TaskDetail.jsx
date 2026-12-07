@@ -53,6 +53,22 @@ export function TaskPriorityProperty({priority,locked,onChange}){
  const value=i=><PriorityValue value={i}/>;
  return <EditableProperty label="优先级" value={value(priority)} readOnly={locked}><SmartSelect aria-label="优先级" value={priority} onValueChange={v=>onChange(+v)}>{priorityNames.map((n,i)=><SelectOption key={i} value={i}>{value(i)}</SelectOption>)}</SmartSelect></EditableProperty>;
 }
+export function TaskDateTimeProperties({date,time,locked,planLocked=false,dateLocked=false,timeLocked=false,dateLabel=null,timeLabel=null,required=false,onDate,onTime}){
+ return <><EditableProperty label="计划日期" value={dateLabel??(date||'未安排')} readOnly={locked||dateLocked}>{planLocked?<span>{date||'未安排'} · 已锁定</span>:<DatePicker confirm required={required} value={date} onChange={onDate}/>}</EditableProperty>
+ <EditableProperty label="计划时间" value={timeLabel??(time||'未设置')} readOnly={locked||timeLocked}>{planLocked?<span>{time||'未设置'} · 已锁定</span>:<TimeControl commitOnBlur label="计划时间" value={time} onChange={onTime}/>}</EditableProperty></>
+}
+export function TaskDeadlineProperty({task,locked,patch,label=null}){
+ return <EditableProperty label="截止期限" value={label??(task.deadline?.replace('T',' ')||'未设置')} readOnly={locked}><DeadlineProperty task={task} patch={patch} locked={locked}/></EditableProperty>
+}
+export function TaskDurationProperty({duration,locked,onChange,max=1440}){
+ return <EditableProperty label="预计时长" value={duration+' 分钟'} readOnly={locked}><NumberField label="预计分钟" unit="分钟" min={1} max={max} value={duration} onCommit={onChange}/></EditableProperty>
+}
+export function TaskPointsProperty({points,locked,onChange}){
+ return <EditableProperty label="任务积分" value={points+' 分'} readOnly={locked}><NumberField label="任务积分" unit="分" min={-MAX_POINTS} max={MAX_POINTS} value={points} onCommit={onChange}/></EditableProperty>
+}
+export function TaskAdvancedPlan({open,onToggle,summary=[],children,after=null}){
+ return <AnimatedDetails className="detail-advanced-plan" open={open} onToggle={e=>onToggle(e.currentTarget.open)}><summary>更多时间与任务属性{summary.length>0&&<small>{summary.join(' · ')}</small>}</summary><PropertyGrid>{children}</PropertyGrid>{after}</AnimatedDetails>
+}
 const verticalOnly=({transform})=>({...transform,x:0,scaleX:1,scaleY:1});
 // The original page owns the title, section stack and lifecycle actions for
 // both data hosts. The V3 source provides bounded section content and commands;
@@ -110,20 +126,19 @@ function LegacyTaskDetail({showCustomFields=false,onCustomFieldChange,showTaskPe
 
  const sectionCards=[
  section("plan","时间、提醒与计划",CalendarDays,<><PropertyGrid>
- {property('计划日期',task.date||'未安排',task.planLocked?<span>{task.date||'未安排'} · 已锁定</span>:<DatePicker confirm required={task.repeat!=='none'||!!task.seriesHold} value={task.date} onChange={date=>{const result=scheduleChanges(task,task,{...scheduleSnapshot(task),date},{locked:seriesLocked});if(result.error)return result.error;if(Object.keys(result.fields).length)patch(result.fields)}}/>)}
- {property('计划时间',task.time||'未设置',task.planLocked?<span>{task.time||'未设置'} · 已锁定</span>:<TimeControl commitOnBlur label="计划时间" value={task.time} onChange={time=>patch({time})}/>)}
- {property('截止期限',task.deadline?.replace('T',' ')||'未设置',<DeadlineProperty task={task} patch={patch} locked={locked}/>)}
+ <TaskDateTimeProperties date={task.date} time={task.time} locked={locked} planLocked={task.planLocked} required={task.repeat!=='none'||!!task.seriesHold} onDate={date=>{const result=scheduleChanges(task,task,{...scheduleSnapshot(task),date},{locked:seriesLocked});if(result.error)return result.error;if(Object.keys(result.fields).length)patch(result.fields)}} onTime={time=>patch({time})}/>
+ <TaskDeadlineProperty task={task} patch={patch} locked={locked}/>
  {property('提醒',reminderCount?reminderCount+' 项':'未设置',<ScheduleProperty kind="reminder" task={task} patch={patch} seriesLocked={seriesLocked} value={reminderCount?reminderCount+' 项':'未设置'}/>)}
  {property('重复',repeatLabel(task),<ScheduleProperty kind="repeat" task={task} patch={patch} seriesLocked={seriesLocked} value={repeatLabel(task)}/>)}
- {property('预计时长',task.duration+' 分钟',<NumberField label="预计分钟" unit="分钟" min={1} max={1440} value={task.duration} onCommit={duration=>patch({duration})}/>)}
+ <TaskDurationProperty duration={task.duration} locked={locked} onChange={duration=>patch({duration})}/>
  </PropertyGrid>
  {reminderGroups.length>0&&<div className="detail-reminder-summary">{reminderGroups.map(([v,n])=><div className="inspector-reminder-row" key={v}><Clock size={13}/><span>{v.replace('T',' ')}</span>{n>1&&<small title="同一时间有多个提醒">×{n}</small>}</div>)}</div>}
- <AnimatedDetails className="detail-advanced-plan" open={advancedOpen} onToggle={e=>setAdvancedOpen(e.currentTarget.open)}><summary>更多时间与任务属性{advancedSummary.length>0&&<small>{advancedSummary.join(' · ')}</small>}</summary><PropertyGrid>
+ <TaskAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={advancedSummary} after={<PlanSegments key={task.id} task={task} patch={patch} locked={locked}/>}>
  {showTaskPeriods&&property('任务周期',periodLabel(task.taskPeriod),<TaskPeriod task={task} onChange={onPeriodChange} compact={compactLayout}/>)}
  {property('规划占位',blockMinutes(task)+' 分钟',task.planLocked?<span>{blockMinutes(task)} 分钟 · 已锁定</span>:<NumberField label="规划占位分钟" unit="分钟" min={1} max={1440} value={blockMinutes(task)} onCommit={planMinutes=>patch({planMinutes})}/>)}
  {property('时间块锁定',task.planLocked?'已锁定':'未锁定',<button type="button" className="secondary compact" aria-pressed={!!task.planLocked} onClick={()=>patch({planLocked:!task.planLocked})}>{task.planLocked?'解除锁定':'锁定时间块'}</button>)}
- {property('任务积分',taskPoints(task)+' 分',<NumberField label="任务积分" unit="分" min={-MAX_POINTS} max={MAX_POINTS} value={taskPoints(task)} onCommit={points=>patch({points})}/>)}
- </PropertyGrid><PlanSegments key={task.id} task={task} patch={patch} locked={locked}/></AnimatedDetails>{task.repeat!=='none'&&(task.repeat!=='workdays'||task.repeatUntil||task.repeatCount>0)&&<div className="inspector-repeat-summary"><Repeat size={13}/><span>{task.repeat==='workdays'?'工作日':(yearlyRepeat(task)?'间隔 '+task.interval/12+' 年':'间隔 '+(task.interval||1))}{task.repeatUntil?' · 截止 '+task.repeatUntil:''}{task.repeatCount?' · 最多 '+task.repeatCount+' 次':''}</span></div>}{focusDetails}</>,null,planSummary),
+ <TaskPointsProperty points={taskPoints(task)} locked={locked} onChange={points=>patch({points})}/>
+ </TaskAdvancedPlan>{task.repeat!=='none'&&(task.repeat!=='workdays'||task.repeatUntil||task.repeatCount>0)&&<div className="inspector-repeat-summary"><Repeat size={13}/><span>{task.repeat==='workdays'?'工作日':(yearlyRepeat(task)?'间隔 '+task.interval/12+' 年':'间隔 '+(task.interval||1))}{task.repeatUntil?' · 截止 '+task.repeatUntil:''}{task.repeatCount?' · 最多 '+task.repeatCount+' 次':''}</span></div>}{focusDetails}</>,null,planSummary),
  section("organization","组织与状态",Layers,<><PropertyGrid>
  <TaskPriorityProperty priority={task.priority} locked={locked} onChange={priority=>patch({priority})}/>
  {property('清单',listValue(list),<SearchSelect aria-label="清单" value={task.listId} onValueChange={value=>patch({listId:value,sectionId:null})}>{data.lists.map(l=><SelectOption key={l.id} value={l.id} searchText={l.name}>{listValue(l)}</SelectOption>)}</SearchSelect>)}

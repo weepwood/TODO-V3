@@ -737,3 +737,10 @@ Pages 构建明确启用 VITE_TODO_V3_HOST=1；本地 V3 静态产物、AccountR
 - 原版 TaskDetail.jsx 同一页面根及 TaskDetailLayout 实际承载 V2 原组件与 V3 版本化数据端口；消除 V3 重复标题行、分区容器、移动快捷栏和生命周期操作渲染。原版 TaskPriorityProperty 共用真实 PropertyGrid/SmartSelect/PriorityValue，不再使用 V3 原生 select。原版 V2 生命周期与数据路径保持不变；V3 不挂载旧版存储、附件或计时 handlers，所有写入仍经 executeFromView 与既有事务/草稿围栏。
 - 此阶段是 shared-layout，不是完整任务详情迁移。分区内高级属性仍使用既有过渡端口；V3 标题、备注及属性仍采用显式草稿保存，不冒充原版实时保存。移动快捷栏专注尚无任务内专注端口，明确禁用。日期、标签、提醒、关联、任务内专注、链接附件和检查项的完整原版表现与交互仍需迁移；原版页面外层的空详情、详情面板开关与全尺寸截图对照仍待收口。
 - 验收：539常规、158 V3本地及容量、1 IndexedDB双浏览器综合、6 V2原版 smoke/详情自适应，共704项不同测试通过。Chromium/WebKit 真实检查原版标题/完成按钮/8分区/优先级/底部操作；通过 V3 真实标题与优先级原子写入、完成及取消完成。TypeScript、架构、构建通过；已有包体积警告。未重跑 PostgreSQL、Rust、Pages 或全部V2用例，未完成整页像素对照，未作真机验收。严格原版界面检查保持失败，15模块仍partial。未推送、发布或修改生产。
+
+### 任务详情原版日期、时长与积分控件迁移
+- 从原 TaskDetail 提取共享原版属性组件 TaskDateTimeProperties、TaskDeadlineProperty、TaskDurationProperty、TaskPointsProperty、TaskAdvancedPlan；V2/V3 使用同一 DOM、样式与 DatePicker、TimeControl、DeadlineProperty、NumberField、AnimatedDetails，移除 V3 重绘的 TemporalInput、原生开始/截止类型下拉及独立时长/积分输入；积分回归原版更多时间与任务属性区。V2 原保存回调不变。
+- V3 通过纯 civilEditorValue/civilEditorChange/civilDeadlineChange 适配日期/浮动时间：改日期保留时分、清时间保留日期、清日期则移除计划；无日期时先选日期，不隐式补今天。绝对 instant/zoned 只读精确展示，不使用 V2 日期控件转换，也暂不开放原先的显式清除入口，待有完整绝对时间编辑契约再恢复；锁定计划和非待办状态保持只读。预计时长保留V3合法范围1–10080分钟，V2仍1–1440。仍复用现有版本化显式草稿保存，未迁移自动保存。
+- 高级属性仍保留V3真实周期及时间块编辑端口，不将其标为原版完全复用。提醒、重复、规划锁定、标签及其他区仍需迁移；保持 shared-layout-only / 15模块partial。
+- 新增纯时间适配专项及真实 IndexedDB 浏览器组合写入测试（日期、时间、截止、45分钟、12积分、标题、优先级一次提交为同一任务revision2；完成、取消完成）。初次浏览器回归的定位同名容器及文本/数字角色错误已修正，不是数据失败。539常规、159 V3本地/容量、8 V2 smoke/v114通过，类型/架构及构建通过。保留既有包体积警告。数据库写入契约不变，已调整PG界面测试选择器，未重跑PG五设备、Rust、Pages及全部V2专项；未做完整像素对照。
+- 最终双浏览器综合回归退出码0，Chromium/WebKit 均通过 V3_ORIGINAL_DETAIL_WRITE_OK；合计707项不同自动化测试通过。界面迁移仍部分完成。

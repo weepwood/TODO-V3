@@ -1,4 +1,4 @@
-import {TaskDetail,TaskPriorityProperty} from '../TaskDetail.jsx';
+import {TaskDetail,TaskPriorityProperty,TaskDateTimeProperties,TaskDeadlineProperty,TaskDurationProperty,TaskPointsProperty,TaskAdvancedPlan} from '../TaskDetail.jsx';
 import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
 import {ColorControl} from '../../../components/ColorControl.jsx';
 import {validListAppearance} from '../../../core/v3/contracts.ts';
@@ -80,11 +80,16 @@ import type {ModuleKind} from './BusinessWorkspace.tsx';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
 import {TaskOrganizationEditor,browseQuery} from './TaskOrganization.tsx';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
-import {newEntityId,editTask,patchTask,organizeTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList,saveTaskTemplate,bulkPriority,duplicateTaskFromView} from './task-intents.ts';
+import {newEntityId,editTask,patchTask,civilEditorValue,civilEditorChange,civilDeadlineChange,organizeTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList,saveTaskTemplate,bulkPriority,duplicateTaskFromView} from './task-intents.ts';
 import './task-workspace.css';
 
 type CatalogDialog={kind:'list'|'folder'|'tag'|'section';listId?:EntityId;mode:'create'|'rename'|'move'|'appearance';row?:ListRow|CatalogRow;version:Cursor};
 const OriginalDetail=TaskDetail as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalDateTime=TaskDateTimeProperties as unknown as ComponentType<{date:string;time:string;locked:boolean;planLocked:boolean;dateLocked:boolean;timeLocked:boolean;dateLabel:string|null;timeLabel:string|null;onDate:(v:string)=>void;onTime:(v:string)=>void}>;
+const OriginalDeadline=TaskDeadlineProperty as unknown as ComponentType<{task:{deadline:string;status:string;completedAt:string|null};locked:boolean;patch:(p:{deadline:string})=>void;label:string|null}>;
+const OriginalDuration=TaskDurationProperty as unknown as ComponentType<{duration:number;locked:boolean;max:number;onChange:(v:number)=>void}>;
+const OriginalPoints=TaskPointsProperty as unknown as ComponentType<{points:number;locked:boolean;onChange:(v:number)=>void}>;
+const OriginalAdvancedPlan=TaskAdvancedPlan as unknown as ComponentType<{open:boolean;onToggle:(v:boolean)=>void;summary:string[];children:ReactNode;after:ReactNode}>;
 const OriginalPriority=TaskPriorityProperty as unknown as ComponentType<{priority:Priority;locked:boolean;onChange:(value:Priority)=>void}>;
 const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
@@ -145,14 +150,6 @@ const localDay=()=>{const now=new Date();return String(now.getFullYear()).padSta
 const reasons:Record<string,string>={'section-membership-conflict':'分组成员或任务版本已变化，请同步后重新预览','section-not-empty':'分组仍有任务引用（包括已完成和回收站），请先迁移任务','section-read-budget':'清单超过安全检查容量，暂不能删除分组','section-not-found':'分组已不存在','plan-locked':'计划已锁定，请先解锁','field-conflict':'其他设备修改了相同字段','revision-conflict':'任务版本已变化','predecessor-conflict':'前置操作存在冲突','dependency-blocked':'前置任务未完成','lifecycle-conflict':'任务状态已变化','batch participant locked':'任务正在等待批量操作确认','list-membership-conflict':'清单成员已变化','checklist-window-conflict':'检查清单或排序边界已变化，请重新操作','checklist-append-conflict':'其他设备已追加检查项，请同步后重试','view-changed':'本地数据已变化，请重新读取后操作','relationship-cycle':'任务关系不能形成循环'};
 const explain=(s:string)=>s==='batch requires confirmed inputs'?'批量操作要求输入任务已同步确认，请先同步后重试':reasons[s]??s;
 
-function TemporalInput({label,value,onChange,disabled}:{label:string;value:TemporalValue|null;onChange:(v:TemporalValue|null)=>void;disabled:boolean}){
- // Explicitly preserve existing zoned/instant values; never round-trip them
- // through a date-only editor. Changing time semantics is a separate action.
- if(value?.kind==='instant'||value?.kind==='zoned')return <div className="v3-form-field"><span>{label}</span><small>{temporalLabel(value)}</small><Button disabled={disabled} onClick={()=>onChange(null)}>清除</Button></div>;
- const mode=value?.kind??'none';
- return <div className="v3-form-field"><label>{label}<select aria-label={label+'类型'} disabled={disabled} value={mode} onChange={e=>{const next=e.target.value;if(next==='none')onChange(null);else if(next==='date')onChange({kind:'date',date:value?.kind==='floating'?value.dateTime.slice(0,10):localDay()});else onChange({kind:'floating',dateTime:(value?.kind==='date'?value.date:localDay())+'T09:00'})}}><option value="none">未设置</option><option value="date">日期</option><option value="floating">本地时间</option></select></label>
- {value&&<input aria-label={label} disabled={disabled} type={value.kind==='date'?'date':'datetime-local'} value={value.kind==='date'?value.date:value.dateTime} onChange={e=>{if(!e.target.value){onChange(null);return}onChange(value.kind==='date'?{kind:'date',date:e.target.value}:{kind:'floating',dateTime:e.target.value})}}/>}</div>;
-}
 type Run=(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;
 function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,onFilterTag,compact,preferences,resizeHandle,onMotionTouch,attachments,onOpen,onTemplateSaved}:{app:V3Application;detail:Detail;lists:ListRow[];busy:boolean;run:Run;onClose:()=>void;onChecklistPage:(id?:EntityId)=>void;onDirty:(dirty:boolean)=>void;onFilterTag:(id:EntityId)=>void;compact:boolean;preferences:UiPreferences;resizeHandle:ReactNode;onMotionTouch:(panel:HTMLElement)=>void;attachments?:AttachmentPort;onOpen:(id:EntityId)=>void;onTemplateSaved:()=>void}){
  const task=detail.task;
@@ -168,7 +165,9 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
  const reset=(row:TaskRow)=>{setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
  useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
- const blocked=busy||waiting||stale||task.status==='deleted';
+ const blocked=busy||waiting||stale||task.status!=='pending';
+ const civilStart=civilEditorValue(timing.start),civilDeadline=civilEditorValue(timing.deadline);
+ const [advancedOpen,setAdvancedOpen]=useState(!!(task.taskPeriod||task.plan||task.points));
  // Forms can be saved individually without losing the other draft sections.
  const commit=async(kind:'fields'|'timing'|'points'|'progress'|'all')=>{
   await run(async()=>{
@@ -205,7 +204,7 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
  const detailRef=useRef<HTMLDivElement>(null);
  const lifecycleBlocked=busy||waiting||unsaved||stale;
  const act=(type:'task.complete'|'task.reopen'|'task.restore'|'task.delete')=>{if(!lifecycleBlocked&&(type==='task.delete'||type==='task.restore'||task.occurrence?.mode!=='completion')&&(type!=='task.complete'||!detail.blockers.length))void run(()=>execute({type,id:task.id,baseRevision:task.revision}))};
- const revealPlan=(action:string)=>{changeDensity('plan','full');requestAnimationFrame(()=>{if(action==='date')detailRef.current?.querySelector<HTMLSelectElement>('[aria-label="开始类型"]')?.focus()})};
+ const revealPlan=(action:string)=>{changeDensity('plan','full');requestAnimationFrame(()=>{if(action==='date')detailRef.current?.querySelector<HTMLButtonElement>('[data-detail-section=plan] .date-trigger')?.click()})};
  const section=(id:string,title:string,icon:typeof ListTodo,body:ReactNode,summary?:ReactNode,meta?:ReactNode)=><Section key={id} id={id} title={title} icon={icon} density={density(id)} onDensityChange={mode=>changeDensity(id,mode)} onMove={delta=>moveSection(id,delta)} summary={summary} meta={meta}>{body}</Section>;
 
  return <DetailSurface compact={compact} closing={false} onClose={guardClose} title="任务详情" className="v3-inspector" resizeHandle={resizeHandle} onMotionTouch={onMotionTouch}>
@@ -213,20 +212,19 @@ function TaskEditor({app,detail,lists,busy,run,onClose,onChecklistPage,onDirty,o
    notice:<>{stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('')}}}>载入新版本</Button></div>}{task.status==='deleted'&&<p className="muted">已移入回收站</p>}</>,
    titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/>,
    sectionCards:[
-    section('plan','时间、提醒与计划',CalendarDays,<>   <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('timing')}}>
-    <h3>计划与截止</h3>
-    <TemporalInput label="开始" value={timing.start} disabled={blocked||!!task.plan?.locked} onChange={start=>setTiming(t=>({...t,start}))}/>
-    <TemporalInput label="截止" value={timing.deadline} disabled={blocked} onChange={deadline=>setTiming(t=>({...t,deadline}))}/>
-    <label>预计时长（分钟）<input aria-label="预计时长" type="number" min={1} max={10080} value={timing.durationMinutes} disabled={blocked} onChange={e=>setTiming(t=>({...t,durationMinutes:Number(e.target.value)}))}/></label>
-    <Button type="submit" disabled={blocked||canonical(timing)===canonical(taskTiming(base))}>保存计划</Button>
-   </form>
-   <div className="v3-form"><h3>任务周期</h3>{task.status==='pending'&&!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}
-    <h3>规划时间块</h3><small>{task.plan?.locked?'已锁定 · ':''}主时间块 {task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段</small>
-    <Button disabled={blocked||unsaved||task.status!=='pending'} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button>
-   </div>
-   {planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}
+    section('plan','时间、提醒与计划',CalendarDays,<><PropertyGrid>
+    <OriginalDateTime date={civilStart.date} time={civilStart.time} locked={blocked} planLocked={!!task.plan?.locked} dateLocked={civilStart.absolute} timeLocked={civilStart.absolute||!civilStart.date} dateLabel={civilStart.label} timeLabel={civilStart.absolute?'保留绝对时间':!civilStart.date?'请先设置日期':null} onDate={date=>setTiming(t=>({...t,start:civilEditorChange(t.start,'date',date)}))} onTime={time=>setTiming(t=>({...t,start:civilEditorChange(t.start,'time',time)}))}/>
+    <OriginalDeadline task={{deadline:civilDeadline.date+(civilDeadline.time?'T'+civilDeadline.time:''),status:task.status,completedAt:task.completedAt}} label={civilDeadline.label} locked={blocked||civilDeadline.absolute} patch={({deadline})=>setTiming(t=>({...t,deadline:civilDeadlineChange(t.deadline,deadline)}))}/>
+    <OriginalDuration duration={timing.durationMinutes} locked={blocked} max={10080} onChange={durationMinutes=>setTiming(t=>({...t,durationMinutes}))}/>
+   </PropertyGrid>
+   <div className="v3-actions"><Button disabled={blocked||canonical(timing)===canonical(taskTiming(base))} onClick={()=>void commit('timing')}>保存计划</Button></div>
+   <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button><Button disabled={blocked||points===String(base.points)} onClick={()=>void commit('points')}>保存积分</Button></div>{planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
+    <div className="editable-property"><span className="property-label">任务周期</span><div className="property-value">{!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}</div></div>
+    <div className="editable-property"><span className="property-label">规划占位</span><div className="property-value">{task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段{task.plan?.locked?' · 已锁定':''}</div></div>
+    <OriginalPoints points={Number(points)} locked={blocked} onChange={v=>setPoints(String(v))}/>
+   </OriginalAdvancedPlan>
 </>,[temporalLabel(task.start),'截止 '+temporalLabel(task.deadline)].join(' · ')),
-    section('organization','组织与状态',Layers,<><PropertyGrid><OriginalPriority priority={fields.priority} locked={blocked||task.status!=='pending'} onChange={priority=>setFields(f=>({...f,priority}))}/></PropertyGrid>   <form className="v3-form" onSubmit={e=>{e.preventDefault();void commit('points')}}><label>积分<input aria-label="积分" type="number" min={-99999} max={99999} value={points} disabled={blocked} onChange={e=>setPoints(e.target.value)}/></label><Button type="submit" disabled={blocked||points===String(base.points)}>保存积分</Button></form>
+    section('organization','组织与状态',Layers,<><PropertyGrid><OriginalPriority priority={fields.priority} locked={blocked||task.status!=='pending'} onChange={priority=>setFields(f=>({...f,priority}))}/></PropertyGrid>
    <div className="v3-form">
     <h3>任务进度</h3>
     <TaskProgressEditor task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable disabled={blocked||task.status!=='pending'} onChange={(value:number|undefined,expected:number|undefined)=>{if(!blocked&&task.status==='pending'&&(progress??undefined)===expected)setProgress(value??null)}}/>
