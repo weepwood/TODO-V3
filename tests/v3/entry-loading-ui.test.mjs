@@ -116,7 +116,13 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
    await p.setViewportSize({width,height:844});await p.locator('.compact-mobile').waitFor();
    const g=await p.locator('.toolbar').evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth,w:innerWidth,doc:document.documentElement.scrollWidth}));
    assert.ok(g.scroll<=g.client+1&&g.doc<=g.w+1,JSON.stringify(g));
-   await p.getByRole('button',{name:'设置',exact:true}).click();await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('navigation',{name:'设置分类'}).waitFor();
+   await p.locator('.v3-settings-dialog').waitFor({state:'detached'});
+   const mobileSettings=p.locator('.mobile-nav').getByRole('button',{name:'设置',exact:true});await mobileSettings.waitFor();
+   assert.equal(await p.locator('.toolbar').getByRole('button',{name:'设置',exact:true}).count(),0);
+   const bounds=await mobileSettings.boundingBox();assert.ok(bounds.x<15&&bounds.width>=44&&bounds.height>=44,JSON.stringify(bounds));
+   await mobileSettings.click();
+   await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('navigation',{name:'设置分类'}).waitFor();
+
    await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
    await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor({state:'hidden'});
   }

@@ -574,13 +574,9 @@
 .v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action):has(>svg):not(.todo-glass-action){display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
 .v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action)>svg,.v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
 :is(.dialog,.dropdown,.smart-select-content) :is(.menu-action,.smart-select-item)>svg{flex-shrink:0}
-.v3-shell .toolbar .v3-settings-entry{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none;min-height:var(--control-height);padding:0 10px;border-radius:var(--radius-control);font-size:var(--control-font);line-height:1.35;color:var(--text);background:var(--action-surface)}
-.v3-shell .toolbar .v3-settings-entry:hover{background:var(--action-hover)}
-.v3-shell .toolbar .v3-settings-entry>span{line-height:1.35}
 .v3-settings-dialog .v3-settings-load{display:grid;place-items:center;min-height:240px;color:var(--muted);padding:24px}
 .v3-shell .toolbar .v3-sync-label{flex:0 0 72px;width:72px;min-width:0}
 @media(max-width:860px){
- .v3-shell .toolbar .v3-settings-entry{min-height:44px;padding-inline:8px;font-size:13px}
  .v3-shell .toolbar .v3-sync-label{display:none}
 }
 
@@ -598,4 +594,15 @@
  .v3-shell.compact-mobile .toolbar .toolbar-add{display:none}
  .v3-shell.compact-mobile .toolbar :is(.breadcrumb,.mobile-toolbar-title){display:none}
  .v3-shell.compact-mobile .toolbar .v3-account-entry{min-width:44px;padding-inline:4px}
+}
+
+/* The workspace dropdown is a portal, so scope it directly, not via .v3-shell.
+   All nine actions share a 16px icon column and a consistent text inset. */
+.dropdown.v3-workspace-menu{min-width:180px}
+.dropdown.v3-workspace-menu .dropdown-item.menu-action{display:grid;grid-template-columns:16px minmax(0,1fr) 14px;align-items:center;column-gap:9px;padding-inline:10px;min-height:var(--control-height)}
+.dropdown.v3-workspace-menu .menu-action-label{white-space:nowrap}
+.dropdown.v3-workspace-menu .menu-action-check{justify-self:end}
+.v3-shell:not(.compact-mobile) .v3-labelled-rail>.v3-settings-entry{flex:none;margin-block-start:2px}
+@media(max-width:860px),(pointer:coarse){
+ .dropdown.v3-workspace-menu .dropdown-item.menu-action{min-height:var(--control-touch-height)}
 }

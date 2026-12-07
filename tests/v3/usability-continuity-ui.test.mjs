@@ -17,7 +17,23 @@ test('V3 visible settings, stable detail geometry and aligned icon labels',async
  await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  const settings=p.getByRole('button',{name:'设置',exact:true});await settings.waitFor();assert.equal(await settings.locator('span').textContent(),'设置');
  const align=async(selector,icon,label)=>{const g=await p.locator(selector).first().evaluate((el,{icon,label})=>{const a=el.querySelector(icon).getBoundingClientRect(),b=el.querySelector(label).getBoundingClientRect();return Math.abs(a.y+a.height/2-b.y-b.height/2)},{icon,label});assert.ok(g<=2,selector+': '+g)};
- await align('.v3-settings-entry','svg','span');
+ assert.equal(await p.locator('.toolbar').getByRole('button',{name:'设置',exact:true}).count(),0);
+ const rail=p.locator('.rail');assert.equal(await rail.getByRole('button',{name:'设置',exact:true}).count(),1);
+ const pos=await settings.boundingBox(),nav=await rail.boundingBox();
+ assert.ok(viewport.width>=860?nav.y+nav.height-(pos.y+pos.height)<=32:pos.x-nav.x<=12,JSON.stringify({pos,nav}));
+ assert.ok(pos.height>=44);
+ if(viewport.width>=860){
+  await rail.getByRole('button',{name:'更多工作台',exact:true}).click();
+  const menu=p.locator('.v3-workspace-menu');await menu.waitFor();
+  const rows=await menu.locator('.dropdown-item.menu-action').evaluateAll(nodes=>nodes.map(el=>{const i=el.querySelector('svg').getBoundingClientRect(),l=el.querySelector('.menu-action-label').getBoundingClientRect(),r=el.getBoundingClientRect();return {ix:i.x-r.x,lx:l.x-r.x,delta:Math.abs(i.y+i.height/2-l.y-l.height/2),gap:l.x-i.right,height:r.height}}));
+  assert.equal(rows.length,9);for(const r of rows){assert.ok(r.delta<=1&&r.gap>=8,JSON.stringify(r));assert.ok(Math.abs(r.ix-rows[0].ix)<=.5&&Math.abs(r.lx-rows[0].lx)<=.5&&Math.abs(r.height-rows[0].height)<=.5,JSON.stringify(rows))}
+  await p.screenshot({path:'/tmp/todo-v3-menu-alignment-'+engine.name()+'.png'});
+  await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+ }else{
+  const first=await rail.locator(':scope > button').first().getAttribute('aria-label');assert.equal(first,'设置');
+  const active=await rail.getByRole('button',{name:'任务',exact:true}).boundingBox(),indicator=await rail.locator('.mobile-nav-indicator').boundingBox();
+  assert.ok(Math.abs(active.x+active.width/2-indicator.x-indicator.width/2)<=2,JSON.stringify({active,indicator}));
+ }
  const geometry=async()=>{const g=await p.evaluate(()=>({w:innerWidth,doc:document.documentElement.scrollWidth,toolbar:document.querySelector('.toolbar').clientWidth,scroll:document.querySelector('.toolbar').scrollWidth}));assert.ok(g.doc<=g.w+1&&g.scroll<=g.toolbar+1,JSON.stringify(g))};
  await geometry();
  await settings.click();const dialog=p.getByRole('dialog',{name:'设置与数据管理',exact:true});await dialog.getByRole('navigation',{name:'设置分类'}).waitFor();
