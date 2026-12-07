@@ -917,13 +917,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const second=await context.newPage();await init(second);
     await assert.rejects(mount(second),/already open/);await second.close();
     offline=true;
-    await page.getByLabel('新清单名称').fill('UI Project');await page.getByRole('button',{name:'创建清单',exact:true}).click();
+    await page.getByRole('button',{name:'新建分类',exact:true}).click();await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();await page.getByLabel('新清单名称').fill('UI Project');await page.getByRole('button',{name:'创建清单',exact:true}).click();
     await page.getByRole('heading',{name:'UI Project',exact:true}).waitFor();
     await page.getByLabel('新任务名称').fill('Offline original');await page.getByRole('button',{name:'创建任务',exact:true}).click();
     await page.getByLabel('任务标题').waitFor();await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
     await page.getByRole('combobox',{name:'优先级',exact:true}).click();await page.getByRole('option',{name:'中优先级',exact:true}).click();
     await page.getByRole('button',{name:'计划日期',exact:true}).click();const startPicker=page.getByRole('dialog',{name:'计划日期选择器',exact:true});await startPicker.getByText('手动输入日期',{exact:true}).click();await startPicker.getByLabel('计划日期直接输入').fill('2026-12-06');await startPicker.getByRole('button',{name:'应用',exact:true}).click();await startPicker.getByRole('button',{name:'确定',exact:true}).click();
-    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();await page.getByRole('spinbutton',{name:'任务积分',exact:true}).fill('20');await page.getByRole('spinbutton',{name:'任务积分',exact:true}).press('Enter');
+    await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();await page.getByRole('spinbutton',{name:'任务积分',exact:true}).fill('20');await page.getByRole('spinbutton',{name:'任务积分',exact:true}).press('Enter');
     await page.getByRole('button',{name:'任务进度',exact:true}).click();
     await page.getByRole('button',{name:'手动 · 百分比',exact:true}).click();
     await page.getByLabel('手动任务进度',{exact:true}).fill('100');
@@ -950,7 +950,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const restoredDate=page.getByRole('button',{name:'计划日期',exact:true}).locator('span').filter({hasText:'2026-12-06'});
     await restoredDate.waitFor({state:'visible'});
     assert.match(await restoredDate.innerText(),/2026-12-06/);
-    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();assert.equal(await page.getByRole('spinbutton',{name:'任务积分',exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
+    await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();assert.equal(await page.getByRole('spinbutton',{name:'任务积分',exact:true}).inputValue(),'20');assert.ok(await page.getByRole('checkbox',{name:'检查项 Review',exact:true}).isChecked());
     offline=false;
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -974,7 +974,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'同步冲突'}).waitFor();
     page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'保留冲突并恢复权威数据',exact:true}).click();
-    await page.getByRole('region',{name:'冲突记录'}).waitFor();
+    await page.getByRole('region',{name:'冲突记录'}).waitFor();await page.keyboard.press('Escape');
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
     await page.waitForFunction(()=>document.querySelector('[aria-label="任务标题"]')?.value==='Authority winner');
     // Movement preserves task identity and points. Move out and back using
@@ -993,7 +993,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'取消完成 Authority winner',exact:true}).waitFor();
     await page.getByRole('button',{name:'任务操作 Authority winner',exact:true}).click();
     await page.getByRole('menuitem',{name:'移入回收站',exact:true}).click();
-    await page.getByRole('button',{name:'回收站',exact:true}).click();
+    await revealSidebar(page,'历史记录');await page.getByRole('button',{name:'回收站',exact:true}).click();
     await page.getByRole('button',{name:'任务操作 Authority winner',exact:true}).click();
     await page.getByRole('menuitem',{name:'恢复任务',exact:true}).click();
     await page.getByRole('heading',{name:'回收站为空',exact:true}).waitFor();
@@ -1009,10 +1009,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('备注',{exact:true}).fill('Temporary note');await page.getByRole('button',{name:'保存任务',exact:true}).click();
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
-    await page.getByRole('button',{name:'操作历史',exact:true}).click();
+    await revealSidebar(page,'历史记录');await page.getByRole('button',{name:'操作历史',exact:true}).click();
     // Pick the terminal confirmed edit with the intended sequence, not a
     // visually ordered earlier edit that can no longer be undone.
-    await page.getByRole('region',{name:'操作历史'}).getByRole('button',{name:'撤销编辑',exact:true}).last().click();
+    await page.getByRole('region',{name:'操作历史'}).getByRole('button',{name:'撤销编辑',exact:true}).last().click();await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.querySelector('textarea[aria-label="备注"]')?.value==='Persistent notes');
     await page.getByRole('button',{name:'同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -1026,9 +1026,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
 
     // Search views and bounded organization, then atomic batch from actual UI.
     await page.getByRole('button',{name:'关闭详情',exact:true}).click();
-    await page.getByRole('button',{name:'已完成',exact:true}).click();
+    await revealSidebar(page,'更多筛选');await page.getByRole('button',{name:'已完成',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
-    await page.getByLabel('搜索任务',{exact:true}).fill('Persistent notes');
+    await revealFilter(page);await page.getByLabel('搜索任务',{exact:true}).fill('Persistent notes');
     await page.getByRole('button',{name:'搜索',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Authority winner'}).waitFor();
     await selectV3Option(page,page,'优先级筛选','3');
@@ -1075,7 +1075,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // complete both together, using one authoritative transaction.
     await page.getByRole('button',{name:'完成 Batch beta',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'前置任务未完成'}).waitFor();
-    await page.getByRole('button',{name:'清单排序',exact:true}).click();
+    await page.getByRole('button',{name:'清单管理',exact:true}).click();await page.getByRole('menuitem',{name:'清单排序',exact:true}).click();
     await page.getByRole('region',{name:'清单排序'}).waitFor();
     const reorderRegion=page.getByRole('region',{name:'清单排序'});
     const firstOrder=await reorderRegion.locator('.v3-history-row span').allTextContents();
@@ -1097,7 +1097,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      await page.getByRole('button',{name:'同步',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     };
-    const selectModule=async name=>{await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
+    const selectModule=async name=>{if(name!=='模板')await revealSidebar(page,['月历','周历','每日规划','项目时间线','四象限','看板'].includes(name)?'规划视图':'业务模块');await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
     await seriesPanel.getByLabel('业务名称').fill('Completion chain UI');
     await selectV3Option(page,seriesPanel,'业务目标清单',{label:'UI Project'});
@@ -1124,10 +1124,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
 
     const habitPanel=await selectModule('习惯');
     await habitPanel.getByLabel('打卡日期').fill('2026-12-05');
-    await habitPanel.getByLabel('业务名称').fill('Drink water UI');
-    await selectV3Option(page,habitPanel,'习惯模式','quantity');
-    await habitPanel.getByLabel('业务数量').fill('8');await habitPanel.getByLabel('习惯单位').fill('cup');
-    await habitPanel.getByRole('button',{name:'创建习惯',exact:true}).click();
+    await habitPanel.getByRole('button',{name:'新建习惯',exact:true}).click();const habitCreate=page.getByRole('dialog',{name:'新建习惯',exact:true});await habitCreate.getByLabel('业务名称').fill('Drink water UI');
+    await selectV3Option(page,habitCreate,'习惯模式','quantity');
+    await habitCreate.getByLabel('业务数量').fill('8');await habitCreate.getByLabel('习惯单位').fill('cup');
+    await habitCreate.getByRole('button',{name:'创建习惯',exact:true}).click();await habitPanel.locator('summary').filter({hasText:'更正当日总量'}).click();
     await habitPanel.getByLabel('数量 Drink water UI',{exact:true}).fill('3');
     await habitPanel.getByRole('button',{name:'保存数量 Drink water UI',exact:true}).click();
     await syncUi();
@@ -1428,7 +1428,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('任务标题').waitFor({state:'detached'});
     console.log('V3_REACT_RETIREMENT_DRAFT_OK '+engine.name());
     offline=true;
-    await page.getByLabel('新清单名称').fill('Atomic UI project');
+    await page.getByRole('button',{name:'新建分类',exact:true}).click();await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();await page.getByLabel('新清单名称').fill('Atomic UI project');
     await page.getByLabel('清单首个任务（可选）').fill('Atomic UI first');
     await page.getByRole('button',{name:'创建清单',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Atomic UI first'}).waitFor();
@@ -1767,7 +1767,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
 
     // Original status configuration and detail selector against authority.
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
-    await page.getByRole('button',{name:'编辑清单状态',exact:true}).click();
+    await page.getByRole('button',{name:'清单管理',exact:true}).click();await page.getByRole('menuitem',{name:'编辑清单状态',exact:true}).click();
     const statusDialog=page.getByRole('dialog',{name:'UI Project · 自定义状态',exact:true});
     await statusDialog.getByRole('button',{name:'添加状态',exact:true}).click();
     await statusDialog.getByLabel('状态名称 1',{exact:true}).fill('V3 reviewing');
@@ -1786,7 +1786,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     let statusRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);
     assert.equal(statusRow.status,'pending');assert.equal(statusRow.customStage.id,statusFixture.id);
-    await page.getByRole('button',{name:'编辑清单状态',exact:true}).click();
+    await page.getByRole('button',{name:'清单管理',exact:true}).click();await page.getByRole('menuitem',{name:'编辑清单状态',exact:true}).click();
     await statusDialog.getByRole('button',{name:'删除状态 1',exact:true}).click();
     page.once('dialog',d=>d.accept());await statusDialog.getByRole('button',{name:'保存状态配置',exact:true}).click();
     await statusDialog.waitFor({state:'hidden'});
@@ -1798,7 +1798,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     console.log('V3_REACT_ORIGINAL_CUSTOM_STATUS_OK '+engine.name());
     {
     await page.locator('.task-body').filter({hasText:'V3 custom status fixture'}).press('Enter');
-    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
+    await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
     const planDialog=page.getByRole('dialog',{name:'规划时间块',exact:true});
     await planDialog.getByLabel('主时间块长度',{exact:true}).fill('75');
@@ -1822,7 +1822,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     blockRow=(await remote.bootstrap()).rows.find(r=>r.id===statusFixture.taskId);assert.equal(blockRow.plan.segments[0].dateTime,'2026-12-06T10:15');
     await timeline.getByRole('button',{name:'V3 custom status fixture 10:15–11:15',exact:true}).click();
-    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
+    await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await page.getByRole('button',{name:'编辑规划时间块',exact:true}).click();
     await planDialog.getByLabel('锁定计划',{exact:true}).check();
     await planDialog.getByRole('button',{name:'保存时间块',exact:true}).click();await planDialog.waitFor({state:'hidden'});
@@ -2046,7 +2046,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     {const expand=childrenSection.getByRole('button',{name:'展开子任务',exact:true});if(await expand.count())await expand.click()}
     const childLink=childrenSection.getByRole('button',{name:/Original row second/});await childLink.waitFor();
     const planSection=page.locator('[data-detail-section=plan]');
-    if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
+    await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();
     await planSection.getByRole('button',{name:'任务周期',exact:true}).click();
     const periodDialog=page.getByRole('dialog',{name:'任务周期',exact:true});
     await periodDialog.getByLabel('周期开始日期',{exact:true}).fill('2026-12-06');
@@ -2709,20 +2709,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.goto(url.origin+'/v3-app/');
     await page.getByLabel('邮箱',{exact:true}).fill(authUser.email);await page.getByLabel('密码',{exact:true}).fill('isolated-fixture-password');
     await page.getByRole('button',{name:'登录',exact:true}).click();
-    await page.getByRole('button',{name:'快捷录入',exact:true}).waitFor();
+    await page.getByRole('button',{name:'账号与同步',exact:true}).waitFor();
     await page.getByRole('button',{name:'Inbox',exact:true}).waitFor();
     await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
     const protocol=await page.evaluate(()=>new Promise(resolve=>{const channel=new MessageChannel();channel.port1.onmessage=e=>resolve(e.data);navigator.serviceWorker.controller.postMessage({type:'TODO_STORAGE_PROTOCOL'},[channel.port2])}));
     assert.equal(protocol.mode,'v3');assert.equal(protocol.version,3);
     const title='Real PWA entry '+engine.name();
-    await page.getByRole('button',{name:'快捷录入',exact:true}).click();await page.getByLabel('快捷任务标题').fill(title);
+    await page.getByRole('button',{name:'账号与同步',exact:true}).click();await page.getByRole('menuitem',{name:'快捷录入',exact:true}).click();await page.getByLabel('快捷任务标题').fill(title);
     await page.getByRole('button',{name:'保存快捷任务',exact:true}).click();
     await page.locator('.task-body').filter({hasText:title}).waitFor();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
     const actualScope=await connectV3Account(url,authUser.id,dev(200),async()=>fixtureToken,async(input,init)=>fetch(new URL(String(input).replace('/v3/sync/','/functions/v1/todo-v3-sync/')),init));
     const authoritative=createV3Transport(new URL(url.origin+'/functions/v1/todo-v3-sync'),actualScope,async()=>fixtureToken);
     assert.ok((await authoritative.bootstrap()).rows.some(r=>r.kind==='task'&&r.title===title));
-    await page.getByRole('button',{name:'设备管理',exact:true}).click();await page.getByRole('region',{name:'设备管理'}).getByText('本机',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'账号与同步',exact:true}).click();await page.getByRole('menuitem',{name:'设备管理',exact:true}).click();await page.getByRole('region',{name:'设备管理'}).getByText('本机',{exact:true}).waitFor();
     await page.getByRole('region',{name:'设备管理'}).getByRole('button',{name:'关闭',exact:true}).click();
     const {inspectContentArchive}=await import('../../src/core/v3/content-archive.ts');
     await page.getByRole('button',{name:'设置',exact:true}).click();
@@ -2835,16 +2835,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('textbox',{name:'行内任务标题',exact:true}).waitFor();
     await page.getByRole('textbox',{name:'行内任务标题',exact:true}).press('Escape');
 
-    await page.getByRole('button',{name:'快捷录入',exact:true}).click();await page.getByLabel('快捷任务标题').fill(title+' offline');
+    await page.getByRole('button',{name:'账号与同步',exact:true}).click();await page.getByRole('menuitem',{name:'快捷录入',exact:true}).click();await page.getByLabel('快捷任务标题').fill(title+' offline');
     await page.getByRole('button',{name:'保存快捷任务',exact:true}).click();
     await page.locator('.task-body').filter({hasText:title+' offline'}).waitFor();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 1 项'));
 
     await context.setOffline(false);
-    await page.getByRole('button',{name:'重试同步',exact:true}).click();
+    await page.getByRole('button',{name:'账号与同步',exact:true}).click();await page.getByRole('menuitem',{name:'重试同步',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项'));
     assert.ok((await authoritative.bootstrap()).rows.some(r=>r.kind==='task'&&r.title===title+' offline'));
-    await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByLabel('邮箱',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'账号与同步',exact:true}).click();await page.getByRole('menuitem',{name:'退出登录',exact:true}).click();await page.getByLabel('邮箱',{exact:true}).waitFor();
     const defaultCreated=(await authoritative.bootstrap()).rows.find(r=>r.kind==='task'&&r.title===title+' offline');
     assert.equal(defaultCreated.priority,3);assert.equal(defaultCreated.durationMinutes,60);assert.equal(defaultCreated.points,7);assert.equal(defaultCreated.start?.kind,'date');
     console.log('V3_CAPTURE_DEFAULTS_OK '+engine.name());
@@ -2988,3 +2988,10 @@ async function selectV3Option(page,root,label,value){
  if(typeof value==='object'){await page.getByRole('option',{name:value.label,exact:true}).click();return}
  await page.locator('.smart-select-content[data-state=open] [data-option-value='+JSON.stringify(String(value))+']').click();
 }
+
+async function revealSidebar(page,name){
+ const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
+ if(await button.count()&&await button.getAttribute('aria-expanded')==='false')await button.click();
+}
+async function revealFilter(page){const button=page.getByRole('button',{name:'筛选任务',exact:true});if(await button.getAttribute('aria-expanded')==='false')await button.click()}
+async function revealDetailPlan(page){const button=page.locator('.details').getByRole('button',{name:'展开时间、提醒与计划',exact:true});if(await button.count())await button.click()}

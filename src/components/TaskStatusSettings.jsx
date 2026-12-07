@@ -1,16 +1,17 @@
 import {useDialogPresence} from '../design-system/useDialogPresence.js';
-import React,{useState} from 'react';
+import React,{useState,useRef,useEffect} from 'react';
 import {SettingsGroup} from './SettingsLayout.jsx';
 import {SmartSelect,SelectOption} from './SmartSelect.jsx';
 import {id} from '../core/domain.js';
 import {STATUS_COLORS,validStatusConfig,saveStatusConfig} from '../core/task-status.ts';
 import {Modal,Field} from '../ui.jsx';
 import {canonical,validateStatusConfig} from '../core/v3/contracts.ts';
-export function TaskStatusSettings({data,update,disabled=false,v3=/** @type {{version:string|undefined,save:(listId:string,config:import("../core/v3/contracts.ts").StatusConfig,version:string)=>Promise<boolean>}|undefined} */(undefined)}){
+export function TaskStatusSettings({data,update,disabled=false,hideTrigger=false,openSignal=0,v3=/** @type {{version:string|undefined,save:(listId:string,config:import("../core/v3/contracts.ts").StatusConfig,version:string)=>Promise<boolean>}|undefined} */(undefined)}){
  const [saving,setSaving]=useState(false),[fence,setFence]=useState(undefined);
  const [listId,setListId]=useState('inbox'),[draft,setDraft]=useState(null),[expected,setExpected]=useState(null),[error,setError]=useState(''),[editListId,setEditListId]=useState(null),[shown,setShown]=useState(false);const presence=useDialogPresence(shown);const close=()=>{if(!saving)setShown(false)};
  const list=data.lists.find(l=>l.id===listId)||data.lists[0];
  const open=()=>{if(disabled)return;setFence(v3?.version);setEditListId(list.id);setDraft(structuredClone(list.statusConfig||{rows:[],defaultId:null}));setExpected(list.statusConfig??null);setError('');setShown(true)};
+ const previousSignal=useRef(openSignal);useEffect(()=>{if(previousSignal.current!==openSignal){previousSignal.current=openSignal;open()}},[openSignal]);
  function patch(row,fields){setDraft(d=>({...d,rows:d.rows.map(r=>r.id===row.id?{...r,...fields}:r),defaultId:fields.stage==='doing'&&d.defaultId===row.id?null:d.defaultId}))}
  function move(i,delta){setDraft(d=>{const rows=[...d.rows];[rows[i],rows[i+delta]]=[rows[i+delta],rows[i]];return {...d,rows}})}
  let valid=draft&&validStatusConfig(draft);
@@ -26,7 +27,7 @@ export function TaskStatusSettings({data,update,disabled=false,v3=/** @type {{ve
   finally{setSaving(false)}
  };
  const body=<>
- <div className="quantity-habit-actions">{!v3&&<SmartSelect aria-label="状态配置清单" value={list.id} onValueChange={setListId}>{data.lists.map(l=><SelectOption key={l.id} value={l.id}>{l.name}</SelectOption>)}</SmartSelect>}<button className="secondary" disabled={disabled} onClick={open}>编辑清单状态</button></div>
+ {!hideTrigger&&<div className="quantity-habit-actions">{!v3&&<SmartSelect aria-label="状态配置清单" value={list.id} onValueChange={setListId}>{data.lists.map(l=><SelectOption key={l.id} value={l.id}>{l.name}</SelectOption>)}</SmartSelect>}<button className="secondary" disabled={disabled} onClick={open}>编辑清单状态</button></div>}
  {!v3&&<small className="muted">{list.statusConfig?.rows.length||0} 个自定义状态</small>}
  {draft&&presence.present&&<Modal open={shown} onExited={()=>{presence.onExited();setDraft(null)}} title={list.name+' · 自定义状态'} onClose={close}>
  <p className="muted small">固定保留进行中和完成操作。默认待处理阶段可替换为自定义状态；删除或修改状态类别时，相关任务回退至原基础阶段，不删除任务。</p>

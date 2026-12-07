@@ -2,10 +2,10 @@ import React from 'react';
 import {X} from 'lucide-react';
 import {useTouchGesture} from './useTouchGesture.js';
 // The gesture state stays inside the inspector, not the application root.
-export function DetailSurface({compact,closing,onClose,onMotionTouch=/** @type {((panel:HTMLElement)=>void)|undefined} */(undefined),resizeHandle=/** @type {import("react").ReactNode} */(undefined),children,title="任务详情",className=""}){
+export function DetailSurface({compact,closing,onClose,onMotionTouch=/** @type {((panel:HTMLElement)=>void)|undefined} */(undefined),resizeHandle=/** @type {import("react").ReactNode} */(undefined),children,title="任务详情",headerActions=/** @type {import("react").ReactNode} */(undefined),className=""}){
  const gesture=useTouchGesture({enabled:compact&&!closing,kind:'detail',onAction:onClose,onStart:onMotionTouch});
  return <aside aria-label="任务详情" className={'details '+(closing?'detail-exit':'detail-enter')+' '+className} inert={closing||undefined} data-detail-dragging={gesture.phase==='dragging'||undefined} style={compact?{'--detail-drag':gesture.offset+'px','--gesture-release':gesture.release+'px'}:undefined}>
- {resizeHandle}<div className="detail-header" {...gesture.handlers}><span>{title}</span><button className="icon-button" aria-label="关闭详情" onClick={onClose}><X size={17}/></button></div>{children}
+ {resizeHandle}<div className="detail-header" {...gesture.handlers}><span>{title}</span>{headerActions}<button className="icon-button" aria-label="关闭详情" onClick={onClose}><X size={17}/></button></div>{children}
  </aside>
 }
 

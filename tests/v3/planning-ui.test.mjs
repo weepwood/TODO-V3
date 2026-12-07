@@ -71,7 +71,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError),undefined);
    const taskId=await page.evaluate(()=>window.fixture.taskId);
-   await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
+   await expandSidebarSection(page,'工作台工具');await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
    const activity=page.getByRole('region',{name:'活动分析',exact:true});
    assert.equal(await activity.getByRole('button',{name:'检测本地连接',exact:true}).isDisabled(),true);
    await activity.getByRole('button',{name:'上一周期',exact:true}).click();
@@ -88,7 +88,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    try{
     await activityPage.goto('http://127.0.0.1:'+server.address().port+'/?activity=1');
     await activityPage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await activityPage.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
+    await expandSidebarSection(activityPage,'工作台工具');await activityPage.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
     const a=activityPage.getByRole('region',{name:'活动分析',exact:true});
     assert.deepEqual(await activityPage.evaluate(()=>window.fixture.activityCalls),[]);
     await a.getByRole('button',{name:'上一周期',exact:true}).click();
@@ -112,7 +112,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     console.log('V3_ACTIVITYWATCH_PRIVACY_UI_OK '+engine.name());
    }finally{await activityPage.close()}
 
-   await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
+   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
    await month.getByLabel('规划日期').fill('2026-12-06');
    const event=month.locator('[data-planning-event="task:'+taskId+'"]').first();await event.waitFor();
    const target=month.locator('[data-date="2026-12-07"]').first();await target.waitFor();
@@ -120,14 +120,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const from=await event.boundingBox(),to=await target.boundingBox();assert.ok(from&&to);
    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await page.mouse.move(to.x+to.width/2,to.y+Math.min(36,to.height/2),{steps:18});await page.mouse.up();
    try{await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-07',taskId)}catch(e){console.error('DRAG_DIAGNOSTIC',engine.name(),await page.evaluate(async id=>({row:await window.fixture.app.find(id),alerts:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent),events:[...document.querySelectorAll('[data-planning-event]')].map(e=>[e.dataset.planningEvent,e.className]),target:[...document.querySelectorAll('[data-date="2026-12-07"]')].map(e=>[e.tagName,e.className,e.getBoundingClientRect().toJSON()])}),taskId));throw e}
-   await page.locator('.sidebar').getByRole('button',{name:'四象限',exact:true}).click();const matrix=page.getByRole('region',{name:'四象限',exact:true});await matrix.getByLabel('规划日期').fill('2026-12-07');
+   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'四象限',exact:true}).click();const matrix=page.getByRole('region',{name:'四象限',exact:true});await matrix.getByLabel('规划日期').fill('2026-12-07');
    const card=matrix.locator('[data-board-task="'+taskId+'"]');await card.waitFor();await card.getByRole('combobox',{name:'象限 Calendar drag fixture',exact:true}).click();await page.getByRole('option',{name:'重要不紧急',exact:true}).click();
    await waitForState(page,async id=>{const row=await window.fixture.app.find(id);return row.priority===2&&row.start?.date==='2026-12-08'},taskId);
    const actual=await page.evaluate(id=>window.fixture.app.find(id),taskId);assert.deepEqual(actual.deadline,{kind:'date',date:'2026-12-09'});
    assert.equal(await matrix.getByRole('combobox',{name:'象限 Locked fixture',exact:true}).isDisabled(),true);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,2);
    console.log('V3_PLANNING_POINTER_MATRIX_OK '+engine.name());
-   await page.locator('.sidebar').getByRole('button',{name:'项目时间线',exact:true}).click();
+   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'项目时间线',exact:true}).click();
    const timeline=page.getByRole('region',{name:'项目时间线',exact:true});
    await timeline.getByRole('textbox',{name:'时间线开始日期'}).fill('2026-12-06');
    const bar=timeline.locator('[data-timeline-bar="'+taskId+'"]');await bar.waitFor();
@@ -194,7 +194,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const saved=await page.evaluate(id=>window.fixture.app.find(id),taskId);
    assert.deepEqual(saved.start,before.start);assert.deepEqual(saved.deadline,before.deadline);assert.equal(saved.durationMinutes,before.durationMinutes);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,4);
-   await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
    const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
    await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
@@ -210,7 +210,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    assert.deepEqual(await inspector.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['notes','checklist','plan','organization','children','relations','resources','activity']);
    await inspector.getByRole('combobox',{name:'优先级',exact:true}).waitFor();
    assert.equal(await inspector.getByRole('combobox',{name:'优先级',exact:true}).evaluate(el=>el.tagName),'BUTTON');
-   assert.equal(await inspector.locator('.detail-actions').getByRole('button',{name:'保存模板',exact:true}).count(),1);
+   assert.equal(await page.locator('aside.details').getByRole('button',{name:'详情操作',exact:true}).count(),1);
    console.log('V3_ORIGINAL_DETAIL_LAYOUT_OK '+engine.name());
    const checks=page.locator('[data-detail-section=checklist]');
    const expand=checks.getByRole('button',{name:'展开检查清单',exact:true});
@@ -225,11 +225,11 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const ordered=await page.evaluate(()=>window.fixture.app.listChildren(window.fixture.futureId,'checklist',500));
    assert.equal(ordered.length,125);assert.equal(ordered[98].revision,'1');assert.equal(ordered[101].revision,'1');assert.equal(ordered[99].done,true);assert.equal(ordered[100].done,false);
    console.log('V3_CHECKLIST_CROSS_PAGE_UI_OK '+engine.name());
-   await page.getByRole('button',{name:'保存模板',exact:true}).click();
+   await page.getByRole('button',{name:'详情操作',exact:true}).click();await page.getByRole('menuitem',{name:'保存模板',exact:true}).click();
    await page.getByText('模板最多支持40个检查项，不能保存不完整的检查清单',{exact:true}).waitFor();
    assert.equal((await page.evaluate(()=>window.fixture.app.listCatalog('template'))).length,0);
    await page.locator('.task-body').filter({hasText:'Calendar drag fixture'}).click();
-   await page.getByRole('button',{name:'保存模板',exact:true}).click();
+   await page.getByRole('button',{name:'详情操作',exact:true}).click();await page.getByRole('menuitem',{name:'保存模板',exact:true}).click();
    await waitForState(page,async()=>{const rows=await window.fixture.app.listCatalog('template');return rows.length===1&&rows[0].title==='Calendar drag fixture'});
    await page.getByRole('button',{name:'任务操作 Locked fixture',exact:true}).click();
    await page.getByText('保存为模板',{exact:true}).click();
@@ -277,7 +277,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     console.log('V3_TASK_BULK_ATOMIC_UI_OK '+engine.name());
     await bulkPage.locator('.sidebar').getByRole('button',{name:'所有任务',exact:true}).click();
     await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
-    await bulkPage.getByLabel('搜索任务',{exact:true}).fill('Locked');
+    await bulkPage.getByRole('button',{name:'筛选任务',exact:true}).click();await bulkPage.getByLabel('搜索任务',{exact:true}).fill('Locked');
     await bulkPage.getByRole('combobox',{name:'优先级筛选',exact:true}).click();
     await bulkPage.getByRole('option',{name:'高优先级',exact:true}).click();
     await bulkPage.getByRole('button',{name:'搜索',exact:true}).click();
@@ -286,7 +286,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await saveDialog.getByLabel('保存筛选名称').fill('Locked high priority');
     await saveDialog.getByRole('button',{name:'保存智能清单',exact:true}).click();
     await waitForState(bulkPage,async()=>{const rows=await window.fixture.app.listCatalog('smart-list');return rows.some(r=>r.name==='Locked high priority'&&r.filter.text==='Locked'&&r.filter.priority===3)});
-    await bulkPage.locator('.sidebar').getByRole('button',{name:'Locked high priority',exact:true}).click();
+    await expandSidebarSection(bulkPage,'智能清单');await bulkPage.locator('.sidebar').getByRole('button',{name:'Locked high priority',exact:true}).click();
     await bulkPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
     assert.equal(await bulkPage.locator('.task-body').count(),1);
     console.log('V3_SAVE_FILTER_UI_OK '+engine.name());
@@ -427,7 +427,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await orgPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await orgPage.evaluate(()=>window.fixtureError),undefined);
     await orgPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
     await orgPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
-    await orgPage.getByRole('button',{name:'跨清单组织任务',exact:true}).click();
+    await expandSidebarSection(orgPage,'工作台工具');await orgPage.getByRole('button',{name:'跨清单组织任务',exact:true}).click();
     const dialog=orgPage.getByRole('dialog',{name:'跨清单组织任务'});await dialog.getByLabel('搜索组织任务').fill('Organization page');
     await dialog.getByRole('checkbox',{name:'选择组织 Organization page 00',exact:true}).check();
     await dialog.getByRole('button',{name:'下一页',exact:true}).click();
@@ -475,12 +475,12 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      await stylePage.getByRole('button',{name:'新建分类',exact:true}).click();
      await stylePage.getByRole('menuitem',{name:'新建'+label,exact:true}).click();
      const create=stylePage.getByRole('dialog',{name:'新建'+label});
-     await create.getByLabel('分类名称').fill(name);
+     await create.getByLabel('分类名称').fill(name);await create.getByRole('button',{name:'图标与颜色',exact:true}).click();
      await create.getByRole('button',{name:'颜色',exact:true}).click();
      await stylePage.getByRole('button',{name:color,exact:true}).click();
      await create.getByRole('button',{name:'保存分类'}).click();
      await waitForState(stylePage,async ({kind,name,color})=>(await window.fixture.app.listCatalog(kind)).some(r=>r.name===name&&r.color===color),{kind,name,color});
-     await stylePage.getByRole('button',{name:label+'操作 '+name,exact:true}).click();
+     if(kind==='tag')await expandSidebarSection(stylePage,'标签');await stylePage.getByRole('button',{name:label+'操作 '+name,exact:true}).click();
      await stylePage.getByRole('menuitem',{name:label+'外观',exact:true}).click();
      const edit=stylePage.getByRole('dialog',{name:label+'外观'});
      await edit.getByRole('button',{name:'恢复默认外观',exact:true}).click();
@@ -497,7 +497,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await cyclePage.goto('http://127.0.0.1:'+server.address().port+'/?cycle=1');
     await cyclePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await cyclePage.evaluate(()=>window.fixtureError),undefined);
     await waitForState(cyclePage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),page=await a.modulePage('focus','2026-12-05');return old.status==='finished'&&page.running?.cycle?.phase==='break'});
-    await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(cyclePage,'业务模块');await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const focusPanel=cyclePage.getByRole('region',{name:'专注',exact:true});await focusPanel.getByText('休息中',{exact:true}).waitFor();
     const state=await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return {pending:(await a.syncState()).pendingCount,running:p.running,old:await a.find(window.fixture.cycleId)}});
     assert.equal(state.pending,1);assert.equal(state.running.cycle.round,1);assert.equal(state.running.targetMinutes,1);assert.equal(Date.parse(state.old.endedAt)-Date.parse(state.old.startedAt),60000);
@@ -511,14 +511,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await waitForState(boundPage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId);return old?.status==='finished'&&old.habitCredit?.minutes===1});
     const saved=await boundPage.evaluate(async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),checkin=await a.find(old.habitCredit.checkinId),p=await a.modulePage('focus',old.habitCredit.day);return {old,checkin,running:p.running,pending:(await a.syncState()).pendingCount}});
     assert.equal(saved.checkin.amount,1);assert.equal(saved.checkin.journal.entries[0].source,saved.old.id);assert.equal(saved.running.cycle.phase,'break');assert.deepEqual(saved.running.habitBinding,saved.old.habitBinding);assert.equal(saved.pending,1);
-    await boundPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(boundPage,'业务模块');await boundPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     await boundPage.getByRole('region',{name:'专注',exact:true}).getByText('休息中',{exact:true}).waitFor();
     console.log('V3_FOCUS_CYCLE_HABIT_HOST_UI_OK '+engine.name());
    }finally{await boundPage.close()}
    const bindPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});bindPage.setDefaultTimeout(10000);
    try{
     await bindPage.goto('http://127.0.0.1:'+server.address().port+'/?bindCycle=1');await bindPage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await bindPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(bindPage,'业务模块');await bindPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const panel=bindPage.getByRole('region',{name:'专注',exact:true});
     await panel.getByRole('combobox',{name:'专注计时模式',exact:true}).click();await bindPage.getByRole('option',{name:'连续番茄周期',exact:true}).click();
     await panel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
@@ -536,7 +536,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    try{
     await queuePage.goto('http://127.0.0.1:'+server.address().port+'/?queue=1');
     await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(queuePage,'业务模块');await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Future fixture','Locked fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await queuePage.getByRole('option',{name:title,exact:true}).click();
@@ -549,7 +549,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await waitForState(queuePage,async()=>{const {app,queueTimerId,futureId}=window.fixture;return (await app.find(queueTimerId)).status==='finished'&&(await app.modulePage('focus','2026-12-05')).running?.taskId===futureId});
     assert.equal((await queuePage.evaluate(()=>window.fixture.app.syncState())).pendingCount,1);
     await queuePage.reload();await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(queuePage,'业务模块');await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const recovered=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await recovered.locator('summary').click();
     await recovered.getByText('Future fixture',{exact:true}).waitFor();await recovered.getByText('Locked fixture',{exact:true}).waitFor();
     await recovered.getByText('当前计时尚未同步确认，暂不可原子切换任务。',{exact:true}).waitFor();
@@ -561,7 +561,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await autoQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?autoQueue=1');
     await autoQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);
     assert.equal(await autoQueuePage.evaluate(()=>window.fixtureError),undefined);
-    await autoQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(autoQueuePage,'业务模块');await autoQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=autoQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await autoQueuePage.getByRole('option',{name:title,exact:true}).click();
@@ -589,7 +589,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    try{
     await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1');
     await boundQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await boundQueuePage.evaluate(()=>window.fixtureError),undefined);
-    await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(boundQueuePage,'业务模块');await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=boundQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await boundQueuePage.getByRole('option',{name:title,exact:true}).click();
@@ -617,7 +617,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await inspector.getByRole('button',{name:'计划日期',exact:true}).click();
     const picker=detailPage.getByRole('dialog',{name:'计划日期选择器',exact:true});await picker.getByText('手动输入日期',{exact:true}).click();
     await picker.getByLabel('计划日期直接输入').fill('2026-12-08');await picker.getByRole('button',{name:'应用',exact:true}).click();await picker.getByRole('button',{name:'确定',exact:true}).click();
-    await inspector.getByRole('textbox',{name:'计划时间',exact:true}).fill('10:30');await inspector.getByRole('textbox',{name:'计划时间',exact:true}).press('Enter');
+    await inspector.getByRole('button',{name:'展开时间、提醒与计划',exact:true}).click();await inspector.getByRole('textbox',{name:'计划时间',exact:true}).fill('10:30');await inspector.getByRole('textbox',{name:'计划时间',exact:true}).press('Enter');
     await inspector.getByRole('button',{name:'截止日期',exact:true}).click();
     const deadline=detailPage.getByRole('dialog',{name:'截止日期设置',exact:true});
     await deadline.getByText('手动输入日期',{exact:true}).click();await deadline.getByLabel('截止日期直接输入').fill('2026-12-10');await deadline.getByRole('button',{name:'应用',exact:true}).click();
@@ -651,7 +651,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const recoveryPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});recoveryPage.setDefaultTimeout(10000);
    try{
     await recoveryPage.goto('http://127.0.0.1:'+server.address().port+'/?recovery=1');await recoveryPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await recoveryPage.evaluate(()=>window.fixtureError),undefined);
-    await recoveryPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await expandSidebarSection(recoveryPage,'业务模块');await recoveryPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const history=recoveryPage.locator('.queue-history');await history.locator('summary').first().click();
     await history.getByText('连续会话历史 · 1 次',{exact:true}).waitFor();await history.locator('details.focus-history-day > summary').click();
     await history.getByRole('button',{name:'重新规划未完成专注',exact:true}).click();
@@ -675,3 +675,8 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
 
+
+async function expandSidebarSection(page,name){
+ const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
+ if(await button.getAttribute('aria-expanded')==='false')await button.click();
+}
