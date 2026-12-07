@@ -1,3 +1,4 @@
+import {NavigationIndicator} from '../design-system/NavigationIndicator.jsx';
 import React from 'react';
 import {Inbox,Plus,X,Folder,Tag,Copy,ChevronRight,Filter,Workflow,FileText,Target,Activity} from 'lucide-react';
 import {Disclosure} from '../design-system/Disclosure.jsx';
@@ -14,8 +15,8 @@ export function SidebarSection({id,title,open,toggle,bindings={},actions=null,em
   <button type="button" className="sidebar-section-toggle" {...bindings} aria-expanded={open} aria-controls={contentId} onClick={toggle} title="点击展开或收起，长按拖动排序；Alt+方向键移动"><ChevronRight className="disclosure-chevron" size={13}/><span>{title}</span></button>{actions}
  </div><Disclosure open={open} id={contentId}><div className="sidebar-section-content">{children}</div></Disclosure></>;
 }
-export function SidebarFrame({hiddenDesktop=false,sidebar=false,setSidebar,layout,children,footer}){
- return <aside inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}><div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
+export function SidebarFrame({hiddenDesktop=false,sidebar=false,setSidebar,layout,children,footer,continuous=false}){
+ return <aside inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}>{continuous&&<NavigationIndicator kind="sidebar"/>}<div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
  {children}
  <div className="sidebar-bottom">{footer}</div><PanelHandle kind="sidebar" value={layout.size.sidebar} onChange={v=>layout.change('sidebar',v)}/></aside>;
 }
@@ -49,7 +50,7 @@ export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOp
  if(inboxPrimary){const i=sections.findIndex(r=>r.id==='smart'),j=sections.findIndex(r=>r.id==='lists');if(i>=0&&i<j){const [item]=sections.splice(i,1);sections.splice(j,0,item)}}
  if(source){for(const part of source.extraSections)add(part.id,part.title,part.content,part.actions)}
  else if(['workflow','report','goals','activity'].some(showWorkspaceTool))add('tools','工作台工具',<nav aria-label="工作台工具">{rows('tools',[['workflow','自动化工作台',Workflow],['report','回顾报告',FileText],['goals','目标管理',Target],['activity','活动分析',Activity]].filter(([key])=>showWorkspaceTool(key)).map(([key,label,Icon])=>({id:key,label,render:()=> <button type="button" aria-label={'打开'+label} aria-current={module===key?'page':undefined} className={'nav-row '+(module===key?'active':'')} onClick={()=>onOpenWorkspace(key)}><Icon size={16}/><span>{label}</span></button>})))}</nav>);
- return <SidebarFrame hiddenDesktop={hiddenDesktop} sidebar={sidebar} setSidebar={setSidebar} layout={layout} footer={source?source.footer:<><SidebarRow label="任务模板" icon={Copy} count={data.templates.length} onClick={()=>setDialog('templates')}/><small>{uid?'云端账号空间':'本地访客空间'} · v{pkg.version}</small></>}>
+ return <SidebarFrame continuous={!!source} hiddenDesktop={hiddenDesktop} sidebar={sidebar} setSidebar={setSidebar} layout={layout} footer={source?source.footer:<><SidebarRow label="任务模板" icon={Copy} count={data.templates.length} onClick={()=>setDialog('templates')}/><small>{uid?'云端账号空间':'本地访客空间'} · v{pkg.version}</small></>}>
  <SidebarSortable items={sections} scope="sections" order={sidebarOrder} onOrder={setSidebarOrder} section className="sidebar-sections"/>
  </SidebarFrame>;
 }

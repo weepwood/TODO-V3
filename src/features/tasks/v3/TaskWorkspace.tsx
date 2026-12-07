@@ -660,7 +660,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   };
   window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
  },[onRailTool,shortcuts]);
- const navArgs={modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
+ const navArgs={continuous:true,modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
  const folders=(snapshot?.folders??[]).filter((r):r is CatalogRow=>r.kind==='folder'),tags=(snapshot?.tags??[]).filter((r):r is CatalogRow=>r.kind==='tag');
  const rowTagMap=useMemo(()=>new Map((snapshot?.rowTags??[]).map(t=>[t.id,t])),[snapshot?.rowTags]);
  const activeTasks=!planning&&!smart&&!module&&!goals&&!report&&!workflow&&!activity;

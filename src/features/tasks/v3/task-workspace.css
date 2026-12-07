@@ -475,3 +475,22 @@
  .v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{background:Highlight;forced-color-adjust:none}
  .v3-shell .continuous-segment[data-selection-ready=true]>button.chosen{color:HighlightText}
 }
+
+/* Shared navigation feedback. Sidebar retains its quiet row surface; only
+   the narrow selection marker moves. Native button feedback is the fallback. */
+.v3-shell:not(.compact-mobile) .rail,
+.v3-shell:not(.compact-mobile) .sidebar{position:relative;isolation:isolate}
+.v3-shell .navigation-indicator{position:absolute;top:0;left:0;pointer-events:none;visibility:hidden}
+.v3-shell [data-navigation-ready=true]>.navigation-indicator{visibility:visible}
+.v3-shell .navigation-indicator-rail{background:var(--active);border-radius:var(--radius-control);z-index:0}
+.v3-shell .rail[data-navigation-ready=true]>button{position:relative;z-index:1}
+.v3-shell .rail[data-navigation-ready=true]>button.active{background:transparent;box-shadow:none}
+.v3-shell .navigation-indicator-sidebar{background:var(--accent);border-radius:10px;z-index:3}
+.v3-shell .sidebar[data-navigation-ready=true] .nav-row[data-view-key].active::before{opacity:0}
+@media(prefers-reduced-motion:no-preference){
+ .v3-shell [data-navigation-ready=true]>.navigation-indicator{transition:transform var(--motion-selection) var(--motion-ease),width var(--motion-selection) var(--motion-ease),height var(--motion-selection) var(--motion-ease)}
+}
+@media(forced-colors:active){
+ .v3-shell .navigation-indicator{background:Highlight;forced-color-adjust:none}
+ .v3-shell .rail[data-navigation-ready=true]>button.active{color:HighlightText}
+}

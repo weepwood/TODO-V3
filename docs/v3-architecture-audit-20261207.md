@@ -256,3 +256,9 @@
 - 增加 V3 useRetainedDialog：业务 payload 在关闭时立即置空，单独保留退出视觉会话，由 Radix Presence onPresented/onExited 驱动卸载，session key 隔离重开草稿；不使用定时器、克隆 DOM 或延迟业务提交。应用到清单分类编辑、任务日期与移动、智能清单保存、分组迁移确认、批量创建及批量属性（日期/移动共享一种组件，共六类 payload）。保留原版本与事务校验、关闭中 inert。修补新建清单仅填写首任务或更改外观时的未保存提醒。跨清单组织弹窗及其他页面仍有条件卸载，留待专项，不宣称全覆盖。
 - 经典/非库分段控件增加 opt-in ContinuousSegment：测量真实选中按钮 bounds，使用共享 motion-selection/ease 令同一个装饰层平移和尺寸过渡；ResizeObserver 只随几何变化工作，原按钮语义与焦点保留，未就绪回退原背景，减少动态效果关闭过渡，高对比主题保留选中语义。V3 统计三个视图、回顾周期/展示模式启用；液态玻璃库原分段控件优先保留。未改全局导航或菜单定位实现。
 - 验证：540/540 常规、TS、契约、生产构建、UI parity 通过；Chromium/WebKit 完整 detail-interaction（含日历、看板、习惯、专注、跨页选择及手机自动保存）、模板与设置目标自动化回归通过。统计专项在1440/390两浏览器测试共享滑块节点、初始与终点几何对齐、动画途中改变目标及 reduced-motion，既有统计/回顾测试通过。模板专项额外实际打开五个弹窗并观测 closed/inert/内容保留/最终卸载，共10组；智能清单和分组迁移退场未单独测量。清单仅首任务草稿拒绝关闭、确认关闭、重新打开重置及原子创建通过。截图检查统计页。隔离本地演示4226已打开。未重新执行完整PG、原生或真实账号验收；UI parity仍15 partial，构建存在大分块警告。V2不变，仅本地提交，不推送部署。
+
+## 主导航与侧栏选中连续性
+
+- V3 桌面普通主题主导航启用单一装饰性背景，侧栏启用单一窄色条指示器；以真实按钮 aria-pressed / aria-current 和实际几何为准，不提前显示尚未提交的数据视图。保留原按钮语义、事件、焦点及静态样式回退。复用 motion-selection/ease；无独立动画循环；液态玻璃主导航与既有手机底栏指示器不替换。
+- 通过 ResizeObserver、受限属性 MutationObserver、Disclosure settled 及 transitionend 更新几何；无唯一可见目标、折叠过渡、拖拽或隐藏导航时停用装饰层，避免穿越不可见分组；不改变拖拽传感器、菜单、数据层。减少动态效果关闭过渡，forced-colors 保留选中反馈。
+- 新增 navigation-continuity-ui.test.mjs 纳入 check-all：Chromium/WebKit 1440/390 四组通过；当前目标对齐、快速重定向、同节点连续反馈、折叠/展开、Alt+方向键重排、隐藏/恢复、移动抽屉、减少动态效果、键盘打开菜单和选择器、Escape 焦点回归。独立桌面截图审阅。TS、契约、540/540常规、生产构建、UI parity、完整 detail-interaction、planning、template-presence、analysis-workspaces 回归通过。菜单现有定位及生命周期本轮验证不改，移动端真实触屏手势、液态玻璃运行态、真实账号/PG/原生仍未专项验收；UI parity 15 partial。隔离演示4227，仅本地提交、不推送部署；V2 不变。
