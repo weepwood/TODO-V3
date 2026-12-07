@@ -46,3 +46,5 @@
 补充：habit-schedule-upgrade.sql 追加可选习惯周期与每日规划版本序列，纳入整批待部署 Epoch2 升级；旧习惯无规则不回填，规划默认不启用。未部署生产。
 
 补充：habit-reminder-upgrade.sql 追加可选习惯提醒时间及严格 revision 命令，纳入统一 Epoch2；不回填旧习惯，不修改历史迁移。投递身份和去重记录仅在设备本机，原生宿主需要同步升级以识别习惯通知。未部署生产。
+
+补充：focus-habit-upgrade.sql 增加可选专注习惯贡献记录与原子 focus.finishHabit 命令，纳入整批 Epoch2。既有专注及打卡不回填。现有客户端须协调升级，未部署生产。

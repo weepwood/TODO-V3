@@ -2480,3 +2480,37 @@ test('habit reminder scanner does not starve later candidates after a failed del
  },e=>errors.push(e),60000);
  try{await completed;assert.deepEqual(delivered,['second']);assert.equal(errors.length,1);assert.match(errors[0],/first reminder failed/)}finally{await service.close()}
 });
+
+test('focus and minute habit credit finish atomically, preserve target and reject stale or duplicate records',()=>use(async(repo,store)=>{
+ const habit={kind:'habit',id:id(18400),workspaceId:w,revision:'1',name:'Reading',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const timer={kind:'focus',id:id(18401),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-05T10:00:00.000Z',endedAt:null,status:'running',clock:{pausedAt:null,pausedMs:120000,changedAt:'2026-12-05T10:04:00.000Z'}};
+ const day='2026-12-05',finish='2026-12-05T10:07:30.000Z',record=id(18402);
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,habit,timer]});
+ const version=(await repo.contentImage()).viewVersion,model=await repo.focusHabitOptions(timer.id,day,version,'Reading');
+ assert.equal(model.fence,true);assert.equal(model.rows[0].checkin,null);assert.equal(model.rows[0].ready,true);
+ const cmd={type:'focus.finishHabit',id:timer.id,baseRevision:'1',endedAt:finish,habitId:habit.id,habitRevision:'1',day,checkinId:record,checkinRevision:null};
+ store.failNext();await assert.rejects(repo.execute(op(18400),cmd,finish,'application',version),/injected/);
+ assert.equal((await repo.find(timer.id)).status,'running');assert.equal(await repo.find(record),undefined);
+ await repo.execute(op(18400),cmd,finish,'application',version);
+ const saved=await repo.find(timer.id),c=await repo.find(record);
+ assert.deepEqual(saved.habitCredit,{habitId:habit.id,checkinId:record,day,minutes:5});assert.equal(c.amount,5);assert.equal(c.targetAtRecord,20);assert.equal(c.targetRevision,'1');
+ assert.equal((await repo.find(task.id)).status,'pending');assert.equal((await repo.syncState()).pendingCount,1);
+ await assert.rejects(repo.execute(op(18401),cmd,finish),/batch participant locked/);
+ store.close();store.reopen();assert.equal((await repo.find(record)).amount,5);
+}));
+test('focus credit verifies existing checkin revision and rejects forged incremental commit',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18410),workspaceId:w,revision:'2',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const t={kind:'focus',id:id(18411),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:'2026-12-05T10:00:00.000Z',endedAt:null,status:'running'};
+ const c={kind:'checkin',id:id(18412),workspaceId:w,revision:'2',habitId:h.id,day:'2026-12-05',amount:8,targetAtRecord:10,targetRevision:'1'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,t,c]});
+ const cmd={type:'focus.finishHabit',id:t.id,baseRevision:'1',endedAt:'2026-12-05T10:03:30.000Z',habitId:h.id,habitRevision:'2',day:c.day,checkinId:c.id,checkinRevision:'2'};
+ await assert.rejects(repo.execute(op(18410),{...cmd,checkinRevision:'1'},at),/habit-checkin-conflict/);
+ await assert.rejects(repo.execute(op(18410),{...cmd,habitRevision:'1'},at),/habit-revision-conflict/);
+ const next={...t,revision:'2',status:'finished',endedAt:cmd.endedAt,habitCredit:{habitId:h.id,checkinId:c.id,day:c.day,minutes:3}};
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[next]}),/invalid atomic focus credit/);
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[next,{...c,revision:'3',amount:99}]}),/invalid atomic focus credit/);
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[next,{...c,revision:'3',amount:11}]});
+ assert.equal((await repo.find(c.id)).targetAtRecord,10);assert.equal((await repo.find(c.id)).amount,11);
+ await repo.execute(op(18410),{type:'habit.correct',id:c.id,baseRevision:'3',amount:4},at);
+ assert.equal((await repo.find(t.id)).habitCredit.minutes,3);
+}));

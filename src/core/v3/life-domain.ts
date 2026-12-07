@@ -1,3 +1,4 @@
+import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
 import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
@@ -104,7 +105,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const finished:FocusRow={...row,status:'finished',endedAt:stamp,...(row.clock?{clock:{...row.clock,pausedAt:null,changedAt:stamp}}:{}),revision:version(row)};
   return next&&c.nextId?ok(finished,{...base,id:c.nextId,kind:'focus',taskId:row.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next),cycle:next}):ok(finished);
  }
- case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.cancel':case 'focus.takeover':{
+ case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.finishHabit':case 'focus.cancel':case 'focus.takeover':{
   if(row?.kind!=='focus')return reject('focus-not-found');
   if(row.revision!==c.baseRevision||row.status!=='running')return conflict('timer-conflict');
   if(c.type==='focus.takeover')return row.ownerDeviceId===device?ok():ok({...row,ownerDeviceId:device,revision:version(row)});
@@ -117,8 +118,18 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
    return ok({...row,clock:{pausedAt:c.type==='focus.pause'?stamp:null,pausedMs:pausedMs+(paused?Date.parse(stamp)-Date.parse(paused):0),changedAt:stamp},revision:version(row)});
   }
   const clock=row.clock?{pausedAt:null,pausedMs:pausedMs+(paused?Date.parse(stamp)-Date.parse(paused):0),changedAt:stamp}:undefined;
-  const result:FocusRow={...row,...(clock?{clock}:{}),status:c.type==='focus.finish'?'finished':'cancelled',endedAt:stamp,revision:version(row)};
-  const ms=focusActiveMs(result);if(c.type==='focus.finish'&&(ms<60000||ms>86400000))return reject('invalid-focus-duration');
+  const result:FocusRow={...row,...(clock?{clock}:{}),status:c.type==='focus.finish'||c.type==='focus.finishHabit'?'finished':'cancelled',endedAt:stamp,revision:version(row)};
+  const ms=focusActiveMs(result);if((c.type==='focus.finish'||c.type==='focus.finishHabit')&&(ms<60000||ms>86400000))return reject('invalid-focus-duration');
+  if(c.type==='focus.finishHabit'){
+   const h=get(c.habitId),existing=get(c.checkinId),record=business('checkin:'+c.habitId+':'+c.day),minutes=Math.floor(ms/60000);
+   if(row.cycle||c.day<shiftDay(row.startedAt.slice(0,10),-1)||c.day>shiftDay(row.startedAt.slice(0,10),1))return reject('invalid-focus-habit-day');
+   if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,c.day))return reject('habit-not-active-minutes');
+   if(h.revision!==c.habitRevision)return conflict('habit-revision-conflict');
+   if(c.checkinRevision===null?(existing!==undefined||record!==undefined):existing?.kind!=='checkin'||existing.id!==record?.id||existing.revision!==c.checkinRevision)return conflict('habit-checkin-conflict');
+   if(existing?.kind==='checkin'&&existing.amount>1000000000-minutes)return reject('habit-quantity-overflow');
+   const credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing)}:{...base,id:c.checkinId,kind:'checkin' as const,habitId:c.habitId,day:c.day,amount:minutes,targetAtRecord:h.target,targetRevision:h.revision};
+   return ok({...result,habitCredit:{habitId:c.habitId,checkinId:c.checkinId,day:c.day,minutes}},credited);
+  }
   return ok(result);
  }
  case 'series.create':case 'series.edit':{

@@ -9,8 +9,8 @@ import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
 const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
-export const commandTargets=(c:Command)=>c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='section.migrateDelete')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:(c.type==='series.advance'||c.type==='focus.advance')&&c.nextId?[c.id,c.nextId]:[c.id];
-export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='focus.advance'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow'||c.type==='section.migrateDelete';
+export const commandTargets=(c:Command)=>c.type==='focus.finishHabit'?[c.id,c.checkinId,c.habitId]:c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='section.migrateDelete')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:(c.type==='series.advance'||c.type==='focus.advance')&&c.nextId?[c.id,c.nextId]:[c.id];
+export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='focus.advance'||c.type==='focus.finishHabit'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow'||c.type==='section.migrateDelete';
 /** Check references and both relation kinds together, including deleted rows.
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
@@ -23,7 +23,11 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  if(row.kind==='field-value'){const f=lookup(row.fieldId);return !kind(row.taskId,'task')||f?.kind!=='field'||f.workspaceId!==row.workspaceId||!validFieldValue(f,row.value)?'invalid-field-reference':null}
  if(row.kind==='series')return !kind(row.listId,'list')?'list-not-found':null;
  if(row.kind==='checkin'){const h=lookup(row.habitId);return h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode==='binary'&&(row.amount>1||row.targetAtRecord!==undefined&&row.targetAtRecord!==1)||row.targetRevision!==undefined&&BigInt(row.targetRevision)>BigInt(h.revision)?'invalid-habit-reference':null}
- if(row.kind==='focus')return row.taskId&&!kind(row.taskId,'task')?'task-not-found':null;
+ if(row.kind==='focus'){
+  if(row.taskId&&!kind(row.taskId,'task'))return 'task-not-found';
+  if(row.habitCredit){const h=lookup(row.habitCredit.habitId),c=lookup(row.habitCredit.checkinId);if(h?.kind!=='habit'||h.workspaceId!==row.workspaceId||h.mode!=='quantity'||h.unit!=='分钟'||c?.kind!=='checkin'||c.workspaceId!==row.workspaceId||c.habitId!==h.id||c.day!==row.habitCredit.day)return 'invalid-focus-habit-reference'}
+  return null;
+ }
  if(row.kind==='redemption')return !kind(row.rewardId,'reward')?'reward-not-found':null;
  if(row.kind==='list')return row.folderId&&!kind(row.folderId,'folder')?'folder-not-found':null;
  if(row.kind==='section')return !kind(row.listId,'list')?'list-not-found':null;

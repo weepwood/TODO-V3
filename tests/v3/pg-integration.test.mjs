@@ -400,6 +400,25 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[0].find(id(18000))).status,'pending');
   await stage(18005,{type:'focus.cancel',id:id(18003),baseRevision:'1',endedAt});
   console.log('V3_FOCUS_QUEUE_SWITCH_OK');
+  const creditHabit=id(18400),creditTimer=id(18401),creditRecord=id(18402);
+  await stage(18400,{type:'habit.create',id:creditHabit,name:'Focus reading',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18401,{type:'focus.start',id:creditTimer,taskId:null,startedAt:'2026-12-05T10:00:00.000Z'});
+  const creditCommand={type:'focus.finishHabit',id:creditTimer,baseRevision:'1',endedAt:'2026-12-05T10:05:30.000Z',habitId:creditHabit,habitRevision:'1',day:'2026-12-05',checkinId:creditRecord,checkinRevision:null};
+  assert.equal((await direct(18402,{...creditCommand,habitRevision:'2'})).reason,'habit-revision-conflict');
+  assert.equal((await repos[0].find(creditTimer)).status,'running');
+  const creditCursor=(await repos[0].status()).cursor;
+  await stage(18403,creditCommand);
+  assert.equal((await transports[0].pull(creditCursor,1)).commits[0].changes.length,2);
+  await engines[1].sync();assert.equal((await repos[1].find(creditRecord)).amount,5);
+  assert.equal((await repos[1].find(creditTimer)).habitCredit.minutes,5);
+  assert.equal((await direct(18404,creditCommand)).reason,'timer-conflict');
+  await stage(18405,{type:'focus.start',id:id(18405),taskId:null,startedAt:'2026-12-05T11:00:00.000Z'});
+  const nextCredit={...creditCommand,id:id(18405),endedAt:'2026-12-05T11:03:59.000Z',checkinRevision:'1'};
+  await stage(18406,nextCredit);
+  assert.equal((await repos[0].find(creditRecord)).amount,8);
+  assert.equal((await repos[0].find(creditRecord)).targetAtRecord,20);
+  console.log('V3_FOCUS_HABIT_CREDIT_OK');
+
 
 
 
@@ -1175,13 +1194,24 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     authoritative=(await remote.bootstrap()).rows;
     assert.equal(authoritative.find(r=>r.kind==='focus'&&r.taskId===fromTemplate.id).status,'cancelled');
     // Remote ownership cannot be bypassed by client clocks or UI state.
+    const readingId=id(18500+n);
+    assert.equal((await remote.push({protocolVersion:1,...remoteScope,operationId:op(18500+n),predecessor:null,command:{type:'habit.create',id:readingId,name:'Reading minutes UI',mode:'quantity',target:20,unit:'分钟'}})).status,'accepted');
+
     const remoteFocus=await remote.push({protocolVersion:1,...remoteScope,operationId:op(n*100+20),predecessor:null,command:{type:'focus.start',id:id(n*100+20),taskId:fromTemplate.id,startedAt:new Date(Date.now()-120000).toISOString()}});
     assert.equal(remoteFocus.status,'accepted');await syncUi();
     await focusPanel.getByRole('button',{name:'接管专注',exact:true}).waitFor();
     assert.equal(await focusPanel.getByRole('button',{name:'结束并保存专注',exact:true}).count(),0);
     page.once('dialog',d=>d.accept());await focusPanel.getByRole('button',{name:'接管专注',exact:true}).click();
-    await focusPanel.getByRole('button',{name:'结束并保存专注',exact:true}).click();await syncUi();
-    authoritative=(await remote.bootstrap()).rows;assert.equal(authoritative.find(r=>r.id===id(n*100+20)).status,'finished');
+    await syncUi();
+    await focusPanel.getByRole('button',{name:'保存专注并计入习惯',exact:true}).click();
+    const creditDialog=page.getByRole('dialog',{name:'专注计入习惯',exact:true});
+    await creditDialog.getByRole('combobox',{name:'选择计时习惯',exact:true}).click();
+    await page.getByRole('option',{name:'Reading minutes UI',exact:true}).click();
+    await creditDialog.getByRole('button',{name:'确认保存并打卡',exact:true}).click();await syncUi();
+    authoritative=(await remote.bootstrap()).rows;
+    const linked=authoritative.find(r=>r.id===id(n*100+20));assert.equal(linked.status,'finished');assert.equal(linked.habitCredit.habitId,readingId);
+    const credited=authoritative.find(r=>r.id===linked.habitCredit.checkinId);assert.equal(credited.amount,linked.habitCredit.minutes);assert.ok(credited.amount>=2);assert.equal(credited.targetAtRecord,20);
+    console.log('V3_FOCUS_HABIT_UI_OK '+engine.name());
     await focusPanel.locator('.focus-history-day .focus-record').first().waitFor();
     assert.ok(await focusPanel.locator('.timer-ring').count());
 

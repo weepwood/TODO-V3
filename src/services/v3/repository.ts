@@ -1,5 +1,5 @@
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
-import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
+import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
@@ -276,7 +276,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
   const queue=[...(c.parentId?[c.parentId]:[]),...c.dependsOn],seen=new Set<EntityId>([c.id]);
   for(let i=0;i<queue.length;i++){const id=queue[i];if(seen.has(id))continue;seen.add(id);const r=await load(id);if(r?.kind==='task')queue.push(...(r.parentId?[r.parentId]:[]),...r.dependsOn)}
  }
- const business=new Map<string,EntityRow>(),k=requestedBusinessKey(c,id=>found.get(id));
+ const business=new Map<string,EntityRow>(),k=c.type==='focus.finishHabit'?'checkin:'+c.habitId+':'+c.day:requestedBusinessKey(c,id=>found.get(id));
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
  if(c.type==='section.delete'||c.type==='section.migrateDelete'){
@@ -497,8 +497,12 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      }
     }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
     if(old)checkImmutable(old,row);
+    if(row.kind==='focus'&&row.habitCredit){
+     const credit=row.habitCredit,record=rows.get(credit.checkinId),prior=await get<EntityRow>(t,key('confirmed:',credit.checkinId));
+     if(old?.kind!=='focus'||old.status!=='running'||record?.kind!=='checkin'||record.amount!==(prior?.kind==='checkin'?prior.amount:0)+credit.minutes)throw Error('invalid atomic focus credit');
+    }
     const context=new Map<EntityId,EntityRow>(rows);
-    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId]:r.kind==='focus'?(r.taskId?[r.taskId]:[]):r.kind==='redemption'?[r.rewardId]:[];
+    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
     const queue=refs(row),seen=new Set<EntityId>([row.id]);
     for(let i=0;i<queue.length;i++){
      const id=queue[i];if(seen.has(id))continue;seen.add(id);
@@ -1349,6 +1353,29 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(records.length>31||new Set(records.map(r=>r.day)).size!==records.length)throw Error('duplicate habit day');
   return {status:'ok' as const,viewVersion:m.viewVersion,habit,month,records};
  });
+ async function focusHabitOptions(focusId:EntityId,day:string,expected:Cursor,text:string,signal?:AbortSignal){
+  uuid(focusId,'entity');counter(expected,'cursor');if(!civilDay(day)||typeof text!=='string'||text.length>200)throw Error('invalid focus habit query');
+  const fence=await read(async t=>{
+   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+   const row=await get<EntityRow>(t,key('view:',focusId));if(row?.kind!=='focus'||row.status!=='running'||row.ownerDeviceId!==device||row.cycle)throw Error('当前计时不可联动习惯');
+   if(day<shiftDay(row.startedAt.slice(0,10),-1)||day>shiftDay(row.startedAt.slice(0,10),1))throw Error('invalid focus habit day');
+   return await t.get(key('tail:',row.id))===undefined&&await t.get(key('batch-lock:',row.id))===undefined;
+  });
+  const rows:{habit:Extract<EntityRow,{kind:'habit'}>;checkin:CheckinRow|null;ready:boolean}[]=[];let scanned=0,matched=0;
+  for await(const h of reportRows('view-kind:habit:',expected)){
+   signal?.throwIfAborted();if(++scanned>10000)throw Error('习惯选择超过10000项预算');if(h.kind!=='habit')throw Error('invalid habit index');
+   if(h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||!h.name.normalize('NFC').toLocaleLowerCase().includes(text.trim().normalize('NFC').toLocaleLowerCase()))continue;
+   matched++;if(rows.length>=100)continue;
+   rows.push(await read(async t=>{
+    if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+    const id=await get<EntityId>(t,'view-business:checkin:'+h.id+':'+day);const checkin=id?await get<EntityRow>(t,key('view:',id)):null;
+    if(id){validateRow(checkin,space);if(checkin.kind!=='checkin'||checkin.habitId!==h.id||checkin.day!==day)throw Error('invalid focus habit checkin')}
+    const ready=await t.get(key('tail:',h.id))===undefined&&await t.get(key('batch-lock:',h.id))===undefined&&(!id||await t.get(key('tail:',id))===undefined&&await t.get(key('batch-lock:',id))===undefined);
+    return {habit:h,checkin:checkin?.kind==='checkin'?checkin:null,ready};
+   }));
+  }
+  signal?.throwIfAborted();await checkReportVersion(expected);return {viewVersion:expected,day,fence,rows,matched};
+ }
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t);
@@ -1566,5 +1593,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
