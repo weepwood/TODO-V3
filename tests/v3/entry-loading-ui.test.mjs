@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtempSync,readFileSync,existsSync,rmSync,statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve,sep,extname} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {gzipSync} from 'node:zlib';
+import {chromium,webkit} from 'playwright';
+
+const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
+const user={id:'30000000-0000-4000-8000-000000090001',aud:'authenticated',role:'authenticated',email:'entry-fixture@example.invalid',app_metadata:{provider:'email',providers:['email']},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
+const workspaceId='10000000-0000-4000-8000-000000090001',listId='40000000-0000-4000-8000-000000090001';
+const token=[Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify({sub:user.id,role:'authenticated',aud:'authenticated',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url'),'fixture'].join('.');
+function measure(dir,manifest,roots){
+ const seen=new Set(),files=new Set();
+ const visit=key=>{if(seen.has(key))return;seen.add(key);const node=manifest[key];assert.ok(node,key);files.add(node.file);for(const dep of node.imports??[])visit(dep)};
+ roots.forEach(visit);
+ const js=[...files].filter(f=>f.endsWith('.js')).map(f=>readFileSync(resolve(dir,f)));
+ return {bytes:js.reduce((n,b)=>n+b.length,0),gzip:js.reduce((n,b)=>n+gzipSync(b).length,0),files:[...files]};
+}
+test('standalone V3 keeps the authenticated workspace outside the login critical path',async()=>{
+ const dir=mkdtempSync(resolve(tmpdir(),'todo-v3-entry-test-'));
+ let server;
+ const json=(res,value,status=200)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value))};
+ let calls=[];
+ try{
+ server=createServer(async(req,res)=>{
+  try{
+   const path=new URL(req.url,'http://127.0.0.1').pathname;
+   if(path==='/auth/v1/settings')return json(res,{external:{github:false,google:false,email:true}});
+   if(path==='/auth/v1/user')return json(res,user);
+   if(path==='/auth/v1/token'&&req.method==='POST'){
+    const chunks=[];for await(const b of req)chunks.push(b);const body=JSON.parse(Buffer.concat(chunks));
+    if(body.email!==user.email||body.password!=='isolated-entry-password')return json(res,{error:'invalid_grant'},400);
+    return json(res,{access_token:token,refresh_token:'fixture-refresh-token',token_type:'bearer',expires_in:3600,user});
+   }
+   if(path.startsWith('/functions/v1/todo-v3-sync/')){
+    if(req.headers.authorization!=='Bearer '+token)return json(res,{error:'fixture token required'},401);
+    const chunks=[];for await(const b of req)chunks.push(b);const body=JSON.parse(Buffer.concat(chunks));const action=path.split('/').at(-1);calls.push(action);
+    if(action==='epoch2-connect-account')return json(res,{protocolVersion:1,workspaceId,deviceId:body.deviceId,generation:'1',owner:user.id});
+    if(action==='epoch2-bootstrap-page')return json(res,{status:'ok',workspaceId,cursor:'0',rows:[{kind:'list',id:listId,workspaceId,revision:'1',name:'Entry fixture inbox',folderId:null}],next:null});
+    if(action==='epoch2-pull')return json(res,{status:'ok',head:'0',commits:[]});
+    if(action==='epoch2-ack')return json(res,{});
+    return json(res,{error:'unsupported isolated fixture route'},400);
+   }
+   const file=resolve(dir,path.slice(1)||'index.html');if(!file.startsWith(dir+sep)||!existsSync(file)||!statSync(file).isFile()){res.writeHead(404);res.end();return}
+   res.writeHead(200,{'content-type':mime[extname(file)]??'application/octet-stream','cache-control':'no-store'});res.end(readFileSync(file));
+  }catch{res.writeHead(500);res.end()}
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ execFileSync(process.execPath,['node_modules/vite/bin/vite.js','build','--outDir',dir,'--manifest','--emptyOutDir'],{stdio:'pipe',timeout:120000,env:{...process.env,VITE_TODO_V3_HOST:'1',VITE_TODO_V3_PREVIEW:'0',VITE_TODO_UI_RECOVERY:'0',VITE_SUPABASE_URL:origin,VITE_SUPABASE_PUBLISHABLE_KEY:'synthetic-entry-key'}});
+ const m=JSON.parse(readFileSync(resolve(dir,'.vite/manifest.json')));
+ const root='index.html',account=Object.keys(m).find(k=>m[k].name==='AccountRoot'&&m[k].file.endsWith('.js')),host=Object.keys(m).find(k=>m[k].name==='AuthenticatedHost'&&m[k].file.endsWith('.js'));
+ assert.ok(m[root]?.isEntry&&account&&host);
+ const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]);
+ assert.ok(!gate.files.includes(m[host].file),'authenticated host is a static dependency of login');
+ assert.ok(entry.bytes<=350000&&entry.gzip<=110000,JSON.stringify(entry));
+ assert.ok(gate.bytes<=750000&&gate.gzip<=220000,JSON.stringify(gate));
+ console.log('V3_ENTRY_BUDGET_OK',JSON.stringify({entry:entry.bytes,entryGzip:entry.gzip,gate:gate.bytes,gateGzip:gate.gzip}));
+ for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();
+ try{
+  // Offline precaching deliberately remains separate from page module loading.
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
+  await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  const p=await context.newPage();p.setDefaultTimeout(15000);const requests=new Set();p.on('request',r=>requests.add(new URL(r.url()).pathname.slice(1)));
+  calls=[];
+  await p.goto(origin);await p.getByRole('heading',{name:'V3 数据工作空间',exact:true}).waitFor();await p.getByLabel('邮箱',{exact:true}).waitFor();
+  assert.equal(requests.has(m[host].file),false);assert.equal(calls.length,0);
+  await p.getByLabel('邮箱',{exact:true}).fill(user.email);await p.getByLabel('密码',{exact:true}).fill('isolated-entry-password');await p.getByRole('button',{name:'登录',exact:true}).click();
+  await p.getByRole('button',{name:'账号与同步',exact:true}).waitFor();
+  await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).waitFor();
+  assert.ok(requests.has(m[host].file));assert.ok(calls.includes('epoch2-connect-account')&&calls.includes('epoch2-bootstrap-page'));
+  assert.equal(await p.locator('.app.v2').count(),0);
+  await p.getByRole('button',{name:'账号与同步',exact:true}).click();await p.getByRole('menuitem',{name:'外观',exact:true}).click();await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor();
+  await context.close();console.log('V3_ENTRY_AUTH_BOUNDARY_OK',engine.name());
+ }finally{await browser.close()}
+ }
+ }finally{if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true})}
+});

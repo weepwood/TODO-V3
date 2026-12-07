@@ -7,7 +7,12 @@ process.env.VITE_TODO_V3_HOST ??= '1';
 process.env.VITE_TODO_V3_PREVIEW ??= '0';
 // Radix modal primitives must share focus and dismissal registries even
 // when the locked Select transitives differ from the other components.
-export default defineConfig({server:{host:'127.0.0.1',port:4198,strictPort:true},preview:{host:'127.0.0.1',port:4198,strictPort:true},resolve:{dedupe:['@radix-ui/react-dismissable-layer','@radix-ui/react-focus-scope','@radix-ui/react-focus-guards']},plugins:[react(),{name:'todo-isolated-audit-fixtures',apply:'serve',configureServer(server){
+export default defineConfig({server:{host:'127.0.0.1',port:4198,strictPort:true},preview:{host:'127.0.0.1',port:4198,strictPort:true},resolve:{dedupe:['@radix-ui/react-dismissable-layer','@radix-ui/react-focus-scope','@radix-ui/react-focus-guards']},plugins:[{name:'todo-v3-standalone-entry',transformIndexHtml:{order:'pre',handler(html,ctx){
+ if(process.env.VITE_TODO_V3_HOST!=='1'||process.env.VITE_TODO_UI_RECOVERY==='1'||!ctx.path.endsWith('/index.html')&&ctx.path!=='/')return html;
+ const entry='src="/src/main.jsx"';
+ if(!html.includes(entry))throw Error('V3 HTML entry contract changed');
+ return html.replace(entry,'src="/src/v3-entry.jsx"');
+}}},react(),{name:'todo-isolated-audit-fixtures',apply:'serve',configureServer(server){
  if(process.env.VITE_TODO_IDB_PILOT!=='1')return;
  server.middlewares.use('/audit-legacy-sw.js',(_req,res)=>{res.setHeader('Content-Type','application/javascript');res.setHeader('Cache-Control','no-store');res.end(readFileSync(new URL('./e2e/fixtures/audit-legacy-sw.js',import.meta.url)))});
  server.middlewares.use('/final-audit-probe',(_req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Audit</title>')});
