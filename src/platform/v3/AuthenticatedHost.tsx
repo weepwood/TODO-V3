@@ -1,6 +1,6 @@
 import {Menu} from '../../ui.jsx';
-import {MoreHorizontal} from 'lucide-react';
-import {useEffect,useRef,useState,useCallback,useMemo,lazy,Suspense} from 'react';
+import {UserRound} from 'lucide-react';
+import {useEffect,useRef,useState,useCallback,useMemo} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {cloud} from '../../cloud.jsx';
 import {CLOUD_URL,CLOUD_KEY} from '../../cloud-config.js';
@@ -15,8 +15,7 @@ import {DeviceManager} from './DeviceManager.tsx';
 import {QuickCapture} from './QuickCapture.tsx';
 import {PlatformTools} from './PlatformTools.tsx';
 import {useAppearance} from '../../appearance.jsx';
-import {WorkspaceLoadBoundary} from '../../features/tasks/v3/WorkspaceLoadBoundary.tsx';
-const V3WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.tsx').then(m=>({default:m.V3WorkspaceSettings})));
+import {V3WorkspaceSettings} from './WorkspaceSettingsShell.tsx';
 import {SHORTCUT_KEY,loadShortcuts,validBinding,SHORTCUTS,defaults} from '../../core/shortcuts.js';
 import {GlisseContext,useGlisseRuntime} from '../../design-system/glisse-runtime.jsx';
 import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
@@ -98,11 +97,11 @@ export default function AuthenticatedHost({owner}:{owner:string}){
   {error&&<section className="account-gate"><p role="alert">{error}</p><button className="primary" disabled={closing} onClick={()=>setAttempt(n=>n+1)}>重新打开</button></section>}
   {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace key={owner} app={session.app} activityScope={owner} activityPort={desktopNative?{connect:()=>invoke('native_activitywatch_status'),load:args=>{if(args.consent!==true||args.includeWeb!==false)throw Error('活动读取未授权或范围不允许');return invoke('native_activitywatch_report',{...args,includeWeb:false})}}:undefined} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
    onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):openSettings()}
-   headerActions={<><span className="v3-sync-label" role="status" title={sync.message??undefined}>{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}</span><Menu trigger={<button className="icon-button" aria-label="账号与同步" title="账号与同步"><MoreHorizontal size={19}/></button>} items={[{label:'重试同步',run:()=>retryRef.current?.(),disabled:closing},{label:'设备管理',run:()=>setDevices(true),disabled:closing},{label:'外观',run:()=>openSettings('appearance'),disabled:closing},{label:'快捷录入',run:()=>setCaptureSignal(n=>n+1),disabled:closing},{label:'通知与 CLI',run:()=>setNotificationsSignal(n=>n+1),disabled:closing},{label:'退出登录',danger:true,run:()=>void logout(),disabled:closing}]} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined}/></>}
+   headerActions={<><span className="v3-sync-label" role="status" title={sync.message??undefined}>{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}</span><Menu trigger={<button className="v3-account-entry" aria-label="账号与同步" title="账号与同步"><UserRound size={18}/><span>账号</span></button>} items={[{label:'重试同步',run:()=>retryRef.current?.(),disabled:closing},{label:'设备管理',run:()=>setDevices(true),disabled:closing},{label:'外观',run:()=>openSettings('appearance'),disabled:closing},{label:'快捷录入',run:()=>setCaptureSignal(n=>n+1),disabled:closing},{label:'通知与 CLI',run:()=>setNotificationsSignal(n=>n+1),disabled:closing},{label:'退出登录',danger:true,run:()=>void logout(),disabled:closing}]} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined}/></>}
    hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture hideTrigger host={session} openSignal={captureSignal} preferences={uiPreferences}/><PlatformTools hideTrigger host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}
- {session&&settingsRequested&&<WorkspaceLoadBoundary title="设置" onBack={()=>setSettingsOpen(false)} fallback={settingsOpen&&!closing?<Modal open onClose={()=>setSettingsOpen(false)} title="设置暂不可用" description="请先保存其他编辑，再刷新页面重新加载设置。" onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><button className="secondary" onClick={()=>setSettingsOpen(false)}>关闭设置</button></Modal>:null}><Suspense fallback={settingsOpen&&!closing?<Modal open title="正在加载设置" onClose={()=>setSettingsOpen(false)} description="首次打开时加载设置模块。" onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><p role="status">正在加载…</p></Modal>:null}><V3WorkspaceSettings open={settingsOpen&&!closing} initialSection={settingsSection} onClose={()=>setSettingsOpen(false)} app={session.app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={saveShortcuts} preferences={uiPreferences}
+ {session&&settingsRequested&&<V3WorkspaceSettings open={settingsOpen&&!closing} initialSection={settingsSection} onClose={()=>setSettingsOpen(false)} app={session.app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={saveShortcuts} preferences={uiPreferences}
  account={<><p role="status">同步：{sync.phase}{sync.message?' · '+sync.message:''}</p>{themeError&&<p role="alert">{themeError}</p>}<div className="button-grid"><button className="secondary" onClick={()=>retryRef.current?.()}>重试同步</button><button className="secondary" onClick={()=>handoff(()=>setDevices(true))}>设备管理</button><button className="secondary" onClick={()=>void logout()}>退出登录</button></div></>}
- platform={<><p className="muted">提醒仅在本会话运行期间检查；关闭应用后不保证投递。平台权限与 CLI 授权由现有专用入口管理。</p><button className="secondary" onClick={()=>handoff(()=>setNotificationsSignal(n=>n+1))}>通知与 CLI</button></>}/></Suspense></WorkspaceLoadBoundary>}
+ platform={<><p className="muted">提醒仅在本会话运行期间检查；关闭应用后不保证投递。平台权限与 CLI 授权由现有专用入口管理。</p><button className="secondary" onClick={()=>handoff(()=>setNotificationsSignal(n=>n+1))}>通知与 CLI</button></>}/>}
  </div></GlisseContext.Provider>;
 
 }

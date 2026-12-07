@@ -52,7 +52,11 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const side=p.locator('.sidebar');const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
      await side.getByRole('button',{name:'活动分析',exact:true}).click();const activity=p.getByRole('region',{name:'活动分析',exact:true});
      await activity.getByRole('button',{name:'查看合成示例',exact:true}).click();await activity.getByRole('heading',{name:'软件排行',exact:true}).waitFor();
-     assert.ok([...requested].some(f=>f.includes('ActivityWorkspace-')));assert.deepEqual(errors,[]);
+     assert.ok([...requested].some(f=>f.includes('ActivityWorkspace-')));
+     await p.getByRole('button',{name:'设置',exact:true}).click();await settings.getByRole('navigation',{name:'设置分类'}).waitFor();
+     assert.ok([...requested].some(f=>f.includes('WorkspaceSettings-')));
+     await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
+     assert.deepEqual(errors,[]);
      console.log('V3_DEMO_BUILD_OK',engine.name(),isHosted?'hosted':'local',JSON.stringify({initialRaw:raw,initialGzip:gzip,initialFiles:initial.length}));
      await context.close();
     }

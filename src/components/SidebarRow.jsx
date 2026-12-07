@@ -10,7 +10,7 @@ export function SidebarRow({viewKey,label,icon:Icon,iconList=/** @type {{id?:str
  const editable=!!items?.length;
  return <div className="sidebar-row nav-wrap" data-editable={editable||undefined}>
   <button type="button" data-view-key={viewKey} className={'nav-row '+(active?'active':'')} disabled={disabled} aria-pressed={pressed} aria-current={active?'page':undefined} aria-expanded={expanded} aria-controls={controls} onClick={onClick}>
-   {leading}{iconList?<ListIcon list={iconList} neutral/>:Icon&&<Icon size={16} style={color?{color}:undefined}/>}
+   {leading}{(iconList||Icon)&&<span className="sidebar-row-icon" aria-hidden="true">{iconList?<ListIcon list={iconList} neutral/>:Icon&&<Icon size={16} style={color?{color}:undefined}/>}</span>}
    <span className="sidebar-row-label">{label}</span>
    <span className="sidebar-row-meta">{iconList&&<i className="sidebar-color-dot" style={{backgroundColor:listColor(iconList)}} title="清单颜色" aria-hidden="true"/>}<small className="sidebar-row-count">{count||''}</small></span>
   </button>

@@ -564,3 +564,38 @@
  :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){min-height:var(--control-touch-height)}
  .v3-shell .v3-series-instance>label{flex:1 1 140px}
 }
+
+/* Common icon/label centerlines. Scope to controls; do not change chart,
+   checklist or multi-line task text baselines. */
+.v3-shell .sidebar .nav-row>.sidebar-row-icon{display:inline-grid;place-items:center;flex:0 0 18px;width:18px;height:18px;line-height:1}
+.v3-shell .sidebar .nav-row>.sidebar-row-icon>svg{display:block;flex:none;width:16px;height:16px}
+.v3-shell .sidebar .nav-row>.sidebar-row-label{line-height:1.35;align-self:center}
+.v3-shell .sidebar .nav-row>.sidebar-row-meta{align-items:center;line-height:1.35}
+.v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action):has(>svg):not(.todo-glass-action){display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
+.v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action)>svg,.v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
+:is(.dialog,.dropdown,.smart-select-content) :is(.menu-action,.smart-select-item)>svg{flex-shrink:0}
+.v3-shell .toolbar .v3-settings-entry{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none;min-height:var(--control-height);padding:0 10px;border-radius:var(--radius-control);font-size:var(--control-font);line-height:1.35;color:var(--text);background:var(--action-surface)}
+.v3-shell .toolbar .v3-settings-entry:hover{background:var(--action-hover)}
+.v3-shell .toolbar .v3-settings-entry>span{line-height:1.35}
+.v3-settings-dialog .v3-settings-load{display:grid;place-items:center;min-height:240px;color:var(--muted);padding:24px}
+.v3-shell .toolbar .v3-sync-label{flex:0 0 72px;width:72px;min-width:0}
+@media(max-width:860px){
+ .v3-shell .toolbar .v3-settings-entry{min-height:44px;padding-inline:8px;font-size:13px}
+ .v3-shell .toolbar .v3-sync-label{display:none}
+}
+
+.v3-shell:not(.compact-mobile) .v3-labelled-rail>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:38px;height:48px;min-height:48px;flex-shrink:0;padding:3px 0}
+.v3-shell .v3-labelled-rail .rail-label{font-size:10px;line-height:1.15;white-space:nowrap}
+.v3-shell .v3-life-heading>.v3-refresh-status{margin-inline-start:auto;min-width:0;flex:0 1 60px;white-space:nowrap;font-size:var(--font-caption);color:var(--muted);text-align:end}
+.v3-shell .toolbar .v3-account-entry{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:var(--control-height);padding-inline:8px;border-radius:var(--radius-control);font-size:var(--control-font);line-height:1.35;white-space:nowrap}
+.v3-shell .toolbar .v3-account-entry:hover{background:var(--hover)}
+@media(max-width:860px){.v3-shell .toolbar .v3-account-entry{min-height:44px}}
+@media(max-width:380px){.v3-shell .toolbar .v3-account-entry>span{display:none}}
+/* Keep all critical controls reachable even in a 320px account viewport.
+   The toolbar menu always offers quick capture, including non-task views. */
+@media(max-width:380px){
+ .v3-shell.compact-mobile .toolbar{padding-inline:4px;gap:3px}
+ .v3-shell.compact-mobile .toolbar .toolbar-add{display:none}
+ .v3-shell.compact-mobile .toolbar :is(.breadcrumb,.mobile-toolbar-title){display:none}
+ .v3-shell.compact-mobile .toolbar .v3-account-entry{min-width:44px;padding-inline:4px}
+}

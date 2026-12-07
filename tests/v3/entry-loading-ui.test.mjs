@@ -86,6 +86,8 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await p.route('**/'+optional.PlanningWorkspace,async route=>{requested();await held;await route.continue()});
   await rail.getByRole('button',{name:'日历',exact:true}).click();await started;
   await p.getByText('正在加载月历',{exact:true}).waitFor();
+  await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
+  assert.equal(await rail.getByRole('button',{name:'任务',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await navNode.evaluate(el=>el.isConnected),true);
   await rail.getByRole('button',{name:'任务',exact:true}).click();release();
   await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();
@@ -99,10 +101,25 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await p.getByText('项目时间线暂不可用',{exact:true}).waitFor();
   await p.getByRole('button',{name:'返回任务列表',exact:true}).click();await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();assert.equal(await navNode.evaluate(el=>el.isConnected),true);
   await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('region',{name:'习惯',exact:true}).waitFor();assert.ok(requests.has(optional.BusinessWorkspace));
-  await p.getByRole('button',{name:'账号与同步',exact:true}).click();await p.getByRole('menuitem',{name:'外观',exact:true}).click();await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor();
+  let releaseSettings,settingsRequested;
+  const settingsHeld=new Promise(r=>releaseSettings=r),settingsStarted=new Promise(r=>settingsRequested=r);
+  await p.route('**/'+optional.WorkspaceSettings,async route=>{settingsRequested();await settingsHeld;await route.continue()});
+  await p.getByRole('button',{name:'设置',exact:true}).click();await settingsStarted;
+  const dialog=p.getByRole('dialog',{name:'设置与数据管理',exact:true});await dialog.waitFor();
+  const shell=await dialog.elementHandle();await dialog.getByText('正在加载设置…',{exact:true}).waitFor();releaseSettings();
+  await dialog.getByRole('navigation',{name:'设置分类'}).waitFor();
+  assert.equal(await shell.evaluate(el=>el.isConnected&&el===document.querySelector('.v3-settings-dialog[data-state=open]')),true);
   assert.ok(requests.has(optional.WorkspaceSettings));
   await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
   await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor({state:'hidden'});
+  for(const width of [390,320]){
+   await p.setViewportSize({width,height:844});await p.locator('.compact-mobile').waitFor();
+   const g=await p.locator('.toolbar').evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth,w:innerWidth,doc:document.documentElement.scrollWidth}));
+   assert.ok(g.scroll<=g.client+1&&g.doc<=g.w+1,JSON.stringify(g));
+   await p.getByRole('button',{name:'设置',exact:true}).click();await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('navigation',{name:'设置分类'}).waitFor();
+   await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
+   await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor({state:'hidden'});
+  }
   console.log('V3_OPTIONAL_MODULE_BOUNDARY_OK',engine.name());
   await context.close();console.log('V3_ENTRY_AUTH_BOUNDARY_OK',engine.name());
   // In a separate installed PWA context, even optional modules that have

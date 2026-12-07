@@ -16,7 +16,7 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(10000);
  try{
  await p.goto('http://127.0.0.1:'+server.address().port+'/?settings');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
- const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true}),nav=settings.getByRole('navigation',{name:'设置分类'});await settings.waitFor();
+ const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true}),nav=settings.getByRole('navigation',{name:'设置分类'});await settings.waitFor();await nav.waitFor();
  const category=async(name,id)=>{await nav.getByRole('button',{name,exact:true}).click();await settings.locator('#settings-'+id).waitFor();assert.equal(await settings.locator('.settings-section:visible').count(),1);assert.equal(await nav.getByRole('button',{name,exact:true}).getAttribute('aria-current'),'location')};
  assert.equal(await settings.locator('.settings-section:visible').count(),1);
  assert.equal(await nav.getByRole('button',{name:'外观与布局',exact:true}).getAttribute('aria-current'),'location');

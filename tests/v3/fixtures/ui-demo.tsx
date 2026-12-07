@@ -1,10 +1,10 @@
-import {useMemo,useState,lazy,Suspense} from 'react';
+import {useMemo,useState,useEffect} from 'react';
 import {GlisseContext,useGlisseRuntime} from '../../../src/design-system/glisse-runtime.jsx';
 import {GlisseBackdrop} from '../../../src/design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from '../../../src/components/useCompactLayout.js';
 import {useAppearance} from '../../../src/appearance.jsx';
 import {defaults} from '../../../src/core/shortcuts.js';
-const V3WorkspaceSettings=lazy(()=>import('../../../src/platform/v3/WorkspaceSettings.tsx').then(m=>({default:m.V3WorkspaceSettings})));
+import {V3WorkspaceSettings} from '../../../src/platform/v3/WorkspaceSettingsShell.tsx';
 import type {V3Application} from '../../../src/services/v3/web-session.ts';
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
@@ -44,13 +44,17 @@ const checklist=['检查任务记录','验证索引一致性','记录测试结�
 const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
 function SettingsFixture({app}:{app:V3Application}){
  const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
- const appearance=useAppearance(preferences),[theme,setTheme]=useState('light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(true);
+ const appearance=useAppearance(preferences),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
  const compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
- const changeTheme=(value:string)=>{setTheme(value);document.documentElement.dataset.theme=value==='dark'?'dark':'light'};
- return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={theme}/>}<V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} headerActions={<button onClick={()=>setOpen(true)}>设置</button>}/><Suspense fallback={<p role="status">正在加载设置…</p>}><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>隔离合成账号</p>} platform={<p>隔离测试平台</p>} preferences={preferences}/></Suspense></GlisseContext.Provider>
+ const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches);
+ useEffect(()=>{const media=matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);
+ const effectiveTheme=theme==='system'?(systemDark?'dark':'light'):theme==='dark'?'dark':'light';
+ useEffect(()=>{document.documentElement.dataset.theme=effectiveTheme},[effectiveTheme]);
+ const changeTheme=(value:string)=>{localStorage.setItem('todo-v3-demo-theme:'+owner,value);setTheme(value)};
+ return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}<V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} onSettings={()=>setOpen(true)} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>本地演示，仅保存在当前浏览器，无真实账号或云同步。</p>} platform={<p>演示不连接真实设备或通知服务。</p>} preferences={preferences}/></GlisseContext.Provider>
 }
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
  Object.assign(window,{fixture:{app:session.app,close:session.close}});
- createRoot(document.getElementById('root')!).render(!hosted&&loopback&&new URLSearchParams(location.search).has("settings")?<SettingsFixture app={session.app}/>:<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/>);
+ createRoot(document.getElementById('root')!).render(<SettingsFixture app={session.app}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

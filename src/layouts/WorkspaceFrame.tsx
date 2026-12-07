@@ -31,7 +31,7 @@ export function WorkspaceToolbar({quiet=false,compact,sidebarHidden,toggleSideba
   {!quiet&&<span className="breadcrumb"><span>工作空间</span><ChevronRight size={13}/><strong>{title}</strong></span>}{compact&&!quiet&&<span className="mobile-toolbar-title" aria-hidden="true">{title}</span>}<div className="grow"/>
   {module!=='tasks'&&quickAdd&&<Button variant="ghost" compact className="toolbar-add" icon={Plus} onClick={quickAdd}>新建任务</Button>}
   {compact?<ToolbarMenu onCloseAutoFocus={e=>{if(captureMenuHandoff.current){captureMenuHandoff.current=false;e.preventDefault();quickAdd?.()}}} trigger={<button type="button" className="icon-button" aria-label="工作台操作"><MoreHorizontal size={20}/></button>} items={[
-   ...(module==='tasks'&&quickAdd?[{label:'快速新建任务',run:()=>{captureMenuHandoff.current=true}}]:[]),
+   ...(quickAdd?[{label:'快速新建任务',run:()=>{captureMenuHandoff.current=true}}]:[]),
    ...(!quiet||history?[{label:'撤销',run:history?.undo,disabled:!history?.canUndo},{label:'重做',run:history?.redo,disabled:!history?.canRedo}]:[]),
    {label:detailVisible?'隐藏详情':'显示详情',run:toggleDetail,disabled:!toggleDetail},
    {label:'批量创建任务',run:batchCapture,disabled:!batchCapture}

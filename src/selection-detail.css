@@ -296,3 +296,5 @@ button.custom-field-value{padding:6px 8px;border:var(--control-border);border-ra
 @media(max-width:860px){.task-merge-dialog.task-period-dialog.dialog[data-sheet=true]{width:auto;max-width:none}}
 :is(.v2,.v3-shell) .bulk-selection-scope{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0}
 :is(.v2,.v3-shell) .bulk-selection-scope small{color:var(--muted);overflow-wrap:anywhere}
+:is(.v2,.v3-shell) .sidebar-row-icon{display:inline-grid;place-items:center;flex:0 0 16px;width:16px;height:16px;line-height:1}
+:is(.v2,.v3-shell) .sidebar-row-icon>svg{display:block;flex:none}
