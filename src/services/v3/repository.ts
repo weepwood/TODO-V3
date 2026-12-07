@@ -1,3 +1,4 @@
+import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
 import {planningPrefix,planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {SearchAdaptive} from './search-adaptive.ts';
@@ -143,6 +144,9 @@ async function writeView(t:RecordTransaction,row:EntityRow){
  const priorPlan=old?planningKeys(old):[],nextPlan=planningKeys(row);
  for(const k of priorPlan)if(!nextPlan.includes(k))await t.remove(k);
  for(const k of nextPlan)if(!priorPlan.includes(k))await put(t,k,row.id);
+ const priorStat=old?statisticsRecord(old):null,nextStat=statisticsRecord(row);
+ if(priorStat&&priorStat.key!==nextStat?.key)await t.remove(priorStat.key);
+ if(nextStat&&(!priorStat||priorStat.key!==nextStat.key||canonical(priorStat.value)!==canonical(nextStat.value)))await put(t,nextStat.key,nextStat.value);
  await put(t,key('view:',row.id),row);
 }
 async function removeView(t:RecordTransaction,id:EntityId){
@@ -153,6 +157,7 @@ async function removeView(t:RecordTransaction,id:EntityId){
  const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
  if(old.kind==='task'){const search=searchKey(old),browse=browseKey(old);if(search)await t.remove(search);if(browse)await t.remove(browse)}
  for(const k of planningKeys(old))await t.remove(k);
+ const stat=statisticsRecord(old);if(stat)await t.remove(stat.key);
  await t.remove(key('view:',id));
 }
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
@@ -192,7 +197,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -511,10 +516,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);
+   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);await put(t,statisticsReady,1);
  }
  async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
   const p=await get<unknown>(t,snapshotMeta);
@@ -551,7 +556,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(await readSnapshot(t)||await activeImage(t)===m.snapshotId||await t.get(retiredImageKey)!==undefined||(await t.scan(imagePrefix(m.snapshotId),1)).length)throw Error('snapshot stage already exists');
    const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
    const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};
-   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(t,snapshotMeta,p);return p;
+   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(imageTransaction(t,m.snapshotId),statisticsReady,1);await put(t,snapshotMeta,p);return p;
   });
  };
  const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>writeRaw(async t=>{
@@ -848,6 +853,22 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true;
  });
+ const maintainStatisticsIndex=async()=>{
+  if(await read(t=>t.get(statisticsReady))==='1')return true;
+  return write(async t=>{
+   await meta(t);if(await t.get(statisticsReady)==='1')return true;
+   const raw=await t.get(statisticsProgress),after=raw===undefined?undefined:JSON.parse(raw);
+   if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view:')))throw Error('invalid statistics backfill checkpoint');
+   const page=await t.scan('view:',101,after);
+   for(const [k,body] of page.slice(0,100)){
+    const r:unknown=JSON.parse(body);validateRow(r,space);
+    if(k!==key('view:',r.id))throw Error('invalid statistics backfill row');
+    const fact=statisticsRecord(r);if(fact)await put(t,fact.key,fact.value);
+   }
+   if(page.length<=100){await put(t,statisticsReady,1);await t.remove(statisticsProgress);return true}
+   await put(t,statisticsProgress,page[99][0]);return false;
+  });
+ };
  const maintainPlanningIndex=async()=>{
   if(await read(t=>t.get(planningReady))==='1')return true;
   return write(async t=>{
@@ -1284,14 +1305,37 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
  }
+ // Read bounded compact facts at one logical view version; do not cache
+ // a partially accumulated report or reuse it after changes to the view.
+ async function* statisticsRows<T>(kind:string,expectedVersion:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal){
+  const prefix=statisticsPrefix+kind+':';let after:string|undefined;
+  for(;;){
+   signal?.throwIfAborted();
+   const page=await read(async t=>{
+    if((await meta(t)).viewVersion!==expectedVersion||await t.get(statisticsReady)!=='1')throw Error('view-changed');
+    return t.scan(prefix,201,after);
+   });
+   for(const [k,raw] of page.slice(0,200)){signal?.throwIfAborted();yield parse(k,raw)}
+   if(page.length<=200)break;after=page[199][0];
+  }
+ }
  async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
-  for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
+  signal?.throwIfAborted();
+  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(statisticsReady)==='1'});
+  if(indexed){
+   for await(const fact of statisticsRows('task',expectedVersion,readStatisticsTask,signal))aggregate.task(fact);
+   for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))aggregate.focusFact(fact);
+   for(const prefix of ['view-kind:list:','view-kind:habit:'])for await(const row of reportRows(prefix,expectedVersion)){
+    signal?.throwIfAborted();if(row.kind==='list')aggregate.list(row);else if(row.kind==='habit')aggregate.habit(row);else throw Error('unexpected statistics entity');
+   }
+   for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact);
+  }else for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
    signal?.throwIfAborted();
    switch(row.kind){case 'task':aggregate.task(row);break;case 'focus':aggregate.focus(row);break;case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
   }
   signal?.throwIfAborted();
-  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return aggregate.result(expectedVersion,await wallet(t))});
+  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();return aggregate.result(expectedVersion,await wallet(t))});
  }
  // Complete ranked palette search with bounded memory (top 60 only).
  // Cancellation is checked between reads and within each page. No partial
@@ -2029,5 +2073,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

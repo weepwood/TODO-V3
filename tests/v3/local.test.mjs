@@ -3745,3 +3745,48 @@ test('planning index backfill rolls back and resumes with concurrent edits, wide
   const keys=await store.transact(scoped,'readonly',t=>t.scan('view-plan:task:wide:'));assert.equal(keys.length,1);assert.equal(JSON.parse(keys[0][1]),target.id);
  }finally{store.destroy()}
 });
+
+test('incrementally maintained statistics facts equal full entity oracle through edits and rollback',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const habit={kind:'habit',id:id(26001),workspaceId:w,revision:'1',name:'Water',mode:'quantity',target:8,unit:'cup',archived:false};
+  const tasks=Array.from({length:450},(_,i)=>({...task,id:id(26100+i),title:'统计 '+i,notes:'unneeded notes '.repeat(100),start:i%2?{kind:'date',date:'2026-12-05'}:null,points:i%4,status:i%3===0?'completed':'pending',completedAt:i%3===0?'2026-12-05T10:00:00.000Z':null,updatedAt:i%3===0?'2026-12-05T10:00:00.000Z':at}));
+  const focuses=Array.from({length:230},(_,i)=>({...{kind:'focus',id:id(27000+i),workspaceId:w,revision:'1',taskId:tasks[i].id,ownerDeviceId:d,startedAt:i%2?'2025-01-01T00:00:00.000Z':'2026-12-04T10:00:00.000Z',endedAt:i%2?'2025-01-01T00:30:00.000Z':'2026-12-04T10:30:00.000Z'},status:i%5===0?'cancelled':'finished'}));
+  const checkins=[{kind:'checkin',id:id(28001),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-05',amount:6,targetAtRecord:6,targetRevision:'1'},{kind:'checkin',id:id(28002),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:6}];
+  await repo.bootstrap({...initial,rows:[list,habit,...tasks,...focuses,...checkins]});
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-stat-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const compare=async(today='2026-12-06')=>{const v=await repo.catalogVersion(),actual=await repo.statisticsWorkspace(today,zone,v);assert.deepEqual(actual,await legacy.statisticsWorkspace(today,zone,v));return actual};
+  const first=await compare();assert.equal(first.data.tasks.length,450);assert.deepEqual(first.data.habits[0].days,['2026-12-05']);assert.ok(first.data.forecastSessions.some(s=>s.startedAt.startsWith('2025')));
+  await compare('2026-12-07');
+  const target=tasks[1],req=await repo.execute(op(26001),{type:'task.edit',id:target.id,baseRevision:'1',patch:{title:'乐观修改',notes:'not a statistic'}},at);
+  assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,'乐观修改');
+  await repo.receiveReceipt({...ack(req,'0','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,target.title);
+  const next={...target,revision:'2',status:'completed',completedAt:'2026-12-05T10:00:00.000Z',updatedAt:'2026-12-05T10:00:00.000Z',points:20};
+  store.failNext();await assert.rejects(repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[next]}),/injected/);await compare();
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[next,{...habit,revision:'2',target:6}]});
+  const updated=await compare();assert.equal(updated.data.tasks.find(r=>r.id===target.id).status,'completed');assert.deepEqual(updated.data.habits[0].days,['2026-12-05','2026-12-06']);
+  const scoped=canonical([w,d,'1']),facts=await store.transact(scoped,'readonly',t=>t.scan('view-stat:'));
+  assert.ok(!facts.some(([,raw])=>raw.includes('unneeded notes')));assert.equal(facts.filter(([k])=>k.startsWith('view-stat:focus:')).length,184);
+ }finally{store.destroy()}
+});
+
+test('statistics fact backfill preserves reports and version fencing during incremental upgrade',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),scoped=canonical([w,d,'1']),zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tasks=Array.from({length:250},(_,i)=>({...task,id:id(28100+i),title:'Old '+i}));
+  await repo.bootstrap({...initial,rows:[list,...tasks]});
+  await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-stat:'))await t.remove(k);await t.remove('view-stat-ready')});
+  assert.equal(await repo.maintainStatisticsIndex(),false);
+  const target=tasks[0];await repo.execute(op(26002),{type:'task.edit',id:target.id,baseRevision:'1',patch:{title:'Changed behind anchor'}},at);
+  const v=await repo.catalogVersion(),fallback=await repo.statisticsWorkspace('2026-12-06',zone,v);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainStatisticsIndex(),/injected/);
+  assert.equal(await repo.maintainStatisticsIndex(),false);assert.equal(await repo.maintainStatisticsIndex(),true);
+  assert.deepEqual(await repo.statisticsWorkspace('2026-12-06',zone,v),fallback);
+  assert.equal((await store.transact(scoped,'readonly',t=>t.scan('view-stat:task:'))).length,250);
+  let reads=0;
+  const changing=createV3Repository({transact:async(s,m,fn)=>{const result=await store.transact(s,m,fn);if(m==='readonly'&&++reads===2)await repo.execute(op(26003),{type:'task.edit',id:tasks[1].id,baseRevision:'1',patch:{title:'New view'}},at);return result}},scope);
+  await assert.rejects(changing.statisticsWorkspace('2026-12-06',zone,v),/view-changed/);
+ }finally{store.destroy()}
+});
