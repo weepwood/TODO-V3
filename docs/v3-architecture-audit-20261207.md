@@ -122,3 +122,10 @@
 - SQL新建/升级双库测试：合成3000连续帧，初始未读设备pin floor=0，模拟31天未确认后分批推进1000、1500；新鲜设备ack保护、低floor/倒退ack不续期、正常重复ack续期，休眠设备reset后可恢复而不撤销；有效快照pin至1750，关闭后floor=2000保留1000帧；人为缺口回滚；撤销/低floor快照清理且不影响有效快照；权限与无扩展安装guard通过。首次两个SQL夹具问题（同一表达式内删除和读回的可见性、变量r别名冲突）修正后通过。未测真实pg_cron并发或大规模删除。
 - 真实临时PostgreSQL→HTTP→SQLite专项：设备B一个已接受未确认操作+一个未发送本地任务，模拟31天未确认及连续2001帧（历史填充为合成数据，不是业务吞吐测试）；两批压缩floor=1001；原操作精确幂等重试返回同一回执；关闭重开SQLite，正常同步先恢复快照再发送未提交操作，最终cursor=2002、pending=0、两个任务正确、两份原回执保留、设备仍未撤销且续期。命令 `sh tests/v3/check-postgres.sh --retention-only` 通过；独立快照和大帧PG专项均重跑通过；本地及容量182/182、TS/Deno、架构/UI parity通过。本轮未重跑539常规、完整五设备/UI/PWA综合、Rust、Pages和生产构建（没有应用源码变更）。未连接任何正式Supabase、未运行原生、未修改V2。
 - 后续A04：长期回执/undo/finished/identity保留模型，撤销与硬删除的内容级生命周期、损坏本地暂存修复、维护调度实际部署验收、活跃慢设备和历史字节压力、备份恢复及跨设备安全性。不要仅通过删除身份记录释放空间，否则会破坏幂等和旧操作重试语义。
+
+## A04 第二阶段（部分）：撤销证据只读盘点与摘要反例
+
+- 服务端实际清理修改的工具调用被安全检查拦截，未写入维护SQL或执行删除；本轮转为独立只读诊断，不绕过该限制。新增repository/application的 inspectUndoRetention(limit,after)，每页1..100条历史、返回viewVersion与续页游标、examined/obsolete/protectedCount/unverified/reclaimableBytes。仅当已确认task或task-tombstone的revision严格大于原回执entityRevision且身份/finished证据齐全一致，才计为可回收；不依据乐观视图或客户端时钟；缺失或不一致证据不计收益；无写入。跨页报告需考虑viewVersion变化，不是独立固定快照。
+- SQLite专项：待同步编辑不导致原补丁标记失效；权威确认后才标记；仍可撤销记录、capture状态保留，全部持久KV逐字节不变。10万汉字备注合成记录潜在逻辑JSON减少300008字节；不代表磁盘实际释放。回执不一致归类unverified，收益0。新增两项本地测试通过。
+- 新增只读SQL探针 receipt-fingerprint-probe.sql，纳入新建及升级双库回归。实际PostgreSQL验证JSONB等价的1和1.0产生不同的SHA256(jsonb::text)，键顺序变化则一致。故不采用直接序列化哈希替代原请求；版本化规范编码、碰撞假设与跨版本语义尚需单独验证，原请求/回执/身份不变。
+- 182项既有本地/容量+2新增=184/184通过；TS/Deno、架构/UI parity、临时PG双库及离线恢复专项通过。未重跑常规539、完整PG五设备UI、Rust、Pages、生产构建；未修改服务端schema、未实际清理、未部署、未推送或运行原生，V2保持2762e0d。实际失效撤销补丁回收仍未实施；A04尚未完成。

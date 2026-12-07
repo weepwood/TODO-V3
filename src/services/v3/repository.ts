@@ -1787,6 +1787,30 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(removed){m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m)}
   return {removed,examined,last};
  });
+ // Read-only retention inventory: authoritative revision, not optimistic
+ // view or local clock, determines whether an inverse patch is obsolete.
+ const inspectUndoRetention=(limit=100,after?:Cursor)=>read(async t=>{
+  const m=await meta(t);
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('invalid undo inventory limit');
+  if(after!==undefined)counter(after,'cursor');
+  let examined=0,obsolete=0,protectedCount=0,unverified=0,reclaimableBytes=0,last:Cursor|null=null;
+  for(const [k,raw] of await t.scan('history:',limit,after===undefined?undefined:'history:'+after.padStart(19,'0'))){
+   if(!/^history:[0-9]{19}$/.test(k))throw Error('invalid history sequence');
+   last=counter(BigInt(k.slice(8)).toString(),'cursor');examined++;
+   const h=readHistory(raw);
+   if(h.beforeEdit===null)continue;
+   if(h.outcome!=='confirmed'||h.operation.command.type!=='task.edit'||h.receipt?.status!=='accepted'||h.receipt.entityRevision===null){protectedCount++;continue}
+   const row=await get<EntityRow>(t,key('confirmed:',h.operation.command.id));
+   const receipt=await get<Receipt>(t,key('finished:',h.operation.operationId));
+   if(!row||!receipt||canonical(receipt)!==canonical(h.receipt)||await t.get(key('identity:',h.operation.operationId))===undefined){unverified++;continue}
+   validateRow(row,space);
+   if(row.id!==h.operation.command.id)throw Error('invalid confirmed identity');
+   if((row.kind!=='task'&&row.kind!=='task-tombstone')||BigInt(row.revision)<BigInt(h.receipt.entityRevision)){unverified++;continue}
+   if(BigInt(row.revision)===BigInt(h.receipt.entityRevision)){protectedCount++;continue}
+   obsolete++;reclaimableBytes+=jsonBytes(h.beforeEdit)-jsonBytes(null);
+  }
+  return {viewVersion:m.viewVersion,examined,obsolete,protectedCount,unverified,reclaimableBytes,next:examined===limit?last:null};
+ });
  const prepareUndoEdit=(sequence:Cursor)=>read(async t=>{
   counter(sequence,'cursor');const raw=await t.get('history:'+sequence.padStart(19,'0'));if(raw===undefined)throw Error('history not found');
   const h=readHistory(raw);
@@ -1893,5 +1917,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

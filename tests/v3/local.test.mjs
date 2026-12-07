@@ -3460,3 +3460,41 @@ test('session open opportunistically reclaims at most 400 retired records withou
  await repo.maintainLocalImages();assert.equal(await store.transact(scoped,'readonly',t=>t.get(retiredImageKey)),undefined);
  assert.deepEqual(await repo.list(),initial.rows);
 }));
+
+test('undo retention inventory is read-only, bounded and uses confirmed revision rather than optimistic view',()=>use(async(repo,store)=>{
+ const first=await repo.execute(op(19301),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'First'}},at,'capture');
+ await repo.receiveReceipt(ack(first,'1','2'));
+ const r2={...task,revision:'2',title:'First'};await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[r2]});
+ const second=await repo.execute(op(19302),{type:'task.edit',id:task.id,baseRevision:'2',patch:{title:'Second'}},at);
+ const scoped=canonical([w,d,'1']),raw=()=>store.transact(scoped,'readonly',t=>t.scan(''));
+ let before=await raw(),report=await repo.inspectUndoRetention(1);
+ assert.equal(report.obsolete,0);assert.equal(report.protectedCount,1);assert.equal(report.next,'1');assert.deepEqual(await raw(),before);
+ await repo.receiveReceipt(ack(second,'2','3'));const r3={...r2,revision:'3',title:'Second'};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[r3]});
+ before=await raw();report=await repo.inspectUndoRetention(1);
+ assert.equal(report.obsolete,1);assert.equal(report.reclaimableBytes,JSON.stringify({title:'Task'}).length-4);
+ const page2=await repo.inspectUndoRetention(1,report.next);assert.equal(page2.protectedCount,1);assert.equal(page2.obsolete,0);
+ assert.deepEqual(await raw(),before);
+ assert.equal((await repo.captureStatus(first.operationId)).phase,'confirmed');
+ assert.equal((await repo.prepareUndoEdit('2')).patch.title,'First');
+ await assert.rejects(repo.inspectUndoRetention(101),/invalid undo inventory limit/);
+}));
+
+test('undo inventory quantifies large obsolete patches and protects uncertain receipt evidence',async()=>{
+ const store=sqliteFixture();
+ try{
+  const original={...task,notes:'汉'.repeat(100000)},repo=createV3Repository(store,scope);
+  await repo.bootstrap({...initial,rows:[list,original]});
+  const request=await repo.execute(op(19303),{type:'task.edit',id:task.id,baseRevision:'1',patch:{notes:'new'}},at);
+  const next={...original,revision:'2',notes:'new'};
+  await repo.receiveReceipt(ack(request,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[next]});
+  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...next,revision:'3',title:'changed elsewhere'}]});
+  const r=await repo.inspectUndoRetention();
+  assert.equal(r.obsolete,1);assert.equal(r.reclaimableBytes,new TextEncoder().encode(JSON.stringify({notes:original.notes})).length-4);
+  console.log('V3_UNDO_RETENTION_INVENTORY_BYTES '+r.reclaimableBytes);
+  const scoped=canonical([w,d,'1']);
+  // Synthetic evidence mismatch: read-only inventory must not infer safety.
+  await store.transact(scoped,'readwrite',t=>t.put('finished:'+request.operationId,JSON.stringify(ack(request,'1','1'))));
+  const uncertain=await repo.inspectUndoRetention();assert.equal(uncertain.obsolete,0);assert.equal(uncertain.unverified,1);assert.equal(uncertain.reclaimableBytes,0);
+ }finally{store.destroy()}
+});

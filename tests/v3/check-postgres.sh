@@ -85,6 +85,7 @@ for db in postgres v3_fresh; do
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-byte-budget.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-snapshot.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-retention.sql"
+ PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/receipt-fingerprint-probe.sql"
 done
 if [ "${1:-}" = "--budget-only" ]; then exit 0; fi
 if [ "${1:-}" = "--snapshot-only" ]; then
