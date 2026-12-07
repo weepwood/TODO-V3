@@ -3564,3 +3564,51 @@ test('staging inspection reports stale cursor and mismatched byte and row counts
  });
  before=await raw();r=await repo.inspectStaging();assert.equal(r.fragment.state,'stale');assert.equal(r.snapshot.state,'stale');assert.deepEqual(await raw(),before);
 }));
+
+test('search signatures preserve original full scan results, ranks, paging and dynamic labels',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);
+  const tag={kind:'tag',id:id(19501),workspaceId:w,revision:'1',name:'蓝图 ＡＢＣ'},other={...list,id:id(19502),name:'研究计划'};
+  let seed=82427;const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n};
+  const titles=['中文测试','任务管理','Café','Cafe\u0301','ＡＢＣ XYZ','İstanbul','ΟΣ','😀火车','a-b-c','全角１２３','𠀀𠀁','普通任务','研究图'];
+  const notes=['实验结果','详细备注','Rare needle','蓝图','ﬃ','１２３','𠀀','', '重复'];
+  const rows=[list,tag,other,...Array.from({length:450},(_,i)=>({...task,id:id(19600+i),title:titles[rand(titles.length)],notes:notes[rand(notes.length)],listId:i%3===0?other.id:list.id,tagIds:i%5===0?[tag.id]:[],...(i%7===0?{start:{kind:'date',date:'2026-12-08'}}:{}),...(i%11===0?{status:'completed',completedAt:at}:i%13===0?{status:'deleted',deletedAt:at}:{})}))];
+  await repo.bootstrap({...initial,rows});
+  const legacy=createV3Repository({transact:(scope,mode,fn)=>store.transact(scope,mode,t=>fn({...t,get:k=>k==='view-search-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const all=async(r,text)=>{let token=null,ids=[],examined=0;do{const p=await r.taskPage({kind:'search',text},17,token);assert.equal(p.status,'ok');ids.push(...p.rows.map(r=>r.id));examined+=p.examined;token=p.next}while(token);return {ids,examined}};
+  const queries=['中文','中试','任务','蓝图','研究 abc','café','ABC','xyz','a c','abc','2026-12','１２３','😀','𠀀','ΟΣ','İ','ffi','rare needle','详细备注','不存在zzzz',''];
+  for(const q of queries){const v=await repo.catalogVersion();assert.deepEqual(await all(repo,q),await all(legacy,q),q);assert.deepEqual(await repo.searchCommands(q,'all',[],v),await legacy.searchCommands(q,'all',[],v),q)}
+  // Label update is reflected immediately without touching task signatures.
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...tag,revision:'2',name:'全新标签'}]});
+  assert.deepEqual(await all(repo,'全新标签'),await all(legacy,'全新标签'));
+  assert.ok((await all(repo,'全新标签')).ids.length>0);
+  const target=rows.find(r=>r.kind==='task'&&r.status==='pending');
+  const command={type:'task.edit',id:target.id,baseRevision:target.revision,patch:{title:'罕见关键词'}};
+  const op1=await repo.execute(op(19501),command,at);
+  assert.ok((await all(repo,'罕见关键词')).ids.includes(target.id));
+  await repo.receiveReceipt({...ack(op1,'1','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();
+  assert.deepEqual(await all(repo,'罕见关键词'),await all(legacy,'罕见关键词'));
+  assert.equal((await all(repo,'罕见关键词')).ids.length,0);
+ }finally{store.destroy()}
+});
+
+test('legacy search backfill is bounded, resumable, and maintains changes behind the anchor',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),scoped=canonical([w,d,'1']);
+  const rows=[list,...Array.from({length:450},(_,i)=>({...task,id:id(20200+i),title:'ordinary '+i}))];
+  await repo.bootstrap({...initial,rows});
+  // Emulate pre-index format using only this synthetic fixture.
+  await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-search:'))await t.remove(k);await t.remove('view-search-ready')});
+  assert.equal(await repo.maintainSearchIndex(),false);
+  const first=rows[1];await repo.execute(op(19502),{type:'task.edit',id:first.id,baseRevision:'1',patch:{title:'回填后修改'}},at);
+  store.close();store.reopen();
+  store.failNext();await assert.rejects(repo.maintainSearchIndex(),/injected/);
+  assert.equal(await repo.maintainSearchIndex(),false);
+  assert.equal(await repo.maintainSearchIndex(),true);
+  assert.equal((await repo.searchCommands('回填后修改','task',[],await repo.catalogVersion())).hits[0].entityId,first.id);
+  assert.equal((await store.transact(scoped,'readonly',t=>t.scan('view-search:'))).length,450);
+  assert.equal(await repo.maintainSearchIndex(),true);
+ }finally{store.destroy()}
+});
