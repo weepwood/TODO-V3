@@ -15,15 +15,33 @@ export function FocusHabitFinish({app,row,version,disabled,execute,onDirty}:{app
  useEffect(()=>{if(!draft)return;const abort=new AbortController();setModel(null);setError('');app.focusHabitOptions(row.id,draft.day,version,query,abort.signal).then(v=>{if(!abort.signal.aborted)setModel(v)}).catch(e=>{if(!abort.signal.aborted)setError(String(e))});return()=>abort.abort()},[app,row.id,draft,version,query]);
  const selected=model?.rows.find(x=>x.habit.id===choice),ready=!!draft&&!!model&&model.viewVersion===version&&model.day===draft.day&&canonical(row)===canonical(draft.row)&&model.fence&&!!selected?.ready&&!disabled&&!error;
  const minutes=draft?Math.floor(focusActiveMs(draft.row,Date.parse(draft.endedAt))/60000):0;
- const open=()=>{setChoice('');setSearch('');setQuery('');setDraft({row,endedAt:new Date().toISOString(),day:localDate(new Date(row.startedAt))})};
- return <><button type="button" className="secondary" disabled={disabled} onClick={open}>保存专注并计入习惯</button>{draft&&<Dialog open title="专注计入习惯" onClose={()=>setDraft(null)}>
+ const open=()=>{setChoice(row.habitBinding?.habitId??'');setSearch('');setQuery('');setDraft({row,endedAt:new Date().toISOString(),day:row.habitBinding?.day??localDate(new Date(row.startedAt))})};
+ return <><button type="button" className="secondary" disabled={disabled} onClick={open}>{row.habitBinding?'结束并计入绑定习惯':'保存专注并计入习惯'}</button>{draft&&<Dialog open title="专注计入习惯" onClose={()=>setDraft(null)}>
  <p>将本次有效专注 {minutes} 分钟计入 {draft.day} 的定量习惯。结束时刻已冻结；取消此弹窗则计时继续。</p>
  <p className="muted small">仅支持单位为“分钟”的进行中习惯。计时和打卡必须均已确认；休息与暂停不计入有效时长。以当前设备时区的专注开始日归属，跨日不拆分。只增加实际整数分钟，不自动完成任务。</p>
  {canonical(row)!==canonical(draft.row)&&<p role="alert">计时已变化，请取消后重新打开。</p>}{error&&<p role="alert">{error}</p>}
  {!model&&!error&&<p role="status">正在读取习惯与打卡…</p>}{model&&!model.fence&&<p role="status">当前计时尚未同步确认，请同步后再保存。</p>}
- <form onSubmit={e=>{e.preventDefault();setChoice('');setQuery(search.trim())}}><input aria-label="搜索计时习惯" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" className="secondary">搜索习惯</button></form>
- <small>显示 {model?.rows.length??0}/{model?.matched??0} 项候选。</small><Select aria-label="选择计时习惯" value={choice} onValueChange={setChoice} disabled={disabled||!model}><Option value="">选择习惯</Option>{model?.rows.map(x=><Option key={x.habit.id} value={x.habit.id}>{x.habit.name}{x.ready?'':'（待确认）'}</Option>)}</Select>
+ {!row.habitBinding&&<form onSubmit={e=>{e.preventDefault();setChoice('');setQuery(search.trim())}}><input aria-label="搜索计时习惯" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" className="secondary">搜索习惯</button></form>}
+ <small>显示 {model?.rows.length??0}/{model?.matched??0} 项候选。</small><Select aria-label="选择计时习惯" value={choice} onValueChange={setChoice} disabled={disabled||!model||!!row.habitBinding}><Option value="">选择习惯</Option>{model?.rows.map(x=><Option key={x.habit.id} value={x.habit.id}>{x.habit.name}{x.ready?'':'（待确认）'}</Option>)}</Select>
+ {row.habitBinding&&model&&!selected&&<p role="alert">绑定习惯目前不可打卡，可取消后仅保存专注。</p>}
  {selected&&<p>{selected.habit.name}：{selected.checkin?.amount??0} → {(selected.checkin?.amount??0)+minutes} 分钟</p>}
  <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setDraft(null)}>取消</button><button type="button" className="primary" disabled={!ready||minutes<1||minutes>1440||(selected?.checkin?.amount??0)+minutes>1000000000} onClick={()=>{if(!ready||!selected)return;execute(()=>({type:'focus.finishHabit',id:row.id,baseRevision:draft.row.revision,endedAt:draft.endedAt,habitId:selected.habit.id,habitRevision:selected.habit.revision,day:draft.day,checkinId:selected.checkin?.id??newEntityId(),checkinRevision:selected.checkin?.revision??null}),()=>setDraft(null))}}>确认保存并打卡</button></div>
+ </Dialog>}</>;
+}
+
+export function FocusHabitStart({app,version,taskId,targetMinutes,disabled,execute,onDirty}:{app:V3Application;version:Cursor;taskId:EntityId|null;targetMinutes?:number;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
+ const [day,setDay]=useState<string|null>(null),[model,setModel]=useState<Awaited<ReturnType<V3Application['focusHabitOptions']>>|null>(null),[choice,setChoice]=useState(''),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[error,setError]=useState('');
+ useEffect(()=>{onDirty('focus-habit-start',day!==null);return()=>onDirty('focus-habit-start',false)},[day,onDirty]);
+ useEffect(()=>{if(!day)return;const abort=new AbortController();setModel(null);setError('');app.focusHabitOptions(null,day,version,query,abort.signal).then(v=>{if(!abort.signal.aborted)setModel(v)}).catch(e=>{if(!abort.signal.aborted)setError(String(e))});return()=>abort.abort()},[app,day,version,query]);
+ const selected=model?.rows.find(r=>r.habit.id===choice);
+ const ready=!!day&&model?.viewVersion===version&&model.day===day&&model.fence&&!!selected?.ready&&!error&&!disabled;
+ const start=()=>{if(!ready||!selected||!day)return;const now=new Date();if(localDate(now)!==day){setError('日期已变化，请取消后重新选择。');return}execute(()=>({type:'focus.start',id:newEntityId(),taskId,startedAt:now.toISOString(),...(targetMinutes!==undefined?{targetMinutes}:{}),habitBinding:{habitId:selected.habit.id,day},habitRevision:selected.habit.revision}),()=>setDay(null))};
+ return <><button className="secondary" type="button" disabled={disabled} onClick={()=>{setChoice('');setSearch('');setQuery('');setDay(localDate(new Date()))}}>绑定习惯后开始</button>{day&&<Dialog open title="绑定习惯并开始专注" onClose={()=>setDay(null)}>
+ <p>本次计时固定关联所选分钟型习惯，打卡归属 {day}。结束时可确认计入或仅保存专注，取消计时不会贡献数量。</p>
+ <form onSubmit={e=>{e.preventDefault();setChoice('');setQuery(search.trim())}}><input aria-label="搜索绑定习惯" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" className="secondary">搜索习惯</button></form>
+ {error&&<p role="alert">{error}</p>}{!model&&!error&&<p role="status">正在读取习惯…</p>}
+ <small>显示 {model?.rows.length??0}/{model?.matched??0} 项候选。</small>
+ <Select aria-label="选择绑定习惯" value={choice} onValueChange={setChoice} disabled={!model||disabled}><Option value="">选择习惯</Option>{model?.rows.map(r=><Option key={r.habit.id} value={r.habit.id}>{r.habit.name}{r.ready?'':'（待确认）'}</Option>)}</Select>
+ <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setDay(null)}>取消</button><button type="button" className="primary" disabled={!ready} onClick={start}>确认绑定并开始</button></div>
  </Dialog>}</>;
 }

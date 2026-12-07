@@ -94,7 +94,7 @@ function checkImmutable(old:EntityRow,row:EntityRow,bootstrap=false){
   if(!bootstrap&&!prior&&next&&next.base!==old.amount)throw Error('invalid habit journal baseline');
  }
  if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
- if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||canonical(old.queuePlan??null)!==canonical(row.queuePlan??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
+ if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||canonical(old.queuePlan??null)!==canonical(row.queuePlan??null)||canonical(old.habitBinding??null)!==canonical(row.habitBinding??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
  if(old.kind==='redemption'&&row.kind==='redemption'&&(old.rewardId!==row.rewardId||old.name!==row.name||old.cost!==row.cost||old.createdAt!==row.createdAt||old.refundedAt!==null&&old.refundedAt!==row.refundedAt))throw Error('immutable redemption changed');
 }
 async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
@@ -268,7 +268,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'||c.type==='habit.logAdjust'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  const loadFocusTask=async(id:EntityId)=>{const row=await load(id);if(row?.kind==='task')for(const dep of row.dependsOn)await load(dep)};
- if(c.type==='focus.start'){if(c.taskId)await loadFocusTask(c.taskId);for(const m of c.queuePlan?.members??[])await loadFocusTask(m.taskId)}
+ if(c.type==='focus.start'){if(c.habitBinding)await load(c.habitBinding.habitId);if(c.taskId)await loadFocusTask(c.taskId);for(const m of c.queuePlan?.members??[])await loadFocusTask(m.taskId)}
  if(c.type==='focus.advance'){const row=found.get(c.id);if(row?.kind==='focus'&&row.taskId)await loadFocusTask(row.taskId);if(row?.kind==='focus'&&row.queuePlan&&row.cycle&&row.cycle.round<row.cycle.rounds)await loadFocusTask(row.queuePlan.members[row.cycle.round].taskId)}
 
  if(c.type==='series.materialize'){const r=await load(c.seriesId);if(r?.kind==='series')await load(r.listId)}
@@ -523,7 +523,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      if(old?.kind!=='focus'||old.status!=='running'||record?.kind!=='checkin'||record.amount!==(prior?.kind==='checkin'?prior.amount:0)+credit.minutes||record.journal&&(record.journal.entries.at(-1)?.kind!=='focus'||record.journal.entries.at(-1)?.source!==row.id))throw Error('invalid atomic focus credit');
     }
     const context=new Map<EntityId,EntityRow>(rows);
-    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[]),...(r.queuePlan?[r.queuePlan.sessionId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
+    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[]),...(r.queuePlan?[r.queuePlan.sessionId]:[]),...(r.habitBinding?[r.habitBinding.habitId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
     const queue=refs(row),seen=new Set<EntityId>([row.id]);
     for(let i=0;i<queue.length;i++){
      const id=queue[i];if(seen.has(id))continue;seen.add(id);
@@ -1420,18 +1420,20 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   if(records.length>31||new Set(records.map(r=>r.day)).size!==records.length)throw Error('duplicate habit day');
   return {status:'ok' as const,viewVersion:m.viewVersion,habit,month,records};
  });
- async function focusHabitOptions(focusId:EntityId,day:string,expected:Cursor,text:string,signal?:AbortSignal){
-  uuid(focusId,'entity');counter(expected,'cursor');if(!civilDay(day)||typeof text!=='string'||text.length>200)throw Error('invalid focus habit query');
+ async function focusHabitOptions(focusId:EntityId|null,day:string,expected:Cursor,text:string,signal?:AbortSignal){
+  if(focusId)uuid(focusId,'entity');counter(expected,'cursor');if(!civilDay(day)||typeof text!=='string'||text.length>200)throw Error('invalid focus habit query');
   const fence=await read(async t=>{
    if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+   if(!focusId)return !await get<EntityId>(t,'view-business:focus:running');
    const row=await get<EntityRow>(t,key('view:',focusId));if(row?.kind!=='focus'||row.status!=='running'||row.ownerDeviceId!==device||row.cycle)throw Error('当前计时不可联动习惯');
-   if(day<shiftDay(row.startedAt.slice(0,10),-1)||day>shiftDay(row.startedAt.slice(0,10),1))throw Error('invalid focus habit day');
+   if(row.habitBinding&&day!==row.habitBinding.day||day<shiftDay(row.startedAt.slice(0,10),-1)||day>shiftDay(row.startedAt.slice(0,10),1))throw Error('invalid focus habit day');
    return await t.get(key('tail:',row.id))===undefined&&await t.get(key('batch-lock:',row.id))===undefined;
   });
+  const bound=focusId?await read(async t=>{if((await meta(t)).viewVersion!==expected)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',focusId));return r?.kind==='focus'?r.habitBinding?.habitId:undefined}):undefined;
   const rows:{habit:Extract<EntityRow,{kind:'habit'}>;checkin:CheckinRow|null;ready:boolean}[]=[];let scanned=0,matched=0;
   for await(const h of reportRows('view-kind:habit:',expected)){
    signal?.throwIfAborted();if(++scanned>10000)throw Error('习惯选择超过10000项预算');if(h.kind!=='habit')throw Error('invalid habit index');
-   if(h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||!h.name.normalize('NFC').toLocaleLowerCase().includes(text.trim().normalize('NFC').toLocaleLowerCase()))continue;
+   if(bound&&h.id!==bound||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||!h.name.normalize('NFC').toLocaleLowerCase().includes(text.trim().normalize('NFC').toLocaleLowerCase()))continue;
    matched++;if(rows.length>=100)continue;
    rows.push(await read(async t=>{
     if((await meta(t)).viewVersion!==expected)throw Error('view-changed');

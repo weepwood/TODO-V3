@@ -435,6 +435,19 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[0].find(creditRecord)).amount,8);
   assert.equal((await repos[0].find(creditRecord)).targetAtRecord,20);
   console.log('V3_FOCUS_HABIT_CREDIT_OK');
+  const boundStart={type:'focus.start',id:id(19100),taskId:null,startedAt:'2026-12-05T12:00:00.000Z',habitBinding:{habitId:creditHabit,day:'2026-12-05'},habitRevision:'1'};
+  assert.equal((await direct(19100,{...boundStart,habitRevision:'2'})).reason,'habit-revision-conflict');
+  await stage(19101,boundStart);
+  await engines[1].sync();assert.deepEqual((await repos[1].find(boundStart.id)).habitBinding,boundStart.habitBinding);
+  const boundCredit={...creditCommand,id:boundStart.id,endedAt:'2026-12-05T12:04:00.000Z',checkinRevision:'2'};
+  assert.equal((await direct(19102,{...boundCredit,day:'2026-12-06'})).reason,'focus-habit-binding-mismatch');
+  await stage(19103,boundCredit);assert.equal((await repos[0].find(creditRecord)).amount,12);
+  assert.deepEqual((await repos[0].find(boundStart.id)).habitBinding,boundStart.habitBinding);
+  await stage(19104,{...boundStart,id:id(19101)});
+  await stage(19105,{type:'focus.cancel',id:id(19101),baseRevision:'1',endedAt:'2026-12-05T12:04:00.000Z'});
+  assert.equal((await repos[0].find(creditRecord)).amount,12);
+  console.log('V3_FOCUS_HABIT_BINDING_OK');
+
   const datedHabit=id(18600);
   await stage(18600,{type:'habit.create',id:datedHabit,name:'Dated target',mode:'quantity',target:20,unit:'分钟'});
   await stage(18601,{type:'habit.checkin',id:id(18601),habitId:datedHabit,habitRevision:'1',day:'2026-12-05',amount:20});
@@ -1278,6 +1291,32 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const linked=authoritative.find(r=>r.id===id(n*100+20));assert.equal(linked.status,'finished');assert.equal(linked.habitCredit.habitId,readingId);
     const credited=authoritative.find(r=>r.id===linked.habitCredit.checkinId);assert.equal(credited.amount,linked.habitCredit.minutes);assert.ok(credited.amount>=2);assert.equal(credited.targetAtRecord,20);
     console.log('V3_FOCUS_HABIT_UI_OK '+engine.name());
+    await focusPanel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
+    const bindDialog=page.getByRole('dialog',{name:'绑定习惯并开始专注',exact:true});
+    await bindDialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();
+    await page.getByRole('option',{name:'Reading minutes UI',exact:true}).click();
+    await bindDialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();await syncUi();
+    const boundTimer=(await remote.bootstrap()).rows.find(r=>r.kind==='focus'&&r.status==='running');
+    assert.equal(boundTimer.habitBinding.habitId,readingId);assert.equal(boundTimer.habitCredit,undefined);
+    await focusPanel.getByText('已绑定习惯',{exact:false}).waitFor();
+    await focusPanel.getByRole('button',{name:'取消专注',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===boundTimer.id).status,'cancelled');
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===credited.id).amount,credited.amount);
+    const boundRemoteId=id(19150+n);
+    const boundRemote={type:'focus.start',id:boundRemoteId,taskId:null,startedAt:linked.startedAt,habitBinding:{habitId:readingId,day:linked.habitCredit.day},habitRevision:'1'};
+    assert.equal((await remote.push({protocolVersion:1,...remoteScope,operationId:op(19150+n),predecessor:null,command:boundRemote})).status,'accepted');
+    await syncUi();await focusPanel.getByRole('button',{name:'接管专注',exact:true}).waitFor();
+    page.once('dialog',d=>d.accept());await focusPanel.getByRole('button',{name:'接管专注',exact:true}).click();await syncUi();
+    await focusPanel.getByRole('button',{name:'结束并计入绑定习惯',exact:true}).click();
+    await creditDialog.getByRole('button',{name:'确认保存并打卡',exact:true}).waitFor();
+    assert.equal(await creditDialog.getByRole('combobox',{name:'选择计时习惯',exact:true}).isDisabled(),true);
+    await creditDialog.getByRole('button',{name:'确认保存并打卡',exact:true}).click();await syncUi();
+    const finalBound=(await remote.bootstrap()).rows;
+    const savedBound=finalBound.find(r=>r.id===boundRemoteId);
+    assert.equal(savedBound.habitCredit.habitId,readingId);assert.equal(savedBound.habitCredit.day,linked.habitCredit.day);
+    assert.equal(finalBound.find(r=>r.id===credited.id).amount,credited.amount+savedBound.habitCredit.minutes);
+    console.log('V3_FOCUS_HABIT_BINDING_UI_OK '+engine.name());
+
     await focusPanel.locator('.focus-history-day .focus-record').first().waitFor();
     assert.ok(await focusPanel.locator('.timer-ring').count());
 

@@ -2683,3 +2683,39 @@ test('session summary refuses incomplete or duplicate chains and distinguishes c
  assert.throws(()=>focusSessionSummary(root,[root,root]),/invalid focus session chain/);
  assert.throws(()=>focusSessionSummary(root,[root,{...rest,cycle:{...cfg,phase:'focus',round:2},taskId:id(19001)}]),/invalid focus session chain/);
 });
+
+test('ordinary focus start binds a confirmed habit and frozen day without implicit credit',()=>use(async(repo,store)=>{
+ const h={kind:'habit',id:id(19100),workspaceId:w,revision:'1',name:'Reading',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const other={...h,id:id(19101),name:'Walking'},day='2026-12-05';
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,other]});
+ const version=(await repo.contentImage()).viewVersion,options=await repo.focusHabitOptions(null,day,version,'Reading');
+ assert.equal(options.fence,true);assert.equal(options.rows[0].habit.id,h.id);
+ const start={type:'focus.start',id:id(19102),taskId:task.id,startedAt:'2026-12-05T10:00:00.000Z',habitBinding:{habitId:h.id,day},habitRevision:'1'};
+ await assert.rejects(repo.execute(op(19100),{...start,habitRevision:'2'},at),/habit-revision-conflict/);
+ await assert.rejects(repo.execute(op(19100),{...start,habitBinding:{habitId:h.id,day:'2026-12-01'}},at),/invalid focus habit binding/);
+ store.failNext();await assert.rejects(repo.execute(op(19100),start,at),/injected/);
+ assert.equal(await repo.find(start.id),undefined);
+ const req=await repo.execute(op(19100),start,at),timer=await repo.find(start.id);
+ await repo.receiveReceipt(ack(req,'2','1'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[timer]});
+ assert.deepEqual(timer.habitBinding,start.habitBinding);assert.equal(timer.habitCredit,undefined);
+ const bound=await repo.focusHabitOptions(timer.id,day,(await repo.contentImage()).viewVersion,'');
+ assert.deepEqual(bound.rows.map(x=>x.habit.id),[h.id]);
+ const credit={type:'focus.finishHabit',id:timer.id,baseRevision:'1',endedAt:'2026-12-05T10:03:30.000Z',habitId:h.id,habitRevision:'1',day,checkinId:id(19103),checkinRevision:null};
+ await assert.rejects(repo.execute(op(19101),{...credit,habitId:other.id},at),/focus-habit-binding-mismatch/);
+ await assert.rejects(repo.execute(op(19101),{...credit,day:'2026-12-06'},at),/focus-habit-binding-mismatch/);
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...timer,revision:'2',habitBinding:{habitId:other.id,day}}]}),/immutable session changed/);
+ await repo.execute(op(19101),credit,at);
+ assert.equal((await repo.find(credit.checkinId)).amount,3);
+ assert.deepEqual((await repo.find(timer.id)).habitBinding,start.habitBinding);
+ store.close();store.reopen();assert.deepEqual((await repo.find(timer.id)).habitBinding,start.habitBinding);
+}));
+test('paused bound habit cannot receive credit, but timer may be saved without contribution',()=>use(async repo=>{
+ const h={kind:'habit',id:id(19110),workspaceId:w,revision:'1',name:'Reading',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const day='2026-12-05',timer={kind:'focus',id:id(19111),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:'2026-12-05T10:00:00.000Z',endedAt:null,status:'running',habitBinding:{habitId:h.id,day}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,timer]});
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...h,revision:'2',lifecycle:{initial:'active',changes:[{from:day,status:'paused'}]}}]});
+ const credit={type:'focus.finishHabit',id:timer.id,baseRevision:'1',endedAt:'2026-12-05T10:03:30.000Z',habitId:h.id,habitRevision:'2',day,checkinId:id(19112),checkinRevision:null};
+ await assert.rejects(repo.execute(op(19110),credit,at),/habit-not-active-minutes/);
+ await repo.execute(op(19110),{type:'focus.finish',id:timer.id,baseRevision:'1',endedAt:credit.endedAt},at);
+ assert.equal((await repo.find(timer.id)).status,'finished');assert.equal(await repo.find(credit.checkinId),undefined);
+}));

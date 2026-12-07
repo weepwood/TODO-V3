@@ -124,7 +124,12 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(duplicate())return conflict('timer-already-running');
   if(c.taskId){const t=get(c.taskId);if(t?.kind!=='task'||t.status==='deleted'||c.cycle&&t.status!=='pending')return reject('task-not-active')}
   if(c.taskRevision&&c.taskId&&!focusQueueTaskReady({taskId:c.taskId,revision:c.taskRevision},get)||c.queuePlan&&!c.queuePlan.members.every(m=>focusQueueTaskReady(m,get)))return conflict('focus-queue-task-conflict');
-  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{}),...(c.cycle?{cycle:{...c.cycle,phase:'focus' as const,round:1}}:{}),...(c.queuePlan?{queuePlan:c.queuePlan}:{})});
+  if(c.habitBinding){
+   const h=get(c.habitBinding.habitId);
+   if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,c.habitBinding.day))return reject('habit-not-active-minutes');
+   if(h.revision!==c.habitRevision)return conflict('habit-revision-conflict');
+  }
+  return ok({...base,kind:'focus',taskId:c.taskId,ownerDeviceId:device,startedAt:c.startedAt,endedAt:null,status:'running',...(c.targetMinutes!==undefined?{targetMinutes:c.targetMinutes}:{}),...(c.cycle?{cycle:{...c.cycle,phase:'focus' as const,round:1}}:{}),...(c.queuePlan?{queuePlan:c.queuePlan}:{}),...(c.habitBinding?{habitBinding:c.habitBinding}:{})});
  }
  case 'focus.advance':{
   if(row?.kind!=='focus'||!row.cycle||!row.targetMinutes)return reject('focus-cycle-required');
@@ -157,6 +162,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   const result:FocusRow={...row,...(clock?{clock}:{}),status:c.type==='focus.finish'||c.type==='focus.finishHabit'?'finished':'cancelled',endedAt:stamp,revision:version(row)};
   const ms=focusActiveMs(result);if((c.type==='focus.finish'||c.type==='focus.finishHabit')&&(ms<60000||ms>86400000))return reject('invalid-focus-duration');
   if(c.type==='focus.finishHabit'){
+   if(row.habitBinding&&(row.habitBinding.habitId!==c.habitId||row.habitBinding.day!==c.day))return reject('focus-habit-binding-mismatch');
    const h=get(c.habitId),existing=get(c.checkinId),record=business('checkin:'+c.habitId+':'+c.day),minutes=Math.floor(ms/60000);
    if(row.cycle||c.day<shiftDay(row.startedAt.slice(0,10),-1)||c.day>shiftDay(row.startedAt.slice(0,10),1))return reject('invalid-focus-habit-day');
    if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,c.day))return reject('habit-not-active-minutes');

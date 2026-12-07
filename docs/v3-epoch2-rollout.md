@@ -54,3 +54,5 @@
 补充：habit-journal-upgrade.sql 追加定量打卡可选追加式日流水和手动单笔更正命令，纳入统一待部署 Epoch2；旧汇总不回填，须匹配能够读取新行字段的客户端。未部署生产。
 
 补充：focus-queue-upgrade.sql 追加可选跨任务队列会话快照及任务版本检查，纳入整批待部署 Epoch2。旧计时不回填，所有客户端需协调升级。
+
+补充：focus-habit-binding-upgrade.sql 为普通计时追加可选习惯绑定，纳入统一待部署 Epoch2；旧记录不回填，需要协调客户端升级。未部署生产。
