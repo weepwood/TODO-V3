@@ -6,7 +6,7 @@ import {createAttachmentHandler} from '../../../server/v3/attachment-handler.ts'
 import {readAttachmentBytes} from '../../../src/services/v3/attachment-binary.ts';
 import {ATTACHMENT_LIMIT} from '../../../src/core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,Receipt,AttachmentRow} from '../../../src/core/v3/contracts.ts';
-import type {PullResponse,CommitFragment,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../../src/services/v3/transport.ts';
+import type {PullResponse,CommitFragment,SnapshotManifest,SnapshotPage,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../../src/services/v3/transport.ts';
 const url=Deno.env.get('SUPABASE_URL');
 // Prefer the platform-provided modern server key. Never send it to clients.
 const supplied=Deno.env.get('SUPABASE_SECRET_KEYS');
@@ -14,7 +14,7 @@ const key=(supplied?JSON.parse(supplied).default:undefined)??Deno.env.get('SUPAB
 if(!url||!key)throw Error('server credentials unavailable');
 const client=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
 async function rpc<T>(actor:string,action:string,payload:unknown):Promise<T>{
- const {data,error}=await (action==='commit-fragment'?client.rpc('todo_v3_commit_fragment_epoch2',{p_actor:actor,p_payload:payload}):client.rpc('todo_v3_sync_epoch2',{p_actor:actor,p_action:action,p_payload:payload}));
+ const {data,error}=await (action==='commit-fragment'?client.rpc('todo_v3_commit_fragment_epoch2',{p_actor:actor,p_payload:payload}):action.startsWith('snapshot-')?client.rpc('todo_v3_snapshot_epoch2',{p_actor:actor,p_action:action,p_payload:payload}):client.rpc('todo_v3_sync_epoch2',{p_actor:actor,p_action:action,p_payload:payload}));
  if(error){if(error.code==='TV301')throw new SyncResponseTooLarge('sync response exceeds database budget');if(error.code==='42501')throw new AccessDenied('forbidden');if(error.code==='22023')throw new InvalidDatabaseRequest('invalid request');throw Error('database request failed')}
  return data as T;
 }
@@ -33,6 +33,9 @@ const handler=createSyncHandler({
  bootstrapPage:(actor,scope,expected,afterId,limit)=>rpc<BootstrapPage>(actor,'bootstrap-page',{...scope,expected,afterId,limit}),
  push:(actor,operation)=>rpc<Receipt>(actor,'push',operation),
  pull:(actor,scope,cursor,limit)=>rpc<PullResponse>(actor,'pull',{...scope,cursor,limit}),
+ snapshotOpen:(actor,scope)=>rpc<SnapshotManifest>(actor,'snapshot-open',scope),
+ snapshotPage:(actor,scope,snapshotId,afterId)=>rpc<SnapshotPage>(actor,'snapshot-page',{...scope,snapshotId,afterId}),
+ snapshotClose:(actor,scope,snapshotId)=>rpc(actor,'snapshot-close',{...scope,snapshotId}),
  commitFragment:(actor,scope,cursor,offset)=>rpc<CommitFragment>(actor,'commit-fragment',{...scope,cursor,offset}),
  ack:async(actor,scope,cursor)=>{await rpc(actor,'ack',{...scope,cursor})}
 },verify);

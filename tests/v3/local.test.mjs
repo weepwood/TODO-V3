@@ -2969,7 +2969,7 @@ test('sync response byte budget paginates UTF-8 rows and complete commit frames 
   const body=await result.clone().arrayBuffer();assert.ok(body.byteLength<=SYNC_RESPONSE_BYTES);
   if(String(input).endsWith('bootstrap-page'))pages.push(JSON.parse(new TextDecoder().decode(body)));
   return result;
- });
+ },undefined,{fixedSnapshot:false});
  const image=await transport.bootstrap();assert.deepEqual(image.rows,rows);assert.equal(image.cursor,'2');
  assert.equal(pages.length,2);assert.ok(pages[0].rows.length<36);assert.equal(pages[0].next,pages[0].rows.at(-1).id);assert.equal(pages[1].next,null);
  const first=await transport.pull('0',50),second=await transport.pull('1',50);
@@ -3102,4 +3102,47 @@ test('fragment assembly has a total byte budget in addition to per-response limi
  });
  await assert.rejects(createSyncEngine(repo,transport).sync(),e=>e instanceof SyncTransportError&&e.status===413&&!e.retryable);
  assert.ok(served>SYNC_FRAME_BYTES);assert.equal(parts,12);assert.deepEqual(await snapshot(),before);
+}));
+
+test('fixed snapshot retries expiration without mixing versions and closes every valid opened snapshot',async()=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const first=id(17001),second=id(17002),sid1=id(17003),sid2=id(17004);
+ const rows=[{...task,id:first},{...task,id:second}];
+ let opens=0,closed=[],pageCount=0;
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const route=String(input).split('/').at(-1),body=JSON.parse(init.body);
+  let result;
+  if(route==='epoch2-bootstrap-page')result={status:'ok',workspaceId:w,cursor:'1',rows:[rows[0]],next:first};
+  else if(route==='epoch2-snapshot-open'){opens++;result={workspaceId:w,snapshotId:opens===1?sid1:sid2,cursor:String(opens),total:2}}
+  else if(route==='epoch2-snapshot-page'){
+   pageCount++;
+   if(body.snapshotId===sid1&&body.afterId!==null)result={status:'expired',workspaceId:w,snapshotId:sid1};
+   else result={status:'ok',workspaceId:w,snapshotId:body.snapshotId,cursor:String(opens),total:2,rows:[{...rows[body.afterId===null?0:1],title:'version '+opens}],next:body.afterId===null?first:null};
+  }else if(route==='epoch2-snapshot-close'){closed.push(body.snapshotId);result={ok:true}}
+  else throw Error('unexpected route '+route);
+  return new Response(JSON.stringify(result));
+ });
+ const image=await transport.bootstrap();
+ assert.equal(image.cursor,'2');assert.deepEqual(image.rows.map(r=>r.title),['version 2','version 2']);assert.equal(pageCount,4);assert.deepEqual(closed,[sid1,sid2]);
+});
+
+test('invalid fixed snapshot pages never publish partial images and close their snapshot',()=>use(async(repo,store)=>{
+ const {createV3Transport}=await import('../../src/services/v3/transport.ts');
+ const snapshot=()=>store.transact(canonical([w,d,'1']),'readonly',tx=>tx.scan(''));
+ const before=await snapshot(),sid=id(17100),row={...task,id:id(17101)};
+ for(const invalid of ['wrong-cursor','missing-row','wrong-id','duplicate','bad-next']){
+  let closed=0;
+  const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+   const route=String(input).split('/').at(-1),body=JSON.parse(init.body);let response;
+   if(route==='epoch2-bootstrap-page')response={status:'ok',workspaceId:w,cursor:'1',rows:[row],next:row.id};
+   else if(route==='epoch2-snapshot-open')response={workspaceId:w,snapshotId:sid,cursor:'1',total:2};
+   else if(route==='epoch2-snapshot-close'){closed++;response={ok:true}}
+   else {
+    response={status:'ok',workspaceId:w,snapshotId:invalid==='wrong-id'?id(17102):sid,cursor:invalid==='wrong-cursor'?'2':'1',total:2,rows:[row],next:invalid==='missing-row'?null:invalid==='bad-next'?id(17102):body.afterId===null?row.id:null};
+   }
+   return new Response(JSON.stringify(response));
+  });
+  await assert.rejects(async()=>repo.bootstrap(await transport.bootstrap()),/snapshot/);
+  assert.equal(closed,1);assert.deepEqual(await snapshot(),before);
+ }
 }));

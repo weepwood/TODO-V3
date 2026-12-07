@@ -1,4 +1,4 @@
-import {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,jsonBytes} from '../../core/v3/sync-budget.ts';
+import {SYNC_RESPONSE_BYTES,SYNC_FRAME_BYTES,SYNC_SNAPSHOT_BYTES,jsonBytes} from '../../core/v3/sync-budget.ts';
 import {syncEpochRoute} from '../../core/v3/sync-epoch.ts';
 import {counter,exact,nextCounter,validateCommit,validateOperation,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,EntityId,EntityRow,Commit,Cursor,DeviceId,Operation,Receipt,WorkspaceId} from '../../core/v3/contracts.ts';
@@ -10,6 +10,8 @@ export type Pull={status:'ok';head:Cursor;commits:Commit[]}|{status:'reset-requi
 type FragmentRequired={status:'fragment-required';head:Cursor;from:Cursor;to:Cursor;total:number;fingerprint:string};
 export type PullResponse=Pull|FragmentRequired;
 export type CommitFragment={status:'ok';workspaceId:WorkspaceId;head:Cursor;from:Cursor;to:Cursor;total:number;fingerprint:string;offset:number;next:number|null;changes:EntityRow[]}|{status:'reset-required';head:Cursor};
+export type SnapshotManifest={workspaceId:WorkspaceId;snapshotId:string;cursor:Cursor;total:number};
+export type SnapshotPage=({status:'ok';rows:EntityRow[];next:EntityId|null}&SnapshotManifest)|{status:'expired';workspaceId:WorkspaceId;snapshotId:string};
 export type DeviceSummary={deviceId:DeviceId;generation:string;revoked:boolean;ackCursor:Cursor};
 export type DevicePage={currentRevoked:boolean;canRevoke:boolean;rows:DeviceSummary[];next:DeviceId|null};
 export type ScheduleResult={created:number;examined:number};
@@ -74,8 +76,38 @@ export async function handshakeV3(base:URL,request:HandshakeRequest,token:()=>Pr
  if(!exact(response,['protocolVersion','workspaceId','deviceId','generation'])||response.protocolVersion!==1||response.workspaceId!==request.workspaceId||response.deviceId!==request.deviceId)throw Error('invalid handshake reply');
  checkScope({workspaceId:response.workspaceId,deviceId:response.deviceId,generation:response.generation});return response;
 }
-export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>,fetcher:typeof fetch=fetch,publishableKey?:string):Transport&{revoke(target:DeviceId):Promise<void>;devices(afterId?:DeviceId|null,limit?:number):Promise<DevicePage>}{
+export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>,fetcher:typeof fetch=fetch,publishableKey?:string,options:{fixedSnapshot?:boolean}={}):Transport&{revoke(target:DeviceId):Promise<void>;devices(afterId?:DeviceId|null,limit?:number):Promise<DevicePage>}{
  checkScope(scope);const call=requester(base,token,fetcher,publishableKey);
+ const fixedBootstrap=async(minimum:Cursor):Promise<Bootstrap>=>{
+  for(let attempt=0;attempt<3;attempt++){
+   const m=await call<SnapshotManifest>('snapshot-open',scope);
+   if(!exact(m,['workspaceId','snapshotId','cursor','total'])||m.workspaceId!==scope.workspaceId||BigInt(counter(m.cursor,'cursor'))<BigInt(minimum)||!Number.isInteger(m.total)||m.total<0||m.total>100000)throw Error('invalid snapshot manifest');
+   const snapshotId=uuid(m.snapshotId,'snapshot'),rows:EntityRow[]=[];let afterId:EntityId|null=null,bytes=0;
+   try{
+    for(let page=0;page<100000;page++){
+     const p:SnapshotPage=await call<SnapshotPage>('snapshot-page',{...scope,snapshotId,afterId});
+     if(p.workspaceId!==scope.workspaceId||p.snapshotId!==snapshotId)throw Error('snapshot scope mismatch');
+     if(p.status==='expired'){
+      if(!exact(p,['status','workspaceId','snapshotId']))throw Error('invalid snapshot expiration');
+      minimum=m.cursor;break;
+     }
+     if(!exact(p,['status','workspaceId','snapshotId','cursor','total','rows','next'])||p.status!=='ok'||p.cursor!==m.cursor||p.total!==m.total||!Array.isArray(p.rows)||p.rows.length>100||rows.length+p.rows.length>m.total)throw Error('invalid snapshot page');
+     for(const row of p.rows){
+      validateRow(row,scope.workspaceId);if(afterId!==null&&row.id<=afterId)throw Error('snapshot order mismatch');
+      bytes+=jsonBytes(row)+2;if(bytes>SYNC_SNAPSHOT_BYTES)throw new SyncTransportError('快照超出暂存预算；本机数据保留',false,413);
+      rows.push(row);afterId=row.id;
+     }
+     if(p.next===null){if(rows.length!==m.total)throw Error('incomplete snapshot');return {workspaceId:scope.workspaceId,cursor:m.cursor,rows}}
+     if(!p.rows.length||rows.length>=m.total||uuid(p.next,'entity')!==afterId)throw Error('invalid snapshot continuation');
+     if(page===99999)throw Error('snapshot page limit reached');
+    }
+   }finally{
+    // Cleanup is best effort; a lost close or revoked device cannot publish partial data.
+    try{await call('snapshot-close',{...scope,snapshotId})}catch{/* server TTL bounds access */}
+   }
+  }
+  throw Error('snapshot expired repeatedly');
+ };
  return {
   async devices(afterId=null,limit=50){
    if(afterId!==null)uuid(afterId,'device');if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid device page');
@@ -104,6 +136,7 @@ export function createV3Transport(base:URL,scope:Scope,token:()=>Promise<string>
      for(const row of p.rows){validateRow(row,scope.workspaceId);if(afterId!==null&&row.id<=afterId)throw Error('bootstrap order mismatch');rows.push(row);afterId=row.id}
      if(p.next===null)return {workspaceId:scope.workspaceId,cursor,rows};
      if(p.rows.length===0||uuid(p.next,'entity')!==afterId)throw Error('invalid bootstrap continuation');
+     if(options.fixedSnapshot!==false)return fixedBootstrap(cursor);
      if(page===9999)throw Error('bootstrap page limit reached');
     }
    }

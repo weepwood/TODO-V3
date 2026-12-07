@@ -5,7 +5,7 @@ import {readSyncEpochRoute,SYNC_UPGRADE_REQUIRED} from '../../src/core/v3/sync-e
 import {exact,uuid,counter,validateOperation} from '../../src/core/v3/contracts.ts';
 import type {Bootstrap,BootstrapPage,Cursor,EntityId,Operation,Receipt} from '../../src/core/v3/contracts.ts';
 import {checkScope} from '../../src/services/v3/transport.ts';
-import type {Scope,PullResponse,CommitFragment,HandshakeRequest,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../src/services/v3/transport.ts';
+import type {Scope,PullResponse,CommitFragment,SnapshotManifest,SnapshotPage,HandshakeRequest,Handshake,AccountHandshake,ScheduleResult,DevicePage} from '../../src/services/v3/transport.ts';
 export interface SyncDatabase{
  devices(actor:string,scope:Scope,afterId:string|null,limit:number):Promise<DevicePage>;
  schedule(actor:string,scope:Scope):Promise<ScheduleResult>;
@@ -16,6 +16,9 @@ export interface SyncDatabase{
  bootstrapPage(actor:string,scope:Scope,expected:Cursor|null,afterId:EntityId|null,limit:number):Promise<BootstrapPage>;
  push(actor:string,operation:Operation):Promise<Receipt>;
  pull(actor:string,scope:Scope,cursor:Cursor,limit:number):Promise<PullResponse>;
+ snapshotOpen(actor:string,scope:Scope):Promise<SnapshotManifest>;
+ snapshotPage(actor:string,scope:Scope,snapshotId:string,afterId:EntityId|null):Promise<SnapshotPage>;
+ snapshotClose(actor:string,scope:Scope,snapshotId:string):Promise<unknown>;
  commitFragment(actor:string,scope:Scope,cursor:Cursor,offset:number):Promise<CommitFragment>;
  ack(actor:string,scope:Scope,cursor:Cursor):Promise<void>;
 }
@@ -103,6 +106,15 @@ export function createSyncHandler(db:SyncDatabase,verify:(token:string)=>Promise
     if(!exact(input,['workspaceId','deviceId','generation','cursor']))throw Error('invalid acknowledgement');
     const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);
     const cursor=counter(input.cursor,'cursor');call=async()=>{await db.ack(actor,scope,cursor);return {ok:true}};
+   }else if(route==='snapshot-open'){
+    checkScope(input);const scope=input;call=()=>db.snapshotOpen(actor,scope);
+   }else if(route==='snapshot-page'||route==='snapshot-close'){
+    if(!exact(input,route==='snapshot-page'?['workspaceId','deviceId','generation','snapshotId','afterId']:['workspaceId','deviceId','generation','snapshotId']))throw Error('invalid snapshot request');
+    const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);
+    const snapshotId=uuid(input.snapshotId,'snapshot');
+    if(route==='snapshot-page'){
+     const afterId=input.afterId===null?null:uuid(input.afterId,'entity');call=()=>db.snapshotPage(actor,scope,snapshotId,afterId);
+    }else call=()=>db.snapshotClose(actor,scope,snapshotId);
    }else if(route==='commit-fragment'){
     if(!exact(input,['workspaceId','deviceId','generation','cursor','offset']))throw Error('invalid fragment request');
     const scope={workspaceId:input.workspaceId,deviceId:input.deviceId,generation:input.generation};checkScope(scope);

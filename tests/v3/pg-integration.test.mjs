@@ -33,6 +33,7 @@ function sql(statement,backend=false){
 }
 const pgJson=(statement)=>JSON.parse(sql(statement,true));
 const gateway=(actor,action,payload)=>JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_sync_epoch2('+[actor,action,JSON.stringify(payload)].map(q).join(',')+'::jsonb)'));
+const snapshotRPC=(actor,action,payload)=>JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_snapshot_epoch2('+[actor,action,JSON.stringify(payload)].map(q).join(',')+'::jsonb)'));
 const db={
  async devices(actor,s,afterId,limit){return gateway(actor,'devices',{...s,afterId,limit})},
  async schedule(actor,s){return gateway(actor,'schedule',s)},
@@ -44,6 +45,9 @@ const db={
  async push(actor,o){try{return gateway(actor,'push',o)}catch(e){if(!(e instanceof AccessDenied))console.error('synthetic command error',o.command.type,String(e.message));throw e}},
  async ack(actor,s,cursor){gateway(actor,'ack',{...s,cursor})},
  async pull(actor,s,cursor,limit){return gateway(actor,'pull',{...s,cursor,limit})},
+ async snapshotOpen(actor,s){return snapshotRPC(actor,'snapshot-open',s)},
+ async snapshotPage(actor,s,snapshotId,afterId){return snapshotRPC(actor,'snapshot-page',{...s,snapshotId,afterId})},
+ async snapshotClose(actor,s,snapshotId){return snapshotRPC(actor,'snapshot-close',{...s,snapshotId})},
  async commitFragment(actor,s,cursor,offset){return JSON.parse(sql('SET ROLE service_role; SELECT public.todo_v3_commit_fragment_epoch2('+q(actor)+','+q(JSON.stringify({...s,cursor,offset}))+'::jsonb)'))}
 };
 const ident=(n,space=w)=>({workspaceId:space,deviceId:dev(n),generation:'1'});
@@ -877,7 +881,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     }
    }
    return r;
-  });
+  },undefined,{fixedSnapshot:false});
   const image=await paged.bootstrap();
   assert.equal(image.rows.length,104);assert.equal(image.cursor,'1');
   assert.equal(image.rows.find(r=>r.id===values[0]).title,'updated during pagination');
@@ -2878,5 +2882,45 @@ test('large immutable commit crosses PostgreSQL RPC, HTTP handler and atomic SQL
   assert.equal((await repo.syncState()).cursor,'1');
   const local=await repo.list(),remote=await transport.bootstrap();assert.equal(local.length,31);assert.deepEqual([...local].sort((a,b)=>a.id.localeCompare(b.id)),[...remote.rows].sort((a,b)=>a.id.localeCompare(b.id)));
   console.log('V3_LARGE_COMMIT_RPC_HTTP_SQLITE_OK '+JSON.stringify(pages));
+ }finally{store.destroy()}
+});
+
+test('fixed snapshot survives concurrent writes between pages and catches up atomically',async()=>{
+ const space='10000000-0000-4000-8000-000000099014',actor=user(1),device=dev(97),writer=dev(98);
+ const scope={workspaceId:space,deviceId:device,generation:'1'},writerScope={...scope,deviceId:writer};
+ gateway(actor,'handshake',{protocolVersion:1,workspaceId:space,deviceId:device,createWorkspace:true});
+ gateway(actor,'handshake',{protocolVersion:1,workspaceId:space,deviceId:writer,createWorkspace:false});
+ const l=(await db.bootstrap(actor,scope)).rows[0].id;
+ sql("INSERT INTO todo_v3.entity_ids SELECT "+q(space)+",('40000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'task' FROM generate_series(99100,99204) i; "+
+ "INSERT INTO todo_v3.tasks(workspace_id,id,list_id,title,notes,priority,status,created_at,updated_at) SELECT "+q(space)+",id,"+q(l)+",'before','',0,'pending',date_trunc('milliseconds',now()),date_trunc('milliseconds',now()) FROM todo_v3.entity_ids WHERE workspace_id="+q(space)+" AND kind='task'");
+ const store=sqliteFixture(),handler=createSyncHandler(db,async()=>actor);
+ let pages=0,opens=0,closes=0;
+ const transport=createV3Transport(new URL('https://fixture.invalid/v3/sync'),scope,async()=>'fixture',async(input,init)=>{
+  const response=await handler(new Request(input,init));
+  assert.equal(response.status,200);
+  if(String(input).endsWith('snapshot-open'))opens++;
+  if(String(input).endsWith('snapshot-close'))closes++;
+  if(String(input).endsWith('snapshot-page')){
+   const part=await response.clone().json();assert.equal(part.cursor,'0');pages++;
+   // An actual committed write after the first page, including a row in a later page.
+   if(pages===1){
+    const receipt=await db.push(actor,{protocolVersion:1,...writerScope,operationId:op(99204),predecessor:null,command:{type:'task.edit',id:id(99204),baseRevision:'1',patch:{title:'after snapshot'}}});
+    assert.equal(receipt.status,'accepted');
+   }
+  }
+  return response;
+ });
+ try{
+  const repo=createV3Repository(store,scope),image=await transport.bootstrap();
+  assert.equal(opens,1);assert.equal(pages,2);assert.equal(closes,1);
+  assert.equal(image.cursor,'0');assert.equal(image.rows.length,106);
+  assert.equal(image.rows.find(r=>r.id===id(99204)).title,'before');
+  await repo.bootstrap(image);
+  await createSyncEngine(repo,transport).sync();
+  assert.equal((await repo.syncState()).cursor,'1');
+  assert.equal((await repo.find(id(99204))).title,'after snapshot');
+  assert.equal(sql("SELECT count(*) FROM todo_v3.sync_snapshots WHERE workspace_id="+q(space)),'0');
+  assert.equal(sql("SELECT count(*) FROM todo_v3.sync_snapshot_rows WHERE workspace_id="+q(space)),'0');
+  console.log('V3_FIXED_SNAPSHOT_CONCURRENT_WRITE_OK pages='+pages+' cursor=1 rows=106');
  }finally{store.destroy()}
 });
