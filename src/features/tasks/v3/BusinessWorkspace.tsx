@@ -1,3 +1,4 @@
+import {FocusQueueWorkspace} from './FocusQueueWorkspace.tsx';
 import {readFocusCycle} from './focus-preferences.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import {useEffect,useState,useCallback} from 'react';
@@ -232,7 +233,7 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty,pref
   {data&&<>
    {kind==='habit'&&<SharedMetrics variant="summary" label="习惯概览" items={[{label:'本批进行中',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived).length},{label:'所选日达标',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived&&achieved(r,data.checkins.find(c=>c.habitId===r.id))).length}]}/>}
    <CreateForm key={kind} kind={kind} data={data} day={day} disabled={disabled} execute={execute}/>
-   {kind==='focus'&&<><FocusControls data={data} taskId={taskId} disabled={disabled} execute={execute} preferences={preferences}/><FocusRecords data={data}/></>}
+   {kind==='focus'&&<><FocusControls data={data} taskId={taskId} disabled={disabled} execute={execute} preferences={preferences}/><FocusQueueWorkspace app={app} storage={preferences} version={version} today={day} running={data.running} device={data.deviceId} disabled={disabled} execute={execute}/><FocusRecords data={data}/></>}
    {kind==='habit'&&<><label>习惯状态<SharedSelect aria-label="习惯状态筛选" value={habitFilter} disabled={seriesDrafts.length>0} onValueChange={setHabitFilter}><SharedOption value="active">进行中</SharedOption><SharedOption value="archived">已归档</SharedOption><SharedOption value="all">全部习惯</SharedOption></SharedSelect></label>{data.rows.filter((r):r is HabitRow=>r.kind==='habit'&&(habitFilter==='all'||r.archived===(habitFilter==='archived'))).map(row=><HabitRecord key={row.id} app={app} row={row} day={day} version={version} checkin={data.checkins.find(c=>c.habitId===row.id)} week={data.habitWeek.filter(c=>c.habitId===row.id)} disabled={disabled} execute={execute} onDay={setDay} navigationLocked={seriesDrafts.length>0} onDirty={reportDirty}/>)}</>}
 
    {(kind==='reward'||kind==='redemption')&&<p role="status">可用积分：{data.balance}（含本地待确认操作）</p>}

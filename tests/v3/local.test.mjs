@@ -2346,3 +2346,31 @@ test('statistics forecast includes old sessions of recent completed tasks and pr
  const {durationSamples}=await import('../../src/core/duration-forecast.js');
  assert.equal(durationSamples(r.data,'2026-12-06')[0].actual,40);
 }));
+
+test('V3 manual focus queue uses full effective history, dependency gates and atomic cross-task switch',()=>use(async(repo,store)=>{
+ const {readQueue,saveQueue,moveQueue,queueEligible,queueStartCommand}=await import('../../src/features/tasks/v3/focus-queue.ts');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,day='2026-12-06',stamp='2026-12-06T12:00:00.000Z';
+ const other={...task,id:id(18000),title:'Second',durationMinutes:12,start:{kind:'date',date:'2026-12-05'}};
+ const blocked={...task,id:id(18001),title:'Blocked',dependsOn:[task.id]};
+ const old={kind:'focus',id:id(18002),workspaceId:w,revision:'1',taskId:other.id,ownerDeviceId:d,startedAt:'2024-01-01T00:00:00.000Z',endedAt:'2024-01-01T00:10:00.000Z',status:'finished',clock:{pausedAt:null,pausedMs:300000,changedAt:'2024-01-01T00:10:00.000Z'}};
+ const rest={...old,id:id(18003),targetMinutes:5,cycle:{focusMinutes:25,shortBreakMinutes:5,longBreakMinutes:15,longEvery:4,rounds:2,phase:'break',round:1}};
+ const running={kind:'focus',id:id(18004),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-06T11:58:00.000Z',endedAt:null,status:'running',targetMinutes:25};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,other,blocked,old,rest,running]});
+ const storage=memoryPreferences(),q=saveQueue(storage,{date:day,items:[{id:other.id,skipped:false},{id:blocked.id,skipped:false}]});
+ assert.deepEqual(readQueue(storage,day),q);assert.deepEqual(moveQueue(q,blocked.id,-1).items.map(i=>i.id),[blocked.id,other.id]);assert.equal(readQueue(memoryPreferences(),day).items.length,0);
+ const version=(await repo.contentImage()).viewVersion,model=await repo.focusQueueModel(q.items.map(i=>i.id),day,zone,'Task',version);
+ assert.equal(model.switchReady,true);assert.equal(model.matched,1);assert.equal(model.choices[0].id,task.id);assert.equal(model.rows[0].actual,300);assert.equal(model.rows[0].budget,720);assert.equal(model.rows[1].blocked,true);
+ const row={...model.rows[0],skipped:false};assert.equal(queueEligible(row),true);assert.equal(queueEligible({...model.rows[1],skipped:false}),false);
+ assert.throws(()=>queueStartCommand(row,running,id(999),25,id(18005),stamp),/接管/);
+ assert.throws(()=>queueStartCommand(row,{...running,cycle:{focusMinutes:25,shortBreakMinutes:5,longBreakMinutes:15,longEvery:4,rounds:2,phase:'focus',round:1}},d,25,id(18005),stamp),/不可原子切换/);
+ const cmd=queueStartCommand(row,running,d,25,id(18005),stamp);assert.equal(cmd.type,'transaction.apply');assert.equal(cmd.commands[1].targetMinutes,7);
+ store.failNext();await assert.rejects(repo.execute(op(18000),cmd,stamp,'application',version),/injected/);
+ assert.equal((await repo.find(running.id)).status,'running');assert.equal(await repo.find(id(18005)),undefined);
+ await repo.execute(op(18000),cmd,stamp,'application',version);
+ assert.equal((await repo.find(running.id)).endedAt,stamp);assert.equal((await repo.find(id(18005))).taskId,other.id);
+ assert.equal((await repo.modulePage('focus',day)).running.id,id(18005));assert.equal((await repo.find(task.id)).status,'pending');
+ await assert.rejects(repo.focusQueueModel([other.id],day,zone,'',version),/view-changed/);
+ store.close();store.reopen();assert.equal((await repo.modulePage('focus',day)).running.id,id(18005));
+ const after=(await repo.contentImage()).viewVersion;const waiting=await repo.focusQueueModel([task.id],day,zone,'',after);assert.equal(waiting.rows[0].actual,120);assert.equal(waiting.switchReady,false);
+}));

@@ -1,0 +1,29 @@
+import {exact,uuid,focusActiveMs,transactionCommand} from '../../../core/v3/contracts.ts';
+import type {Command,EntityId,FocusRow} from '../../../core/v3/contracts.ts';
+import {civilDay} from '../../../core/v3/recurrence.ts';
+import type {UiPreferences} from './ui-preferences.ts';
+export const FOCUS_QUEUE_KEY='todo-v3-focus-queue-v1';
+export type Queue={date:string;items:{id:EntityId;skipped:boolean}[]};
+export function readQueue(storage:UiPreferences,today:string):Queue{
+ const raw=storage.getItem(FOCUS_QUEUE_KEY);if(!raw)return {date:today,items:[]};
+ const q:unknown=JSON.parse(raw);
+ if(!exact(q,['date','items'])||!civilDay(q.date)||q.date>today||!Array.isArray(q.items)||q.items.length>100)throw Error('专注队列配置损坏，保留原配置');
+ const items=q.items.map(i=>{if(!exact(i,['id','skipped'])||typeof i.skipped!=='boolean')throw Error('invalid queue item');return {id:uuid(i.id,'entity'),skipped:i.skipped}});
+ if(new Set(items.map(i=>i.id)).size!==items.length)throw Error('duplicate queue item');
+ return {date:q.date,items};
+}
+export function saveQueue(storage:UiPreferences,q:Queue){storage.setItem(FOCUS_QUEUE_KEY,JSON.stringify(q));return q}
+export function moveQueue(q:Queue,id:EntityId,delta:-1|1):Queue{
+ const i=q.items.findIndex(x=>x.id===id),to=i+delta;if(i<0||to<0||to>=q.items.length)return q;
+ const items=[...q.items];items.splice(to,0,items.splice(i,1)[0]);return {...q,items};
+}
+type QueueFact={id:EntityId;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;skipped:boolean};
+export function queueEligible(r:QueueFact){return r.status==='pending'&&!r.blocked&&!r.skipped&&r.budget-r.actual>=60}
+export function queueStartCommand(r:QueueFact,running:FocusRow|null,device:string,minutes:number,id:EntityId,at:string):Command{
+ if(!queueEligible(r)||!Number.isInteger(minutes)||minutes<1||minutes>180)throw Error('队列任务不可执行');
+ const start={type:'focus.start' as const,id,taskId:r.id,startedAt:at,targetMinutes:Math.min(minutes,Math.floor((r.budget-r.actual)/60))};
+ if(!running)return start;
+ const elapsed=focusActiveMs(running,Date.parse(at));
+ if(running.ownerDeviceId!==device||running.taskId===r.id||running.cycle||elapsed<60000||elapsed>86400000)throw Error('当前专注不可原子切换，请先结束或接管');
+ return transactionCommand([{type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:at},start]);
+}

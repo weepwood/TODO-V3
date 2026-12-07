@@ -34,16 +34,18 @@ const groupA={kind:'section',id:id(910),workspaceId:w,revision:'1',listId:list.i
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
+const queueFixture=new URLSearchParams(location.search).has('queue');
+const queueTimer={kind:'focus',id:id(2100),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(Date.now()-120000).toISOString(),endedAt:null,status:'running',targetMinutes:25};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
  const activityCalls=[];
  const activityPort=new URLSearchParams(location.search).has('activity')?{connect:async()=>{activityCalls.push({kind:'status'});return {version:'synthetic',app:true,afk:true}},load:async args=>{
   activityCalls.push({kind:'report',args});
   const r=activityPeriodExample({bounds:args.bounds,start:args.start,end:args.end});
   return {...r,website_ms:0,website_available:false,websites:[],website_timeline:[],days:r.days.map(d=>({...d,website_ms:0,website_available:false,websites:[]}))};
  }}:undefined;
- window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,activityCalls};
+ window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,queueTimerId:queueTimer.id,activityCalls};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
@@ -481,6 +483,31 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.equal(await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return a.advanceDueFocus(Date.parse(p.running.startedAt)+60000)}),false);
     console.log('V3_FOCUS_CYCLE_HOST_UI_OK '+engine.name());
    }finally{await cyclePage.close()}
+   const queuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});queuePage.setDefaultTimeout(10000);
+   try{
+    await queuePage.goto('http://127.0.0.1:'+server.address().port+'/?queue=1');
+    await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const queue=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
+    for(const title of ['Future fixture','Locked fixture']){
+     await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await queuePage.getByRole('option',{name:title,exact:true}).click();
+     await queue.getByRole('button',{name:'加入队列',exact:true}).click();await queue.getByText(title,{exact:true}).waitFor();
+    }
+    await queue.getByRole('button',{name:'上移 Locked fixture',exact:true}).click();
+    await queue.getByText('依赖未完成',{exact:false}).waitFor();
+    assert.equal(await queue.getByRole('button',{name:'结束并切换到 Locked fixture',exact:true}).isDisabled(),true);
+    await queue.getByRole('button',{name:'结束并切换下一任务',exact:true}).click();
+    await waitForState(queuePage,async()=>{const {app,queueTimerId,futureId}=window.fixture;return (await app.find(queueTimerId)).status==='finished'&&(await app.modulePage('focus','2026-12-05')).running?.taskId===futureId});
+    assert.equal((await queuePage.evaluate(()=>window.fixture.app.syncState())).pendingCount,1);
+    await queuePage.reload();await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const recovered=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await recovered.locator('summary').click();
+    await recovered.getByText('Future fixture',{exact:true}).waitFor();await recovered.getByText('Locked fixture',{exact:true}).waitFor();
+    await recovered.getByText('当前计时尚未同步确认，暂不可原子切换任务。',{exact:true}).waitFor();
+    assert.deepEqual(await queuePage.evaluate(()=>JSON.parse(Object.entries(localStorage).find(([k])=>k.endsWith('todo-v3-focus-queue-v1'))[1]).items.map(i=>i.id)),await queuePage.evaluate(()=>[window.fixture.lockedId,window.fixture.futureId]));
+    console.log('V3_FOCUS_QUEUE_UI_OK '+engine.name());
+   }finally{await queuePage.close()}
+
 
 
 

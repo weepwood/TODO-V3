@@ -339,6 +339,25 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   }
   await engines[1].sync();assert.equal((await repos[1].find(id(14204))).status,'finished');
   console.log('V3_FOCUS_CYCLE_OK');
+  // Reuse the existing transaction contract: one active timer across devices,
+  // finish and start atomically; no new server schema or queue records.
+  await stage(18000,{type:'task.create',id:id(18000),listId:id(1),title:'Queue first',notes:'',priority:0});
+  await stage(18001,{type:'task.create',id:id(18001),listId:id(1),title:'Queue next',notes:'',priority:0});
+  await stage(18002,{type:'focus.start',id:id(18002),taskId:id(18000),startedAt:iso,targetMinutes:25});
+  const switchCommand={type:'transaction.apply',id:id(18002),commands:[{type:'focus.finish',id:id(18002),baseRevision:'1',endedAt},{type:'focus.start',id:id(18003),taskId:id(18001),startedAt:endedAt,targetMinutes:15}]};
+  const invalidSwitch={...switchCommand,commands:[switchCommand.commands[0],{...switchCommand.commands[1],taskId:id(999999)}]};
+  assert.equal((await direct(18004,invalidSwitch)).status,'rejected');
+  assert.equal((await transports[0].bootstrap()).rows.find(r=>r.id===id(18002)).status,'running');
+  const beforeSwitch=(await repos[0].status()).cursor;
+  await stage(18003,switchCommand);
+  const switchFrame=await transports[0].pull(beforeSwitch,1);
+  assert.equal(switchFrame.commits[0].changes.length,2);
+  await engines[1].sync();assert.equal((await repos[1].modulePage('focus','2026-12-05')).running.id,id(18003));
+  assert.equal((await repos[1].find(id(18002))).status,'finished');
+  assert.equal((await repos[0].find(id(18000))).status,'pending');
+  await stage(18005,{type:'focus.cancel',id:id(18003),baseRevision:'1',endedAt});
+  console.log('V3_FOCUS_QUEUE_SWITCH_OK');
+
 
 
   await stage(326,{type:'focus.start',id:id(326),taskId:null,startedAt:iso});

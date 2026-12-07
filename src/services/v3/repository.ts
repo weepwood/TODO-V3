@@ -826,6 +826,42 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   signal?.throwIfAborted();await checkReportVersion(initial.viewVersion);signal?.throwIfAborted();
   return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
  }
+ async function focusQueueModel(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal){
+  counter(expectedVersion,'cursor');if(!civilDay(today)||!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||typeof text!=='string'||text.length>200)throw Error('invalid focus queue query');
+  for(const id of ids)uuid(id,'entity');const day=dayProjector(timeZone),wanted=new Set(ids),needle=text.normalize('NFC').trim().toLocaleLowerCase();
+  const snapshot=await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   const rows=[];
+   for(const id of ids){
+    signal?.throwIfAborted();const row=await get<EntityRow>(t,key('view:',id));
+    if(!row||row.kind!=='task'){rows.push({id,title:'已移除任务',status:'missing' as const,budget:0,blocked:true});continue}
+    validateRow(row,space);let blocked=false;
+    for(const dep of row.dependsOn){const r=await get<EntityRow>(t,key('view:',dep));if(r?.kind!=='task'||r.status!=='completed'){blocked=true;break}}
+    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked});
+   }
+   const runningId=await get<EntityId>(t,'view-business:focus:running');let switchReady=false;
+   if(runningId){
+    const confirmed=await get<EntityRow>(t,key('confirmed:',runningId)),current=await get<EntityRow>(t,key('view:',runningId));
+    switchReady=confirmed?.kind==='focus'&&current?.kind==='focus'&&current.status==='running'&&current.ownerDeviceId===device&&canonical(confirmed)===canonical(current)&&await t.get(key('tail:',runningId))===undefined&&await t.get(key('batch-lock:',runningId))===undefined;
+   }
+   return {rows,switchReady};
+  });
+  const choices:{id:EntityId;title:string;day:string|null}[]=[],backlog:EntityId[]=[],totals=new Map<EntityId,number>();let matched=0,backlogCount=0,examined=0;
+  const count=()=>{if(++examined>100000)throw Error('专注队列超过安全读取上限，请缩小工作空间；未生成不完整预算')};
+  for await(const r of reportRows('view-active:',expectedVersion)){
+   signal?.throwIfAborted();count();if(r.kind!=='task')throw Error('invalid focus task index');
+   if(r.status!=='pending'||wanted.has(r.id))continue;
+   const date=day(r.start);if(date&&date<=today){backlogCount++;if(backlog.length<100)backlog.push(r.id)}
+   if(!r.title.normalize('NFC').toLocaleLowerCase().includes(needle))continue;
+   matched++;if(choices.length<100)choices.push({id:r.id,title:r.title,day:date});
+  }
+  if(ids.length)for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+   signal?.throwIfAborted();count();if(r.kind!=='focus')throw Error('invalid focus index');
+   if(r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&r.cycle?.phase!=='break')totals.set(r.taskId,(totals.get(r.taskId)??0)+focusActiveMs(r));
+  }
+  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
+  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000)})),choices,matched,backlog,backlogCount};
+ }
  async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
   for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
@@ -1467,5 +1503,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
