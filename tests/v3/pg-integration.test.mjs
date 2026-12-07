@@ -1099,13 +1099,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     };
     const selectModule=async name=>{if(name!=='模板')await revealSidebar(page,['月历','周历','每日规划','项目时间线','四象限','看板'].includes(name)?'规划视图':'业务模块');await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
-    await seriesPanel.getByLabel('业务名称').fill('Completion chain UI');
-    await selectV3Option(page,seriesPanel,'业务目标清单',{label:'UI Project'});
-    await selectV3Option(page,seriesPanel,'重复频率','completion');
-    await seriesPanel.getByLabel('重复间隔').fill('2');
-    await seriesPanel.getByLabel('业务开始日期').fill('2026-12-05');
-    await seriesPanel.getByLabel('业务结束日期').fill('2026-12-09');
-    await seriesPanel.getByRole('button',{name:'创建重复规则',exact:true}).click();
+    await seriesPanel.getByRole('button',{name:'新建重复规则',exact:true}).click();const seriesPanelCreate=page.getByRole('dialog',{name:'新建重复规则',exact:true});
+    await seriesPanelCreate.getByLabel('业务名称').fill('Completion chain UI');
+    await selectV3Option(page,seriesPanelCreate,'业务目标清单',{label:'UI Project'});
+    await selectV3Option(page,seriesPanelCreate,'重复频率','completion');
+    await seriesPanelCreate.getByLabel('重复间隔').fill('2');
+    await seriesPanelCreate.getByLabel('业务开始日期').fill('2026-12-05');
+    await seriesPanelCreate.getByLabel('业务结束日期').fill('2026-12-09');
+    await seriesPanelCreate.getByRole('button',{name:'创建重复规则',exact:true}).click();
     await seriesPanel.getByRole('button',{name:'生成实例 Completion chain UI',exact:true}).click();
     await syncUi();
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
@@ -1233,9 +1234,10 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
 
 
     const rewardPanel=await selectModule('奖励');
-    await rewardPanel.getByLabel('业务名称').fill('Tea UI');
-    await rewardPanel.getByLabel('业务数量').fill('7');
-    await rewardPanel.getByRole('button',{name:'创建奖励',exact:true}).click();
+    await rewardPanel.getByRole('button',{name:'新建奖励',exact:true}).click();const rewardPanelCreate=page.getByRole('dialog',{name:'新建奖励',exact:true});
+    await rewardPanelCreate.getByLabel('业务名称').fill('Tea UI');
+    await rewardPanelCreate.getByLabel('业务数量').fill('7');
+    await rewardPanelCreate.getByRole('button',{name:'创建奖励',exact:true}).click();
     await rewardPanel.getByRole('button',{name:'兑换 Tea UI',exact:true}).click();
     await syncUi();
     assert.equal(await page.evaluate(()=>window.ui.app.pointsBalance()),13);
@@ -1494,10 +1496,11 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await matrix.locator('[data-lane-key=urgent-low] [data-board-task="'+planned.id+'"]').waitFor();
     await page.locator('.sidebar').getByRole('button',{name:'管理智能清单',exact:true}).click();
     const smart=page.getByRole('region',{name:'智能清单',exact:true});
-    await smart.getByLabel('智能清单名称').fill('Atomic filter');
-    await smart.getByLabel('智能关键词').fill('Atomic UI first');
-    await selectV3Option(page,smart,'智能所属清单',mixedProject.id);
-    await smart.getByRole('button',{name:'保存智能清单',exact:true}).click();
+    await smart.getByRole('button',{name:'新建智能清单',exact:true}).click();const smartCreate=page.getByRole('dialog',{name:'新建智能清单',exact:true});
+    await smartCreate.getByLabel('智能清单名称').fill('Atomic filter');
+    await smartCreate.getByLabel('智能关键词').fill('Atomic UI first');
+    await selectV3Option(page,smartCreate,'智能所属清单',mixedProject.id);
+    await smartCreate.getByRole('button',{name:'保存智能清单',exact:true}).click();
     await smart.getByRole('button',{name:'Atomic filter',exact:true}).waitFor();
     await syncUi();
     const definition=(await remote.bootstrap()).rows.find(r=>r.kind==='smart-list'&&r.name==='Atomic filter');
@@ -1517,15 +1520,16 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     // Exercise the real advanced recurrence editor, then turn a manual
     // rule into an automatic one without rewriting existing instances.
     const recurrencePanel=await selectModule('重复规则');
-    await recurrencePanel.getByLabel('业务名称').fill('Advanced repeat UI');
-    await selectV3Option(page,recurrencePanel,'业务目标清单',{label:'UI Project'});
-    await selectV3Option(page,recurrencePanel,'重复频率','monthly-rule');
-    await recurrencePanel.getByLabel('业务开始日期').fill('2024-01-01');
-    await selectV3Option(page,recurrencePanel,'月度规则','weekday');
-    await recurrencePanel.getByLabel('月度序号').fill('5');
-    await selectV3Option(page,recurrencePanel,'月度星期','1');
-    await recurrencePanel.getByLabel('执行周期天数',{exact:true}).fill('3');
-    await recurrencePanel.getByRole('button',{name:'创建重复规则',exact:true}).click();
+    await recurrencePanel.getByRole('button',{name:'新建重复规则',exact:true}).click();const recurrencePanelCreate=page.getByRole('dialog',{name:'新建重复规则',exact:true});
+    await recurrencePanelCreate.getByLabel('业务名称').fill('Advanced repeat UI');
+    await selectV3Option(page,recurrencePanelCreate,'业务目标清单',{label:'UI Project'});
+    await selectV3Option(page,recurrencePanelCreate,'重复频率','monthly-rule');
+    await recurrencePanelCreate.getByLabel('业务开始日期').fill('2024-01-01');
+    await selectV3Option(page,recurrencePanelCreate,'月度规则','weekday');
+    await recurrencePanelCreate.getByLabel('月度序号').fill('5');
+    await selectV3Option(page,recurrencePanelCreate,'月度星期','1');
+    await recurrencePanelCreate.getByLabel('执行周期天数',{exact:true}).fill('3');
+    await recurrencePanelCreate.getByRole('button',{name:'创建重复规则',exact:true}).click();
     await recurrencePanel.getByLabel('实例日期 Advanced repeat UI').fill('2024-02-26');
     assert.ok(await recurrencePanel.getByRole('button',{name:'生成实例 Advanced repeat UI',exact:true}).isDisabled());
     await recurrencePanel.getByLabel('实例日期 Advanced repeat UI').fill('2024-01-29');

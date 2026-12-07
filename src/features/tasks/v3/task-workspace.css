@@ -509,3 +509,41 @@
  .v3-shell.compact-mobile .task-content .task-row .task-body{min-height:44px}
  .v3-shell.compact-mobile .sidebar .brand .icon-button{min-width:44px;min-height:44px}
 }
+
+/* Secondary workspaces use the same heading, list rhythm and state surfaces. */
+.v3-shell .v3-smart-workspace{display:grid;gap:12px;align-content:start;min-width:0}
+.v3-shell .v3-smart-card{display:flex;align-items:center;gap:10px;min-width:0;padding:12px;border:var(--surface-border);border-radius:var(--radius-surface);background:var(--bg)}
+.v3-shell .v3-smart-card-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border-radius:var(--radius-control);background:var(--surface-subtle);color:var(--muted)}
+.v3-shell .v3-smart-card-main{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.v3-shell .v3-smart-name{font-weight:600;text-align:start;padding:0;justify-self:start;max-width:100%;overflow-wrap:anywhere}
+.v3-shell .v3-smart-name:hover{color:var(--accent)}
+.v3-shell .v3-smart-card-main small{color:var(--muted);font-size:12px}
+.v3-smart-editor .v3-form{display:grid;gap:12px}
+.v3-smart-editor .v3-form>label{display:grid;gap:5px}
+.v3-smart-editor .v3-form input{min-width:0;width:100%;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
+.v3-shell .v3-workspace-state{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;border-radius:var(--radius-control);color:var(--muted);background:var(--surface-subtle)}
+.v3-shell .v3-workspace-state>svg{flex:none}
+.v3-shell .v3-workspace-state>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.v3-shell .v3-workspace-state h3{margin:0;font-size:13px;font-weight:550;color:var(--text)}
+.v3-shell .v3-workspace-state p{margin:4px 0 0;font-size:12px}
+.v3-shell .v3-workspace-state[data-kind=error]{color:var(--danger)}
+.v3-shell .v3-workspace-state[data-kind=empty]{flex-direction:column;justify-content:center;text-align:center;min-height:170px;background:transparent;padding:24px 12px}
+.v3-shell .v3-workspace-state[data-kind=empty]>div{flex:none}
+.v3-shell .v3-workspace-state[data-kind=empty] h3{font-size:15px}
+.v3-shell .v3-trash-hint{font-size:12px;color:var(--muted);margin:0 0 10px}
+.v3-shell .v3-activity-workspace .aw-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
+.v3-shell .v3-activity-workspace .aw-metrics>div{background:var(--surface-subtle);border-color:transparent}
+@media(max-width:860px){
+ .v3-shell .v3-smart-card{padding:10px;gap:8px}
+ .v3-shell .v3-smart-card>.icon-button,.v3-shell .v3-smart-card>.secondary{min-height:44px;min-width:44px}
+ .v3-shell .v3-smart-card-icon{width:30px;height:30px}
+ .v3-shell .v3-workspace-state[data-kind=error]{flex-wrap:wrap}
+}
+.v3-shell .v3-series-instance{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.v3-shell .v3-series-instance>label{display:grid;gap:4px;flex:0 1 240px;min-width:0}
+.v3-shell .v3-series-instance input{width:100%;min-width:0}
+.v3-shell .v3-series-edit{justify-self:start}
+@media(max-width:860px){
+ .v3-shell .v3-series-instance>label{flex:1 1 140px}
+ .v3-shell .v3-series-instance>button{min-height:44px}
+}

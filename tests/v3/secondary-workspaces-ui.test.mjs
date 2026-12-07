@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
+import {build} from 'esbuild';
+import {chromium,webkit} from 'playwright';
+const root=fileURLToPath(new URL('../../',import.meta.url));
+test('V3 secondary workspace creation, state feedback and archive recovery',async()=>{
+ const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'navigation-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
+ const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
+ const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{for(const engine of [chromium,webkit]){
+ const browser=await engine.launch();try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+ const p=await browser.newPage({viewport,reducedMotion:'reduce',timezoneId:'Asia/Tokyo'});p.setDefaultTimeout(10000);
+ try{
+ await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+ const open=async(group,name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),section=side.getByRole('button',{name:group,exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();await side.getByRole('button',{name,exact:true}).click()};
+ const geometry=async(label)=>{const g=await p.evaluate(()=>{const e=document.querySelector('.task-content');return {width:innerWidth,doc:document.documentElement.scrollWidth,client:e.clientWidth,scroll:e.scrollWidth}});assert.ok(g.doc<=g.width+1&&g.scroll<=g.client+1,JSON.stringify(g));console.log('V3_SECONDARY_LAYOUT',engine.name(),viewport.width,label);await p.screenshot({path:'/tmp/todo-v3-secondary-'+engine.name()+'-'+viewport.width+'-'+label+'.png'})};
+ await open('智能清单','管理智能清单');const smart=p.getByRole('region',{name:'智能清单',exact:true});
+ await smart.getByRole('heading',{name:'暂无智能清单',exact:true}).waitFor();
+ if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ await p.locator('.sidebar').getByRole('button',{name:'新建智能清单',exact:true}).click();const create=p.getByRole('dialog',{name:'新建智能清单',exact:true});
+ await create.getByLabel('智能清单名称').fill('Fixture smart');await create.getByLabel('智能关键词').fill('整理今天');
+ p.once('dialog',d=>d.dismiss());await create.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(await create.getByLabel('智能清单名称').inputValue(),'Fixture smart');
+ await create.getByRole('button',{name:'保存智能清单',exact:true}).click();await create.waitFor({state:'hidden'});
+ const card=smart.locator('.v3-smart-card').filter({hasText:'Fixture smart'});await card.waitFor();await geometry('smart');
+ await card.getByRole('button',{name:'编辑 Fixture smart',exact:true}).click();const edit=p.getByRole('dialog',{name:'编辑智能清单',exact:true});await edit.getByLabel('智能清单名称').fill('Updated smart');await edit.getByRole('button',{name:'保存智能清单',exact:true}).click();await edit.waitFor({state:'hidden'});
+ const updated=smart.locator('.v3-smart-card').filter({hasText:'Updated smart'});await updated.waitFor();
+ // A failed read must preserve the previous card and disable its writes.
+ await p.evaluate(async()=>{const app=window.fixture.app;window.smartOriginal=app.smartLists;app.smartLists=async()=>{throw Error('fixture smart read failure')};const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Refresh secondary',notes:'',priority:0})});
+ await smart.getByRole('alert').filter({hasText:'fixture smart read failure'}).waitFor();assert.equal(await updated.getByRole('button',{name:'编辑 Updated smart',exact:true}).isDisabled(),true);assert.equal(await updated.count(),1);
+ await p.evaluate(()=>window.fixture.app.smartLists=window.smartOriginal);await smart.getByRole('button',{name:'重新读取',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('.v3-smart-card button[aria-label^="编辑"]').disabled);
+ await updated.getByRole('button',{name:'智能清单操作 Updated smart',exact:true}).click();await p.getByRole('menuitem',{name:'归档 Updated smart',exact:true}).click();await updated.getByText('已归档',{exact:true}).waitFor();
+ await updated.getByRole('button',{name:'智能清单操作 Updated smart',exact:true}).click();await p.getByRole('menuitem',{name:'恢复 Updated smart',exact:true}).click();await updated.getByRole('button',{name:'Updated smart',exact:true}).click();await p.getByRole('heading',{name:'Updated smart',exact:true}).waitFor();await p.locator('.task-body').filter({hasText:'整理今天的任务'}).waitFor();
+ await open('业务模块','重复规则');const series=p.getByRole('region',{name:'重复规则',exact:true});await series.getByRole('heading',{name:'暂无重复规则',exact:true}).waitFor();await series.getByRole('button',{name:'新建重复规则',exact:true}).click();
+ const form=p.getByRole('dialog',{name:'新建重复规则',exact:true});await form.getByLabel('业务名称').fill('Fixture repeat');await form.getByRole('combobox',{name:'业务目标清单',exact:true}).click();await p.getByRole('option',{name:'工作项目',exact:true}).click();
+ await form.getByRole('button',{name:'创建重复规则',exact:true}).click();await form.waitFor({state:'hidden'});
+ const rule=series.getByRole('article').filter({hasText:'Fixture repeat'});await rule.waitFor();await geometry('series');await rule.getByRole('button',{name:'生成实例 Fixture repeat',exact:true}).click();
+ await p.waitForFunction(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');return JSON.stringify(await app.listTasks(list.id)).includes('Fixture repeat')});
+ await rule.getByRole('button',{name:'编辑规则 Fixture repeat',exact:true}).click();await rule.getByLabel('编辑规则标题').fill('Changed repeat');await rule.getByRole('button',{name:'保存重复规则',exact:true}).click();await series.getByRole('button',{name:'编辑规则 Changed repeat',exact:true}).waitFor();
+ await open('业务模块','奖励');const reward=p.getByRole('region',{name:'奖励',exact:true});await reward.getByRole('button',{name:'新建奖励',exact:true}).click();const rewardForm=p.getByRole('dialog',{name:'新建奖励',exact:true});await rewardForm.getByLabel('业务名称').fill('Fixture reward');await rewardForm.getByLabel('业务数量').fill('10');await rewardForm.getByRole('button',{name:'创建奖励',exact:true}).click();await rewardForm.waitFor({state:'hidden'});await reward.getByRole('button',{name:'兑换 Fixture reward',exact:true}).waitFor();await geometry('reward');
+ await open('历史记录','回收站');await p.getByRole('heading',{name:'回收站为空',exact:true}).waitFor();await geometry('trash');
+ // Use a synthetic existing task, never production data, to exercise the
+ // unchanged delete/restore contract and the new populated-state hint.
+ await p.evaluate(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');const id=crypto.randomUUID();await app.execute({type:'task.create',id,listId:list.id,title:'Disposable trash fixture',notes:'',priority:0});const task=await app.find(id);await app.execute({type:'task.delete',id,baseRevision:task.revision})});
+ const trashRow=p.locator('.task-row').filter({hasText:'Disposable trash fixture'});await trashRow.waitFor();await p.getByText('已删除的任务可以通过任务操作菜单恢复。当前为本页记录。',{exact:true}).waitFor();
+ await trashRow.getByRole('button',{name:'任务操作 Disposable trash fixture',exact:true}).click();await p.getByRole('menuitem',{name:'恢复任务',exact:true}).click();await p.getByRole('heading',{name:'回收站为空',exact:true}).waitFor();
+ await open('工作台工具','活动分析');const activity=p.getByRole('region',{name:'活动分析',exact:true});await activity.getByRole('heading',{name:'活动分析',exact:true}).waitFor();assert.equal(await activity.getByRole('button',{name:'检测本地连接',exact:true}).isDisabled(),true);await activity.getByRole('button',{name:'查看合成示例',exact:true}).click();await activity.getByRole('heading',{name:'软件排行',exact:true}).waitFor();await geometry('activity');
+ console.log('V3_SECONDARY_WORKSPACES_OK',engine.name(),viewport.width);await p.evaluate(()=>window.fixture.close());
+ }finally{await p.close()}
+ }}finally{await browser.close()}
+ }}finally{await new Promise(resolve=>server.close(resolve))}
+});
