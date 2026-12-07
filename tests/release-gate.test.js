@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readFileSync,existsSync,readdirSync} from 'node:fs';
 // Git checkout on Windows may use CRLF; preserve all structural assertions.
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 test('未配置正式签名时发布门禁拒绝运行，测试构建不自动启用 updater',()=>{
@@ -28,7 +28,7 @@ test('正式版本号一致、空更新清单不宣告不存在的发行版、�
  assert(!capture.permissions.some(p=>/updater|todo-mobile/.test(p)));
  assert(!desktop.permissions.some(p=>p.startsWith('todo-mobile:')));
  assert(!android.permissions.some(p=>p.startsWith('updater:')));
- assert.match(read('.github/workflows/android.yml'),/grep -F 'mipmap\/ic_launcher_background' android-qa\/APK_RESOURCES.txt\n/);
+ assert.match(read('.github/legacy-workflows/android.yml'),/grep -F 'mipmap\/ic_launcher_background' android-qa\/APK_RESOURCES.txt\n/);
 });
 
 test('桌面更新插件的 npm 与 Rust 锁定版本保持相同 major/minor',()=>{
@@ -47,18 +47,24 @@ test('桌面更新插件的 npm 与 Rust 锁定版本保持相同 major/minor',(
 
 test('敏捷开发不自动构建安装包，正式发布保留手动门禁',()=>{
  for(const file of ['android.yml','android-runtime.yml','desktop.yml','signed-release.yml','promote-release.yml']){
-  const trigger=read('.github/workflows/'+file).split('\non:\n')[1].split('\npermissions:')[0];
+  const trigger=read('.github/legacy-workflows/'+file).split('\non:\n')[1].split('\npermissions:')[0];
   assert.match(trigger,/^  workflow_dispatch:/m);
   assert.doesNotMatch(trigger,/^  (push|pull_request|schedule|workflow_run):/m,file);
  }
- assert.match(read('.github/workflows/pages.yml'),/^  push:/m);
- assert.match(read('.github/workflows/ui-review.yml'),/^  pull_request:/m);
- assert.match(read('.github/workflows/promote-release.yml'),/if: inputs.verified/);
+ assert.match(read('.github/legacy-workflows/pages.yml'),/^  push:/m);
+ assert.match(read('.github/legacy-workflows/ui-review.yml'),/^  pull_request:/m);
+ assert.match(read('.github/legacy-workflows/promote-release.yml'),/if: inputs.verified/);
 });
 
 test('macOS signed release includes both updater-enabled app and DMG',()=>{
- const workflow=read('.github/workflows/signed-release.yml');
+ const workflow=read('.github/legacy-workflows/signed-release.yml');
  assert.match(workflow,/target: aarch64-apple-darwin\n\s+bundle: app,dmg\n\s+kind: mac/);
  assert.match(workflow,/--bundles \x24\{\{ matrix\.bundle \}\}/);
  assert.match(read('scripts/collect-release.mjs'),/endsWith\('\.app\.tar\.gz'\)/);
+});
+
+test('独立 V3 源码预发行不激活历史部署或原生构建工作流',()=>{
+ const root=new URL('../.github/workflows/',import.meta.url);
+ assert.ok(!existsSync(root)||!readdirSync(root).some(n=>/\.ya?ml$/i.test(n)));
+ assert.throws(()=>execFileSync(process.execPath,['scripts/require-v3-native-isolation.mjs'],{stdio:'pipe'}),/native launch\/build disabled/);
 });
