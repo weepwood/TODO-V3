@@ -14,7 +14,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  const repository=createV3Repository(store,scope);
  if(!await repository.openLocalFormat()){if(transport.bootstrapInto)await transport.bootstrapInto(repository,counter('0','cursor'));else await repository.bootstrap(await transport.bootstrap())}
  await repository.maintainLocalImages();
- const maintainSearch=async()=>{try{await repository.maintainSearchIndex()}catch{/* legacy full scan remains available */}};
+ const maintainSearch=async()=>{try{await repository.maintainSearchIndex()}catch{/* legacy full scan remains available */}try{await repository.maintainBrowseIndex()}catch{/* legacy browse remains available */}};
  await maintainSearch();
  const engine=createSyncEngine(repository,transport);
  const listeners=new Set<()=>void>(),delivering=new Set<string>();
@@ -86,6 +86,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   captureStatus:run(repository.captureStatus),
   sync:run(async()=>{try{await maintainSearch();await engine.sync()}finally{notify()}}),
   maintainSearchIndex:run(repository.maintainSearchIndex),
+  maintainBrowseIndex:run(repository.maintainBrowseIndex),
   inspectStaging:run(repository.inspectStaging),
   inspectUndoRetention:run(repository.inspectUndoRetention),
   pruneConfirmedHistory:run(async(through:Cursor,limit:number=100,after?:Cursor)=>{const result=await repository.pruneConfirmedHistory(through,limit,after);notify();return result}),

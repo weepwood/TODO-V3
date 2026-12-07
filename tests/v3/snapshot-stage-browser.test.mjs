@@ -18,7 +18,7 @@ const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',secti
 const rows=[list,task,{...task,id:id(3)}],manifest={workspaceId:w,snapshotId:id(100),cursor:'0',total:3};
 window.readActive=async()=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope);
- try{return {initialized:await repo.openLocalFormat(),rows:await repo.list(),indexed:await repo.listTasks(list.id)}}finally{store.close()}
+ try{const initialized=await repo.openLocalFormat(),search=await repo.taskPage({kind:'search',text:'Task'}),browse=await repo.taskPage({kind:'browse',view:'all',day:'2026-12-05',timeZone:'UTC',text:'',priority:0,listId:null,tagId:null});return {initialized,rows:await repo.list(),indexed:await repo.listTasks(list.id),search:search.rows,browse:browse.rows}}finally{store.close()}
 };
 window.runFragment=async(interrupt)=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope),offsets=[],acks=[];
@@ -79,7 +79,7 @@ test('Chromium and WebKit persist snapshot and frame checkpoints across page rel
    assert.equal(second.requests[0][1],first.progress.afterId);
    await page.reload();await page.waitForFunction(()=>typeof window.readActive==='function');
    const active=await page.evaluate(()=>window.readActive());
-   assert.equal(active.initialized,true);assert.deepEqual(active.rows,second.rows);assert.equal(active.indexed.length,2);
+   assert.equal(active.initialized,true);assert.deepEqual(active.rows,second.rows);assert.equal(active.indexed.length,2);assert.equal(active.search.length,2);assert.deepEqual(active.search,active.browse);
    console.log('V3_DURABLE_SNAPSHOT_INDEXEDDB_OK '+engine.name());
    const partial=await page.evaluate(()=>window.runFragment(true));
    assert.match(partial.error,/503/);assert.deepEqual(partial.rows,active.rows);assert.equal(partial.cursor,'0');assert.equal(partial.stage,3);assert.equal(partial.diagnostics.fragment.state,'partial');assert.deepEqual(partial.offsets,[0,1,1,1]);assert.deepEqual(partial.acks,[]);

@@ -24,9 +24,11 @@ export function validateTaskQuery(q:unknown):asserts q is TaskPageQuery{
 function formatter(timeZone:string){
  try{return new Intl.DateTimeFormat('en-CA',{timeZone,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'})}catch{throw Error('invalid query time zone')}
 }
-export function browseMatcher(q:BrowseQuery):(r:TaskRow)=>boolean{
+export type BrowseFacts=Pick<TaskRow,'status'|'listId'|'tagIds'|'priority'|'start'>&{recurring:boolean};
+export const browseFacts=(r:TaskRow):BrowseFacts=>({status:r.status,listId:r.listId,tagIds:r.tagIds,priority:r.priority,start:r.start,recurring:r.occurrence!==null});
+export function browseStructuralMatcher(q:BrowseQuery):(r:BrowseFacts)=>boolean{
  validateTaskQuery(q);
- const fmt=formatter(q.timeZone),lastDay=shiftDay(q.day,7),needle=q.text.normalize('NFC').trim().toLowerCase();
+ const fmt=formatter(q.timeZone),lastDay=shiftDay(q.day,7);
  const day=(v:TemporalValue|null)=>{
   if(v===null)return null;
   if(v.kind==='date')return v.date;
@@ -36,8 +38,16 @@ export function browseMatcher(q:BrowseQuery):(r:TaskRow)=>boolean{
  };
  return r=>{
   if(r.status!==(q.view==='completed'?'completed':'pending')||q.listId!==null&&r.listId!==q.listId||q.tagId!==null&&!r.tagIds.includes(q.tagId)||q.priority!==null&&r.priority!==q.priority)return false;
+  if(q.view==='all'||q.view==='completed')return true;
+  if(q.view==='someday')return r.start===null;
+  if(q.view==='recurring')return r.recurring;
   const start=day(r.start);
-  if(q.view==='today'&&!(start!==null&&start<=q.day)||q.view==='overdue'&&!(start!==null&&start<q.day)||q.view==='upcoming'&&!(start!==null&&start>q.day&&start<=lastDay)||q.view==='someday'&&start!==null||q.view==='recurring'&&r.occurrence===null)return false;
-  return !needle||r.title.normalize('NFC').toLowerCase().includes(needle)||r.notes.normalize('NFC').toLowerCase().includes(needle);
+  if(q.view==='today'&&!(start!==null&&start<=q.day)||q.view==='overdue'&&!(start!==null&&start<q.day)||q.view==='upcoming'&&!(start!==null&&start>q.day&&start<=lastDay))return false;
+  return true;
  };
+}
+
+export function browseMatcher(q:BrowseQuery):(r:TaskRow)=>boolean{
+ const structural=browseStructuralMatcher(q),needle=q.text.normalize('NFC').trim().toLowerCase();
+ return r=>structural(browseFacts(r))&&(!needle||r.title.normalize('NFC').toLowerCase().includes(needle)||r.notes.normalize('NFC').toLowerCase().includes(needle));
 }

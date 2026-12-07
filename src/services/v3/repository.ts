@@ -1,3 +1,5 @@
+import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
+import {SearchAdaptive} from './search-adaptive.ts';
 import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument,readSearchDocument,querySignature,searchSignature,combineSignature,signatureIncludes} from './search-prefilter.ts';
 import type {Signature} from './search-prefilter.ts';
 import {inspectStaging} from './staging-diagnostics.ts';
@@ -27,7 +29,7 @@ import {dueReminder,reminderIdentity,dueHabitReminder} from '../../core/v3/remin
 import {planningMatcher,validatePlanningQuery} from '../../core/v3/planning.ts';
 import type {PlanningQuery} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {validateTaskQuery,browseMatcher,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
+import {validateTaskQuery,browseMatcher,browseStructuralMatcher,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
@@ -134,6 +136,9 @@ async function writeView(t:RecordTransaction,row:EntityRow){
  const oldSearch=old?.kind==='task'?searchKey(old):null,newSearch=row.kind==='task'?searchKey(row):null;
  if(oldSearch&&oldSearch!==newSearch)await t.remove(oldSearch);
  if(newSearch&&row.kind==='task'&&(oldSearch!==newSearch||old?.kind!=='task'||old.title!==row.title||old.notes!==row.notes||canonical(old.start)!==canonical(row.start)||canonical(old.tagIds)!==canonical(row.tagIds)))await put(t,newSearch,searchDocument(row));
+ const oldBrowse=old?.kind==='task'?browseKey(old):null,newBrowse=row.kind==='task'?browseKey(row):null;
+ if(oldBrowse&&oldBrowse!==newBrowse)await t.remove(oldBrowse);
+ if(newBrowse&&row.kind==='task'&&(oldBrowse!==newBrowse||old?.kind!=='task'||canonical(browseDocument(old))!==canonical(browseDocument(row))))await put(t,newBrowse,browseDocument(row));
  await put(t,key('view:',row.id),row);
 }
 async function removeView(t:RecordTransaction,id:EntityId){
@@ -142,7 +147,7 @@ async function removeView(t:RecordTransaction,id:EntityId){
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
  if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);
  const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
- if(old.kind==='task'){const search=searchKey(old);if(search)await t.remove(search)}
+ if(old.kind==='task'){const search=searchKey(old),browse=browseKey(old);if(search)await t.remove(search);if(browse)await t.remove(browse)}
  await t.remove(key('view:',id));
 }
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
@@ -182,7 +187,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -409,6 +414,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {workspaceId:space,deviceId:device,generation}=identity;
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
+ // Small, disposable query hints. Keyed by view version and exact query.
+ const searchHints=new Map<string,SearchAdaptive>();
+ function searchHint(version:Cursor,text:string){
+  const k=canonical([version,text]);let h=searchHints.get(k);
+  if(h){searchHints.delete(k);searchHints.set(k,h);return h}
+  h=new SearchAdaptive();if(searchHints.size>=16)searchHints.delete(searchHints.keys().next().value!);searchHints.set(k,h);return h;
+ }
+
  const readRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
  const writeRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
  const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
@@ -493,10 +506,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);
+   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);
  }
  async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
   const p=await get<unknown>(t,snapshotMeta);
@@ -533,7 +546,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(await readSnapshot(t)||await activeImage(t)===m.snapshotId||await t.get(retiredImageKey)!==undefined||(await t.scan(imagePrefix(m.snapshotId),1)).length)throw Error('snapshot stage already exists');
    const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
    const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};
-   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(t,snapshotMeta,p);return p;
+   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(t,snapshotMeta,p);return p;
   });
  };
  const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>writeRaw(async t=>{
@@ -830,6 +843,22 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true;
  });
+ const maintainBrowseIndex=async()=>{
+  if(await read(t=>t.get(browseReady))==='1')return true;
+  return write(async t=>{
+   await meta(t);if(await t.get(browseReady)==='1')return true;
+   const raw=await t.get(browseProgress),after=raw===undefined?undefined:JSON.parse(raw);
+   if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid browse backfill checkpoint');
+   const page=await t.scan('view-active:',201,after);
+   for(const [k,body] of page.slice(0,200)){
+    const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+    if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid browse backfill index');
+    await put(t,browseKey(r)!,browseDocument(r));
+   }
+   if(page.length<=200){await put(t,browseReady,1);await t.remove(browseProgress);return true}
+   await put(t,browseProgress,page[199][0]);return false;
+  });
+ };
  const maintainSearchIndex=async()=>{
   if(await read(t=>t.get(searchReady))==='1')return true;
   return write(async t=>{
@@ -915,8 +944,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  }
  // Preserve lifecycle ordering and the last-examined anchor. The signature
  // only skips impossible candidates; the original scorer remains authority.
- async function searchCandidates(t:RecordTransaction,after:string|undefined,limit:number,signature:Signature){
-  const indexed=signature.some(Boolean)&&await t.get(searchReady)==='1';
+ async function searchCandidates(t:RecordTransaction,after:string|undefined,limit:number,signature:Signature,bypass=false){
+  const indexed=!bypass&&signature.some(Boolean)&&await t.get(searchReady)==='1';
   const prefix=indexed?searchPrefix:'view-active:';
   const physicalAfter=after===undefined?undefined:indexed?searchPrefix+after.slice('view-active:'.length):after;
   return {indexed,keys:await t.scan(prefix,limit,physicalAfter)};
@@ -951,7 +980,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const prefix='view-active:',tokens=commandTokens(query.text),labels=searchLabels(t);
    let after:string|undefined;
    if(token){const row=await get<EntityRow>(t,key('view:',token.anchor));after=row?lifecycleIndex(row)??undefined:undefined;if(!after?.startsWith(prefix))throw Error('invalid search anchor')}
-   const signature=querySignature(tokens),{indexed,keys:candidates}=await searchCandidates(t,after,BROWSE_BUDGET+1,signature),filter=candidateFilter(labels,signature),rows:TaskRow[]=[];
+   const hint=searchHint(m.viewVersion,query.text),signature=querySignature(tokens),{indexed,keys:candidates}=await searchCandidates(t,after,BROWSE_BUDGET+1,signature,hint.bypass),filter=candidateFilter(labels,signature),rows:TaskRow[]=[];
    let examined=0,anchor:EntityId|null=null;
    for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
     const {id,lifecycle,possible}=await filter(k,raw,indexed);examined++;anchor=id;
@@ -961,6 +990,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if(await searchTask(t,row,tokens,labels))rows.push(row);
     if(rows.length>=limit)break;
    }
+   hint.observe(indexed,examined,rows.length);
    return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next:examined<candidates.length&&anchor?{viewVersion:m.viewVersion,anchor,query}:null};
   }
   if(query.kind==='browse'||query.kind==='smart'){
@@ -976,12 +1006,17 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    // the whole result is empty until the bounded scan has reached its end.
    let after:string|undefined;
    if(token){const r=await get<EntityRow>(t,key('view:',token.anchor));after=r?lifecycleIndex(r)??undefined:undefined;if(!after||!after.startsWith(prefix))throw Error('invalid page anchor')}
-   const candidates=await t.scan(prefix,BROWSE_BUDGET+1,after),rows:TaskRow[]=[];
+   const indexed=await t.get(browseReady)==='1',status=browseStatus(resolved),statusPrefix=browsePrefix+status+':',physicalPrefix=indexed?statusPrefix+(resolved.listId===null?'':resolved.listId+':'):prefix;
+   const physicalAfter=indexed&&after!==undefined?statusPrefix+after.slice('view-active:'.length):after;
+   const useFacts=indexed&&(resolved.priority!==null||resolved.tagId!==null||!['all','completed'].includes(resolved.view)),structural=useFacts?browseStructuralMatcher(resolved):null,candidates=await t.scan(physicalPrefix,BROWSE_BUDGET+1,physicalAfter),rows:TaskRow[]=[];
    let examined=0,anchor:EntityId|null=null;
    for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
-    const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-    if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid active index');
-    examined++;anchor=id;if(match(r))rows.push(r);
+    const candidate=useFacts?browseCandidate(k,raw,status):null,id=candidate?.id??(indexed?browseIdentity(k,status).id:uuid(JSON.parse(raw),'entity'));
+    examined++;anchor=id;
+    if(candidate&&structural&&!structural(candidate.facts))continue;
+    const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+    if(r.kind!=='task'||(indexed?browseKey(r):lifecycleIndex(r))!==k||candidate&&canonical(browseDocument(r))!==raw)throw Error('invalid browse index');
+    if(match(r))rows.push(r);
     if(rows.length>=limit)break;
    }
    return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next:examined<candidates.length&&anchor?{viewVersion:m.viewVersion,anchor,query}:null};
@@ -1243,7 +1278,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  async function searchCommands(text:string,scope:SearchScope,recent:readonly string[],expectedVersion:Cursor,signal?:AbortSignal):Promise<SearchResult>{
   validateSearchText(text);validateSearchScope(scope);counter(expectedVersion,'cursor');
   if(!Array.isArray(recent)||recent.length>12||recent.some(id=>typeof id!=='string'||id.length>256)||new Set(recent).size!==recent.length)throw Error('invalid search recency');
-  const tokens=commandTokens(text),compare=searchRank([...recent]),hits:SearchHit[]=[];
+  const tokens=commandTokens(text),signature=querySignature(tokens),hint=new SearchAdaptive(),compare=searchRank([...recent]),hits:SearchHit[]=[];
   let matched=0,examined=0;
   const prefixes=scope==='command'?[]:scope==='task'?['view-active:']:scope==='list'?['view-kind:list:','view-kind:tag:','view-kind:smart-list:']:['view-kind:list:','view-kind:tag:','view-kind:smart-list:','view-active:'];
   for(const prefix of prefixes){
@@ -1252,7 +1287,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     signal?.throwIfAborted();
     const page=await read(async t=>{
      if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-     const signature=querySignature(tokens),{indexed,keys}=prefix==='view-active:'?await searchCandidates(t,after,101,signature):{indexed:false,keys:await t.scan(prefix,101,after)},labels=searchLabels(t),filter=candidateFilter(labels,signature),found:SearchHit[]=[];
+     const {indexed,keys}=prefix==='view-active:'?await searchCandidates(t,after,101,signature,hint.bypass):{indexed:false,keys:await t.scan(prefix,101,after)},labels=searchLabels(t),filter=candidateFilter(labels,signature),found:SearchHit[]=[];
      for(const [k,raw] of keys.slice(0,100)){
       signal?.throwIfAborted();
       const candidate=await filter(k,raw,indexed);if(!candidate.possible)continue;
@@ -1261,6 +1296,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
       const hit=row.kind==='task'?await searchTask(t,row,tokens,labels):catalogSearchHit(row,tokens);
       if(hit)found.push(hit);
      }
+     if(prefix==='view-active:')hint.observe(indexed,Math.min(keys.length,100),found.length);
      return {found,examined:Math.min(keys.length,100),next:keys.length>100?(indexed?'view-active:'+keys[99][0].slice(searchPrefix.length):keys[99][0]):undefined};
     });
     examined+=page.examined;matched+=page.found.length;
@@ -1970,5 +2006,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -3612,3 +3612,70 @@ test('legacy search backfill is bounded, resumable, and maintains changes behind
   assert.equal(await repo.maintainSearchIndex(),true);
  }finally{store.destroy()}
 });
+
+test('adaptive search bypasses dense signature pages and resamples without changing pagination or palette ranks',async()=>{
+ const store=sqliteFixture(),scans=[];
+ try{
+  const wrapped={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,scan:(p,...a)=>{scans.push(p);return t.scan(p,...a)}}))};
+  const repo=createV3Repository(wrapped,scope);
+  const rows=[list,...Array.from({length:1050},(_,i)=>({...task,id:id(21000+i),title:i<550?'常见任务':'其他工作'}))];
+  await repo.bootstrap({...initial,rows});
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-search-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const all=async r=>{let token=null,ids=[];do{const p=await r.taskPage({kind:'search',text:'常见任务'},50,token);ids.push(...p.rows.map(r=>r.id));token=p.next}while(token);return ids};
+  scans.length=0;assert.deepEqual(await all(repo),await all(legacy));
+  const searchScans=scans.filter(p=>p==='view-search:'||p==='view-active:');
+  assert.equal(searchScans[0],'view-search:');assert.equal(searchScans[1],'view-active:');assert.equal(searchScans[9],'view-search:');
+  scans.length=0;const v=await repo.catalogVersion();
+  assert.deepEqual(await repo.searchCommands('常见任务','task',[],v),await legacy.searchCommands('常见任务','task',[],v));
+  assert.ok(scans.includes('view-search:')&&scans.includes('view-active:'));
+  await repo.execute(op(19503),{type:'task.edit',id:rows[1].id,baseRevision:'1',patch:{title:'更新'}},at);
+  scans.length=0;await repo.taskPage({kind:'search',text:'常见任务'},50);assert.equal(scans[0],'view-search:');
+ }finally{store.destroy()}
+});
+
+test('browse status partition and compact facts preserve legacy filter and time-zone results',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),tag={kind:'tag',id:id(22001),workspaceId:w,revision:'1',name:'Tag'},other={...list,id:id(22002),name:'Other'};
+  const dates=[null,{kind:'date',date:'2026-12-05'},{kind:'floating',dateTime:'2026-12-06T09:00'},{kind:'instant',timestamp:'2026-12-05T23:30:00.000Z'},{kind:'zoned',dateTime:'2026-12-06T08:30',timeZone:'Asia/Tokyo',timestamp:'2026-12-05T23:30:00.000Z'},{kind:'date',date:'2026-12-09'}];
+  const rows=[list,tag,other,...Array.from({length:450},(_,i)=>({...task,id:id(22100+i),title:i%4?'普通任务':'Needle',notes:i%4?'':'备注',priority:i%4,start:dates[i%dates.length],listId:i%3?list.id:other.id,tagIds:i%5?[tag.id]:[],...(i%7===0?{status:'completed',completedAt:at}:i%13===0?{status:'deleted',deletedAt:at}:{})}))];
+  await repo.bootstrap({...initial,rows});
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-browse-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const all=async(r,q,token=null)=>{let ids=[];do{const p=await r.taskPage(q,17,token);assert.equal(p.status,'ok');ids.push(...p.rows.map(x=>x.id));token=p.next}while(token);return ids};
+  const base={kind:'browse',view:'all',day:'2026-12-06',timeZone:'UTC',text:'',priority:null,listId:null,tagId:null};
+  for(const zone of ['UTC','Asia/Tokyo','America/Los_Angeles'])for(const view of ['all','today','overdue','upcoming','someday','completed','recurring']){
+   const q={...base,view,timeZone:zone};assert.deepEqual(await all(repo,q),await all(legacy,q),JSON.stringify(q));
+  }
+  for(const q of [{...base,priority:3},{...base,tagId:tag.id,text:'普通'},{...base,listId:other.id,view:'completed'},{...base,text:'Needle',view:'today'}])assert.deepEqual(await all(repo,q),await all(legacy,q));
+  // A fallback token can cross over to the new partition because ordering
+  // and lifecycle anchor are retained even when the anchor has other status.
+  const first=await legacy.taskPage({...base,view:'completed'},17);
+  assert.deepEqual([...first.rows.map(x=>x.id),...await all(repo,{...base,view:'completed'},first.next)],await all(legacy,{...base,view:'completed'}));
+  const target=rows.find(r=>r.kind==='task'&&r.status==='pending'&&r.priority===0);
+  const req=await repo.execute(op(19504),{type:'task.edit',id:target.id,baseRevision:'1',patch:{priority:3}},at);
+  assert.ok((await all(repo,{...base,priority:3})).includes(target.id));
+  await repo.receiveReceipt({...ack(req,'0','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();
+  assert.deepEqual(await all(repo,{...base,priority:3}),await all(legacy,{...base,priority:3}));
+  const completed={...target,revision:'2',status:'completed',completedAt:at};
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[completed]});
+  assert.ok((await all(repo,{...base,view:'completed'})).includes(target.id));
+  assert.deepEqual(await all(repo,base),await all(legacy,base));
+ }finally{store.destroy()}
+});
+
+test('browse backfill is atomic, resumable and consistent with live index maintenance',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),scoped=canonical([w,d,'1']);
+  const rows=[list,...Array.from({length:450},(_,i)=>({...task,id:id(22600+i),priority:0}))];
+  await repo.bootstrap({...initial,rows});
+  await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-browse:'))await t.remove(k);await t.remove('view-browse-ready')});
+  assert.equal(await repo.maintainBrowseIndex(),false);
+  const target=rows[1];await repo.execute(op(19505),{type:'task.edit',id:target.id,baseRevision:'1',patch:{priority:3}},at);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainBrowseIndex(),/injected/);
+  assert.equal(await repo.maintainBrowseIndex(),false);assert.equal(await repo.maintainBrowseIndex(),true);
+  const q={kind:'browse',view:'all',day:'2026-12-06',timeZone:'UTC',text:'',priority:3,listId:null,tagId:null};
+  assert.equal((await repo.taskPage(q,50)).rows[0].id,target.id);
+  assert.equal((await store.transact(scoped,'readonly',t=>t.scan('view-browse:'))).length,450);
+ }finally{store.destroy()}
+});
