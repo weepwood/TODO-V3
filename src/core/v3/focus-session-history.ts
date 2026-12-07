@@ -11,7 +11,7 @@ export function focusSessionSummary(root:FocusRow,records:FocusRow[]){
  const perTask=new Map<EntityId,number>();
  for(let i=0;i<phases.length;i++){
   const r=phases[i],previous=phases[i-1];
-  if(ordinal(r)!==i||!r.cycle||canonical(r.queuePlan??null)!==canonical(plan)||r.taskId!==plan.members[r.cycle.round-1].taskId||canonical({...r.cycle,phase:'focus',round:1})!==canonical(cycle)||previous&&(previous.status!=='finished'||!previous.endedAt||r.startedAt<previous.endedAt||canonical(nextFocusCycle(previous.cycle!))!==canonical(r.cycle)))throw Error('invalid focus session chain');
+  if(ordinal(r)!==i||!r.cycle||canonical(r.queuePlan??null)!==canonical(plan)||canonical(r.habitBinding??null)!==canonical(root.habitBinding??null)||r.taskId!==plan.members[r.cycle.round-1].taskId||canonical({...r.cycle,phase:'focus',round:1})!==canonical(cycle)||previous&&(previous.status!=='finished'||!previous.endedAt||r.startedAt<previous.endedAt||canonical(nextFocusCycle(previous.cycle!))!==canonical(r.cycle)))throw Error('invalid focus session chain');
   if(r.status==='finished'){
    const elapsed=focusActiveMs(r);
    if(r.cycle.phase==='break')breakMs+=elapsed;

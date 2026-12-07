@@ -32,13 +32,18 @@ const orgRows=Array.from({length:55},(_,i)=>({...task,id:id(3000+i),title:'Organ
 
 const groupA={kind:'section',id:id(910),workspaceId:w,revision:'1',listId:list.id,name:'Group A'},groupB={...groupA,id:id(911),name:'Empty group'};
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
+const boundCycleFixture=new URLSearchParams(location.search).has('boundCycle');
+const bindFixture=new URLSearchParams(location.search).has('bindCycle');
+const cycleHabit={kind:'habit',id:id(2001),workspaceId:w,revision:'1',name:'Cycle minutes fixture',mode:'quantity',target:20,unit:'分钟',archived:false};
+const today=()=>{const date=new Date();return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')};
+
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const queueFixture=new URLSearchParams(location.search).has('queue');
 const queueTimer={kind:'focus',id:id(2100),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(Date.now()-120000).toISOString(),endedAt:null,status:'running',targetMinutes:25};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(boundCycleFixture?[cycleHabit,{...cycle,habitBinding:{habitId:cycleHabit.id,day:today()}}]:bindFixture?[cycleHabit]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
  const activityCalls=[];
  const activityPort=new URLSearchParams(location.search).has('activity')?{connect:async()=>{activityCalls.push({kind:'status'});return {version:'synthetic',app:true,afk:true}},load:async args=>{
   activityCalls.push({kind:'report',args});
@@ -483,6 +488,34 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.equal(await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return a.advanceDueFocus(Date.parse(p.running.startedAt)+60000)}),false);
     console.log('V3_FOCUS_CYCLE_HOST_UI_OK '+engine.name());
    }finally{await cyclePage.close()}
+   const boundPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});boundPage.setDefaultTimeout(10000);
+   try{
+    await boundPage.goto('http://127.0.0.1:'+server.address().port+'/?boundCycle=1');
+    await boundPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await boundPage.evaluate(()=>window.fixtureError),undefined);
+    await waitForState(boundPage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId);return old?.status==='finished'&&old.habitCredit?.minutes===1});
+    const saved=await boundPage.evaluate(async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),checkin=await a.find(old.habitCredit.checkinId),p=await a.modulePage('focus',old.habitCredit.day);return {old,checkin,running:p.running,pending:(await a.syncState()).pendingCount}});
+    assert.equal(saved.checkin.amount,1);assert.equal(saved.checkin.journal.entries[0].source,saved.old.id);assert.equal(saved.running.cycle.phase,'break');assert.deepEqual(saved.running.habitBinding,saved.old.habitBinding);assert.equal(saved.pending,1);
+    await boundPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await boundPage.getByRole('region',{name:'专注',exact:true}).getByText('休息中',{exact:true}).waitFor();
+    console.log('V3_FOCUS_CYCLE_HABIT_HOST_UI_OK '+engine.name());
+   }finally{await boundPage.close()}
+   const bindPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});bindPage.setDefaultTimeout(10000);
+   try{
+    await bindPage.goto('http://127.0.0.1:'+server.address().port+'/?bindCycle=1');await bindPage.waitForFunction(()=>window.fixture||window.fixtureError);
+    await bindPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const panel=bindPage.getByRole('region',{name:'专注',exact:true});
+    await panel.getByRole('combobox',{name:'专注计时模式',exact:true}).click();await bindPage.getByRole('option',{name:'连续番茄周期',exact:true}).click();
+    await panel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
+    const dialog=bindPage.getByRole('dialog',{name:'绑定习惯并开始专注',exact:true});
+    await dialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();await bindPage.getByRole('option',{name:'Cycle minutes fixture',exact:true}).click();
+    await dialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();
+    await waitForState(bindPage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return !!p.running?.cycle&&!!p.running.habitBinding});
+    await panel.getByText('完整专注阶段自动贡献',{exact:false}).waitFor();
+    await panel.getByRole('button',{name:'取消专注',exact:true}).click();
+    await waitForState(bindPage,async()=>!(await window.fixture.app.modulePage('focus','2026-12-05')).running);
+    console.log('V3_FOCUS_CYCLE_HABIT_START_UI_OK '+engine.name());
+   }finally{await bindPage.close()}
+
    const queuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});queuePage.setDefaultTimeout(10000);
    try{
     await queuePage.goto('http://127.0.0.1:'+server.address().port+'/?queue=1');

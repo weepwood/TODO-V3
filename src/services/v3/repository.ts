@@ -1,6 +1,6 @@
 import {focusSessionSummary} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
-import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord} from '../../core/v3/contracts.ts';
+import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,validFocusHabitBinding,HABIT_JOURNAL_LIMIT} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
@@ -286,7 +286,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
   const queue=[...(c.parentId?[c.parentId]:[]),...c.dependsOn],seen=new Set<EntityId>([c.id]);
   for(let i=0;i<queue.length;i++){const id=queue[i];if(seen.has(id))continue;seen.add(id);const r=await load(id);if(r?.kind==='task')queue.push(...(r.parentId?[r.parentId]:[]),...r.dependsOn)}
  }
- const business=new Map<string,EntityRow>(),k=c.type==='focus.finishHabit'?'checkin:'+c.habitId+':'+c.day:requestedBusinessKey(c,id=>found.get(id));
+ const business=new Map<string,EntityRow>(),k=c.type==='focus.advance'&&c.credit?'checkin:'+c.credit.habitId+':'+c.credit.day:c.type==='focus.finishHabit'?'checkin:'+c.habitId+':'+c.day:requestedBusinessKey(c,id=>found.get(id));
  if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
  let listMembers:EntityId[]|undefined;
  if(c.type==='section.delete'||c.type==='section.migrateDelete'){
@@ -507,6 +507,12 @@ export function createV3Repository(store:RecordStore,identity:Identity){
      }
     }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
     if(old)checkImmutable(old,row);
+    if(!old&&row.kind==='focus'&&row.cycle&&(row.cycle.round!==1||row.cycle.phase!=='focus')){
+     const previous=commit.changes.find(r=>r.kind==='focus'&&r.status==='finished'&&r.cycle&&r.habitBinding);
+     if(row.habitBinding||previous){
+      if(previous?.kind!=='focus'||!previous.cycle||canonical(nextFocusCycle(previous.cycle))!==canonical(row.cycle)||canonical(previous.habitBinding??null)!==canonical(row.habitBinding??null)||row.startedAt<previous.endedAt!||previous.cycle.phase==='focus'&&!previous.habitCredit||!row.queuePlan&&row.taskId!==previous.taskId)throw Error('invalid atomic bound focus stage');
+     }
+    }
     if(!old&&row.kind==='focus'&&row.queuePlan&&row.id!==row.queuePlan.sessionId){
      const previous=commit.changes.find(r=>r.kind==='focus'&&r.status==='finished'&&r.queuePlan?.sessionId===row.queuePlan!.sessionId);
      if(previous?.kind!=='focus'||!previous.cycle||canonical(previous.queuePlan)!==canonical(row.queuePlan)||canonical(nextFocusCycle(previous.cycle))!==canonical(row.cycle)||row.startedAt<previous.endedAt!)throw Error('invalid atomic focus queue stage');
@@ -593,7 +599,19 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   const next=focusNextStage(row,id=>related.get(id));
 
-  const command:Command={type:'focus.advance',id,baseRevision:row.revision,at:new Date(now).toISOString(),nextId:next?nextId:null};
+  const stamp=new Date(now).toISOString();
+  if(next&&row.habitBinding&&!validFocusHabitBinding(row.habitBinding,stamp))return null;
+  let credit:Extract<Command,{type:'focus.advance'}>['credit'];
+  if(row.habitBinding&&row.cycle.phase==='focus'){
+   const {habitId,day}=row.habitBinding;
+   const h=await get<EntityRow>(t,key('view:',habitId));
+   if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||await t.get(key('tail:',habitId))!==undefined||await t.get(key('batch-lock:',habitId))!==undefined)return null;
+   const ci=await get<EntityId>(t,'view-business:checkin:'+habitId+':'+day);
+   const r=ci?await get<EntityRow>(t,key('view:',ci)):undefined;
+   if(ci&&(r?.kind!=='checkin'||r.habitId!==habitId||r.day!==day||r.amount>1000000000-row.targetMinutes||(r.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT||await t.get(key('tail:',ci))!==undefined||await t.get(key('batch-lock:',ci))!==undefined))return null;
+   credit={habitId,day,habitRevision:h.revision,checkinId:ci??uuid(crypto.randomUUID(),'entity'),checkinRevision:r?.kind==='checkin'?r.revision:null};
+  }
+  const command:Command={type:'focus.advance',id,baseRevision:row.revision,at:stamp,nextId:next?nextId:null,...(credit?{credit}:{})};
   return {viewVersion:m.viewVersion,command};
  });
  const hasAutomaticSeries=()=>read(async t=>{

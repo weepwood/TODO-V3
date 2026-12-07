@@ -3,7 +3,7 @@ import type {ComponentType} from 'react';
 import {Modal} from '../../../ui.jsx';
 import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import type {Command,Cursor,FocusRow,EntityId} from '../../../core/v3/contracts.ts';
+import type {Command,Cursor,FocusRow,EntityId,FocusCycleConfig} from '../../../core/v3/contracts.ts';
 import {canonical,focusActiveMs} from '../../../core/v3/contracts.ts';
 const localDate=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 import {newEntityId} from './task-intents.ts';
@@ -29,15 +29,15 @@ export function FocusHabitFinish({app,row,version,disabled,execute,onDirty}:{app
  </Dialog>}</>;
 }
 
-export function FocusHabitStart({app,version,taskId,targetMinutes,disabled,execute,onDirty}:{app:V3Application;version:Cursor;taskId:EntityId|null;targetMinutes?:number;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
+export function FocusHabitStart({app,version,taskId,targetMinutes,cycle,disabled,execute,onDirty}:{app:V3Application;version:Cursor;taskId:EntityId|null;targetMinutes?:number;cycle?:FocusCycleConfig;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onDirty:(id:string,dirty:boolean)=>void}){
  const [day,setDay]=useState<string|null>(null),[model,setModel]=useState<Awaited<ReturnType<V3Application['focusHabitOptions']>>|null>(null),[choice,setChoice]=useState(''),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[error,setError]=useState('');
  useEffect(()=>{onDirty('focus-habit-start',day!==null);return()=>onDirty('focus-habit-start',false)},[day,onDirty]);
  useEffect(()=>{if(!day)return;const abort=new AbortController();setModel(null);setError('');app.focusHabitOptions(null,day,version,query,abort.signal).then(v=>{if(!abort.signal.aborted)setModel(v)}).catch(e=>{if(!abort.signal.aborted)setError(String(e))});return()=>abort.abort()},[app,day,version,query]);
  const selected=model?.rows.find(r=>r.habit.id===choice);
  const ready=!!day&&model?.viewVersion===version&&model.day===day&&model.fence&&!!selected?.ready&&!error&&!disabled;
- const start=()=>{if(!ready||!selected||!day)return;const now=new Date();if(localDate(now)!==day){setError('日期已变化，请取消后重新选择。');return}execute(()=>({type:'focus.start',id:newEntityId(),taskId,startedAt:now.toISOString(),...(targetMinutes!==undefined?{targetMinutes}:{}),habitBinding:{habitId:selected.habit.id,day},habitRevision:selected.habit.revision}),()=>setDay(null))};
+ const start=()=>{if(!ready||!selected||!day)return;const now=new Date();if(localDate(now)!==day){setError('日期已变化，请取消后重新选择。');return}execute(()=>({type:'focus.start',id:newEntityId(),taskId,startedAt:now.toISOString(),...(targetMinutes!==undefined?{targetMinutes}:{}),...(cycle?{cycle}:{}),habitBinding:{habitId:selected.habit.id,day},habitRevision:selected.habit.revision}),()=>setDay(null))};
  return <><button className="secondary" type="button" disabled={disabled} onClick={()=>{setChoice('');setSearch('');setQuery('');setDay(localDate(new Date()))}}>绑定习惯后开始</button>{day&&<Dialog open title="绑定习惯并开始专注" onClose={()=>setDay(null)}>
- <p>本次计时固定关联所选分钟型习惯，打卡归属 {day}。结束时可确认计入或仅保存专注，取消计时不会贡献数量。</p>
+ <p>本次计时固定关联所选分钟型习惯，打卡归属 {day}。{cycle?'每个完整专注阶段自动计入，休息不计入；习惯失效或冲突时停止自动推进，可仅保存计时。':'结束时可确认计入或仅保存专注，取消计时不会贡献数量。'}</p>
  <form onSubmit={e=>{e.preventDefault();setChoice('');setQuery(search.trim())}}><input aria-label="搜索绑定习惯" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" className="secondary">搜索习惯</button></form>
  {error&&<p role="alert">{error}</p>}{!model&&!error&&<p role="status">正在读取习惯…</p>}
  <small>显示 {model?.rows.length??0}/{model?.matched??0} 项候选。</small>

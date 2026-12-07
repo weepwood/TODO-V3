@@ -1,6 +1,6 @@
 import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT,validFocusHabitBinding} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow,FocusQueueMember} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
@@ -144,7 +144,25 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(!!next!==!!c.nextId)return conflict('focus-cycle-next-conflict');
   if(c.nextId&&get(c.nextId))return conflict('identity-reserved');
   const finished:FocusRow={...row,status:'finished',endedAt:stamp,...(row.clock?{clock:{...row.clock,pausedAt:null,changedAt:stamp}}:{}),revision:version(row)};
-  return next&&c.nextId?ok(finished,{...base,id:c.nextId,kind:'focus',taskId:next.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next.cycle),cycle:next.cycle,...(row.queuePlan?{queuePlan:row.queuePlan}:{})}):ok(finished);
+  if(c.nextId&&row.habitBinding&&!validFocusHabitBinding(row.habitBinding,c.at))return reject('focus-habit-date-limit');
+  const required=!!row.habitBinding&&row.cycle.phase==='focus';
+  if(required!==!!c.credit)return reject('focus-cycle-credit-required');
+  let credited:EntityRow|undefined;
+  if(c.credit){
+   const x=c.credit;
+   if(row.habitBinding?.habitId!==x.habitId||row.habitBinding.day!==x.day)return reject('focus-habit-binding-mismatch');
+   const h=get(x.habitId),existing=get(x.checkinId),record=business('checkin:'+x.habitId+':'+x.day),minutes=row.targetMinutes;
+   if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,x.day))return reject('habit-not-active-minutes');
+   if(h.revision!==x.habitRevision)return conflict('habit-revision-conflict');
+   if(x.checkinRevision===null?(existing!==undefined||record!==undefined):existing?.kind!=='checkin'||existing.id!==record?.id||existing.revision!==x.checkinRevision)return conflict('habit-checkin-conflict');
+   if(existing?.kind==='checkin'&&existing.amount>1000000000-minutes)return reject('habit-quantity-overflow');
+   if(existing?.kind==='checkin'&&(existing.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT)return reject('habit-journal-limit');
+   const journal=appendHabitEntry(existing?.kind==='checkin'?existing:{amount:0},{revision:existing?.kind==='checkin'?version(existing):base.revision,kind:'focus',delta:minutes,source:row.id});
+   credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing),journal}:{...base,id:x.checkinId,kind:'checkin',journal,habitId:x.habitId,day:x.day,amount:minutes,targetAtRecord:habitTargetAt(h,x.day),targetRevision:h.revision};
+   finished.habitCredit={habitId:x.habitId,checkinId:x.checkinId,day:x.day,minutes};
+  }
+  const successor:FocusRow|undefined=next&&c.nextId?{...base,id:c.nextId,kind:'focus',taskId:next.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next.cycle),cycle:next.cycle,...(row.queuePlan?{queuePlan:row.queuePlan}:{}),...(row.habitBinding?{habitBinding:row.habitBinding}:{})}:undefined;
+  return ok(finished,...(credited?[credited]:[]),...(successor?[successor]:[]));
  }
  case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.finishHabit':case 'focus.cancel':case 'focus.takeover':{
   if(row?.kind!=='focus')return reject('focus-not-found');

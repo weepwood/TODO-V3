@@ -447,6 +447,28 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   await stage(19105,{type:'focus.cancel',id:id(19101),baseRevision:'1',endedAt:'2026-12-05T12:04:00.000Z'});
   assert.equal((await repos[0].find(creditRecord)).amount,12);
   console.log('V3_FOCUS_HABIT_BINDING_OK');
+  const cycleHabit=id(19200),cycleRoot=id(19201),cycleRest=id(19202),cycleLast=id(19203),cycleRecord=id(19204);
+  await stage(19200,{type:'habit.create',id:cycleHabit,name:'Cycle reading',mode:'quantity',target:20,unit:'分钟'});
+  const cycleBinding={habitId:cycleHabit,day:'2026-12-05'};
+  await stage(19201,{type:'focus.start',id:cycleRoot,taskId:null,startedAt:'2026-12-05T10:00:00.000Z',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2},habitBinding:cycleBinding,habitRevision:'1'});
+  const cycleCredit={habitId:cycleHabit,habitRevision:'1',day:cycleBinding.day,checkinId:cycleRecord,checkinRevision:null};
+  const firstCycle={type:'focus.advance',id:cycleRoot,baseRevision:'1',at:'2026-12-05T10:01:00.000Z',nextId:cycleRest,credit:cycleCredit};
+  const {credit:ignoredCredit,...noCredit}=firstCycle;
+  assert.equal((await direct(19202,noCredit)).reason,'focus-cycle-credit-required');
+  assert.equal((await direct(19203,{...firstCycle,credit:{...cycleCredit,habitRevision:'2'}})).reason,'habit-revision-conflict');
+  const beforeCycle=(await repos[0].status()).cursor;
+  await stage(19204,firstCycle);
+  assert.equal((await transports[0].pull(beforeCycle,1)).commits[0].changes.length,3);
+  await engines[1].sync();assert.equal((await repos[1].find(cycleRecord)).amount,1);assert.deepEqual((await repos[1].find(cycleRest)).habitBinding,cycleBinding);
+  const restCycle={type:'focus.advance',id:cycleRest,baseRevision:'1',at:'2026-12-05T10:02:00.000Z',nextId:cycleLast};
+  assert.equal((await direct(19205,{...restCycle,credit:{...cycleCredit,checkinRevision:'1'}})).reason,'focus-cycle-credit-required');
+  await stage(19206,restCycle);assert.equal((await repos[0].find(cycleRecord)).amount,1);
+  await stage(19207,{...firstCycle,id:cycleLast,at:'2026-12-05T10:03:00.000Z',nextId:null,credit:{...cycleCredit,checkinRevision:'1'}});
+  assert.equal((await repos[0].find(cycleRecord)).amount,2);
+  assert.equal((await repos[0].find(cycleRecord)).journal.entries.length,2);
+  assert.equal((await direct(19208,firstCycle)).reason,'timer-conflict');
+  console.log('V3_FOCUS_CYCLE_HABIT_OK');
+
 
   const datedHabit=id(18600);
   await stage(18600,{type:'habit.create',id:datedHabit,name:'Dated target',mode:'quantity',target:20,unit:'分钟'});

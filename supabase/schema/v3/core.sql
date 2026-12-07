@@ -634,7 +634,9 @@ CREATE FUNCTION todo_v3.focus_queue_task_ready(w uuid,m jsonb) RETURNS boolean L
  SELECT EXISTS(SELECT 1 FROM todo_v3.tasks t WHERE t.workspace_id=w AND t.id=(m->>'taskId')::uuid AND t.revision=(m->>'revision')::bigint AND t.status='pending' AND NOT EXISTS(SELECT 1 FROM todo_v3.task_dependencies dep LEFT JOIN todo_v3.tasks d ON d.workspace_id=dep.workspace_id AND d.id=dep.dependency_id WHERE dep.workspace_id=w AND dep.task_id=t.id AND d.status IS DISTINCT FROM 'completed'))
 $$;
 ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_queue_plan_valid CHECK(queue_plan IS NULL OR (cycle IS NOT NULL AND todo_v3.valid_focus_queue_plan(queue_plan,(cycle->>'rounds')::int) AND task_id IS NOT NULL AND task_id=(queue_plan->'members'->((cycle->>'round')::int-1)->>'taskId')::uuid AND ((id=(queue_plan->>'sessionId')::uuid)=(cycle->>'phase'='focus' AND (cycle->>'round')::int=1))));
-ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_habit_binding_valid CHECK(habit_binding IS NULL OR coalesce((cycle IS NULL AND jsonb_typeof(habit_binding)='object' AND todo_v3.exact(habit_binding,ARRAY['habitId','day']) AND jsonb_typeof(habit_binding->'habitId')='string' AND jsonb_typeof(habit_binding->'day')='string' AND (habit_binding->>'habitId')~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND (habit_binding->>'day')~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND (habit_binding->>'habitId')::uuid<>id AND (habit_binding->>'day')::date BETWEEN (started_at AT TIME ZONE 'UTC')::date-1 AND (started_at AT TIME ZONE 'UTC')::date+1 AND (habit_credit IS NULL OR habit_credit->>'habitId'=habit_binding->>'habitId' AND habit_credit->>'day'=habit_binding->>'day')),false));
+ALTER TABLE todo_v3.focus_sessions DROP CONSTRAINT focus_habit_credit_valid;
+ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_habit_credit_valid CHECK(habit_credit IS NULL OR (status='finished' AND (cycle IS NULL OR cycle->>'phase'='focus' AND habit_binding IS NOT NULL) AND jsonb_typeof(habit_credit)='object'));
+ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_habit_binding_valid CHECK(habit_binding IS NULL OR coalesce((jsonb_typeof(habit_binding)='object' AND todo_v3.exact(habit_binding,ARRAY['habitId','day']) AND jsonb_typeof(habit_binding->'habitId')='string' AND jsonb_typeof(habit_binding->'day')='string' AND (habit_binding->>'habitId')~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND (habit_binding->>'day')~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND (habit_binding->>'habitId')::uuid<>id AND (habit_binding->>'day')::date BETWEEN (started_at AT TIME ZONE 'UTC')::date-1 AND (started_at AT TIME ZONE 'UTC')::date+1 AND (habit_credit IS NULL OR habit_credit->>'habitId'=habit_binding->>'habitId' AND habit_credit->>'day'=habit_binding->>'day')),false));
 CREATE FUNCTION todo_v3.life_apply(w uuid,d uuid,c jsonb,now_at timestamptz) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE typ text:=c->>'type'; command_id uuid:=todo_v3.wire_id(c->'id'); br bigint; rev bigint; parent uuid; day_value date;
  name_value text; mode_value text; lifecycle_value jsonb; habit_state text; schedule_value jsonb; schedule_next jsonb; schedule_row jsonb; schedule_day date; schedule_days jsonb; habit_time text; amount_value integer; unit_value text; flag boolean; body jsonb; old jsonb;
@@ -795,7 +797,7 @@ BEGIN
   END IF;
   IF c?'habitBinding' THEN
    binding_body:=c->'habitBinding';
-   IF cycle_body IS NOT NULL OR NOT todo_v3.exact(binding_body,ARRAY['habitId','day']) THEN RAISE EXCEPTION 'invalid focus habit binding';END IF;
+   IF NOT todo_v3.exact(binding_body,ARRAY['habitId','day']) THEN RAISE EXCEPTION 'invalid focus habit binding';END IF;
    credit_id:=todo_v3.wire_id(binding_body->'habitId');day_value:=todo_v3.wire_day(binding_body->'day');
    IF credit_id=command_id OR day_value NOT BETWEEN (focus_start AT TIME ZONE 'UTC')::date-1 AND (focus_start AT TIME ZONE 'UTC')::date+1 THEN RAISE EXCEPTION 'invalid focus habit binding';END IF;
    SELECT * INTO h FROM todo_v3.habits WHERE workspace_id=w AND id=credit_id;
@@ -805,7 +807,7 @@ BEGIN
   INSERT INTO todo_v3.entity_ids VALUES(w,command_id,'focus');
   INSERT INTO todo_v3.focus_sessions(workspace_id,id,task_id,owner_device_id,started_at,status,target_minutes,cycle,queue_plan,habit_binding) VALUES(w,command_id,parent,d,focus_start,'running',focus_target,cycle_body,queue_body,binding_body) RETURNING revision INTO rev;body:=todo_v3.life_json(w,command_id);
  ELSIF typ='focus.advance' THEN
-  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','at','nextId']) THEN RAISE EXCEPTION 'invalid focus advance';END IF;
+  IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','at','nextId']||CASE WHEN c?'credit' THEN ARRAY['credit'] ELSE '{}'::text[] END) THEN RAISE EXCEPTION 'invalid focus advance';END IF;
   br:=todo_v3.wire_revision(c->'baseRevision');focus_end:=todo_v3.wire_instant(c->'at');next_id:=CASE WHEN c->'nextId'='null'::jsonb THEN NULL ELSE todo_v3.wire_id(c->'nextId') END;
   IF next_id=command_id THEN RAISE EXCEPTION 'invalid focus next identity';END IF;
   SELECT * INTO f FROM todo_v3.focus_sessions WHERE workspace_id=w AND id=command_id;
@@ -828,12 +830,39 @@ BEGIN
   END IF;
   IF (cycle_next IS NULL) IS DISTINCT FROM (next_id IS NULL) THEN RETURN todo_v3.life_result('conflict','focus-cycle-next-conflict',NULL,NULL);END IF;
   IF next_id IS NOT NULL AND EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=next_id) THEN RETURN todo_v3.life_result('conflict','identity-reserved',NULL,NULL);END IF;
-  UPDATE todo_v3.focus_sessions SET status='finished',ended_at=cycle_end,clock_at=CASE WHEN f.clock_at IS NULL THEN NULL ELSE cycle_end END,revision=revision+1 WHERE workspace_id=w AND id=command_id RETURNING revision INTO rev;
+  IF next_id IS NOT NULL AND f.habit_binding IS NOT NULL AND (f.habit_binding->>'day')::date NOT BETWEEN (focus_end AT TIME ZONE 'UTC')::date-1 AND (focus_end AT TIME ZONE 'UTC')::date+1 THEN RETURN todo_v3.life_result('rejected','focus-habit-date-limit',NULL,NULL);END IF;
+  IF (f.habit_binding IS NOT NULL AND f.cycle->>'phase'='focus') IS DISTINCT FROM (c?'credit') THEN RETURN todo_v3.life_result('rejected','focus-cycle-credit-required',NULL,NULL);END IF;
+  IF c?'credit' THEN
+   IF NOT coalesce(todo_v3.exact(c->'credit',ARRAY['habitId','habitRevision','day','checkinId','checkinRevision']),false) THEN RAISE EXCEPTION 'invalid cycle credit';END IF;
+   parent:=todo_v3.wire_id(c->'credit'->'habitId');credit_id:=todo_v3.wire_id(c->'credit'->'checkinId');day_value:=todo_v3.wire_day(c->'credit'->'day');
+   IF parent=command_id OR credit_id=command_id OR parent=credit_id OR next_id IN(parent,credit_id) THEN RAISE EXCEPTION 'invalid cycle credit identity';END IF;
+   IF f.habit_binding->>'habitId'<>parent::text OR f.habit_binding->>'day'<>c->'credit'->>'day' THEN RETURN todo_v3.life_result('rejected','focus-habit-binding-mismatch',NULL,NULL);END IF;
+   credit_revision:=CASE WHEN c->'credit'->'checkinRevision'='null'::jsonb THEN NULL ELSE todo_v3.wire_revision(c->'credit'->'checkinRevision') END;
+  SELECT * INTO h FROM todo_v3.habits WHERE workspace_id=w AND id=parent;
+  IF NOT FOUND OR h.mode<>'quantity' OR h.unit<>'分钟' OR todo_v3.habit_status(h.lifecycle,h.archived)<>'active' OR todo_v3.habit_status(h.lifecycle,h.archived,day_value)<>'active' THEN RETURN todo_v3.life_result('rejected','habit-not-active-minutes',NULL,NULL);END IF;
+  IF h.revision<>todo_v3.wire_revision(c->'credit'->'habitRevision') THEN RETURN todo_v3.life_result('conflict','habit-revision-conflict',NULL,NULL);END IF;
+  SELECT * INTO ck FROM todo_v3.checkins WHERE workspace_id=w AND habit_id=parent AND day=day_value;
+  IF credit_revision IS NULL THEN
+   IF FOUND OR EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=credit_id) THEN RETURN todo_v3.life_result('conflict','habit-checkin-conflict',NULL,NULL);END IF;
+  ELSIF NOT FOUND OR ck.id<>credit_id OR ck.revision<>credit_revision THEN RETURN todo_v3.life_result('conflict','habit-checkin-conflict',NULL,NULL);
+  END IF;
+  amount_value:=f.target_minutes;
+  IF credit_revision IS NOT NULL AND ck.amount>1000000000-amount_value THEN RETURN todo_v3.life_result('rejected','habit-quantity-overflow',NULL,NULL);END IF;
+  IF credit_revision IS NOT NULL AND coalesce(jsonb_array_length(ck.journal->'entries'),0)>=256 THEN RETURN todo_v3.life_result('rejected','habit-journal-limit',NULL,NULL);END IF;
+  credit_body:=jsonb_build_object('habitId',parent,'checkinId',credit_id,'day',c->'credit'->>'day','minutes',amount_value);
+  IF credit_revision IS NULL THEN
+   INSERT INTO todo_v3.entity_ids VALUES(w,credit_id,'checkin');
+   INSERT INTO todo_v3.checkins(workspace_id,id,habit_id,mode,day,amount,target_at_record,target_revision,journal) VALUES(w,credit_id,parent,'quantity',day_value,amount_value,todo_v3.habit_target_at(h.target_versions,h.target,day_value),h.revision,todo_v3.habit_journal_append(NULL,0,1,'focus',amount_value,command_id::text));
+  ELSE UPDATE todo_v3.checkins SET amount=amount+amount_value,journal=todo_v3.habit_journal_append(ck.journal,ck.amount,ck.revision+1,'focus',amount_value,command_id::text),revision=revision+1 WHERE workspace_id=w AND id=credit_id;
+  END IF;
+  END IF;
+  UPDATE todo_v3.focus_sessions SET status='finished',ended_at=cycle_end,habit_credit=credit_body,clock_at=CASE WHEN f.clock_at IS NULL THEN NULL ELSE cycle_end END,revision=revision+1 WHERE workspace_id=w AND id=command_id RETURNING revision INTO rev;
   body:=todo_v3.life_json(w,command_id);
+  IF credit_body IS NOT NULL THEN body:=jsonb_build_array(body,todo_v3.life_json(w,credit_id));END IF;
   IF next_id IS NOT NULL THEN
    INSERT INTO todo_v3.entity_ids VALUES(w,next_id,'focus');
-   INSERT INTO todo_v3.focus_sessions(workspace_id,id,task_id,owner_device_id,started_at,status,target_minutes,cycle,queue_plan) VALUES(w,next_id,next_task,d,focus_end,'running',todo_v3.focus_cycle_target(cycle_next),cycle_next,f.queue_plan);
-   body:=jsonb_build_array(body,todo_v3.life_json(w,next_id));
+   INSERT INTO todo_v3.focus_sessions(workspace_id,id,task_id,owner_device_id,started_at,status,target_minutes,cycle,queue_plan,habit_binding) VALUES(w,next_id,next_task,d,focus_end,'running',todo_v3.focus_cycle_target(cycle_next),cycle_next,f.queue_plan,f.habit_binding);
+   body:=CASE WHEN jsonb_typeof(body)='array' THEN body||jsonb_build_array(todo_v3.life_json(w,next_id)) ELSE jsonb_build_array(body,todo_v3.life_json(w,next_id)) END;
   END IF;
  ELSIF typ='focus.finishHabit' THEN
   IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','endedAt','habitId','habitRevision','day','checkinId','checkinRevision']) THEN RAISE EXCEPTION 'invalid focus habit finish';END IF;
