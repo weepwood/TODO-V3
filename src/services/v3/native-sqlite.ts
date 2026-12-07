@@ -1,6 +1,8 @@
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 type Invoke=<T>(cmd:string,args:Record<string,unknown>)=>Promise<T>;
 type Reply={version:string;rows:[string,string][]};
+// Bound read caching independently of the transaction's staged write set.
+export const NATIVE_READ_CACHE_BYTES=4*1024*1024,NATIVE_READ_CACHE_ROWS=512;
 // IPC reads use a version fence, and a single Rust transaction commits every
 // staged record or rejects all writes. No client callback can hold an open SQL
 // transaction across the bridge.
@@ -8,15 +10,21 @@ export function createV3NativeStore(owner:string,invoke:Invoke,lease:string):Rec
  return {
   async transact<T>(scope:string,mode:'readonly'|'readwrite',fn:(tx:RecordTransaction)=>Promise<T>):Promise<T>{
    const {version}=await invoke<Reply>('native_v3_read',{owner,scope,lease,expected:null,exact:null,prefix:null,after:null,limit:null});
-   const staged=new Map<string,string|null>(),cached=new Map<string,string|undefined>(),completePrefixes=new Set<string>();
+   const staged=new Map<string,string|null>(),cached=new Map<string,string|undefined>();let cacheBytes=0;
+   const cacheSize=(k:string,v:string|undefined)=>2*(k.length+(v?.length??0));
+   const forget=(k:string)=>{if(cached.has(k)){cacheBytes-=cacheSize(k,cached.get(k));cached.delete(k)}};
+   const remember=(k:string,v:string|undefined)=>{
+    forget(k);const bytes=cacheSize(k,v);if(bytes>NATIVE_READ_CACHE_BYTES)return;
+    while(cached.size>=NATIVE_READ_CACHE_ROWS||cacheBytes+bytes>NATIVE_READ_CACHE_BYTES)forget(cached.keys().next().value!);
+    cached.set(k,v);cacheBytes+=bytes;
+   };
    const read=(exact:string|null,prefix:string|null,after:string|null=null,limit:number|null=null)=>invoke<Reply>('native_v3_read',{owner,scope,lease,expected:version,exact,prefix,after,limit});
    const tx:RecordTransaction={
     async get(k){
      if(staged.has(k))return staged.get(k)??undefined;
-     if(cached.has(k))return cached.get(k);
-     if([...completePrefixes].some(p=>k.startsWith(p)))return undefined;
+     if(cached.has(k)){const v=cached.get(k);remember(k,v);return v}
      const reply=await read(k,null);if(reply.rows.length>1||reply.rows[0]&&reply.rows[0][0]!==k)throw Error('invalid V3 exact reply');
-     const body=reply.rows[0]?.[1];cached.set(k,body);return body;
+     const body=reply.rows[0]?.[1];remember(k,body);return body;
     },
     async put(k,v){if(mode!=='readwrite')throw Error('readonly transaction');staged.set(k,v)},
     async remove(k){if(mode!=='readwrite')throw Error('readonly transaction');staged.set(k,null)},
@@ -24,8 +32,7 @@ export function createV3NativeStore(owner:string,invoke:Invoke,lease:string):Rec
      const removed=limit===undefined?0:[...staged].filter(([k,v])=>v===null&&k.startsWith(prefix)&&(after===undefined||k>after)).length;
      const requested=limit===undefined||limit+removed>400000?null:limit+removed;
      const reply=await read(null,prefix,after??null,requested),rows=new Map(reply.rows);
-     for(const [k,v] of reply.rows){if(!k.startsWith(prefix)||after!==undefined&&k<=after)throw Error('invalid V3 range reply');cached.set(k,v)}
-     if(after===undefined&&(requested===null||reply.rows.length<requested))completePrefixes.add(prefix);
+     for(const [k,v] of reply.rows){if(!k.startsWith(prefix)||after!==undefined&&k<=after)throw Error('invalid V3 range reply');remember(k,v)}
      for(const [k,v] of staged)if(k.startsWith(prefix)&&(after===undefined||k>after)){if(v===null)rows.delete(k);else rows.set(k,v)}
      const result=[...rows].sort(([a],[b])=>a<b?-1:a>b?1:0);return limit===undefined?result:result.slice(0,limit)
     }

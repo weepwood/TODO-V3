@@ -30,10 +30,11 @@ export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operation,OperationId,Receipt,WorkspaceId,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,HabitRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
 import {businessKey,requestedBusinessKey,walletContribution,focusNextStage} from '../../core/v3/life-domain.ts';
-import {decide,relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
+import {decide,relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
 import type {SnapshotProgress} from './snapshot-stage.ts';
+import {validateStagedImage} from './snapshot-validation.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
 import {advanceFragment,checkFragmentManifest,checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds,fragmentRowKey,matchFragmentManifest,newFragment} from './fragment-stage.ts';
@@ -407,8 +408,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
  // At most one retired image. Reclaim it in bounded transactions, never
  // delete the current image or a candidate in use. Failure is resumable.
- async function collectRetired(){
-  for(;;){
+ async function collectRetired(maxBatches=Infinity){
+  for(let batch=0;batch<maxBatches;batch++){
    const more=await writeRaw(async t=>{
     const raw=await t.get(retiredImageKey);if(raw===undefined)return false;
     const id:unknown=JSON.parse(raw),active=await activeImage(t);
@@ -423,7 +424,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(!more)return;
   }
  }
- const bestEffortCollect=async()=>{try{await collectRetired()}catch{/* durable marker retained; next snapshot must reclaim */}};
+ const bestEffortCollect=async(maxBatches=Infinity)=>{try{await collectRetired(maxBatches)}catch{/* durable marker retained; next snapshot must reclaim */}};
+ // One small opportunistic pass on session open or sync, even offline.
+ const maintainLocalImages=async()=>{
+  try{if(await readRaw(t=>t.get(retiredImageKey))!==undefined)await bestEffortCollect(4)}catch{/* maintenance must not prevent opening live state */}
+ };
 
  async function bootstrap(b:Bootstrap){
   await collectRetired();
@@ -438,9 +443,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   await bestEffortCollect();
  }
  async function validateBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
-   const raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
-   if(!old)await requireEmpty(t);
-   if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
    const chainDone=new Set<EntityId>();
    for(const r of rows.values()){
     if(r.kind!=='task'||r.occurrence?.mode!=='completion')continue;
@@ -453,21 +455,27 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
    const unique=new Set<string>();for(const r of rows.values()){const k=businessKey(r);if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}}
    const visited=new Set<EntityId>();for(const r of rows.values()){const issue=relationshipError(r,id=>rows.get(id),visited);if(issue)throw Error(issue)}
+   return validatePriorImage(t,cursor,rows.size,async id=>rows.get(id));
+ }
+ async function validatePriorImage(t:RecordTransaction,cursor:Cursor,size:number,lookup:(id:EntityId)=>Promise<EntityRow|undefined>){
+   const raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
+   if(!old)await requireEmpty(t);
+   if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
    let after:string|undefined,count=0;const retired:EntityRow[]=[];
    for(;;){
     const page=await t.scan('confirmed:',100,after);
     for(const [,raw] of page){
      const r:unknown=JSON.parse(raw);validateRow(r,space);count++;
-     const n=rows.get(r.id);
+     const n=await lookup(r.id);
      if(old&&cursor===old.cursor&&canonical(n??null)!==canonical(r))throw Error('divergent bootstrap');
      if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
      checkImmutable(r,n,true);
-     if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&rows.get(r.taskId)?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
+     if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&(await lookup(r.taskId))?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
      if(n.kind==='task-tombstone'&&r.kind==='task')retired.push(n);
     }
     if(page.length<100)break;after=page.at(-1)![0];
    }
-   if(old&&cursor===old.cursor&&count!==rows.size)throw Error('divergent bootstrap');
+   if(old&&cursor===old.cursor&&count!==size)throw Error('divergent bootstrap');
    return {old,retired};
  }
  async function finishBootstrap(t:RecordTransaction,cursor:Cursor,old:Meta|null,retired:EntityRow[]){
@@ -538,16 +546,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const p=await matchSnapshot(t,expected);if(!p.complete)throw Error('incomplete snapshot stage');
    const prior=await activeImage(t);if(prior===p.snapshotId||await t.get(retiredImageKey)!==undefined)throw Error('invalid image publication');
    const candidate=imageTransaction(t,p.snapshotId);
-   // Keep the complete relationship validation oracle, but build bodies and
-   // indexes per page before publication; never rewrite all rows at the switch.
-   const rows=new Map<EntityId,EntityRow>();let after:string|undefined,bytes=0,last:EntityId|null=null;
-   for(;;){
-    const batch=await candidate.scan('confirmed:',100,after);
-    for(const [k,raw] of batch){const r:unknown=JSON.parse(raw);validateRow(r,space);if(k!==key('confirmed:',r.id)||rows.has(r.id)||last!==null&&r.id<=last)throw Error('invalid staged entity');rows.set(r.id,r);last=r.id;bytes+=jsonBytes(r)+2;if(rows.size>p.count||bytes>p.bytes)throw Error('snapshot stage exceeds manifest')}
-    if(batch.length<100)break;after=batch.at(-1)![0];
-   }
-   if(rows.size!==p.count||bytes!==p.bytes||last!==p.afterId)throw Error('snapshot stage mismatch');
-   const {old,retired}=await validateBootstrap(imageTransaction(t,prior),p.cursor,rows);
+   await validateStagedImage(candidate,p);
+   const lookup=async(id:EntityId)=>{
+    const r=await get<EntityRow>(candidate,key('confirmed:',id));if(r){validateRow(r,space);if(r.id!==id)throw Error('invalid staged entity')}return r;
+   };
+   const {old,retired}=await validatePriorImage(imageTransaction(t,prior),p.cursor,p.count,lookup);
    // Shared history, outbox and identities are not copied. Rebase them in
    // the same transaction as the pointer and synchronization cursor.
    await finishBootstrap(candidate,p.cursor,old,retired);await clearFragment(t);
@@ -711,12 +714,12 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
      if(old?.kind!=='focus'||old.status!=='running'||record?.kind!=='checkin'||record.amount!==(prior?.kind==='checkin'?prior.amount:0)+credit.minutes||record.journal&&(record.journal.entries.at(-1)?.kind!=='focus'||record.journal.entries.at(-1)?.source!==row.id))throw Error('invalid atomic focus credit');
     }
     const context=new Map<EntityId,EntityRow>(rows);
-    const refs=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[]),...(r.queuePlan?[r.queuePlan.sessionId]:[]),...(r.habitBinding?[r.habitBinding.habitId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
-    const queue=refs(row),seen=new Set<EntityId>([row.id]);
+
+    const queue=entityReferences(row),seen=new Set<EntityId>([row.id]);
     for(let i=0;i<queue.length;i++){
      const id=queue[i];if(seen.has(id))continue;seen.add(id);
      const target=context.get(id)??await get<EntityRow>(t,key('confirmed:',id));
-     if(target){validateRow(target,space);context.set(id,target);queue.push(...refs(target))}
+     if(target){validateRow(target,space);context.set(id,target);queue.push(...entityReferences(target))}
     }
     const issue=relationshipError(row,id=>context.get(id));if(issue)throw Error(issue);
    }
@@ -1890,5 +1893,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -15,7 +15,8 @@ export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!
  * Iterative traversal avoids call-stack overflow. Deleted targets remain
  * addressable; creating new links to a deleted task is prohibited separately.
  */
-export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<EntityId>()):string|null{
+export const entityReferences=(r:EntityRow):EntityId[]=>r.kind==='task'?[r.listId,...(r.sectionId?[r.sectionId]:[]),...(r.parentId?[r.parentId]:[]),...r.tagIds,...r.dependsOn,...(r.occurrence?[r.occurrence.seriesId,...(r.occurrence.previousId?[r.occurrence.previousId]:[])]:[])]:r.kind==='smart-list'?[...(r.filter.listId?[r.filter.listId]:[]),...(r.filter.tagId?[r.filter.tagId]:[])]:r.kind==='list'?(r.folderId?[r.folderId]:[]):r.kind==='template'?[r.listId,...(r.content?.tagIds??[])]:r.kind==='section'||r.kind==='series'||r.kind==='field'?[r.listId]:r.kind==='field-value'?[r.taskId,r.fieldId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='attachment'?[r.taskId]:r.kind==='checkin'?[r.habitId,...(r.journal?.entries.filter(e=>e.kind==='focus').map(e=>e.source as EntityId)??[])]:r.kind==='focus'?[...(r.taskId?[r.taskId]:[]),...(r.habitCredit?[r.habitCredit.habitId,r.habitCredit.checkinId]:[]),...(r.queuePlan?[r.queuePlan.sessionId]:[]),...(r.habitBinding?[r.habitBinding.habitId]:[])]:r.kind==='redemption'?[r.rewardId]:[];
+export function directRelationshipError(row:EntityRow,lookup:Lookup):string|null{
  const kind=(id:EntityId,k:EntityRow['kind'])=>{const r=lookup(id);return r?.kind===k&&r.workspaceId===row.workspaceId};
  if(row.kind==='smart-list')return row.filter.listId&&!kind(row.filter.listId,'list')?'list-not-found':row.filter.tagId&&!kind(row.filter.tagId,'tag')?'tag-not-found':null;
  if(row.kind==='template'||row.kind==='field')return !kind(row.listId,'list')?'list-not-found':row.kind==='template'&&row.content?.tagIds.some(id=>!kind(id,'tag'))?'tag-not-found':null;
@@ -48,6 +49,10 @@ export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<En
  if(row.occurrence){const series=lookup(row.occurrence.seriesId);if(series?.kind!=='series'||series.workspaceId!==row.workspaceId||BigInt(series.revision)<BigInt(row.occurrence.ruleRevision))return 'invalid-occurrence-reference';if((series.frequency==='completion')!==(row.occurrence.mode==='completion'))return 'invalid-occurrence-mode';if(row.occurrence.previousId){const prev=lookup(row.occurrence.previousId);if(prev?.kind!=='task'||prev.workspaceId!==row.workspaceId||prev.occurrence?.seriesId!==row.occurrence.seriesId||prev.occurrence.mode!=='completion'||prev.occurrence.completedOn===null)return 'invalid-occurrence-predecessor'}}
  if(row.sectionId){const section=lookup(row.sectionId);if(section?.kind!=='section'||section.listId!==row.listId||section.workspaceId!==row.workspaceId)return 'section-not-found'}
  if(row.tagIds.some(id=>!kind(id,'tag')))return 'tag-not-found';
+ return null;
+}
+export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<EntityId>()):string|null{
+ const issue=directRelationshipError(row,lookup);if(issue||row.kind!=='task')return issue;
  const active=new Set<EntityId>();
  const stack:[TaskRow,boolean][]=[[row,false]];
  while(stack.length){

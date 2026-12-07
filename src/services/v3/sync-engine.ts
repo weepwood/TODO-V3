@@ -21,6 +21,7 @@ export function createSyncEngine(repo:Repo,transport:Transport,policy:{sleep?:(m
 
  let running:Promise<void>|null=null;
  const run=async()=>{
+  await repo.maintainLocalImages();
   let scheduled=false;
   for(let step=0;step<1000;step++){
    const state=await repo.syncState();

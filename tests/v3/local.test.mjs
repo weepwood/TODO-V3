@@ -3383,3 +3383,80 @@ test('fragment checkpoint atomicity, immutable manifest and compaction recovery 
  for(const prefix of [fragmentRows,fragmentIds])assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan(prefix)),[]);
  assert.deepEqual(await repo.find(task.id),updated);
 }));
+
+test('streamed snapshot graph validation agrees with original whole-image oracle on randomized task links',async()=>{
+ const {validateStagedImage}=await import('../../src/services/v3/snapshot-validation.ts');
+ const {relationshipError}=await import('../../src/core/v3/task-domain.ts');
+ const {jsonBytes}=await import('../../src/core/v3/sync-budget.ts');
+ let seed=0x923bc1;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32};
+ for(let trial=0;trial<240;trial++){
+  const n=12,rows=[list,...Array.from({length:n},(_,i)=>({...task,id:id(19000+i),parentId:null,dependsOn:[]}))];
+  for(let i=1;i<rows.length;i++){
+   const row=rows[i];if(random()<.4&&i>1)row.parentId=rows[1+Math.floor(random()*(i-1))].id;
+   if(random()<.6&&i>1)row.dependsOn=[rows[1+Math.floor(random()*(i-1))].id];
+  }
+  if(trial%4===1){rows[1].parentId=rows[2].id;rows[2].dependsOn=[rows[1].id]}
+  if(trial%4===2)rows[1].dependsOn=[id(19999)];
+  if(trial%4===3)rows[1].listId=id(19998);
+  const map=new Map(rows.map(r=>[r.id,r])),visited=new Set(),oracle=rows.map(r=>relationshipError(r,k=>map.get(k),visited)).find(Boolean);
+  const records=rows.map(r=>['confirmed:'+r.id,JSON.stringify(r)]);
+  const tx={async get(k){return records.find(r=>r[0]===k)?.[1]},async scan(prefix,limit,after){assert.ok(limit<=32);return records.filter(([k])=>k.startsWith(prefix)&&(!after||k>after)).slice(0,limit)},async put(){throw Error('unexpected write')},async remove(){throw Error('unexpected remove')}};
+  const p={workspaceId:w,snapshotId:id(19099),cursor:'0',total:rows.length,count:rows.length,bytes:rows.reduce((n,r)=>n+jsonBytes(r)+2,0),afterId:rows.at(-1).id,complete:true};
+  if(oracle)await assert.rejects(validateStagedImage(tx,p));else await validateStagedImage(tx,p);
+ }
+});
+
+test('streamed validation checks business index ownership and refuses corrupt candidate without switching',()=>use(async(repo,store)=>{
+ const {imagePrefix,activeImageKey}=await import('../../src/services/v3/image-generation.ts');
+ const h={kind:'habit',id:id(19100),workspaceId:w,revision:'1',name:'Habit',mode:'binary',target:1,unit:'',archived:false};
+ const c={kind:'checkin',id:id(19101),workspaceId:w,revision:'1',habitId:h.id,day:'2026-12-05',amount:1};
+ const m={workspaceId:w,snapshotId:id(19102),cursor:'1',total:4};
+ let p=await repo.beginSnapshot(m);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:[list,task,h,c],next:null});
+ const scoped=canonical([w,d,'1']),key=imagePrefix(m.snapshotId)+'confirmed-business:checkin:'+h.id+':'+c.day;
+ await store.transact(scoped,'readwrite',t=>t.put(key,JSON.stringify(task.id)));
+ const before=await store.transact(scoped,'readonly',t=>t.scan(''));
+ await assert.rejects(repo.publishSnapshot(p),/business identity|invalid index/);
+ assert.deepEqual(await store.transact(scoped,'readonly',t=>t.scan('')),before);
+ assert.equal(await store.transact(scoped,'readonly',t=>t.get(activeImageKey)),undefined);
+ assert.deepEqual(await repo.list(),initial.rows);
+}));
+
+test('native read cache evicts large scans but preserves staged writes, negative reads and CAS',async()=>{
+ const {createV3NativeStore}=await import('../../src/services/v3/native-sqlite.ts');
+ const live=new Map(Array.from({length:80},(_,i)=>['view:'+String(i).padStart(3,'0'),JSON.stringify('汉'.repeat(100000))]));
+ let reads=0,version='0';
+ const invoke=async(cmd,a)=>{
+  if(cmd==='native_v3_read'){if(a.expected!==null&&a.expected!==version)throw Error('CAS');if(a.exact!==null)reads++;
+   return {version,rows:a.exact!==null?(live.has(a.exact)?[[a.exact,live.get(a.exact)]]:[]):a.prefix===null?[]:[...live].filter(([k])=>k.startsWith(a.prefix)&&(!a.after||k>a.after)).slice(0,a.limit??Infinity)}}
+  assert.equal(a.expected,version);
+  for(const {key,body} of a.writes){if(body===null)live.delete(key);else live.set(key,body)}
+  return version=String(Number(version)+1);
+ };
+ const store=createV3NativeStore('guest',invoke,'fixture-lease');
+ await store.transact(canonical([w,d,'1']),'readwrite',async t=>{
+  assert.equal((await t.scan('view:',80)).length,80);
+  assert.equal(await t.get('view:079'),live.get('view:079'));assert.equal(reads,0);
+  assert.equal(await t.get('view:000'),live.get('view:000'));assert.equal(reads,1);
+  assert.equal(await t.get('view:missing'),undefined);assert.equal(reads,2);
+  assert.equal(await t.get('view:missing'),undefined);assert.equal(reads,2);
+  await t.put('view:000','1');assert.equal(await t.get('view:000'),'1');
+  await t.remove('view:079');assert.equal(await t.get('view:079'),undefined);
+ });
+ assert.equal(live.get('view:000'),'1');assert.equal(live.has('view:079'),false);
+});
+
+test('session open opportunistically reclaims at most 400 retired records without network',()=>use(async(repo,store)=>{
+ const {activeImageKey,retiredImageKey,imagePrefix}=await import('../../src/services/v3/image-generation.ts');
+ const scoped=canonical([w,d,'1']),sid=id(19200),m={workspaceId:w,snapshotId:sid,cursor:'0',total:2};
+ let p=await repo.beginSnapshot(m);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:initial.rows,next:null});
+ await repo.publishSnapshot(p);
+ // Synthetic inactive namespace left by a prior interrupted collector.
+ const retired=id(19201),prefix=imagePrefix(retired);
+ await store.transact(scoped,'readwrite',async t=>{await t.put(retiredImageKey,JSON.stringify(retired));for(let i=0;i<450;i++)await t.put(prefix+'view:'+String(i).padStart(4,'0'),'1')});
+ const app=await openV3Application(store,scope,{async bootstrap(){throw Error('must open offline')}});
+ assert.equal((await store.transact(scoped,'readonly',t=>t.scan(prefix))).length,50);
+ assert.equal(JSON.parse(await store.transact(scoped,'readonly',t=>t.get(activeImageKey))),sid);
+ assert.deepEqual(await app.find(task.id),task);await app.dispose();
+ await repo.maintainLocalImages();assert.equal(await store.transact(scoped,'readonly',t=>t.get(retiredImageKey)),undefined);
+ assert.deepEqual(await repo.list(),initial.rows);
+}));
