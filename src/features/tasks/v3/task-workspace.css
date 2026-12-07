@@ -460,3 +460,18 @@
 .v3-template-create-dialog .v3-form :is(input:not([type=checkbox]),textarea){width:100%;min-width:0;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
 .v3-template-create-dialog .v3-form fieldset{border:var(--surface-border);border-radius:var(--radius-control);display:flex;flex-wrap:wrap;gap:8px;padding:10px}
 .v3-template-create-dialog .v3-form fieldset>label{display:flex;align-items:center;gap:4px}
+
+/* Opt-in single-selection surfaces. The existing button background remains
+   the fallback until the real button bounds have been measured. */
+.v3-shell .continuous-segment{position:relative;isolation:isolate}
+.v3-shell .continuous-segment>.continuous-segment-indicator{position:absolute;top:0;left:0;pointer-events:none;background:var(--active);border-radius:var(--radius-small);z-index:0;visibility:hidden}
+.v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{visibility:visible}
+.v3-shell .continuous-segment>button{position:relative;z-index:1}
+.v3-shell .continuous-segment[data-selection-ready=true]>button.chosen{background:transparent;box-shadow:none}
+@media(prefers-reduced-motion:no-preference){
+ .v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{transition:transform var(--motion-selection) var(--motion-ease),width var(--motion-selection) var(--motion-ease),height var(--motion-selection) var(--motion-ease)}
+}
+@media(forced-colors:active){
+ .v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{background:Highlight;forced-color-adjust:none}
+ .v3-shell .continuous-segment[data-selection-ready=true]>button.chosen{color:HighlightText}
+}

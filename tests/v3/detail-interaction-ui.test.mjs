@@ -171,6 +171,14 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.getByRole('button',{name:'新建分类',exact:true}).click();
    await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();
    const create=page.getByRole('dialog',{name:'新建清单',exact:true});
+   await create.waitFor();await create.getByRole('textbox',{name:'清单首个任务（可选）',exact:true}).fill('Unsaved first task');
+   page.once('dialog',d=>d.dismiss());await create.getByRole('button',{name:'关闭',exact:true}).click();
+   assert.equal(await create.getByRole('textbox',{name:'清单首个任务（可选）',exact:true}).inputValue(),'Unsaved first task');
+   await page.evaluate(()=>{const el=document.querySelector('.entity-dialog[data-state=open]');window.catalogExit={el,states:[]};new MutationObserver(()=>window.catalogExit.states.push({state:el.dataset.state,inert:el.inert,content:!!el.querySelector('form')})).observe(el,{attributes:true,attributeFilter:['data-state','inert']})});
+   page.once('dialog',d=>d.accept());await create.getByRole('button',{name:'关闭',exact:true}).click();await page.waitForFunction(()=>!window.catalogExit.el.isConnected);
+   await page.getByRole('button',{name:'新建分类',exact:true}).click();await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();await create.waitFor();
+   assert.equal(await create.getByRole('textbox',{name:'清单首个任务（可选）',exact:true}).inputValue(),'');
+
    await create.getByRole('textbox',{name:'新清单名称',exact:true}).fill('Quiet list');
    await create.getByRole('textbox',{name:'清单首个任务（可选）',exact:true}).fill('First quiet task');
    assert.equal(await create.getByRole('button',{name:'颜色',exact:true}).count(),0);

@@ -1,6 +1,6 @@
 import {useGlisse} from './glisse-runtime.jsx';
 import {useFieldControl} from './FieldFeedback.jsx';
-import React from 'react';
+import React,{useLayoutEffect,useRef} from 'react';
 import {Search,X,Minus,Plus,Flag,Inbox,Layers,FolderOpen,Circle,Clock,CheckCircle2,SkipForward,Trash2} from 'lucide-react';
 
 // Preserve native input semantics; these are controlled visual primitives.
@@ -15,13 +15,36 @@ export function Switch({checked,onCheckedChange,className='',...props}){
  if(GlassSwitch&&!compactLayout&&!flat)return <GlassSwitch {...props} checked={checked} onCheckedChange={onCheckedChange} className={'todo-glass-switch '+className}/>;
  return <button {...props} type="button" role="switch" aria-checked={checked} className={'shared-switch '+className} onClick={()=>onCheckedChange(!checked)}><span aria-hidden="true"/></button>
 }
-export function Segmented({options,value,onValueChange,multiple=false,className='',label,as:Container='div',...props}){
+// A decorative shared indicator follows the actual selected button. Native
+// buttons retain their semantic state and focus. Geometry is read only on
+// selection and resize; the browser interpolates from its current position.
+function ContinuousSegment({options,value,onValueChange,className,label,...props}){
+ const root=useRef(null),indicator=useRef(null);
+ useLayoutEffect(()=>{
+  const el=root.current,lens=indicator.current;
+  const measure=()=>{
+   const button=el.querySelector(':scope > button[aria-pressed=true]');
+   if(!button||!el.clientWidth||!button.clientWidth){delete el.dataset.selectionReady;return}
+   const r=el.getBoundingClientRect(),b=button.getBoundingClientRect();
+   lens.style.transform='translate3d('+(b.left-r.left-el.clientLeft+el.scrollLeft)+'px,'+(b.top-r.top-el.clientTop+el.scrollTop)+'px,0)';
+   lens.style.width=b.width+'px';lens.style.height=b.height+'px';
+   el.dataset.selectionReady='true';
+  };
+  measure();
+  const observer=new ResizeObserver(measure);observer.observe(el);
+  for(const button of el.querySelectorAll(':scope > button'))observer.observe(button);
+  return()=>observer.disconnect();
+ },[value,options]);
+ return <div {...props} ref={root} className={'shared-segment continuous-segment '+className} aria-label={label} role="group"><span ref={indicator} className="continuous-segment-indicator" aria-hidden="true"/>{options.map(o=><button type="button" key={o.value} aria-pressed={value===o.value} disabled={o.disabled} className={value===o.value?'chosen':''} onClick={()=>onValueChange(o.value)}>{o.label}</button>)}</div>;
+}
+export function Segmented({options,value,onValueChange,multiple=false,continuous=false,className='',label,as:Container='div',...props}){
  const {library,compactLayout,density,flat}=useGlisse();
  const GlassSegment=library?.SegmentedControl;
  // The library accepts only string, enabled single-select options. Preserve
  // navigation, multi-select, long labels and custom item content as native buttons.
  const eligible=Container==='div'&&!multiple&&!compactLayout&&!flat&&options.length>=2&&options.length<=4&&options.every(o=>typeof o.value==='string'&&typeof o.label==='string'&&o.label.length<=8&&!o.disabled)&&options.some(o=>o.value===value);
  if(GlassSegment&&eligible)return <div className={'shared-segment todo-glass-segment '+className}><GlassSegment {...props} aria-label={label} items={options.map(({value,label})=>({value,label}))} value={value} onValueChange={onValueChange} size={density==='compact'?'sm':density==='relaxed'?'lg':'md'} data-glisse-refraction="off"/></div>;
+ if(continuous&&!multiple&&Container==='div')return <ContinuousSegment {...props} options={options} value={value} onValueChange={onValueChange} className={className} label={label}/>;
  return <Container {...props} className={'shared-segment '+className} aria-label={label} role={Container==='nav'?undefined:'group'}>{options.map(o=>{const active=multiple?value.includes(o.value):value===o.value;return <button type="button" key={o.value} aria-pressed={active} disabled={o.disabled} className={active?'chosen':''} onClick={()=>onValueChange(multiple?(active?value.filter(x=>x!==o.value):[...value,o.value]):o.value)}>{o.label}</button>})}</Container>
 }
 // Draft mode intentionally retains invalid/empty input until the enclosing form validates.

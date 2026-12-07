@@ -23,6 +23,19 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await side.getByRole('button',{name:'统计',exact:true}).click();
     const stats=p.getByRole('region',{name:'统计',exact:true}),tabs=stats.getByRole('group',{name:'统计视图',exact:true});
     await tabs.waitFor();
+    const indicator=tabs.locator('.continuous-segment-indicator');
+    const aligned=()=>p.waitForFunction(()=>{const el=document.querySelector('.v3-analysis-tabs'),i=el?.querySelector('.continuous-segment-indicator'),b=el?.querySelector('button[aria-pressed=true]');if(!i||!b)return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1});
+    await aligned();assert.equal(await indicator.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    await p.emulateMedia({reducedMotion:'no-preference'});
+    const initial=await indicator.boundingBox();
+    await p.evaluate(()=>{const el=document.querySelector('.v3-analysis-tabs');window.segmentProbe={node:el.querySelector('.continuous-segment-indicator')};el.querySelectorAll('button')[2].click()});
+    await p.waitForFunction(()=>{const el=document.querySelector('.v3-analysis-tabs'),i=el.querySelector('.continuous-segment-indicator'),b=el.querySelector('button[aria-pressed=true]');return i===window.segmentProbe.node&&Math.abs(i.getBoundingClientRect().x-b.getBoundingClientRect().x)>1});
+    await p.evaluate(()=>document.querySelectorAll('.v3-analysis-tabs button')[1].click());
+    await aligned();assert.ok((await indicator.boundingBox()).x>initial.x);
+    await tabs.getByRole('button',{name:'任务概览',exact:true}).click();await aligned();
+    await p.emulateMedia({reducedMotion:'reduce'});
+    console.log('V3_SEGMENT_CONTINUITY_OK',engine.name(),viewport.width);
+
     const check=async name=>{const g=await p.evaluate(()=>{const c=document.querySelector('.task-content');return{width:innerWidth,doc:document.documentElement.scrollWidth,content:c.clientWidth,scroll:c.scrollWidth,height:c.scrollHeight}});assert.ok(g.doc<=g.width+1&&g.scroll<=g.content+1,JSON.stringify(g));console.log('V3_ANALYSIS_LAYOUT',engine.name(),viewport.width,name,JSON.stringify(g))};
     assert.equal(await stats.getByRole('button',{name:'回顾报告',exact:true}).count(),0);
     assert.equal(await stats.locator('.v3-forecast-disclosure').evaluate(e=>e.open),false);
