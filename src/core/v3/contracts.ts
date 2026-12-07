@@ -76,7 +76,23 @@ export type ListRow=BaseRow&{kind:'list';name:string;folderId:EntityId|null;stat
 export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string;color?:string}|{kind:'section';listId:EntityId;name:string});
 export type ChecklistRow=BaseRow&{kind:'checklist';taskId:EntityId;text:string;done:boolean;sortKey:string};
 export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalValue;enabled:boolean};
-export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean};
+export type HabitStatus='active'|'paused'|'archived';
+export type HabitLifecycle={initial:'active'|'archived';changes:{from:string;status:HabitStatus}[]};
+export const validHabitStatus=(v:unknown):v is HabitStatus=>v==='active'||v==='paused'||v==='archived';
+export function validHabitLifecycle(v:unknown,archived:boolean):v is HabitLifecycle{
+ if(!exact(v,['initial','changes'])||(v.initial!=='active'&&v.initial!=='archived')||!Array.isArray(v.changes)||v.changes.length<1||v.changes.length>366)return false;
+ let previous='';
+ for(const r of v.changes){if(!exact(r,['from','status'])||!civilDay(r.from)||r.from<=previous||!validHabitStatus(r.status))return false;previous=r.from}
+ return (v.changes.at(-1).status==='archived')===archived;
+}
+export function habitStatus(row:Pick<HabitRow,'archived'|'lifecycle'>,day?:string):HabitStatus{
+ const l=row.lifecycle;if(!l)return row.archived?'archived':'active';
+ if(day===undefined)return l.changes.at(-1)!.status;
+ for(let i=l.changes.length-1;i>=0;i--)if(l.changes[i].from<=day)return l.changes[i].status;
+ return l.initial;
+}
+export function habitCanRecord(row:Pick<HabitRow,'archived'|'lifecycle'>,day:string){return habitStatus(row)==='active'&&habitStatus(row,day)==='active'}
+export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle};
 export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
 export type FocusCycleConfig={focusMinutes:number;shortBreakMinutes:number;longBreakMinutes:number;longEvery:number;rounds:number};
 export type FocusCycle=FocusCycleConfig&{phase:'focus'|'break';round:number};
@@ -202,6 +218,7 @@ export type LeafCommand=
  |{type:'attachment.archive';id:EntityId;baseRevision:Revision;archived:boolean}
  |{type:'habit.create';id:EntityId;name:string;mode:'binary'|'quantity';target:number;unit:string}
  |{type:'habit.edit';id:EntityId;baseRevision:Revision;name:string;target:number;archived:boolean}
+ |{type:'habit.lifecycle';id:EntityId;baseRevision:Revision;day:string;status:HabitStatus}
  |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number;habitRevision?:Revision}
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
  |{type:'habit.increment';id:EntityId;baseRevision:Revision;delta:number}
@@ -334,6 +351,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','name','mode','target','unit'])||!habitFields(c))throw Error('invalid habit');return;
  case 'habit.edit':
   if(!exact(c,['type','id','baseRevision','name','target','archived'])||!validText(c.name,200,true)||!quantityValue(c.target)||c.target===0||typeof c.archived!=='boolean')throw Error('invalid habit edit');counter(c.baseRevision,'revision');return;
+ case 'habit.lifecycle':
+  if(!exact(c,['type','id','baseRevision','day','status'])||!civilDay(c.day)||!validHabitStatus(c.status))throw Error('invalid habit lifecycle');counter(c.baseRevision,'revision');return;
  case 'habit.checkin':
   if(!exact(c,['type','id','habitId','day','amount',...(Object.hasOwn(c,'habitRevision')?['habitRevision']:[])])||!civilDay(c.day)||!quantityValue(c.amount))throw Error('invalid checkin');uuid(c.habitId,'entity');if(Object.hasOwn(c,'habitRevision'))counter(c.habitRevision,'revision');return;
  case 'habit.increment':
@@ -460,7 +479,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','name','size','sha256','archived'])||!attachmentFields(v)||typeof v.archived!=='boolean')throw Error('invalid attachment row');uuid(v.taskId,'entity');return;
  }
  if(v.kind==='habit'){
-  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived'])||!habitFields(v)||typeof v.archived!=='boolean')throw Error('invalid habit row');return;
+  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived))throw Error('invalid habit row');return;
  }
  if(v.kind==='checkin'){
   if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;

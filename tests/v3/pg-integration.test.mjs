@@ -251,6 +251,22 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   console.log('V3_HABIT_TARGET_SNAPSHOT_OK');
 
   assert.equal((await direct(308,{type:'habit.checkin',id:id(308),habitId:quantity,day:'2026-12-06',amount:1000})).reason,'habit-not-active');
+  const lifecycleHabit=id(18100);
+  await stage(18100,{type:'habit.create',id:lifecycleHabit,name:'Lifecycle habit',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18101,{type:'habit.checkin',id:id(18101),habitId:lifecycleHabit,habitRevision:'1',day:'2026-12-04',amount:10});
+  await stage(18102,{type:'habit.lifecycle',id:lifecycleHabit,baseRevision:'1',day:'2026-12-05',status:'paused'});
+  await engines[1].sync();assert.equal((await repos[1].find(lifecycleHabit)).lifecycle.changes[0].status,'paused');
+  assert.equal((await direct(18103,{type:'habit.checkin',id:id(18103),habitId:lifecycleHabit,day:'2026-12-05',amount:1})).reason,'habit-not-active');
+  assert.equal((await direct(18104,{type:'habit.increment',id:id(18101),baseRevision:'1',delta:1})).reason,'habit-not-active-quantity');
+  assert.equal((await direct(18105,{type:'habit.lifecycle',id:lifecycleHabit,baseRevision:'1',day:'2026-12-06',status:'active'})).reason,'revision-conflict');
+  await stage(18106,{type:'habit.correct',id:id(18101),baseRevision:'1',amount:12});
+  await stage(18107,{type:'habit.lifecycle',id:lifecycleHabit,baseRevision:'2',day:'2026-12-06',status:'active'});
+  assert.equal((await direct(18108,{type:'habit.checkin',id:id(18108),habitId:lifecycleHabit,day:'2026-12-05',amount:1})).reason,'habit-not-active');
+  await stage(18109,{type:'habit.lifecycle',id:lifecycleHabit,baseRevision:'3',day:'2026-12-06',status:'archived'});
+  const l=(await repos[0].find(lifecycleHabit));assert.equal(l.archived,true);assert.deepEqual(l.lifecycle.changes,[{from:'2026-12-05',status:'paused'},{from:'2026-12-06',status:'archived'}]);
+  assert.equal((await repos[0].find(id(18101))).amount,12);
+  console.log('V3_HABIT_LIFECYCLE_OK');
+
   const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1,periodDays:3};
   await stage(310,{type:'series.create',id:series,...rule});
   for(let i=1;i<5;i++)await engines[i].sync();
@@ -974,6 +990,20 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     const added=(await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id);
     assert.equal(added.amount,6);assert.equal(added.targetAtRecord,8);assert.equal(added.targetRevision,'1');
     console.log('V3_HABIT_INCREMENT_UI_OK '+engine.name());
+    await habitPanel.getByRole('combobox',{name:'习惯状态筛选',exact:true}).click();
+    await page.getByRole('option',{name:'全部习惯',exact:true}).click();
+    await habitPanel.getByText('习惯设置与历史',{exact:true}).click();
+    await habitPanel.getByRole('button',{name:'暂停习惯',exact:true}).click();
+    await syncUi();
+    await habitPanel.getByRole('button',{name:'恢复习惯',exact:true}).waitFor();
+    assert.equal(await habitPanel.getByLabel('增加数量 Drink water UI',{exact:true}).isDisabled(),true);
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).lifecycle.changes.at(-1).status,'paused');
+    await habitPanel.getByRole('button',{name:'恢复习惯',exact:true}).click();
+    await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).lifecycle.changes.at(-1).status,'active');
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,6);
+    console.log('V3_HABIT_LIFECYCLE_UI_OK '+engine.name());
+
 
 
 

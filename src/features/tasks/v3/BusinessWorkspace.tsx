@@ -6,6 +6,7 @@ import type {ComponentType} from 'react';
 import {Clock,Play,Square,RotateCcw,ChevronLeft,ChevronRight} from 'lucide-react';
 import {FocusCard,FocusHistory,HabitCard,HabitDayButton,HabitQuantityProgress} from '../../workspaces/LifeSurfaces.jsx';
 import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
+import {HabitLifecycleActions} from '../../../components/HabitLifecycle.jsx';
 import {HabitMonthGrid} from '../../../components/HabitMonthGrid.jsx';
 import {useFocusClock} from '../../../components/useFocusClock.js';
 import {TemplateCreate} from '../../../components/TemplateCreate.jsx';
@@ -16,9 +17,9 @@ import {civilDay} from '../../../core/v3/recurrence.ts';
 import {groupFocusRecords} from '../../../core/workspace-visual.js';
 import type {ReactNode} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,TemplateRow,TemplateContent,CatalogRow,TemplateInstance} from '../../../core/v3/contracts.ts';
+import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,HabitStatus,TemplateRow,TemplateContent,CatalogRow,TemplateInstance} from '../../../core/v3/contracts.ts';
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
-import {canonical,validPeriodDays,focusActiveMs,focusTargetValid} from '../../../core/v3/contracts.ts';
+import {canonical,validPeriodDays,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
 import {RecurrenceControls,changeFrequency,frequencyNames} from './RecurrenceControls.tsx';
 import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
@@ -86,6 +87,8 @@ const SharedSelect=SmartSelect as unknown as ComponentType<Record<string,unknown
 const SharedHabit=HabitCard as unknown as ComponentType<Record<string,unknown>>;
 const SharedDay=HabitDayButton as unknown as ComponentType<Record<string,unknown>>;
 const SharedQuantity=HabitQuantityProgress as unknown as ComponentType<Record<string,unknown>>;
+const SharedLifecycle=HabitLifecycleActions as unknown as ComponentType<Record<string,unknown>>;
+const habitLabels={active:'进行中',paused:'已暂停',archived:'已归档'} as const;
 const SharedMonth=HabitMonthGrid as unknown as ComponentType<Record<string,unknown>>;
 const SharedFocus=FocusCard as unknown as ComponentType<Record<string,unknown>>;
 const SharedHistory=FocusHistory as unknown as ComponentType<Record<string,unknown>>;
@@ -108,21 +111,26 @@ function HabitMonth({app,row,day,version,disabled,execute,onDay,navigationLocked
  return <><button type="button" className="text-link" onClick={()=>{setMonth(day.slice(0,7));setOpen(true)}}>月度记录</button>
  <SharedModal open={open} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'}>
  <div className="quantity-month-nav"><button type="button" className="icon-button" aria-label="上一月" disabled={month<='1900-01'} onClick={()=>setMonth(m=>monthShift(m,-1))}><ChevronLeft size={18}/></button><strong>{month}</strong><button type="button" className="icon-button" aria-label="下一月" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(m=>monthShift(m,1))}><ChevronRight size={18}/></button></div>
- {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||row.archived&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(row.archived&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
+ {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||!habitCanRecord(row,d)&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(habitStatus(row,d)==='active'?'':' '+habitLabels[habitStatus(row,d)])+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(!habitCanRecord(row,d)&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
  <p className="muted small">本月达标 {records.filter(c=>achieved(row,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 有目标快照的记录保留首次记录目标；旧记录缺少快照时按当前目标估算。</p></>}
  </SharedModal></>;
 }
 function HabitRecord({app,row,day,version,checkin,week,disabled,execute,onDay,onDirty,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;checkin:CheckinRow|undefined;week:CheckinRow[];disabled:boolean;execute:Execute;onDay:(date:string)=>void;onDirty:(id:string,dirty:boolean)=>void;navigationLocked:boolean}){
- const byDay=new Map(week.map(c=>[c.day,c])),days=Array.from({length:7},(_,i)=>shiftDay(day,i-6)).filter(civilDay),done=week.filter(c=>achieved(row,c)).length,today=localDay();
- return <SharedHabit name={row.name} summary={row.archived?'已归档':'进行中'} progress={<><progress max={days.length} value={done} aria-label={row.name+'近七天达标进度'}/><small>近七天 {done}/{days.length} 天（旧记录按当前目标估算）</small></>}
+ const byDay=new Map(week.map(c=>[c.day,c])),days=Array.from({length:7},(_,i)=>shiftDay(day,i-6)).filter(civilDay),activeDays=days.filter(d=>habitStatus(row,d)==='active'),done=week.filter(c=>activeDays.includes(c.day)&&achieved(row,c)).length,today=localDay(),status=habitStatus(row);
+ return <SharedHabit name={row.name} summary={habitLabels[status]} progress={<>{activeDays.length>0&&<progress max={activeDays.length} value={done} aria-label={row.name+'近七天达标进度'}/>}<small>近七天 {done}/{activeDays.length} 个进行中日期达标（暂停、归档日期不计入分母；旧目标估算）</small></>}
  primary={<>{row.mode==='quantity'&&<SharedQuantity name={row.name} total={checkin?.amount??0} target={recordTarget(row,checkin)} unit={row.unit}/>}<HabitActions row={row} checkin={checkin} day={day} disabled={disabled||day>today} execute={execute} onDirty={onDirty}/><HabitMonth app={app} row={row} day={day} version={version} disabled={disabled} execute={execute} onDay={onDay} navigationLocked={navigationLocked}/></>}
- managementLabel={'习惯设置与历史'+(row.archived?' · 已归档':'')} management={<><div className="habit-days" aria-label="最近七天打卡">{days.map(d=>{const c=byDay.get(d);return <SharedDay key={d} today={false} date={d} label={d+' '+row.name+(row.mode==='quantity'?' '+(c?.amount??0)+' '+row.unit:'')} checked={achieved(row,c)} disabled={disabled||d>today||row.archived&&!c||row.mode==='quantity'&&navigationLocked&&d!==day} onClick={()=>row.mode==='quantity'?onDay(d):execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1))}/>})}</div><HabitSettings key={row.id} row={row} disabled={disabled} execute={execute} onDirty={onDirty}/></>}/>;
+ managementLabel={'习惯设置与历史'+(status==='active'?'':' · '+habitLabels[status])} management={<><div className="habit-days" aria-label="最近七天打卡">{days.map(d=>{const c=byDay.get(d);return <SharedDay key={d} today={false} date={d} label={d+' '+row.name+(row.mode==='quantity'?' '+(c?.amount??0)+' '+row.unit:'')} checked={achieved(row,c)} disabled={disabled||d>today||!habitCanRecord(row,d)&&!c||row.mode==='quantity'&&navigationLocked&&d!==day} onClick={()=>row.mode==='quantity'?onDay(d):execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1))}/>})}</div><HabitSettings key={row.id} row={row} disabled={disabled} navigationLocked={navigationLocked} execute={execute} onDirty={onDirty}/></>}/>;
 }
-function HabitSettings({row,disabled,execute,onDirty}:{row:HabitRow;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
+function HabitSettings({row,disabled,execute,onDirty,navigationLocked}:{row:HabitRow;disabled:boolean;navigationLocked:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
  const [base,setBase]=useState<HabitRow|null>(null),[name,setName]=useState(''),[target,setTarget]=useState('1');
  const stale=!!base&&canonical(base)!==canonical(row);
  useEffect(()=>{const key='habit-settings:'+row.id;onDirty(key,base!==null);return()=>onDirty(key,false)},[row.id,base,onDirty]);
- return <div className="habit-lifecycle"><small>{row.archived?'已归档':'进行中'}</small><div className="quantity-habit-actions"><button className="text-link" disabled={disabled||!!base} onClick={()=>{setBase(row);setName(row.name);setTarget(String(row.target))}}>编辑习惯</button><button className="text-link" disabled={disabled||!!base} onClick={()=>execute(()=>({type:'habit.edit',id:row.id,baseRevision:row.revision,name:row.name,target:row.target,archived:!row.archived}))}>{row.archived?'恢复习惯':'归档习惯'}</button></div>
+ const status=habitStatus(row),today=localDay(),lifecycleLocked=(row.lifecycle?.changes.at(-1)?.from??'')>today;
+ return <div className="habit-lifecycle"><small>{habitLabels[status]}</small><div className="quantity-habit-actions"><button className="text-link" disabled={disabled||!!base} onClick={()=>{setBase(row);setName(row.name);setTarget(String(row.target))}}>编辑习惯</button></div>
+ <SharedLifecycle status={status} disabled={disabled||!!base||lifecycleLocked||navigationLocked} onChange={(next:HabitStatus)=>execute(()=>({type:'habit.lifecycle',id:row.id,baseRevision:row.revision,day:today,status:next}))}/>
+ {lifecycleLocked&&<p role="status">本机日期早于最近状态变更日期，暂不可变更状态。</p>}
+ {row.lifecycle&&<details><summary>状态历史 · {row.lifecycle.changes.length} 次</summary><p className="muted small">首次迁移前按当时已有状态估算，不补造历史。当天多次切换保留最后状态；状态历史不修改已保存打卡。</p>{[...row.lifecycle.changes].reverse().map(c=><div className="record-row" key={c.from}><span>{c.from}</span><small>{habitLabels[c.status]}</small></div>)}</details>}
+
  {base&&<Form label="保存习惯" disabled={disabled||stale||!name.trim()||row.mode==='quantity'&&(!/^\d+$/.test(target)||Number(target)<1||Number(target)>1000000000)} submit={()=>execute(()=>({type:'habit.edit',id:base.id,baseRevision:base.revision,name:name.trim(),target:base.mode==='binary'?1:int(target,1,1000000000),archived:base.archived}),()=>setBase(null))}>
  {stale&&<p role="alert">习惯已变化，请取消并重新编辑。</p>}<label>习惯名称<input aria-label="编辑习惯名称" maxLength={200} value={name} onChange={e=>setName(e.target.value)} disabled={stale||disabled}/></label>{row.mode==='quantity'&&<label>当前目标<input aria-label="编辑习惯目标" type="number" min={1} max={1000000000} value={target} onChange={e=>setTarget(e.target.value)} disabled={stale||disabled}/><small>已记录日保留首次打卡目标；未记录日使用当前目标。旧记录无快照，按当前目标估算。</small></label>}<button type="button" className="secondary" onClick={()=>setBase(null)}>取消编辑</button></Form>}</div>;
 }
@@ -184,13 +192,14 @@ function HabitActions({row,checkin,day,disabled,execute,onDirty}:{row:HabitRow;c
  useEffect(()=>{
   if(stale&&amount===base.value){setAmount(value);setBase({day,value,identity});setDelta('')}
  },[stale,amount,base,day,value,identity]);
+ const canRecord=habitCanRecord(row,day);
  const make=(n:number):Command=>checkinCommand(row,checkin,day,n);
  const submit=(value:number)=>execute(()=>make(value),()=>{setAmount(String(value));setBase({day,value:String(value),identity})});
- return <><small>{day} · {checkin?.amount??0} / {recordTarget(row,checkin)} {row.unit}{checkin?.targetAtRecord!==undefined?'（首次记录目标）':checkin?'（旧记录估算）':''}</small>{row.mode==='binary'?<SharedDay label={(checkin?.amount===1?'取消打卡 ':'打卡 ')+row.name} checked={checkin?.amount===1} today={day===localDay()} date={day} disabled={disabled||row.archived&&!checkin} onClick={()=>submit(checkin?.amount===1?0:1)}/>:<>
+ return <><small>{day} · {habitLabels[habitStatus(row,day)]} · {checkin?.amount??0} / {recordTarget(row,checkin)} {row.unit}{checkin?.targetAtRecord!==undefined?'（首次记录目标）':checkin?'（旧记录估算）':''}</small>{!canRecord&&<small>当前习惯或所选日期不在进行中；禁止新增及增量，已有记录仍可明确修正。</small>}{row.mode==='binary'?<SharedDay label={(checkin?.amount===1?'取消打卡 ':'打卡 ')+row.name} checked={checkin?.amount===1} today={day===localDay()} date={day} disabled={disabled||!canRecord&&!checkin} onClick={()=>submit(checkin?.amount===1?0:1)}/>:<>
   {stale&&<div role="status">打卡记录已变化。<button className="secondary" disabled={disabled} onClick={()=>{if(window.confirm('放弃数量草稿并载入当前记录？')){setAmount(value);setDelta('');setBase({day,value,identity})}}}>载入数量 {row.name}</button></div>}
   {dirty&&!stale&&<button type="button" className="secondary compact" onClick={()=>{setAmount(value);setDelta('');setBase({day,value,identity})}}>放弃数量草稿</button>}
-  <Form label={'增加数量 '+row.name} disabled={disabled||stale||row.archived||amount!==value||!/^\d+$/.test(delta)||Number(delta)<1||Number(delta)>1000000000-(checkin?.amount??0)} submit={()=>execute(()=>checkin?{type:'habit.increment',id:checkin.id,baseRevision:checkin.revision,delta:int(delta,1,1000000000)}:make(int(delta,1,1000000000)),()=>setDelta(''))}><input aria-label={'增加数量 '+row.name} type="number" min={1} disabled={disabled||stale||row.archived} value={delta} onChange={e=>setDelta(e.target.value)}/></Form>
-  <Form label={'保存数量 '+row.name} disabled={disabled||stale||row.archived&&!checkin||amount===value} submit={()=>execute(()=>make(int(amount,0,1000000000)),()=>setBase({day,value:amount,identity}))}><input aria-label={'数量 '+row.name} type="number" min="0" disabled={disabled||stale} value={amount} onChange={e=>setAmount(e.target.value)}/></Form>
+  <Form label={'增加数量 '+row.name} disabled={disabled||stale||!canRecord||amount!==value||!/^\d+$/.test(delta)||Number(delta)<1||Number(delta)>1000000000-(checkin?.amount??0)} submit={()=>execute(()=>checkin?{type:'habit.increment',id:checkin.id,baseRevision:checkin.revision,delta:int(delta,1,1000000000)}:make(int(delta,1,1000000000)),()=>setDelta(''))}><input aria-label={'增加数量 '+row.name} type="number" min={1} disabled={disabled||stale||!canRecord} value={delta} onChange={e=>setDelta(e.target.value)}/></Form>
+  <Form label={'保存数量 '+row.name} disabled={disabled||stale||!canRecord&&!checkin||amount===value} submit={()=>execute(()=>make(int(amount,0,1000000000)),()=>setBase({day,value:amount,identity}))}><input aria-label={'数量 '+row.name} type="number" min="0" disabled={disabled||stale||!canRecord&&!checkin} value={amount} onChange={e=>setAmount(e.target.value)}/></Form>
  </>}</>;
 }
 function archiveCommand(row:EntityRow):Command|null{
@@ -231,10 +240,10 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty,pref
   {error&&<div role="alert">{error}<button className="secondary" onClick={()=>setAnchors([undefined])}>重新读取</button></div>}
   {!data&&<p>正在读取…</p>}
   {data&&<>
-   {kind==='habit'&&<SharedMetrics variant="summary" label="习惯概览" items={[{label:'本批进行中',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived).length},{label:'所选日达标',value:data.rows.filter(r=>r.kind==='habit'&&!r.archived&&achieved(r,data.checkins.find(c=>c.habitId===r.id))).length}]}/>}
+   {kind==='habit'&&<SharedMetrics variant="summary" label="习惯概览" items={[{label:'本批进行中',value:data.rows.filter(r=>r.kind==='habit'&&habitStatus(r)==='active').length},{label:'所选日达标',value:data.rows.filter(r=>r.kind==='habit'&&habitStatus(r)==='active'&&achieved(r,data.checkins.find(c=>c.habitId===r.id))).length}]}/>}
    <CreateForm key={kind} kind={kind} data={data} day={day} disabled={disabled} execute={execute}/>
    {kind==='focus'&&<><FocusControls data={data} taskId={taskId} disabled={disabled} execute={execute} preferences={preferences}/><FocusQueueWorkspace app={app} storage={preferences} version={version} today={day} running={data.running} device={data.deviceId} disabled={disabled} execute={execute}/><FocusRecords data={data}/></>}
-   {kind==='habit'&&<><label>习惯状态<SharedSelect aria-label="习惯状态筛选" value={habitFilter} disabled={seriesDrafts.length>0} onValueChange={setHabitFilter}><SharedOption value="active">进行中</SharedOption><SharedOption value="archived">已归档</SharedOption><SharedOption value="all">全部习惯</SharedOption></SharedSelect></label>{data.rows.filter((r):r is HabitRow=>r.kind==='habit'&&(habitFilter==='all'||r.archived===(habitFilter==='archived'))).map(row=><HabitRecord key={row.id} app={app} row={row} day={day} version={version} checkin={data.checkins.find(c=>c.habitId===row.id)} week={data.habitWeek.filter(c=>c.habitId===row.id)} disabled={disabled} execute={execute} onDay={setDay} navigationLocked={seriesDrafts.length>0} onDirty={reportDirty}/>)}</>}
+   {kind==='habit'&&<><label>习惯状态<SharedSelect aria-label="习惯状态筛选" value={habitFilter} disabled={seriesDrafts.length>0} onValueChange={setHabitFilter}><SharedOption value="active">进行中</SharedOption><SharedOption value="paused">已暂停</SharedOption><SharedOption value="archived">已归档</SharedOption><SharedOption value="all">全部习惯</SharedOption></SharedSelect></label>{data.rows.filter((r):r is HabitRow=>r.kind==='habit'&&(habitFilter==='all'||habitStatus(r)===habitFilter||seriesDrafts.includes(r.id)||seriesDrafts.includes('habit-settings:'+r.id))).map(row=><HabitRecord key={row.id} app={app} row={row} day={day} version={version} checkin={data.checkins.find(c=>c.habitId===row.id)} week={data.habitWeek.filter(c=>c.habitId===row.id)} disabled={disabled} execute={execute} onDay={setDay} navigationLocked={seriesDrafts.length>0} onDirty={reportDirty}/>)}</>}
 
    {(kind==='reward'||kind==='redemption')&&<p role="status">可用积分：{data.balance}（含本地待确认操作）</p>}
    {kind!=='habit'&&kind!=='focus'&&data.rows.map(row=>{

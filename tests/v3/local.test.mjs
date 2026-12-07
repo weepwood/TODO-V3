@@ -2374,3 +2374,37 @@ test('V3 manual focus queue uses full effective history, dependency gates and at
  store.close();store.reopen();assert.equal((await repo.modulePage('focus',day)).running.id,id(18005));
  const after=(await repo.contentImage()).viewVersion;const waiting=await repo.focusQueueModel([task.id],day,zone,'',after);assert.equal(waiting.rows[0].actual,120);assert.equal(waiting.switchReady,false);
 }));
+
+test('habit lifecycle preserves prior days and existing checkins, fences new writes, permits explicit corrections',()=>use(async(repo,store)=>{
+ const {habitStatus,habitCanRecord}=await import('../../src/core/v3/contracts.ts'),h=id(18100),record=id(18101);
+ await repo.execute(op(18100),{type:'habit.create',id:h,name:'Read',mode:'quantity',target:20,unit:'分钟'},at);
+ await repo.execute(op(18101),{type:'habit.checkin',id:record,habitId:h,habitRevision:'1',day:'2026-12-04',amount:10},at);
+ const pause={type:'habit.lifecycle',id:h,baseRevision:'1',day:'2026-12-05',status:'paused'};
+ store.failNext();await assert.rejects(repo.execute(op(18102),pause,at),/injected/);assert.equal((await repo.find(h)).lifecycle,undefined);
+ await repo.execute(op(18102),pause,at);
+ const paused=await repo.find(h);assert.equal(habitStatus(paused),'paused');assert.equal(habitStatus(paused,'2026-12-04'),'active');assert.equal(habitCanRecord(paused,'2026-12-04'),false);
+ await assert.rejects(repo.execute(op(18103),{type:'habit.checkin',id:id(18103),habitId:h,day:'2026-12-05',amount:1},at),/habit-not-active/);
+ await assert.rejects(repo.execute(op(18103),{type:'habit.increment',id:record,baseRevision:'1',delta:1},at),/habit-not-active-quantity/);
+ await repo.execute(op(18103),{type:'habit.correct',id:record,baseRevision:'1',amount:12},at);
+ assert.equal((await repo.find(record)).targetAtRecord,20);
+ await assert.rejects(repo.execute(op(18104),{type:'habit.lifecycle',id:h,baseRevision:'2',day:'2026-12-04',status:'active'},at),/habit-lifecycle-date-conflict/);
+ await repo.execute(op(18104),{type:'habit.lifecycle',id:h,baseRevision:'2',day:'2026-12-06',status:'active'},at);
+ const resumed=await repo.find(h);assert.equal(habitStatus(resumed),'active');assert.equal(habitStatus(resumed,'2026-12-05'),'paused');
+ await assert.rejects(repo.execute(op(18105),{type:'habit.checkin',id:id(18105),habitId:h,day:'2026-12-05',amount:1},at),/habit-not-active/);
+ await repo.execute(op(18105),{type:'habit.checkin',id:id(18105),habitId:h,habitRevision:'3',day:'2026-12-06',amount:2},at);
+ await assert.rejects(repo.execute(op(18106),{type:'habit.edit',id:h,baseRevision:'3',name:'Read',target:20,archived:true},at),/habit-lifecycle-required/);
+ await repo.execute(op(18106),{type:'habit.lifecycle',id:h,baseRevision:'3',day:'2026-12-06',status:'archived'},at);
+ const archived=await repo.find(h);assert.equal(archived.archived,true);assert.deepEqual(archived.lifecycle.changes,[{from:'2026-12-05',status:'paused'},{from:'2026-12-06',status:'archived'}]);
+ assert.equal((await repo.find(id(18105))).amount,2);assert.equal((await repo.find(record)).amount,12);
+ assert.throws(()=>validateRow({...archived,archived:false},w),/invalid habit row/);
+ store.close();store.reopen();assert.deepEqual(await repo.find(h),archived);
+}));
+test('confirmed lifecycle histories cannot rewrite settled dates or disappear during bootstrap',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18110),workspaceId:w,revision:'1',name:'Read',mode:'binary',target:1,unit:'',archived:false,lifecycle:{initial:'active',changes:[{from:'2026-12-03',status:'paused'},{from:'2026-12-04',status:'active'}]}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[...initial.rows,h]});
+ const altered={...h,revision:'2',lifecycle:{...h.lifecycle,changes:[{from:'2026-12-03',status:'archived'},h.lifecycle.changes[1]]}};
+ await assert.rejects(repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[altered]}),/immutable habit lifecycle/);
+ const {lifecycle,...old}=h;await assert.rejects(repo.bootstrap({...initial,cursor:'2',rows:[...initial.rows,{...old,revision:'2'}]}),/immutable habit lifecycle/);
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...h,revision:'2',lifecycle:{...h.lifecycle,changes:[h.lifecycle.changes[0],{from:'2026-12-04',status:'paused'}]}}]});
+ assert.equal((await repo.find(h.id)).lifecycle.changes[1].status,'paused');
+}));

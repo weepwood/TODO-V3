@@ -72,6 +72,13 @@ function checkImmutable(old:EntityRow,row:EntityRow){
  }
  if(old.kind==='field'&&row.kind==='field'&&(old.listId!==row.listId||old.fieldType!==row.fieldType||old.options.some(o=>!row.options.includes(o))))throw Error('immutable field changed');
  if(old.kind==='attachment'&&row.kind==='attachment'&&(old.taskId!==row.taskId||old.name!==row.name||old.size!==row.size||old.sha256!==row.sha256))throw Error('immutable attachment changed');
+ if(old.kind==='habit'&&row.kind==='habit'){
+  if(old.mode!==row.mode||old.unit!==row.unit)throw Error('immutable habit mode');
+  if(old.lifecycle){
+   const next=row.lifecycle,prior=old.lifecycle.changes;
+   if(!next||next.initial!==old.lifecycle.initial||next.changes.length<prior.length||prior.some((r,i)=>r.from!==next.changes[i].from||i<prior.length-1&&r.status!==next.changes[i].status))throw Error('immutable habit lifecycle changed');
+  }
+ }
  if(old.kind==='checkin'&&row.kind==='checkin'&&(old.habitId!==row.habitId||old.day!==row.day||old.targetAtRecord!==row.targetAtRecord||old.targetRevision!==row.targetRevision))throw Error('immutable checkin changed');
  if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
  if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');

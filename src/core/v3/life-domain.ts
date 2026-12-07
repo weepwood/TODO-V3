@@ -1,5 +1,5 @@
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {occursOn,nextCompletionDay} from './recurrence.ts';
@@ -28,11 +28,22 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row?.kind!=='habit')return reject('habit-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   if(row.mode==='binary'&&c.target!==1)return reject('binary-target');
+  if(row.lifecycle&&row.archived!==c.archived)return reject('habit-lifecycle-required');
   return row.name===c.name&&row.target===c.target&&row.archived===c.archived?ok():ok({...row,name:c.name,target:c.target,archived:c.archived,revision:version(row)});
+ case 'habit.lifecycle':{
+  if(row?.kind!=='habit')return reject('habit-not-found');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const previous=row.lifecycle?.changes??[],last=previous.at(-1);
+  if(last&&c.day<last.from)return reject('habit-lifecycle-date-conflict');
+  if(habitStatus(row)===c.status)return ok();
+  const changes=[...previous.filter(r=>r.from!==c.day),{from:c.day,status:c.status}];
+  if(changes.length>366)return reject('habit-lifecycle-limit');
+  return ok({...row,archived:c.status==='archived',lifecycle:{initial:row.lifecycle?.initial??(row.archived?'archived':'active'),changes},revision:version(row)});
+ }
  case 'habit.checkin':{
   if(row||duplicate())return conflict('checkin-exists');
   const habit=get(c.habitId);
-  if(habit?.kind!=='habit'||habit.archived)return reject('habit-not-active');
+  if(habit?.kind!=='habit'||!habitCanRecord(habit,c.day))return reject('habit-not-active');
   if(c.habitRevision!==undefined&&habit.revision!==c.habitRevision)return conflict('habit-revision-conflict');
   if(habit.mode==='binary'&&c.amount>1)return reject('binary-amount');
   return ok({...base,kind:'checkin',habitId:c.habitId,day:c.day,amount:c.amount,...(c.habitRevision!==undefined?{targetAtRecord:habit.target,targetRevision:habit.revision}:{})});
@@ -41,7 +52,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row?.kind!=='checkin')return reject('checkin-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');
   const habit=get(row.habitId);if(habit?.kind!=='habit')return reject('habit-not-found');
-  if(c.type==='habit.increment'&&(habit.mode!=='quantity'||habit.archived))return reject('habit-not-active-quantity');
+  if(c.type==='habit.increment'&&(habit.mode!=='quantity'||!habitCanRecord(habit,row.day)))return reject('habit-not-active-quantity');
   const amount=c.type==='habit.increment'?row.amount+c.delta:c.amount;
   if(amount>1000000000)return reject('habit-quantity-overflow');
   if(habit.mode==='binary'&&amount>1)return reject('binary-amount');
