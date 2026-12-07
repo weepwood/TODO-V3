@@ -207,7 +207,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    assert.equal(await inspector.locator('[data-detail-shared=check]').count(),1);
    assert.equal(await inspector.locator('.detail-title [data-detail-shared=title]').inputValue(),'Future fixture');
    assert.equal(await inspector.locator('.detail-mode-summary').textContent(),'任务概览');
-   assert.deepEqual(await inspector.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['plan','organization','notes','checklist','children','relations','resources','activity']);
+   assert.deepEqual(await inspector.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['notes','checklist','plan','organization','children','relations','resources','activity']);
    await inspector.getByRole('combobox',{name:'优先级',exact:true}).waitFor();
    assert.equal(await inspector.getByRole('combobox',{name:'优先级',exact:true}).evaluate(el=>el.tagName),'BUTTON');
    assert.equal(await inspector.locator('.detail-actions').getByRole('button',{name:'保存模板',exact:true}).count(),1);

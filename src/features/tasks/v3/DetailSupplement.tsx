@@ -16,10 +16,10 @@ import {newEntityId} from './task-intents.ts';
 const Children=ChildTasks as unknown as ComponentType<Record<string,unknown>>,Timeline=ActivityTimeline as unknown as ComponentType<Record<string,unknown>>,Row=ChecklistRow as unknown as ComponentType<Record<string,unknown>>,Text=EditableText as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
 type ChildPage=Extract<Awaited<ReturnType<V3Application['taskChildrenPage']>>,{status:'ok'}>;
 type ActivityPage=Extract<Awaited<ReturnType<V3Application['taskActivityPage']>>,{status:'ok'}>;
-export function ChildSection({app,task,version,onOpen,disabled,run}:{app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void;disabled:boolean;run:Run}){
+export function ChildSection({app,task,version,onOpen,disabled,run,visible=true}:{visible?:boolean;app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void;disabled:boolean;run:Run}){
  const [anchor,setAnchor]=useState<{version:Cursor;id:EntityId}|null>(null),[data,setPageResult]=useState<ChildPage|null>(null),[error,setError]=useState('');
  const after=anchor?.version===version?anchor.id:undefined;
- useEffect(()=>{let live=true;setPageResult(null);setError('');app.taskChildrenPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('任务数据已更新，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after]);
+ useEffect(()=>{if(!visible)return;let live=true;setError('');app.taskChildrenPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('任务数据已更新，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after,visible]);
  const current=data?.viewVersion===version?data:null;
  return <>{error?<p role="alert">{error}</p>:!current?<p role="status">正在读取子任务…</p>:<>
  <Children task={task} children={current.children} select={onOpen} locked={disabled||task.status!=='pending'} asyncCreate addChild={(title:string)=>run(()=>app.executeFromView({type:'task.create',id:newEntityId(),listId:task.listId,title,notes:'',priority:0,parent:{id:task.id,revision:task.revision}},version))}/>
@@ -30,10 +30,10 @@ export function ChildSection({app,task,version,onOpen,disabled,run}:{app:V3Appli
 const names:Record<string,string>={'task.create':'创建任务','task.edit':'修改任务','task.patch':'修改任务属性','task.undoEdit':'撤销任务编辑','task.organize':'调整任务关系','task.schedule':'调整计划','task.plan':'调整时间块','task.stage':'变更状态','task.points':'调整积分','task.complete':'完成任务','task.completeBatch':'批量完成','task.reopen':'取消完成','task.delete':'移入回收站','task.restore':'恢复任务','checklist.create':'添加检查项','checklist.append':'添加检查项','checklist.delete':'删除检查项','reminder.create':'添加提醒','list.reorder':'调整清单顺序','series.advance':'推进重复实例','list.statusConfig':'迁移状态'};
 const authorityNames:Record<string,string>={created:'创建',title:'标题',notes:'备注',priority:'优先级',listId:'清单',sectionId:'分组',parentId:'父任务',tagIds:'标签',dependsOn:'依赖',sortKey:'顺序',start:'计划开始',deadline:'截止时间',durationMinutes:'预计时长',points:'积分',manualProgress:'进度',taskPeriod:'执行周期',plan:'时间块',stage:'阶段',customStage:'自定义状态',status:'状态',occurrence:'重复实例',completedAt:'完成时间',deletedAt:'删除时间'};
 function entry(id:string,at:string,label:string,detail:string,kind='neutral'){const date=new Date(at);return {id,day:[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-'),time:date.toTimeString().slice(0,5),dateTime:date.toISOString(),label,detail,kind,order:date.getTime()}}
-export function ActivitySection({app,task,version}:{app:V3Application;task:TaskRow;version:Cursor}){
+export function ActivitySection({app,task,version,visible=true}:{visible?:boolean;app:V3Application;task:TaskRow;version:Cursor}){
  const [anchor,setAnchor]=useState<{version:Cursor;id:Cursor}|null>(null),[data,setPageResult]=useState<ActivityPage|null>(null),[error,setError]=useState('');
  const after=anchor?.version===version?anchor.id:undefined;
- useEffect(()=>{let live=true;setPageResult(null);setError('');app.taskActivityPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('记录已变化，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after]);
+ useEffect(()=>{if(!visible)return;let live=true;setError('');app.taskActivityPage(task.id,version,after).then(r=>{if(live){if(r.status==='ok')setPageResult(r);else setError('记录已变化，请重新读取')}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[app,task.id,version,after,visible]);
  const current=data?.viewVersion===version?data:null;
  const facts=[entry('created',task.createdAt,'创建时间','当前任务记录','created'),...(task.completedAt?[entry('completed',task.completedAt,'完成时间','当前任务记录','completed')]:[]),...(task.deletedAt?[entry('deleted',task.deletedAt,'移入回收站时间','当前任务记录','deleted')]:[])].sort((a,b)=>b.order-a.order);
  const operations=(current?.items??[]).map(h=>entry(h.sequence,h.at,h.types.map(t=>names[t]??t).join('、'),h.outcome==='confirmed'?'本机提交，已确认':'本机提交，冲突')).sort((a,b)=>b.order-a.order);

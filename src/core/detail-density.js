@@ -19,8 +19,8 @@ export function normalizeDetailOrder(value){
  const known=Array.isArray(value)?[...new Set(value.filter(id=>DETAIL_SECTION_IDS.includes(id)))]:[];
  return [...known,...DETAIL_SECTION_IDS.filter(id=>!known.includes(id))];
 }
-export function readDetailOrder(storage){
- try{return normalizeDetailOrder(JSON.parse(storage.getItem(DETAIL_ORDER_KEY)||'null'))}catch{return [...DETAIL_SECTION_IDS]}
+export function readDetailOrder(storage,fallback=DETAIL_SECTION_IDS){
+ try{const raw=JSON.parse(storage.getItem(DETAIL_ORDER_KEY)||'null');return normalizeDetailOrder(Array.isArray(raw)&&raw.length?raw:fallback)}catch{return normalizeDetailOrder(fallback)}
 }
 export function moveDetailSection(order,active,over){
  const from=order.indexOf(active),to=order.indexOf(over);
