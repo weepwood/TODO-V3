@@ -66,4 +66,6 @@ REVOKE EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus
 GRANT EXECUTE ON FUNCTION todo_v3.valid_focus_cycle_config(jsonb),todo_v3.focus_cycle_target(jsonb),todo_v3.valid_focus_cycle(jsonb,integer) TO todo_v3_backend;
 REVOKE EXECUTE ON FUNCTION todo_v3.valid_habit_lifecycle(jsonb,boolean),todo_v3.habit_status(jsonb,boolean,date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION todo_v3.valid_habit_lifecycle(jsonb,boolean),todo_v3.habit_status(jsonb,boolean,date) TO todo_v3_backend;
+REVOKE EXECUTE ON FUNCTION todo_v3.valid_habit_versions(jsonb,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION todo_v3.valid_habit_versions(jsonb,boolean) TO todo_v3_backend;
 COMMIT;

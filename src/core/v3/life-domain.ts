@@ -1,8 +1,8 @@
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
-import {occursOn,nextCompletionDay} from './recurrence.ts';
+import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
 export type BusinessLookup=(key:string)=>EntityRow|undefined;
 export const businessKey=(r:EntityRow):string|null=>r.kind==='field-value'?'field-value:'+r.taskId+':'+r.fieldId:r.kind==='checkin'?'checkin:'+r.habitId+':'+r.day:r.kind==='focus'&&r.status==='running'?'focus:running':r.kind==='task'&&r.occurrence?(r.occurrence.mode==='completion'?'series-chain:'+r.occurrence.seriesId+':'+(r.occurrence.previousId??'initial'):'series:'+r.occurrence.seriesId+':'+r.occurrence.day):null;
 export function requestedBusinessKey(c:Command,get:Lookup):string|null{
@@ -30,6 +30,23 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row.mode==='binary'&&c.target!==1)return reject('binary-target');
   if(row.lifecycle&&row.archived!==c.archived)return reject('habit-lifecycle-required');
   return row.name===c.name&&row.target===c.target&&row.archived===c.archived?ok():ok({...row,name:c.name,target:c.target,archived:c.archived,revision:version(row)});
+ case 'habit.rhythm':case 'habit.plan':{
+  if(row?.kind!=='habit'||!habitCanRecord(row,c.day))return reject('habit-not-active');
+  if(row.revision!==c.baseRevision)return conflict('revision-conflict');
+  const days=[...c.days].sort((a,b)=>a-b);
+  if(c.type==='habit.rhythm'){
+   const prior=row.rhythm??[],from=prior.length?nextHabitMonday(c.day):c.day;
+   if(!civilDay(from)||prior.length&&c.day<prior[0].from||(prior.at(-1)?.from??'')>from)return reject('habit-schedule-date-conflict');
+   const next=[...prior.filter(r=>r.from!==from),{from,days,goal:c.goal}];
+   if(next.length>366)return reject('habit-schedule-limit');
+   return canonical(prior)===canonical(next)?ok():ok({...row,rhythm:next,revision:version(row)});
+  }
+  const prior=row.planning??[];
+  if((prior.at(-1)?.from??'')>c.day)return reject('habit-schedule-date-conflict');
+  const next=[...prior.filter(r=>r.from!==c.day),{from:c.day,days,enabled:c.enabled}];
+  if(next.length>366)return reject('habit-schedule-limit');
+  return canonical(prior)===canonical(next)?ok():ok({...row,planning:next,revision:version(row)});
+ }
  case 'habit.lifecycle':{
   if(row?.kind!=='habit')return reject('habit-not-found');
   if(row.revision!==c.baseRevision)return conflict('revision-conflict');

@@ -1,4 +1,4 @@
-import {focusActiveMs,nextFocusCycle} from '../../core/v3/contracts.ts';
+import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
@@ -74,6 +74,10 @@ function checkImmutable(old:EntityRow,row:EntityRow){
  if(old.kind==='attachment'&&row.kind==='attachment'&&(old.taskId!==row.taskId||old.name!==row.name||old.size!==row.size||old.sha256!==row.sha256))throw Error('immutable attachment changed');
  if(old.kind==='habit'&&row.kind==='habit'){
   if(old.mode!==row.mode||old.unit!==row.unit)throw Error('immutable habit mode');
+  for(const key of ['rhythm','planning'] as const){
+   const prior=old[key],next=row[key];
+   if(prior&&(!next||next.length<prior.length||prior.some((r,i)=>r.from!==next[i].from||i<prior.length-1&&canonical(r)!==canonical(next[i]))))throw Error('immutable habit schedule changed');
+  }
   if(old.lifecycle){
    const next=row.lifecycle,prior=old.lifecycle.changes;
    if(!next||next.initial!==old.lifecycle.initial||next.changes.length<prior.length||prior.some((r,i)=>r.from!==next.changes[i].from||i<prior.length-1&&r.status!==next.changes[i].status))throw Error('immutable habit lifecycle changed');
@@ -1302,6 +1306,23 @@ export function createV3Repository(store:RecordStore,identity:Identity){
  });
  // All module pages read their data and view fence in a single transaction.
  // Explicit catalog kind and page anchor prevent unbounded workspace scans.
+ async function plannedHabits(day:string,expected:Cursor,signal?:AbortSignal){
+  if(!civilDay(day))throw Error('invalid habit planning day');counter(expected,'cursor');
+  const rows:{habit:Extract<EntityRow,{kind:'habit'}>;checkin:CheckinRow|null}[]=[];let examined=0;
+  for await(const habit of reportRows('view-kind:habit:',expected)){
+   signal?.throwIfAborted();if(++examined>10000)throw Error('习惯规划超过10000项读取预算');if(habit.kind!=='habit')throw Error('invalid habit index');
+   if(habitStatus(habit)!=='active'||!habitPlanned(habit,day))continue;
+   if(rows.length>=1000)throw Error('当日规划习惯超过1000项预算');
+   const checkin=await read(async t=>{
+    if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
+    const id=await get<EntityId>(t,'view-business:checkin:'+habit.id+':'+day);if(id===undefined)return null;
+    const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+    if(row.kind!=='checkin'||row.habitId!==habit.id||row.day!==day)throw Error('invalid planned habit checkin');return row;
+   });
+   rows.push({habit,checkin});
+  }
+  signal?.throwIfAborted();await checkReportVersion(expected);return {viewVersion:expected,day,rows};
+ }
  const habitMonth=(id:EntityId,month:string,expected:Cursor)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');if(!/^\d{4}-\d{2}$/.test(month)||!civilDay(month+'-01'))throw Error('invalid habit month');
   const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
@@ -1510,5 +1531,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,plannedHabits,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -1,3 +1,4 @@
+import {civilWeekday,shiftDay} from '../civil-date.ts';
 import {LIST_SYMBOLS,LIST_EMOJIS} from '../list-appearance.ts';
 import {civilDay,validRule} from './recurrence.ts';
 import type {FixedRule} from './recurrence.ts';
@@ -92,7 +93,24 @@ export function habitStatus(row:Pick<HabitRow,'archived'|'lifecycle'>,day?:strin
  return l.initial;
 }
 export function habitCanRecord(row:Pick<HabitRow,'archived'|'lifecycle'>,day:string){return habitStatus(row)==='active'&&habitStatus(row,day)==='active'}
-export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle};
+export type HabitRhythmVersion={from:string;days:number[];goal:number};
+export type HabitPlanVersion={from:string;days:number[];enabled:boolean};
+export function validHabitWeekdays(v:unknown):v is number[]{return Array.isArray(v)&&v.length>=1&&v.length<=7&&new Set(v).size===v.length&&v.every(d=>Number.isInteger(d)&&d>=0&&d<=6)}
+function validHabitVersions(v:unknown,rhythm:boolean):boolean{
+ if(!Array.isArray(v)||v.length<1||v.length>366)return false;
+ let previous='';
+ for(const r of v){
+  if(!exact(r,rhythm?['from','days','goal']:['from','days','enabled'])||!civilDay(r.from)||r.from<=previous||!validHabitWeekdays(r.days)||rhythm&&(previous!==''&&civilWeekday(r.from)!==1||typeof r.goal!=='number'||!Number.isInteger(r.goal)||r.goal<1||r.goal>r.days.length)||!rhythm&&typeof r.enabled!=='boolean')return false;
+  previous=r.from;
+ }
+ return true;
+}
+export const habitRhythmAt=(r:HabitRow,day:string)=>r.rhythm?.findLast(v=>v.from<=day)??null;
+export const habitPlanAt=(r:HabitRow,day:string)=>r.planning?.findLast(v=>v.from<=day)??null;
+export const habitPlanned=(r:HabitRow,day:string)=>{const p=habitPlanAt(r,day);return habitStatus(r,day)==='active'&&!!p?.enabled&&p.days.includes(civilWeekday(day))};
+export const habitRest=(r:HabitRow,day:string)=>{const p=habitRhythmAt(r,day);return !!p&&!p.days.includes(civilWeekday(day))};
+export const nextHabitMonday=(day:string)=>shiftDay(day,7-(civilWeekday(day)+6)%7);
+export type HabitRow=BaseRow&{kind:'habit';name:string;mode:'binary'|'quantity';target:number;unit:string;archived:boolean;lifecycle?:HabitLifecycle;rhythm?:HabitRhythmVersion[];planning?:HabitPlanVersion[]};
 export type CheckinRow=BaseRow&{kind:'checkin';habitId:EntityId;day:string;amount:number;targetAtRecord?:number;targetRevision?:Revision};
 export type FocusCycleConfig={focusMinutes:number;shortBreakMinutes:number;longBreakMinutes:number;longEvery:number;rounds:number};
 export type FocusCycle=FocusCycleConfig&{phase:'focus'|'break';round:number};
@@ -218,6 +236,8 @@ export type LeafCommand=
  |{type:'attachment.archive';id:EntityId;baseRevision:Revision;archived:boolean}
  |{type:'habit.create';id:EntityId;name:string;mode:'binary'|'quantity';target:number;unit:string}
  |{type:'habit.edit';id:EntityId;baseRevision:Revision;name:string;target:number;archived:boolean}
+ |{type:'habit.rhythm';id:EntityId;baseRevision:Revision;day:string;days:number[];goal:number}
+ |{type:'habit.plan';id:EntityId;baseRevision:Revision;day:string;days:number[];enabled:boolean}
  |{type:'habit.lifecycle';id:EntityId;baseRevision:Revision;day:string;status:HabitStatus}
  |{type:'habit.checkin';id:EntityId;habitId:EntityId;day:string;amount:number;habitRevision?:Revision}
  |{type:'habit.correct';id:EntityId;baseRevision:Revision;amount:number}
@@ -351,6 +371,8 @@ export function validateCommand(value:unknown):asserts value is Command{
   if(!exact(c,['type','id','name','mode','target','unit'])||!habitFields(c))throw Error('invalid habit');return;
  case 'habit.edit':
   if(!exact(c,['type','id','baseRevision','name','target','archived'])||!validText(c.name,200,true)||!quantityValue(c.target)||c.target===0||typeof c.archived!=='boolean')throw Error('invalid habit edit');counter(c.baseRevision,'revision');return;
+ case 'habit.rhythm':case 'habit.plan':
+  if(!exact(c,['type','id','baseRevision','day','days',c.type==='habit.rhythm'?'goal':'enabled'])||!civilDay(c.day)||!validHabitWeekdays(c.days)||c.type==='habit.rhythm'&&(typeof c.goal!=='number'||!Number.isInteger(c.goal)||c.goal<1||c.goal>c.days.length)||c.type==='habit.plan'&&typeof c.enabled!=='boolean')throw Error('invalid habit schedule');counter(c.baseRevision,'revision');return;
  case 'habit.lifecycle':
   if(!exact(c,['type','id','baseRevision','day','status'])||!civilDay(c.day)||!validHabitStatus(c.status))throw Error('invalid habit lifecycle');counter(c.baseRevision,'revision');return;
  case 'habit.checkin':
@@ -479,7 +501,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','name','size','sha256','archived'])||!attachmentFields(v)||typeof v.archived!=='boolean')throw Error('invalid attachment row');uuid(v.taskId,'entity');return;
  }
  if(v.kind==='habit'){
-  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived))throw Error('invalid habit row');return;
+  if(!exact(v,['kind','id','workspaceId','revision','name','mode','target','unit','archived',...(Object.hasOwn(v,'lifecycle')?['lifecycle']:[]),...(Object.hasOwn(v,'rhythm')?['rhythm']:[]),...(Object.hasOwn(v,'planning')?['planning']:[])])||!habitFields(v)||typeof v.archived!=='boolean'||Object.hasOwn(v,'lifecycle')&&!validHabitLifecycle(v.lifecycle,v.archived)||Object.hasOwn(v,'rhythm')&&!validHabitVersions(v.rhythm,true)||Object.hasOwn(v,'planning')&&!validHabitVersions(v.planning,false))throw Error('invalid habit row');return;
  }
  if(v.kind==='checkin'){
   if(!exact(v,['kind','id','workspaceId','revision','habitId','day','amount',...(Object.hasOwn(v,'targetAtRecord')?['targetAtRecord','targetRevision']:[])])||!civilDay(v.day)||!quantityValue(v.amount))throw Error('invalid checkin row');uuid(v.habitId,'entity');if(Object.hasOwn(v,'targetAtRecord')){if(!quantityValue(v.targetAtRecord)||v.targetAtRecord===0)throw Error('invalid historical habit target');counter(v.targetRevision,'revision')}return;

@@ -1,3 +1,4 @@
+import {PlannedHabits} from './PlannedHabits.tsx';
 import {CalendarWorkspace} from './CalendarWorkspace.tsx';
 import {BoardWorkspace} from './BoardWorkspace.tsx';
 import {SmartPlanningDialog} from './SmartPlanningDialog.tsx';
@@ -32,9 +33,9 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const [timeZone,setZone]=useState(()=>browseQuery().timeZone);
  const [tokens,setTokens]=useState<(PlanningToken|null)[]>([null]),[data,setPageResult]=useState<Page|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const [editEvent,setEditEvent]=useState<CalendarRow|null>(null),[eventTitle,setEventTitle]=useState(''),[eventStart,setEventStart]=useState(anchor),[eventEnd,setEventEnd]=useState(()=>shiftDay(anchor,1));
- const [weekly,setWeekly]=useState(false),[smartPlan,setSmartPlan]=useState(false);
+ const [weekly,setWeekly]=useState(false),[smartPlan,setSmartPlan]=useState(false),[habitDirty,setHabitDirty]=useState(false);
  const weeklyLoad=useMemo(()=>(q:WeeklyQuery,v:string,now:number,signal:AbortSignal)=>app.weeklyPlanning(q,v as Cursor,now,signal),[app]);
- const dirty=weekly||smartPlan||!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
+ const dirty=habitDirty||weekly||smartPlan||!!editEvent||!!eventTitle.trim()||eventStart!==anchor||eventEnd!==shiftDay(anchor,1);
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty,onDirty]);
  const query=useMemo<PlanningQuery>(()=>({mode,day:anchor,timeZone,listId}),[mode,anchor,timeZone,listId]);
  const days=useMemo(()=>planningDays(query),[query]),day=useMemo(()=>dayProjector(timeZone),[timeZone]);
@@ -52,7 +53,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  },[app,query,tokens,version,mode]);
  const locked=busy||loading||!!error||data?.viewVersion!==version;
  const permitEvent=()=>!editEvent||window.confirm('放弃尚未保存的事件编辑？');
- const jump=(next:string)=>{if(!next||dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;try{planningDays({...query,day:next});setEditEvent(null);setEventTitle('');setPageResult(null);setAnchor(next);setTokens([null]);setEventStart(next);setEventEnd(shiftDay(next,1))}catch(e){setError(String(e))}};
+ const jump=(next:string)=>{if(habitDirty)return;if(!next||dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;try{planningDays({...query,day:next});setEditEvent(null);setEventTitle('');setPageResult(null);setAnchor(next);setTokens([null]);setEventStart(next);setEventEnd(shiftDay(next,1))}catch(e){setError(String(e))}};
  const move=(n:number)=>{
   if(mode==='month'){
    const [y,m]=anchor.split('-').map(Number),next=new Date(Date.UTC(y,m-1+n,1));jump(next.toISOString().slice(0,10));
@@ -65,7 +66,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const first=days[0],last=days.at(-1)!;
  return <section className="v3-planning" aria-label={planningNames[mode]}>
   <h1>{planningNames[mode]}</h1>
-  <div className="v3-actions"><button className="secondary" onClick={()=>move(-1)} aria-label="上一时间范围">‹</button><input type="date" aria-label="规划日期" value={anchor} onChange={e=>jump(e.target.value)}/><button className="secondary" onClick={()=>move(1)} aria-label="下一时间范围">›</button><button className="secondary" onClick={()=>jump(browseQuery().day)}>回到今天</button>
+  <div className="v3-actions"><button className="secondary" onClick={()=>move(-1)} aria-label="上一时间范围">‹</button><input type="date" aria-label="规划日期" disabled={habitDirty} value={anchor} onChange={e=>jump(e.target.value)}/><button className="secondary" onClick={()=>move(1)} aria-label="下一时间范围">›</button><button className="secondary" onClick={()=>jump(browseQuery().day)}>回到今天</button>
    <select aria-label="规划清单" value={listId??''} onChange={e=>{if(!permitEvent())return;setEditEvent(null);setPageResult(null);setListId((e.target.value||null) as EntityId|null);setTokens([null])}}><option value="">所有清单</option>{listId&&!lists.some(l=>l.id===listId)&&<option value={listId}>当前清单</option>}{lists.map(l=><option value={l.id} key={l.id}>{l.name}</option>)}</select>
   </div>
   {['day','week'].includes(mode)&&<button className="secondary" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button>}
@@ -75,6 +76,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   <p className="muted">{mode==='board'?'原版看板卡片及跨列交互；本机完整读取超出预算时按批次展示。':mode==='matrix'?'沿用原版象限规则：默认以计划日期判断紧急性，也可切换为截止日期或两者。':first+' 至 '+last+' · '+timeZone+'（清单筛选只影响任务，事件为全工作空间）'}</p>
   {error&&<p role="alert">{error}<button className="secondary" onClick={()=>setTokens([null])}>重新读取</button></p>}
   {loading&&<p role="status">正在读取规划…</p>}
+  {mode==='day'&&<PlannedHabits key={anchor} app={app} day={anchor} version={version} busy={locked} run={run} onDirty={setHabitDirty}/>}
   {data&&<>
    {blocks&&<section aria-label="每日时间块">
     <p className="muted small">本批浮动时间块（跨日延续按本地时间显示）；仅用于操作当前批次，不计算完整容量。绝对时间、指定时区及无法唯一解析的时间保留原日期标记。</p>

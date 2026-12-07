@@ -2408,3 +2408,24 @@ test('confirmed lifecycle histories cannot rewrite settled dates or disappear du
  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...h,revision:'2',lifecycle:{...h.lifecycle,changes:[h.lifecycle.changes[0],{from:'2026-12-04',status:'paused'}]}}]});
  assert.equal((await repo.find(h.id)).lifecycle.changes[1].status,'paused');
 }));
+
+test('habit rhythm and planning keep independent effective dates, reject stale revisions and share real checkins',()=>use(async repo=>{
+ const {habitRhythmAt,habitRest,habitPlanAt}=await import('../../src/core/v3/contracts.ts'),h=id(18200),record=id(18201);
+ await repo.execute(op(18200),{type:'habit.create',id:h,name:'Practice',mode:'quantity',target:20,unit:'分钟'},at);
+ await repo.execute(op(18201),{type:'habit.rhythm',id:h,baseRevision:'1',day:'2026-12-04',days:[5,1,3],goal:2},at);
+ assert.deepEqual((await repo.find(h)).rhythm,[{from:'2026-12-04',days:[1,3,5],goal:2}]);
+ await repo.execute(op(18202),{type:'habit.rhythm',id:h,baseRevision:'2',day:'2026-12-05',days:[2,4],goal:2},at);
+ const row=await repo.find(h);assert.equal(habitRhythmAt(row,'2026-12-03'),null);assert.equal(habitRest(row,'2026-12-05'),true);assert.equal(habitRhythmAt(row,'2026-12-07').from,'2026-12-07');
+ await repo.execute(op(18203),{type:'habit.plan',id:h,baseRevision:'3',day:'2026-12-05',days:[0,6],enabled:true},at);
+ assert.equal(habitPlanAt(await repo.find(h),'2026-12-04'),null);
+ let v=(await repo.contentImage()).viewVersion;
+ assert.equal((await repo.plannedHabits('2026-12-05',v)).rows[0].habit.id,h);
+ await repo.execute(op(18204),{type:'habit.checkin',id:record,habitId:h,day:'2026-12-05',habitRevision:'4',amount:10},at);
+ await assert.rejects(repo.plannedHabits('2026-12-05',v),/view-changed/);
+ v=(await repo.contentImage()).viewVersion;
+ assert.equal((await repo.plannedHabits('2026-12-05',v)).rows[0].checkin.amount,10);
+ await assert.rejects(repo.execute(op(18205),{type:'habit.plan',id:h,baseRevision:'3',day:'2026-12-06',days:[0],enabled:false},at),/revision-conflict|predecessor revision mismatch/);
+ await repo.execute(op(18205),{type:'habit.lifecycle',id:h,baseRevision:'4',day:'2026-12-06',status:'paused'},at);
+ assert.equal((await repo.plannedHabits('2026-12-06',(await repo.contentImage()).viewVersion)).rows.length,0);
+ assert.equal((await repo.find(record)).amount,10);
+}));

@@ -266,6 +266,22 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   const l=(await repos[0].find(lifecycleHabit));assert.equal(l.archived,true);assert.deepEqual(l.lifecycle.changes,[{from:'2026-12-05',status:'paused'},{from:'2026-12-06',status:'archived'}]);
   assert.equal((await repos[0].find(id(18101))).amount,12);
   console.log('V3_HABIT_LIFECYCLE_OK');
+  const scheduledHabit=id(18200);
+  await stage(18200,{type:'habit.create',id:scheduledHabit,name:'Scheduled habit',mode:'quantity',target:20,unit:'分钟'});
+  await stage(18201,{type:'habit.rhythm',id:scheduledHabit,baseRevision:'1',day:'2026-12-04',days:[5,1,3],goal:2});
+  await stage(18202,{type:'habit.rhythm',id:scheduledHabit,baseRevision:'2',day:'2026-12-05',days:[2,4],goal:2});
+  await stage(18203,{type:'habit.plan',id:scheduledHabit,baseRevision:'3',day:'2026-12-05',days:[0,6],enabled:true});
+  const scheduled=await repos[0].find(scheduledHabit);
+  assert.deepEqual(scheduled.rhythm,[{from:'2026-12-04',days:[1,3,5],goal:2},{from:'2026-12-07',days:[2,4],goal:2}]);
+  assert.deepEqual(scheduled.planning,[{from:'2026-12-05',days:[0,6],enabled:true}]);
+  await stage(18204,{type:'habit.checkin',id:id(18204),habitId:scheduledHabit,day:'2026-12-05',habitRevision:'4',amount:10});
+  await engines[1].sync();const planned=await repos[1].plannedHabits('2026-12-05',(await repos[1].contentImage()).viewVersion);
+  assert.equal(planned.rows.find(r=>r.habit.id===scheduledHabit).checkin.amount,10);
+  assert.equal((await direct(18205,{type:'habit.plan',id:scheduledHabit,baseRevision:'3',day:'2026-12-06',days:[0],enabled:false})).reason,'revision-conflict');
+  await stage(18206,{type:'habit.lifecycle',id:scheduledHabit,baseRevision:'4',day:'2026-12-06',status:'paused'});
+  assert.equal((await repos[0].plannedHabits('2026-12-06',(await repos[0].contentImage()).viewVersion)).rows.some(r=>r.habit.id===scheduledHabit),false);
+  console.log('V3_HABIT_SCHEDULE_OK');
+
 
   const rule={listId:id(1),frequency:'monthly',interval:1,startsOn:'2026-01-31',endsOn:null,title:'Monthly review',notes:'',priority:1,periodDays:3};
   await stage(310,{type:'series.create',id:series,...rule});
@@ -1003,6 +1019,26 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal((await remote.bootstrap()).rows.find(r=>r.id===habit.id).lifecycle.changes.at(-1).status,'active');
     assert.equal((await remote.bootstrap()).rows.find(r=>r.id===currentCheckin.id).amount,6);
     console.log('V3_HABIT_LIFECYCLE_UI_OK '+engine.name());
+    await habitPanel.getByRole('button',{name:'习惯周期',exact:true}).click();
+    const rhythmDialog=page.getByRole('dialog',{name:'Drink water UI · 习惯周期',exact:true});
+    await rhythmDialog.getByRole('button',{name:'习惯星期日',exact:true}).click();
+    await rhythmDialog.getByRole('button',{name:'保存周期',exact:true}).click();await syncUi();
+    assert.deepEqual((await remote.bootstrap()).rows.find(r=>r.id===habit.id).rhythm[0].days,[1,2,3,4,5,6]);
+    await habitPanel.getByRole('button',{name:'每日规划设置',exact:true}).click();
+    const planDialog=page.getByRole('dialog',{name:'Drink water UI · 每日规划设置',exact:true});
+    await planDialog.getByRole('checkbox',{name:'加入每日规划',exact:true}).check();
+    await planDialog.getByRole('button',{name:'保存规划设置',exact:true}).click();await syncUi();
+    const planHabit=(await remote.bootstrap()).rows.find(r=>r.id===habit.id);
+    assert.equal(planHabit.planning[0].enabled,true);
+    const dailyHabitPanel=await selectModule('每日规划');
+    await dailyHabitPanel.getByLabel('规划日期',{exact:true}).fill(planHabit.planning[0].from);
+    const plannedHabit=page.getByRole('region',{name:'规划习惯',exact:true});
+    await plannedHabit.getByText('Drink water UI',{exact:true}).waitFor();
+    await plannedHabit.getByLabel('增加数量 Drink water UI',{exact:true}).fill('2');
+    await plannedHabit.getByRole('button',{name:'增加数量 Drink water UI',exact:true}).click();await syncUi();
+    assert.equal((await remote.bootstrap()).rows.find(r=>r.kind==='checkin'&&r.habitId===habit.id&&r.day===planHabit.planning[0].from).amount,2);
+    console.log('V3_HABIT_SCHEDULE_UI_OK '+engine.name());
+
 
 
 
