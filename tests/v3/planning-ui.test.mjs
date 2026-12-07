@@ -34,6 +34,7 @@ const groupA={kind:'section',id:id(910),workspaceId:w,revision:'1',listId:list.i
 const cycleFixture=new URLSearchParams(location.search).has('cycle');
 const boundCycleFixture=new URLSearchParams(location.search).has('boundCycle');
 const bindFixture=new URLSearchParams(location.search).has('bindCycle');
+const queueBindFixture=new URLSearchParams(location.search).has('bindQueue');
 const cycleHabit={kind:'habit',id:id(2001),workspaceId:w,revision:'1',name:'Cycle minutes fixture',mode:'quantity',target:20,unit:'分钟',archived:false};
 const today=()=>{const date=new Date();return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')};
 
@@ -43,7 +44,7 @@ const queueFixture=new URLSearchParams(location.search).has('queue');
 const queueTimer={kind:'focus',id:id(2100),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(Date.now()-120000).toISOString(),endedAt:null,status:'running',targetMinutes:25};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(boundCycleFixture?[cycleHabit,{...cycle,habitBinding:{habitId:cycleHabit.id,day:today()}}]:bindFixture?[cycleHabit]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,queueBindFixture?{...task,durationMinutes:5}:task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(boundCycleFixture?[cycleHabit,{...cycle,habitBinding:{habitId:cycleHabit.id,day:today()}}]:bindFixture||queueBindFixture?[cycleHabit]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
  const activityCalls=[];
  const activityPort=new URLSearchParams(location.search).has('activity')?{connect:async()=>{activityCalls.push({kind:'status'});return {version:'synthetic',app:true,afk:true}},load:async args=>{
   activityCalls.push({kind:'report',args});
@@ -569,6 +570,26 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     console.log('V3_FOCUS_SESSION_HISTORY_UI_OK '+engine.name());
     console.log('V3_FOCUS_QUEUE_AUTO_UI_OK '+engine.name());
    }finally{await autoQueuePage.close()}
+   const boundQueuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});boundQueuePage.setDefaultTimeout(10000);
+   try{
+    await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1');
+    await boundQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await boundQueuePage.evaluate(()=>window.fixtureError),undefined);
+    await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const queue=boundQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
+    for(const title of ['Calendar drag fixture','Future fixture']){
+     await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await boundQueuePage.getByRole('option',{name:title,exact:true}).click();
+     await queue.getByRole('button',{name:'加入队列',exact:true}).click();await queue.getByText(title,{exact:true}).waitFor();
+    }
+    await queue.getByRole('button',{name:'绑定习惯并启动连续会话',exact:true}).click();
+    const dialog=boundQueuePage.getByRole('dialog',{name:'绑定习惯并启动连续会话',exact:true});
+    await dialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();await boundQueuePage.getByRole('option',{name:'Cycle minutes fixture',exact:true}).click();
+    await dialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();
+    await waitForState(boundQueuePage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return !!p.running?.queuePlan&&!!p.running.habitBinding});
+    const timer=await boundQueuePage.evaluate(async()=> (await window.fixture.app.modulePage('focus','2026-12-05')).running);
+    assert.equal(timer.queuePlan.members[0].minutes,5);assert.ok(timer.queuePlan.members[1].minutes>5);assert.equal(timer.targetMinutes,5);assert.equal(timer.habitCredit,undefined);
+    console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_UI_OK '+engine.name());
+   }finally{await boundQueuePage.close()}
+
 
 
 

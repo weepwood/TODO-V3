@@ -28,9 +28,13 @@ export function queueStartCommand(r:QueueFact,running:FocusRow|null,device:strin
  return transactionCommand([{type:'focus.finish',id:running.id,baseRevision:running.revision,endedAt:at},start]);
 }
 
-export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string):Command{
+export function queueSessionPlan(items:QueueFact[],config:FocusCycleConfig){
  const selected=items.filter(queueEligible);
  if(selected.length<2||selected.length>20||selected.some(r=>!r.confirmed||!r.revision))throw Error('连续会话须包含2–20项已确认可执行任务');
- const focusMinutes=Math.min(config.focusMinutes,...selected.map(r=>Math.floor((r.budget-r.actual)/60)));
- return {type:'focus.start',id,taskId:selected[0].id,startedAt:at,targetMinutes:focusMinutes,cycle:{...config,focusMinutes,rounds:selected.length},queuePlan:{sessionId:id,members:selected.map(r=>({taskId:r.id,revision:r.revision!}))}};
+ const members=selected.map(r=>({taskId:r.id,revision:r.revision!,minutes:Math.min(config.focusMinutes,Math.floor((r.budget-r.actual)/60))}));
+ return {members,cycle:{...config,rounds:members.length}};
+}
+export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string):Command{
+ const {members,cycle}=queueSessionPlan(items,config);
+ return {type:'focus.start',id,taskId:members[0].taskId,startedAt:at,targetMinutes:members[0].minutes,cycle,queuePlan:{sessionId:id,members}};
 }

@@ -58,3 +58,5 @@
 补充：focus-habit-binding-upgrade.sql 为普通计时追加可选习惯绑定，纳入统一待部署 Epoch2；旧记录不回填，需要协调客户端升级。未部署生产。
 
 补充：focus-cycle-habit-upgrade.sql 扩展已有 habit_binding / habit_credit 约束及 focus.advance 可选贡献字段，纳入待统一部署 Epoch2；旧无绑定周期行为不变，生产未部署。
+
+补充：focus-queue-budget-upgrade.sql 支持可选全成员独立分钟目标，保留旧等长会话语义；纳入统一待部署 Epoch2，生产未部署。

@@ -468,6 +468,18 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
   assert.equal((await repos[0].find(cycleRecord)).journal.entries.length,2);
   assert.equal((await direct(19208,firstCycle)).reason,'timer-conflict');
   console.log('V3_FOCUS_CYCLE_HABIT_OK');
+  const variableRoot=id(19302),variableRest=id(19303),variableLast=id(19304);
+  const variableStart={type:'focus.start',id:variableRoot,taskId:id(18000),startedAt:'2026-12-05T13:00:00.000Z',targetMinutes:2,cycle:{focusMinutes:5,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2},queuePlan:{sessionId:variableRoot,members:[{taskId:id(18000),revision:'1',minutes:2},{taskId:id(18001),revision:'2',minutes:5}]},habitBinding:cycleBinding,habitRevision:'1'};
+  await stage(19300,variableStart);
+  await stage(19301,{type:'focus.advance',id:variableRoot,baseRevision:'1',at:'2026-12-05T13:02:00.000Z',nextId:variableRest,credit:{...cycleCredit,checkinRevision:'2'}});
+  await stage(19302,{type:'focus.advance',id:variableRest,baseRevision:'1',at:'2026-12-05T13:03:00.000Z',nextId:variableLast});
+  await engines[1].sync();assert.equal((await repos[1].find(variableLast)).targetMinutes,5);
+  await stage(19303,{type:'focus.advance',id:variableLast,baseRevision:'1',at:'2026-12-05T13:08:00.000Z',nextId:null,credit:{...cycleCredit,checkinRevision:'3'}});
+  assert.equal((await repos[0].find(cycleRecord)).amount,9);
+  const variableHistory=await repos[0].focusSessionHistory((await repos[0].contentImage()).viewVersion);
+  const variableSummary=variableHistory.rows.find(r=>r.id===variableRoot);assert.equal(variableSummary.focusMs,420000);assert.equal(variableSummary.goalMs,420000);assert.equal(variableSummary.completed,2);
+  console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_OK');
+
 
 
   const datedHabit=id(18600);

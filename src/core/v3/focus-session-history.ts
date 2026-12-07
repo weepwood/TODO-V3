@@ -1,4 +1,4 @@
-import {canonical,focusActiveMs,nextFocusCycle} from './contracts.ts';
+import {canonical,focusActiveMs,nextFocusCycle,focusStageTarget} from './contracts.ts';
 import type {FocusRow,EntityId} from './contracts.ts';
 
 export function focusSessionSummary(root:FocusRow,records:FocusRow[]){
@@ -15,10 +15,10 @@ export function focusSessionSummary(root:FocusRow,records:FocusRow[]){
   if(r.status==='finished'){
    const elapsed=focusActiveMs(r);
    if(r.cycle.phase==='break')breakMs+=elapsed;
-   else{focusMs+=elapsed;perTask.set(r.taskId!,elapsed);if(elapsed>=cycle.focusMinutes*60000)completed++}
+   else{focusMs+=elapsed;perTask.set(r.taskId!,elapsed);if(elapsed>=focusStageTarget(r.cycle,plan)*60000)completed++}
   }
  }
- const last=phases.at(-1)!,goalMs=cycle.rounds*cycle.focusMinutes*60000;
+ const last=phases.at(-1)!,goalMs=plan.members.reduce((sum,m)=>sum+(m.minutes??cycle.focusMinutes)*60000,0);
  const status:'running'|'cancelled'|'goal-reached'|'ended'=last.status==='running'?'running':last.status==='cancelled'?'cancelled':completed===cycle.rounds?'goal-reached':'ended';
- return {id:root.id,startedAt:root.startedAt,endedAt:last.endedAt,status,goalMs,focusMs,breakMs,completed,taskCount:cycle.rounds,phases,tasks:plan.members.map(m=>({id:m.taskId,revision:m.revision,focusMs:perTask.get(m.taskId)??0}))};
+ return {id:root.id,startedAt:root.startedAt,endedAt:last.endedAt,status,goalMs,focusMs,breakMs,completed,taskCount:cycle.rounds,phases,tasks:plan.members.map(m=>({id:m.taskId,revision:m.revision,goalMs:(m.minutes??cycle.focusMinutes)*60000,focusMs:perTask.get(m.taskId)??0}))};
 }

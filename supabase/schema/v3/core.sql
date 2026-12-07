@@ -619,20 +619,34 @@ EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 ALTER TABLE todo_v3.checkins ADD CONSTRAINT checkin_journal_valid CHECK(journal IS NULL OR mode='quantity' AND todo_v3.valid_habit_journal(journal,amount,revision));
 CREATE FUNCTION todo_v3.valid_focus_queue_plan(q jsonb,rounds integer) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
-DECLARE m jsonb; session_id uuid; member_id uuid; ids uuid[]:='{}';
+DECLARE m jsonb; session_id uuid; member_id uuid; ids uuid[]:='{}'; variable boolean;
 BEGIN
  IF NOT coalesce(todo_v3.exact(q,ARRAY['sessionId','members']),false) OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR rounds NOT BETWEEN 2 AND 20 OR jsonb_array_length(q->'members')<>rounds THEN RETURN false;END IF;
  session_id:=todo_v3.wire_id(q->'sessionId');
+ SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(q->'members') e WHERE e?'minutes') INTO variable;
  FOR m IN SELECT value FROM jsonb_array_elements(q->'members') LOOP
-  IF NOT coalesce(todo_v3.exact(m,ARRAY['taskId','revision']),false) THEN RETURN false;END IF;
+  IF NOT coalesce(todo_v3.exact(m,ARRAY['taskId','revision']||CASE WHEN variable THEN ARRAY['minutes'] ELSE '{}'::text[] END),false) THEN RETURN false;END IF;
+  IF variable THEN PERFORM todo_v3.wire_int(m->'minutes',1,180);END IF;
   member_id:=todo_v3.wire_id(m->'taskId');PERFORM todo_v3.wire_revision(m->'revision');
   IF member_id=session_id OR member_id=ANY(ids) THEN RETURN false;END IF;ids:=array_append(ids,member_id);
  END LOOP;RETURN true;
 EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 CREATE FUNCTION todo_v3.focus_queue_task_ready(w uuid,m jsonb) RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
- SELECT EXISTS(SELECT 1 FROM todo_v3.tasks t WHERE t.workspace_id=w AND t.id=(m->>'taskId')::uuid AND t.revision=(m->>'revision')::bigint AND t.status='pending' AND NOT EXISTS(SELECT 1 FROM todo_v3.task_dependencies dep LEFT JOIN todo_v3.tasks d ON d.workspace_id=dep.workspace_id AND d.id=dep.dependency_id WHERE dep.workspace_id=w AND dep.task_id=t.id AND d.status IS DISTINCT FROM 'completed'))
+ SELECT EXISTS(SELECT 1 FROM todo_v3.tasks t WHERE t.workspace_id=w AND t.id=(m->>'taskId')::uuid AND t.revision=(m->>'revision')::bigint AND t.status='pending' AND (NOT m?'minutes' OR (m->>'minutes')::int<=t.duration_minutes) AND NOT EXISTS(SELECT 1 FROM todo_v3.task_dependencies dep LEFT JOIN todo_v3.tasks d ON d.workspace_id=dep.workspace_id AND d.id=dep.dependency_id WHERE dep.workspace_id=w AND dep.task_id=t.id AND d.status IS DISTINCT FROM 'completed'))
 $$;
+CREATE FUNCTION todo_v3.focus_stage_target(c jsonb,q jsonb) RETURNS integer LANGUAGE sql IMMUTABLE SET search_path='' AS $$
+ SELECT CASE WHEN c->>'phase'='focus' THEN coalesce((q->'members'->((c->>'round')::int-1)->>'minutes')::int,todo_v3.focus_cycle_target(c)) ELSE todo_v3.focus_cycle_target(c) END
+$$;
+CREATE FUNCTION todo_v3.valid_focus_stage(c jsonb,q jsonb,target integer) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
+BEGIN
+ IF NOT todo_v3.valid_focus_cycle(c,todo_v3.focus_cycle_target(c)) THEN RETURN false;END IF;
+ IF q IS NOT NULL AND (NOT todo_v3.valid_focus_queue_plan(q,(c->>'rounds')::int) OR EXISTS(SELECT 1 FROM jsonb_array_elements(q->'members') e WHERE (e->>'minutes')::int>(c->>'focusMinutes')::int)) THEN RETURN false;END IF;
+ RETURN coalesce(target=todo_v3.focus_stage_target(c,q),false);
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $$;
+ALTER TABLE todo_v3.focus_sessions DROP CONSTRAINT focus_cycle_valid;
+ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_cycle_valid CHECK(cycle IS NULL OR todo_v3.valid_focus_stage(cycle,queue_plan,target_minutes));
 ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_queue_plan_valid CHECK(queue_plan IS NULL OR (cycle IS NOT NULL AND todo_v3.valid_focus_queue_plan(queue_plan,(cycle->>'rounds')::int) AND task_id IS NOT NULL AND task_id=(queue_plan->'members'->((cycle->>'round')::int-1)->>'taskId')::uuid AND ((id=(queue_plan->>'sessionId')::uuid)=(cycle->>'phase'='focus' AND (cycle->>'round')::int=1))));
 ALTER TABLE todo_v3.focus_sessions DROP CONSTRAINT focus_habit_credit_valid;
 ALTER TABLE todo_v3.focus_sessions ADD CONSTRAINT focus_habit_credit_valid CHECK(habit_credit IS NULL OR (status='finished' AND (cycle IS NULL OR cycle->>'phase'='focus' AND habit_binding IS NOT NULL) AND jsonb_typeof(habit_credit)='object'));
@@ -779,7 +793,7 @@ BEGIN
  ELSIF typ='focus.start' THEN
   IF NOT todo_v3.exact(c,ARRAY['type','id','taskId','startedAt']||CASE WHEN c?'targetMinutes' THEN ARRAY['targetMinutes'] ELSE '{}'::text[] END || CASE WHEN c?'cycle' THEN ARRAY['cycle'] ELSE '{}'::text[] END||CASE WHEN c?'taskRevision' THEN ARRAY['taskRevision'] ELSE '{}'::text[] END||CASE WHEN c?'queuePlan' THEN ARRAY['queuePlan'] ELSE '{}'::text[] END||CASE WHEN c?'habitBinding' THEN ARRAY['habitBinding','habitRevision'] ELSE '{}'::text[] END) THEN RAISE EXCEPTION 'invalid focus start';END IF;
   parent:=CASE WHEN c->'taskId'='null'::jsonb THEN NULL ELSE todo_v3.wire_id(c->'taskId') END;focus_start:=todo_v3.wire_instant(c->'startedAt');focus_target:=CASE WHEN c?'targetMinutes' THEN todo_v3.wire_int(c->'targetMinutes',1,1440) ELSE NULL END;
-  IF c?'cycle' THEN IF NOT todo_v3.valid_focus_cycle_config(c->'cycle') OR focus_target IS DISTINCT FROM (c->'cycle'->>'focusMinutes')::int THEN RAISE EXCEPTION 'invalid focus cycle';END IF;cycle_body:=c->'cycle'||jsonb_build_object('phase','focus','round',1);END IF;
+  IF c?'cycle' THEN IF NOT todo_v3.valid_focus_cycle_config(c->'cycle') OR NOT c?'queuePlan' AND focus_target IS DISTINCT FROM (c->'cycle'->>'focusMinutes')::int THEN RAISE EXCEPTION 'invalid focus cycle';END IF;cycle_body:=c->'cycle'||jsonb_build_object('phase','focus','round',1);END IF;
   IF EXISTS(SELECT 1 FROM todo_v3.entity_ids WHERE workspace_id=w AND id=command_id) THEN RETURN todo_v3.life_result('conflict','identity-reserved',NULL,NULL);END IF;
   IF EXISTS(SELECT 1 FROM todo_v3.focus_sessions WHERE workspace_id=w AND status='running') THEN RETURN todo_v3.life_result('conflict','timer-already-running',NULL,NULL);END IF;
   IF parent IS NOT NULL AND NOT EXISTS(SELECT 1 FROM todo_v3.tasks WHERE workspace_id=w AND id=parent AND status<>'deleted' AND (cycle_body IS NULL OR status='pending')) THEN RETURN todo_v3.life_result('rejected','task-not-active',NULL,NULL);END IF;
@@ -790,7 +804,7 @@ BEGIN
   END IF;
   IF c?'queuePlan' THEN
    queue_body:=c->'queuePlan';
-   IF cycle_body IS NULL OR NOT todo_v3.valid_focus_queue_plan(queue_body,(cycle_body->>'rounds')::int) OR (queue_body->>'sessionId')::uuid<>command_id OR parent IS DISTINCT FROM (queue_body->'members'->0->>'taskId')::uuid THEN RAISE EXCEPTION 'invalid focus queue plan';END IF;
+   IF cycle_body IS NULL OR NOT todo_v3.valid_focus_stage(cycle_body,queue_body,focus_target) OR (queue_body->>'sessionId')::uuid<>command_id OR parent IS DISTINCT FROM (queue_body->'members'->0->>'taskId')::uuid THEN RAISE EXCEPTION 'invalid focus queue plan';END IF;
    FOR queue_member IN SELECT value FROM jsonb_array_elements(queue_body->'members') LOOP
     IF NOT todo_v3.focus_queue_task_ready(w,queue_member) THEN RETURN todo_v3.life_result('conflict','focus-queue-task-conflict',NULL,NULL);END IF;
    END LOOP;
@@ -861,7 +875,7 @@ BEGIN
   IF credit_body IS NOT NULL THEN body:=jsonb_build_array(body,todo_v3.life_json(w,credit_id));END IF;
   IF next_id IS NOT NULL THEN
    INSERT INTO todo_v3.entity_ids VALUES(w,next_id,'focus');
-   INSERT INTO todo_v3.focus_sessions(workspace_id,id,task_id,owner_device_id,started_at,status,target_minutes,cycle,queue_plan,habit_binding) VALUES(w,next_id,next_task,d,focus_end,'running',todo_v3.focus_cycle_target(cycle_next),cycle_next,f.queue_plan,f.habit_binding);
+   INSERT INTO todo_v3.focus_sessions(workspace_id,id,task_id,owner_device_id,started_at,status,target_minutes,cycle,queue_plan,habit_binding) VALUES(w,next_id,next_task,d,focus_end,'running',todo_v3.focus_stage_target(cycle_next,f.queue_plan),cycle_next,f.queue_plan,f.habit_binding);
    body:=CASE WHEN jsonb_typeof(body)='array' THEN body||jsonb_build_array(todo_v3.life_json(w,next_id)) ELSE jsonb_build_array(body,todo_v3.life_json(w,next_id)) END;
   END IF;
  ELSIF typ='focus.finishHabit' THEN

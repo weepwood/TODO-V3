@@ -1,6 +1,6 @@
 import {shiftDay} from '../civil-date.ts';
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,cycleTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT,validFocusHabitBinding} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,focusActiveMs,nextFocusCycle,focusStageTarget,habitStatus,habitCanRecord,nextHabitMonday,habitTargetAt,appendHabitEntry,habitManualEntries,HABIT_JOURNAL_LIMIT,validFocusHabitBinding} from './contracts.ts';
 import type {Command,EntityRow,EntityId,WorkspaceId,DeviceId,SeriesRow,TaskRow,FocusRow,FocusQueueMember} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import {civilDay,occursOn,nextCompletionDay} from './recurrence.ts';
@@ -17,7 +17,7 @@ export function requestedBusinessKey(c:Command,get:Lookup):string|null{
 export const walletContribution=(r:EntityRow)=>r.kind==='task'&&r.status==='completed'?r.points:r.kind==='redemption'&&r.refundedAt===null?-r.cost:0;
 export function focusQueueTaskReady(member:FocusQueueMember,get:Lookup){
  const row=get(member.taskId);
- return row?.kind==='task'&&row.status==='pending'&&row.revision===member.revision&&row.dependsOn.every(id=>{const dep=get(id);return dep?.kind==='task'&&dep.status==='completed'});
+ return row?.kind==='task'&&row.status==='pending'&&row.revision===member.revision&&(member.minutes===undefined||member.minutes<=row.durationMinutes)&&row.dependsOn.every(id=>{const dep=get(id);return dep?.kind==='task'&&dep.status==='completed'});
 }
 export function focusNextStage(row:FocusRow,get:Lookup){
  if(!row.cycle)return null;
@@ -161,7 +161,7 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
    credited=existing?.kind==='checkin'?{...existing,amount:existing.amount+minutes,revision:version(existing),journal}:{...base,id:x.checkinId,kind:'checkin',journal,habitId:x.habitId,day:x.day,amount:minutes,targetAtRecord:habitTargetAt(h,x.day),targetRevision:h.revision};
    finished.habitCredit={habitId:x.habitId,checkinId:x.checkinId,day:x.day,minutes};
   }
-  const successor:FocusRow|undefined=next&&c.nextId?{...base,id:c.nextId,kind:'focus',taskId:next.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:cycleTarget(next.cycle),cycle:next.cycle,...(row.queuePlan?{queuePlan:row.queuePlan}:{}),...(row.habitBinding?{habitBinding:row.habitBinding}:{})}:undefined;
+  const successor:FocusRow|undefined=next&&c.nextId?{...base,id:c.nextId,kind:'focus',taskId:next.taskId,ownerDeviceId:device,startedAt:c.at,endedAt:null,status:'running',targetMinutes:focusStageTarget(next.cycle,row.queuePlan),cycle:next.cycle,...(row.queuePlan?{queuePlan:row.queuePlan}:{}),...(row.habitBinding?{habitBinding:row.habitBinding}:{})}:undefined;
   return ok(finished,...(credited?[credited]:[]),...(successor?[successor]:[]));
  }
  case 'focus.pause':case 'focus.resume':case 'focus.finish':case 'focus.finishHabit':case 'focus.cancel':case 'focus.takeover':{
