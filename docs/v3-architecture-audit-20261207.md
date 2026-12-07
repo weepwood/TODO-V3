@@ -262,3 +262,8 @@
 - V3 桌面普通主题主导航启用单一装饰性背景，侧栏启用单一窄色条指示器；以真实按钮 aria-pressed / aria-current 和实际几何为准，不提前显示尚未提交的数据视图。保留原按钮语义、事件、焦点及静态样式回退。复用 motion-selection/ease；无独立动画循环；液态玻璃主导航与既有手机底栏指示器不替换。
 - 通过 ResizeObserver、受限属性 MutationObserver、Disclosure settled 及 transitionend 更新几何；无唯一可见目标、折叠过渡、拖拽或隐藏导航时停用装饰层，避免穿越不可见分组；不改变拖拽传感器、菜单、数据层。减少动态效果关闭过渡，forced-colors 保留选中反馈。
 - 新增 navigation-continuity-ui.test.mjs 纳入 check-all：Chromium/WebKit 1440/390 四组通过；当前目标对齐、快速重定向、同节点连续反馈、折叠/展开、Alt+方向键重排、隐藏/恢复、移动抽屉、减少动态效果、键盘打开菜单和选择器、Escape 焦点回归。独立桌面截图审阅。TS、契约、540/540常规、生产构建、UI parity、完整 detail-interaction、planning、template-presence、analysis-workspaces 回归通过。菜单现有定位及生命周期本轮验证不改，移动端真实触屏手势、液态玻璃运行态、真实账号/PG/原生仍未专项验收；UI parity 15 partial。隔离演示4227，仅本地提交、不推送部署；V2 不变。
+
+## 移动触摸所有权与悬停命中保护
+
+- 共享 useTouchGesture 增加 touch identifier 校验、多指隔离及取消后的合成 click 抑制；长按进入 held 后移动只取消，不转换为滑动命令，8px 移动容差同样应用于仅在 release 发生位移的情况；触点中断/禁用后清除活跃状态。保留既有10px方向锁、64px左滑、72px详情/抽屉关闭及500ms长按；不修改拖拽传感器、数据层或业务动作。桌面侧栏隐藏操作按钮关闭 pointer-events，hover/focus/menu-open 恢复，触摸布局保持可见；44px 最小触摸尺寸用于移动工具栏、侧栏关闭和任务主体高度。
+- 新增 touch-interaction-ui.test.mjs 纳入 check-all，Chromium/WebKit 390px 合成事件验证纵滑、短滑、9px release、第二触点、触点替换、touchcancel、长按后位移均不误操作；有效长按、左滑和轻触仍正常，合成 click 不重复触发。WebKit 无 Touch 构造器时以兼容事件注入触点。Chromium CDP 浏览器输入管线另测纵滑、左滑及 tap 通过；不等同真实物理触屏。两浏览器桌面 hover 前后导航行几何一致、菜单与键盘聚焦正常，移动端44px命中检查及截图审阅通过。540/540常规、TS、契约、生产构建、UI parity、navigation-continuity、template-presence、detail-interaction 回归通过；未重跑完整 planning/PG/原生，未测试真实 iOS/Android 设备或物理多指手势。隔离演示4228，V2不改，仅本地提交不推送。

@@ -494,3 +494,18 @@
  .v3-shell .navigation-indicator{background:Highlight;forced-color-adjust:none}
  .v3-shell .rail[data-navigation-ready=true]>button.active{color:HighlightText}
 }
+
+/* Invisible row actions must not steal pointer input. Keep the reserved
+   trailing slot and keyboard focus path; touch layouts always show actions. */
+@media(hover:hover) and (pointer:fine){
+ .v3-shell:not(.compact-mobile) .sidebar .sidebar-row>.sidebar-row-actions{pointer-events:none}
+ .v3-shell:not(.compact-mobile) .sidebar .sidebar-row:is(:hover,:focus-within,:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:auto}
+}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .sidebar .sidebar-row>.sidebar-row-actions{pointer-events:auto}
+}
+@media(max-width:860px){
+ .v3-shell.compact-mobile .toolbar .icon-button{min-width:44px;min-height:44px}
+ .v3-shell.compact-mobile .task-content .task-row .task-body{min-height:44px}
+ .v3-shell.compact-mobile .sidebar .brand .icon-button{min-width:44px;min-height:44px}
+}
