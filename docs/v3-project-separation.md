@@ -12,3 +12,8 @@
 ## 独立源码 Alpha 预发行边界
 
 2026-12-08 用户授权提交、推送与发布当前版本。保留 1.2.0-alpha.3 版本号，使用独立私有仓库 weepwood/TODO-V3，禁止推送至原 TODO。将八个继承工作流移出 GitHub 可执行工作流目录，保留历史回归断言并增加无活动工作流门禁。仅发布 Git 源码及无需凭据、禁止网络连接、仅 loopback 运行的合成数据 Web 演示 ZIP；不发布原生安装包、不启用 Pages/Actions、不配置旧云凭据、不修改更新清单、不启动正式服务。此前原生/云端隔离禁令仍有效。
+
+
+## 独立 Pages 演示
+
+2026-12-08 用户授权配置 GitHub Actions 与 Pages；执行前确认 TODO-V3 当前已为公开仓库且 Pages build_type=workflow，不改变仓库可见性。仅启用独立 pages.yml，历史8个工作流保持归档。构建脚本显式 --pages 目标，限定正式演示 origin/path 及本机测试地址，独立合成 owner/workspace/device，与 loopback fixture 和真实账号隔离。页面提示本机数据，CSP connect-src none，不启用 service worker、旧版发布脚本、原生构建或真实云端。GitHub Pages 同源不同路径不是浏览器安全边界，仍不得录入敏感或正式数据。

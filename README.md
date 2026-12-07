@@ -8,7 +8,7 @@
 - `npm run build`：默认 V3 Web 构建；未配置独立云端时仅显示安全配置提示，不连接 V2。
 - `VITE_TODO_V3_HOST=0 npm run build`：仅用于历史 V2 界面回归。
 - `node scripts/build-v3-fresh-schema.mjs > /tmp/todo-v3-fresh-review.sql`：生成独立新库初始 schema（仅审查，不自动执行）；旧升级链仅作历史回归。
-- 独立 Supabase、应用包名、OAuth/CLI/更新源尚未启用或验收；禁止直接执行原继承的发布流程。独立私有 GitHub 源码 Alpha 预发行与正式部署分开；历史工作流归档至 `.github/legacy-workflows/`。发行附件仅为 localhost 合成数据演示，不是生产安装包。
+- 独立 Supabase、应用包名、OAuth/CLI/更新源尚未启用或验收；禁止直接执行原继承的发布流程。独立 GitHub 源码 Alpha 预发行与正式部署分开；在线演示：https://weepwood.github.io/TODO-V3/（仅合成示例与浏览器本机数据，无账号或云同步）。main 自动部署、支持手动运行 Pages；历史工作流归档至 `.github/legacy-workflows/`。发行附件仅为 localhost 合成数据演示，不是生产安装包。
 
 详细边界见 [分离记录](docs/v3-project-separation.md)。原产品说明保留如下，仅作为继承历史与功能参考。
 

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,existsSync,readdirSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 // Git checkout on Windows may use CRLF; preserve all structural assertions.
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 test('未配置正式签名时发布门禁拒绝运行，测试构建不自动启用 updater',()=>{
@@ -63,8 +63,12 @@ test('macOS signed release includes both updater-enabled app and DMG',()=>{
  assert.match(read('scripts/collect-release.mjs'),/endsWith\('\.app\.tar\.gz'\)/);
 });
 
-test('独立 V3 源码预发行不激活历史部署或原生构建工作流',()=>{
+test('独立 V3 仅启用合成数据 Pages 工作流，原生门禁保持关闭',()=>{
  const root=new URL('../.github/workflows/',import.meta.url);
- assert.ok(!existsSync(root)||!readdirSync(root).some(n=>/\.ya?ml$/i.test(n)));
+ assert.deepEqual(readdirSync(root).filter(n=>/\.ya?ml$/i.test(n)),['pages.yml']);
+ const pages=read('.github/workflows/pages.yml');
+ assert.match(pages,/node scripts\/build-v3-local-demo\.mjs --pages/);
+ assert.match(pages,/github\.repository == 'weepwood\/TODO-V3'/);
+ assert.doesNotMatch(pages,/secrets\.|build-pages\.mjs|desktop:build|android:build|VITE_SUPABASE|release-config/);
  assert.throws(()=>execFileSync(process.execPath,['scripts/require-v3-native-isolation.mjs'],{stdio:'pipe'}),/native launch\/build disabled/);
 });

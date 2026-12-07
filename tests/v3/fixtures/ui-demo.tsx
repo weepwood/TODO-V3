@@ -6,9 +6,14 @@ import {counter,uuid} from '../../../src/core/v3/contracts.ts';
 import type {EntityRow,TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
 import '../ui-entry.tsx';
 
-// Isolated interactive demo. No credentials, real data or network transport.
-if(!['127.0.0.1','localhost'].includes(location.hostname))throw Error('local demo only');
-const w=uuid('10000000-0000-4000-8000-000000063070','workspace'),d=uuid('20000000-0000-4000-8000-000000063070','device'),owner='30000000-0000-4000-8000-000000063070';
+// Public Pages is an explicit compile-time target, not a runtime bypass.
+declare const __TODO_V3_PAGES_DEMO__: boolean;
+const hosted=typeof __TODO_V3_PAGES_DEMO__!=='undefined'&&__TODO_V3_PAGES_DEMO__;
+const loopback=['127.0.0.1','localhost'].includes(location.hostname);
+if(!loopback&&!(hosted&&location.origin==='https://weepwood.github.io'&&location.pathname.startsWith('/TODO-V3/')))throw Error('isolated demo origin required');
+// The hosted demo never opens the loopback fixture or any authenticated account scope.
+const suffix=hosted?'000000063071':'000000063070';
+const w=uuid('10000000-0000-4000-8000-'+suffix,'workspace'),d=uuid('20000000-0000-4000-8000-'+suffix,'device'),owner='30000000-0000-4000-8000-'+suffix;
 const id=(n:number)=>uuid('40000000-0000-4000-8000-'+String(n).padStart(12,'0'),'entity'),revision=counter('1','revision');
 const localDay=(offset=0)=>{const x=new Date();x.setDate(x.getDate()+offset);return [x.getFullYear(),String(x.getMonth()+1).padStart(2,'0'),String(x.getDate()).padStart(2,'0')].join('-')};
 const now=new Date(),at=new Date(now.getTime()-86400000*14).toISOString(),completedAt=new Date(now.getTime()-3600000).toISOString(),scope={workspaceId:w,deviceId:d,generation:counter('1','generation')};
@@ -32,5 +37,5 @@ const offline=async()=>{throw Error('本地隔离演示，不连接远程服务'
 (async()=>{
  const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...events,...checklist]}),push:offline,pull:offline,ack:offline});
  Object.assign(window,{fixture:{app:session.app,close:session.close}});
- createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner}/>);
+ createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={session.app} preferences={accountUiPreferences(owner,window.localStorage)} activityScope={owner} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

@@ -1,0 +1,52 @@
+name: TODO V3 Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: todo-v3-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'weepwood/TODO-V3' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check:contracts
+      - name: Build isolated Pages demo
+        id: demo
+        run: |
+          dir="$(node scripts/build-v3-local-demo.mjs --pages)"
+          test -f "$dir/index.html"
+          test -f "$dir/fixture.js"
+          test -f "$dir/fixture.css"
+          test ! -e "$dir/sw.js"
+          echo "path=$dir" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ steps.demo.outputs.path }}
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
