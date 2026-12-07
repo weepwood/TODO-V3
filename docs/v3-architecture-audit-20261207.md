@@ -216,3 +216,7 @@
 - 合并上一轮未提交的规划工作台修改：请求/已发布日期、清单、分页及数据分离；异步读取时保留原网格/卡片，拒绝过期响应及旧数据写入，失败重试。标题与日期导航收敛、事件创建编辑弹窗、图层折叠、看板配置收纳，保留原事务和拖拽。上一轮最终串行日志 /tmp/todo-v3-planning-final.log 确认539/539、生产构建、双浏览器详情交互与完整规划回归通过，清单分组拖拽超时未复现。
 - 本轮按用户要求统一日历风格。FullCalendar 7.1.5 实际使用 role=table 等语义结构，不能套用旧 .fc-scrollgrid 样式。共享CalendarGrid增加可选rounded标记、dayCellClass/dayHeaderClass/moreLinkClass/popoverClass，只有V3启用；独立 v3-calendar-surface 作用域。外框使用共享radius-surface（当前12px），事件及选中日期radius-small（当前6px），表头背景/字色、网格quiet-separator、主题当前日及更多弹层使用共享token。保留内网格规则线、事件类型虚线、焦点轮廓和可见overflow，避免剪切弹层和拖拽。首次截图发现命名与旧v3-calendar-grid七列布局冲突，已改用独立类名，新增测试断言语义table宽度与容器一致、圆角及溢出。
 - 最终隔离演示4215已启动打开。Chromium/WebKit 1440x1000及390x844月历/周历实际DOM检查通过：网格1080/362px与容器等宽，外框12px，事件6px，更多弹层正常打开且圆角>=8px，暗色周历背景随主题，根/内容无横向溢出；截图实际审阅桌面月历与暗色手机周历。WebKit手机月历首次布局偶发ResizeObserver警告，对照旧4213与新4215均出现同一警告，未修复其根因，不宣称零页面警告。最终TS、契约、生产构建、UI parity通过；新增回归断言已通过等价独立浏览器测量，未再次完整运行全部539/规划测试（此前日志为圆角前）。未执行PG/Rust/Pages/原生设备，未改V2或正式数据、未推送部署。UI仍15 partial。
+
+### 日历圆角描边补充修复
+
+用户截图显示左上边框弧线缺失；4215 的 2x 截图复现，FullCalendar 内部滚动表面覆盖原 table 边框的圆弧。保留 table 1px 透明边框占位，统一由 v3-calendar-surface::after 绘制12px圆角、1px主题描边，pointer-events:none，不设置 overflow:hidden、不改变内部布局或事件命令。4216 隔离演示已打开。Chromium/WebKit 的1440x1180和390x844、2x DPR、浅/暗月历及暗色周历测量通过，网格与描边宽高一致、根无横向溢出、更多事件弹层可打开；桌面浅色月历完整截图四角连续。TS、契约、生产构建及diff检查通过；新增描边结构回归断言并通过语法检查，独立浏览器测量已验证主要属性，未重跑完整详情/规划回归或拖拽专项。未修改V2、未推送部署。

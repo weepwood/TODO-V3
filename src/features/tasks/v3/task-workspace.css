@@ -257,9 +257,21 @@
  --fc-classic-highlight:var(--active);
  --fc-classic-now:var(--accent);
  min-width:0;
+ position:relative;
+}
+/* FullCalendar paints its scroll surfaces above the table border. Draw the
+   frame once above those surfaces without clipping interaction overlays. */
+.v3-shell .v3-calendar-surface::after{
+ content:"";
+ position:absolute;
+ inset:0;
+ border:var(--control-border);
+ border-radius:var(--radius-surface);
+ pointer-events:none;
+ z-index:2;
 }
 .v3-shell .v3-calendar-surface [role=table]{
- border:var(--control-border);
+ border:1px solid transparent;
  border-radius:var(--radius-surface);
  background:var(--bg);
 }

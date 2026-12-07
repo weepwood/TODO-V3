@@ -190,6 +190,8 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
     await month.getByLabel('规划日期').fill('2026-12-06');
     await month.locator('.calendar-main [data-date="2026-12-06"]').first().waitFor();
     const surface=month.locator('.v3-calendar-surface'),gridStyle=await surface.evaluate(e=>{const table=e.querySelector('[role=table]');return {width:e.clientWidth,gridWidth:table.getBoundingClientRect().width,radius:getComputedStyle(table).borderRadius,overflow:getComputedStyle(table).overflow,header:!!e.querySelector('.v3-calendar-header'),day:!!e.querySelector('.v3-calendar-day')}});
+    const frame=await surface.evaluate(e=>{const f=getComputedStyle(e,'::after'),t=e.querySelector('[role=table]');return {pointer:f.pointerEvents,radius:f.borderRadius,border:f.borderTopWidth,style:f.borderTopStyle,content:f.content,tableBorder:getComputedStyle(t).borderTopColor,height:e.getBoundingClientRect().height,gridHeight:t.getBoundingClientRect().height}});
+    assert.equal(frame.pointer,'none');assert.equal(frame.border,'1px');assert.equal(frame.style,'solid');assert.notEqual(frame.content,'none');assert.equal(frame.radius,gridStyle.radius);assert.equal(frame.tableBorder,'rgba(0, 0, 0, 0)');assert.ok(Math.abs(frame.height-frame.gridHeight)<=2,'frame must follow the entire grid');
     assert.ok(Math.abs(gridStyle.width-gridStyle.gridWidth)<=2,'calendar must fill its surface');assert.ok(parseFloat(gridStyle.radius)>=8,'calendar inherits shared radius');assert.equal(gridStyle.overflow,'visible');assert.ok(gridStyle.header&&gridStyle.day);
 
     await month.getByRole('button',{name:'新建事件',exact:true}).waitFor();
