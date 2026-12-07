@@ -737,7 +737,7 @@ test('planning dates and spans preserve civil, floating and exclusive instant se
 test('planning uses two bounded streams, preserves sparse continuations and invalidates old view tokens',async()=>{
  const store=sqliteFixture(),scans=[];
  try{
-  const instrument={transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,scan:(prefix,limit,after)=>{scans.push([prefix,limit]);return tx.scan(prefix,limit,after)}}))};
+  const instrument={transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,get:k=>k==='view-plan-ready'?Promise.resolve(undefined):tx.get(k),scan:(prefix,limit,after)=>{scans.push([prefix,limit]);return tx.scan(prefix,limit,after)}}))};
   const repo=createV3Repository(instrument,scope),date=d=>({kind:'date',date:d});
   const rows=Array.from({length:451},(_,i)=>({...task,id:id(i+2),start:date(i===205||i===450?'2026-12-06':'2025-01-01')}));
   const events=Array.from({length:251},(_,i)=>({kind:'calendar',workspaceId:w,id:id(i+1000),revision:'1',title:'Event '+i,start:date(i===250?'2026-12-06':'2025-01-01'),end:date(i===250?'2026-12-07':'2025-01-02'),archived:false}));
@@ -1508,7 +1508,7 @@ test('bounded calendar window merges both streams without claiming complete when
  await repo.bootstrap({...initial,cursor:'1',rows:[list,...rows,...events]});
  const q={mode:'month',day:'2026-12-06',timeZone:'UTC',listId:null},first=await repo.planningPage(q);
  assert.ok(first.next);const window=await repo.boardWindow(q,first.viewVersion);
- assert.equal(window.next,null);assert.equal(window.events.length,55);assert.ok(window.tasks.length>=54);assert.equal(window.examinedEvents,55);assert.equal(window.examinedTasks,55);
+ assert.equal(window.next,null);assert.equal(window.events.length,55);assert.ok(window.tasks.length>=54);assert.equal(window.examinedEvents,55);assert.equal(window.examinedTasks,54);
  assert.equal((await repo.boardWindow(q,'999')).status,'restart');
 }));
 
@@ -3677,5 +3677,71 @@ test('browse backfill is atomic, resumable and consistent with live index mainte
   const q={kind:'browse',view:'all',day:'2026-12-06',timeZone:'UTC',text:'',priority:3,listId:null,tagId:null};
   assert.equal((await repo.taskPage(q,50)).rows[0].id,target.id);
   assert.equal((await store.transact(scoped,'readonly',t=>t.scan('view-browse:'))).length,450);
+ }finally{store.destroy()}
+});
+
+test('planning month buckets preserve overlap, ordering and continuation across time zones',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),other={...list,id:id(23001),name:'Other'};
+  const date=date=>({kind:'date',date}),instant=timestamp=>({kind:'instant',timestamp}),floating=dateTime=>({kind:'floating',dateTime});
+  const patterns=[
+   {start:null,deadline:null},
+   {start:date('2025-01-01')},
+   {start:date('2026-12-05'),deadline:date('2026-12-09')},
+   {start:date('2026-11-20'),deadline:date('2027-01-08')},
+   {start:date('2025-01-01'),deadline:date('2028-01-01')},
+   {start:date('2026-12-09'),deadline:date('2026-12-06')},
+   {deadline:date('2026-12-06')},
+   {start:instant('2026-12-05T23:30:00.000Z'),durationMinutes:180},
+   {start:floating('2026-12-05T23:30'),durationMinutes:180},
+   {start:date('2026-11-01'),taskPeriod:{start:'2026-12-01',end:'2027-01-01'}},
+   {plan:{minutes:null,segments:[{id:id(23002),dateTime:'2026-12-06T09:00',minutes:60}],locked:false}},
+   {start:instant('2026-12-31T23:30:00.000Z'),durationMinutes:10080},
+  ];
+  const rows=[list,other,...Array.from({length:451},(_,i)=>({...task,id:id(23100+i),listId:i%3?list.id:other.id,...patterns[i%patterns.length],...(i%7===0?{status:'completed',completedAt:at}:i%13===0?{status:'deleted',deletedAt:at}:{})}))];
+  const pairs=[
+   [date('2025-01-01'),date('2025-01-02')],
+   [date('2026-12-05'),date('2026-12-06')],
+   [date('2026-12-06'),date('2026-12-07')],
+   [date('2026-11-20'),date('2027-01-08')],
+   [date('2020-01-01'),date('2030-01-01')],
+   [instant('2026-12-05T23:00:00.000Z'),instant('2026-12-06T00:00:00.000Z')],
+   [floating('2026-12-05T23:00'),floating('2026-12-06T00:00')],
+  ];
+  for(let i=0;i<240;i++){const [start,end]=pairs[i%pairs.length];rows.push({kind:'calendar',id:id(24000+i),workspaceId:w,revision:'1',title:'Event '+i,start,end,archived:i%11===0})}
+  await repo.bootstrap({...initial,rows});
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-plan-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const all=async(r,q,token=null)=>{let tasks=[],events=[],pages=0;do{const p=await r.planningPage(q,token);assert.equal(p.status,'ok');tasks.push(...p.tasks.map(x=>x.id));events.push(...p.events.map(x=>x.id));token=p.next;assert.ok(++pages<30)}while(token);return {tasks,events}};
+  for(const timeZone of ['UTC','Asia/Tokyo','America/Los_Angeles'])for(const mode of ['day','week','month','timeline','board','matrix']){
+   const q={mode,day:'2026-12-06',timeZone,listId:null};assert.deepEqual(await all(repo,q),await all(legacy,q),JSON.stringify(q));
+  }
+  const q={mode:'month',day:'2026-12-06',timeZone:'Asia/Tokyo',listId:list.id};
+  assert.deepEqual(await all(repo,q),await all(legacy,q));
+  const p=await legacy.planningPage(q),tail=await all(repo,q,p.next),whole=await all(legacy,q);
+  assert.deepEqual([...p.tasks.map(r=>r.id),...tail.tasks],whole.tasks);assert.deepEqual([...p.events.map(r=>r.id),...tail.events],whole.events);
+  const target=rows.find(r=>r.kind==='task'&&r.status==='pending'&&r.start===null&&r.deadline===null);
+  const req=await repo.execute(op(23001),{type:'task.schedule',id:target.id,baseRevision:'1',start:date('2026-12-06'),deadline:null,durationMinutes:30},at);
+  assert.ok((await all(repo,{...q,listId:null})).tasks.includes(target.id));
+  await repo.receiveReceipt({...ack(req,'0','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();
+  assert.deepEqual(await all(repo,{...q,listId:null}),await all(legacy,{...q,listId:null}));
+ }finally{store.destroy()}
+});
+
+test('planning index backfill rolls back and resumes with concurrent edits, wide spans and deduplication',async()=>{
+ const store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope),scoped=canonical([w,d,'1']),date=date=>({kind:'date',date});
+  const rows=[list,...Array.from({length:250},(_,i)=>({...task,id:id(25000+i),start:date('2026-11-30'),deadline:date('2027-01-02')}))];
+  await repo.bootstrap({...initial,rows});
+  await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-plan:'))await t.remove(k);await t.remove('view-plan-ready')});
+  assert.equal(await repo.maintainPlanningIndex(),false);
+  const target=rows[1];await repo.execute(op(23002),{type:'task.schedule',id:target.id,baseRevision:'1',start:date('2026-12-01'),deadline:date('2030-01-01'),durationMinutes:30},at);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainPlanningIndex(),/injected/);
+  assert.equal(await repo.maintainPlanningIndex(),false);assert.equal(await repo.maintainPlanningIndex(),true);
+  const q={mode:'month',day:'2026-12-06',timeZone:'UTC',listId:null};
+  let token=null,ids=[];do{const p=await repo.planningPage(q,token);ids.push(...p.tasks.map(x=>x.id));token=p.next}while(token);
+  assert.equal(ids.length,250);assert.equal(new Set(ids).size,250);
+  const keys=await store.transact(scoped,'readonly',t=>t.scan('view-plan:task:wide:'));assert.equal(keys.length,1);assert.equal(JSON.parse(keys[0][1]),target.id);
  }finally{store.destroy()}
 });
