@@ -2812,3 +2812,54 @@ test('split queue plans validate contiguous rounds and aggregate repeated tasks 
  assert.equal(summary.completed,2);assert.equal(summary.roundCount,3);assert.equal(summary.goalMs,540000);assert.equal(summary.focusMs,540000);assert.deepEqual(summary.tasks.map(t=>[t.rounds,t.focusMs]),[[2,420000],[1,120000]]);
  const record=await repo.find(recordId);assert.equal(record.amount,9);assert.deepEqual(record.journal.entries.map(e=>e.delta),[5,2,2]);
 }));
+
+test('session replan excludes invalid tasks, caps remaining budgets and preserves prior confirmed history',()=>use(async repo=>{
+ const second={...task,id:id(19500),title:'Second',durationMinutes:12};
+ const blocked={...task,id:id(19501),title:'Blocked',dependsOn:[second.id]};
+ const rootId=id(19502),config={focusMinutes:10,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:3};
+ const root={kind:'focus',id:rootId,workspaceId:w,revision:'2',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:new Date(Date.parse(at)+4*60000).toISOString(),status:'finished',targetMinutes:10,cycle:{...config,phase:'focus',round:1},queuePlan:{sessionId:rootId,members:[{taskId:task.id,revision:'1',minutes:10},{taskId:second.id,revision:'1',minutes:10},{taskId:blocked.id,revision:'1',minutes:10}]}};
+ const extra={kind:'focus',id:id(19503),workspaceId:w,revision:'1',taskId:second.id,ownerDeviceId:d,startedAt:'2026-12-04T10:00:00.000Z',endedAt:'2026-12-04T10:09:00.000Z',status:'finished'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,blocked,root,extra]});
+ const version=(await repo.contentImage()).viewVersion;
+ const model=await repo.focusRecoveryModel(rootId,'2026-12-05','UTC',version);
+ assert.deepEqual(model.rows.map(r=>[r.originalRemaining,r.remaining,r.reason]),[[360,360,null],[600,180,null],[600,600,'依赖未完成']]);
+ const {recoveryQueueFacts,recoveryStartCommand}=await import('../../src/features/tasks/v3/focus-queue.ts');
+ const facts=recoveryQueueFacts(model.rows);
+ const cmd=recoveryStartCommand(facts,config,id(19504),'2026-12-05T01:00:00.000Z',true);
+ assert.deepEqual(cmd.queuePlan.members.map(m=>m.minutes),[6,3]);assert.equal(cmd.habitBinding,undefined);
+ const updated={...second,revision:'2',status:'completed',completedAt:at};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[updated]});
+ await assert.rejects(repo.focusRecoveryModel(rootId,'2026-12-05','UTC',version),/view-changed/);
+ const refreshed=await repo.focusRecoveryModel(rootId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion);
+ assert.equal(refreshed.rows[1].reason,'任务已结束或不可读取');assert.equal(refreshed.rows[1].revision,'2');
+ const single=recoveryStartCommand(recoveryQueueFacts(refreshed.rows).filter(r=>r.id===task.id),config,id(19505),'2026-12-05T01:00:00.000Z',true);
+ assert.equal(single.taskRevision,'1');assert.equal(single.targetMinutes,6);assert.equal(single.queuePlan,undefined);
+ await repo.execute(op(19500),single,single.startedAt);
+ assert.deepEqual(await repo.find(rootId),root);
+ await assert.rejects(repo.focusRecoveryModel(rootId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion),/请先结束当前计时/);
+}));
+test('replan refuses optimistic source and completed plan, supports cancellation without credit',()=>use(async repo=>{
+ const second={...task,id:id(19510)},rootId=id(19511),cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ const root={kind:'focus',id:rootId,workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:null,status:'running',targetMinutes:1,cycle:{...cfg,phase:'focus',round:1},queuePlan:{sessionId:rootId,members:[{taskId:task.id,revision:'1'},{taskId:second.id,revision:'1'}]}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,root]});
+ const end='2026-12-05T00:00:30.000Z',req=await repo.execute(op(19510),{type:'focus.cancel',id:rootId,baseRevision:'1',endedAt:end},end);
+ await assert.rejects(repo.focusRecoveryModel(rootId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion),/原会话尚未同步确认/);
+ const cancelled=await repo.find(rootId);await repo.receiveReceipt(ack(req,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[cancelled]});
+ const m=await repo.focusRecoveryModel(rootId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion);
+ assert.deepEqual(m.rows.map(r=>r.remaining),[60,60]);
+}));
+
+test('recovery deducts later saved focus before calculating a new plan and rejects a fully achieved source',()=>use(async repo=>{
+ const second={...task,id:id(19520)},rootId=id(19521),cfg={focusMinutes:5,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ const root={kind:'focus',id:rootId,workspaceId:w,revision:'2',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:'2026-12-05T00:02:00.000Z',status:'finished',targetMinutes:5,cycle:{...cfg,phase:'focus',round:1},queuePlan:{sessionId:rootId,members:[{taskId:task.id,revision:'1'},{taskId:second.id,revision:'1'}]}};
+ const later={kind:'focus',id:id(19522),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-05T00:03:00.000Z',endedAt:'2026-12-05T00:06:00.000Z',status:'finished'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,root,later]});
+ const m=await repo.focusRecoveryModel(rootId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion);
+ assert.equal(m.rows[0].originalRemaining,180);assert.equal(m.rows[0].subsequentMs,180000);assert.equal(m.rows[0].remaining,0);assert.equal(m.rows[0].reason,'剩余不足1分钟');
+ assert.equal(m.rows[1].remaining,300);
+ const otherId=id(19523),plan={...root.queuePlan,sessionId:otherId},first={...root,id:otherId,queuePlan:plan,endedAt:'2026-12-05T00:05:00.000Z'};
+ const rest={...first,id:id(19524),startedAt:first.endedAt,endedAt:'2026-12-05T00:06:00.000Z',targetMinutes:1,cycle:{...cfg,phase:'break',round:1}};
+ const last={...first,id:id(19525),taskId:second.id,startedAt:rest.endedAt,endedAt:'2026-12-05T00:11:00.000Z',cycle:{...cfg,phase:'focus',round:2}};
+ await repo.bootstrap({...initial,cursor:'2',rows:[list,task,second,root,later,first,rest,last]});
+ await assert.rejects(repo.focusRecoveryModel(otherId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion),/已达计划目标/);
+}));

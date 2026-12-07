@@ -41,10 +41,13 @@ const today=()=>{const date=new Date();return [date.getFullYear(),String(date.ge
 const cycleStart=new Date(Date.now()-59000).toISOString();
 const cycle={kind:'focus',id:id(2000),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:cycleStart,endedAt:null,status:'running',targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1}};
 const queueFixture=new URLSearchParams(location.search).has('queue');
+const recoveryFixture=new URLSearchParams(location.search).has('recovery');
+const recoveredRoot={...cycle,id:id(2200),revision:'2',startedAt:'2026-12-05T00:00:00.000Z',endedAt:'2026-12-05T00:02:00.000Z',status:'finished',targetMinutes:10,cycle:{...cycle.cycle,focusMinutes:10},queuePlan:{sessionId:id(2200),members:[{taskId:task.id,revision:'1',minutes:10},{taskId:future.id,revision:'1',minutes:10}]}};
+
 const queueTimer={kind:'focus',id:id(2100),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(Date.now()-120000).toISOString(),endedAt:null,status:'running',targetMinutes:25};
 const offline=async()=>{throw Error('fixture has no network transport')};
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,queueBindFixture?{...task,durationMinutes:5}:task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(boundCycleFixture?[cycleHabit,{...cycle,habitBinding:{habitId:cycleHabit.id,day:today()}}]:bindFixture||queueBindFixture?[cycleHabit]:[]),...(queueFixture?[queueTimer]:[])]}),push:offline,pull:offline,ack:offline});
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:'0',rows:[list,queueBindFixture?{...task,durationMinutes:5}:task,groupFixture?{...locked,sectionId:groupA.id}:locked,future,moveList,moveSection,...(groupFixture?[groupA,groupB]:[]),...(orgFixture?orgRows:[]),...checklist,...(cycleFixture?[cycle]:[]),...(boundCycleFixture?[cycleHabit,{...cycle,habitBinding:{habitId:cycleHabit.id,day:today()}}]:bindFixture||queueBindFixture?[cycleHabit]:[]),...(queueFixture?[queueTimer]:[]),...(recoveryFixture?[recoveredRoot]:[])]}),push:offline,pull:offline,ack:offline});
  const activityCalls=[];
  const activityPort=new URLSearchParams(location.search).has('activity')?{connect:async()=>{activityCalls.push({kind:'status'});return {version:'synthetic',app:true,afk:true}},load:async args=>{
   activityCalls.push({kind:'report',args});
@@ -590,6 +593,22 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     assert.equal(timer.queuePlan.split,true);assert.equal(timer.queuePlan.members[0].minutes,5);assert.ok(timer.queuePlan.members[1].minutes>5);assert.ok(timer.queuePlan.members.length>2);assert.equal(timer.targetMinutes,5);assert.equal(timer.habitCredit,undefined);
     console.log('V3_FOCUS_QUEUE_VARIABLE_HABIT_UI_OK '+engine.name());
    }finally{await boundQueuePage.close()}
+   const recoveryPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});recoveryPage.setDefaultTimeout(10000);
+   try{
+    await recoveryPage.goto('http://127.0.0.1:'+server.address().port+'/?recovery=1');await recoveryPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await recoveryPage.evaluate(()=>window.fixtureError),undefined);
+    await recoveryPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    const history=recoveryPage.locator('.queue-history');await history.locator('summary').first().click();
+    await history.getByText('连续会话历史 · 1 次',{exact:true}).waitFor();await history.locator('details.focus-history-day > summary').click();
+    await history.getByRole('button',{name:'重新规划未完成专注',exact:true}).click();
+    const dialog=recoveryPage.getByRole('dialog',{name:'重新规划未完成专注',exact:true});
+    await dialog.getByText('可重新规划 8 分钟',{exact:true}).waitFor();await dialog.getByText('可重新规划 10 分钟',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'确认启动新计划',exact:true}).click();
+    await waitForState(recoveryPage,async()=>!!(await window.fixture.app.modulePage('focus','2026-12-05')).running?.queuePlan);
+    const result=await recoveryPage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return {running:p.running,prior:await a.find('40000000-0000-4000-8000-000000002200')}});
+    assert.deepEqual(result.running.queuePlan.members.map(m=>m.minutes),[8,10]);assert.equal(result.prior.status,'finished');assert.equal(result.prior.endedAt,'2026-12-05T00:02:00.000Z');assert.notEqual(result.running.id,result.prior.id);
+    console.log('V3_FOCUS_SESSION_REPLAN_UI_OK '+engine.name());
+   }finally{await recoveryPage.close()}
+
 
 
 

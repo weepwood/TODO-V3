@@ -45,3 +45,11 @@ export function queueSessionCommand(items:QueueFact[],config:FocusCycleConfig,id
  const {members,cycle}=queueSessionPlan(items,config,split);
  return {type:'focus.start',id,taskId:members[0].taskId,startedAt:at,targetMinutes:members[0].minutes,cycle,queuePlan:{sessionId:id,members,...(split?{split:true as const}:{})}};
 }
+
+export function recoveryQueueFacts<T extends Omit<QueueFact,'skipped'>&{remaining:number;reason:string|null}>(rows:T[]){
+ return rows.filter(r=>!r.reason&&r.remaining>=60).map(r=>({...r,budget:r.actual+r.remaining,skipped:false}));
+}
+export function recoveryStartCommand(items:QueueFact[],config:FocusCycleConfig,id:EntityId,at:string,split:boolean):Command{
+ if(items.length===1&&items[0].confirmed&&items[0].revision)return queueStartCommand(items[0],null,'',config.focusMinutes,id,at);
+ return queueSessionCommand(items,config,id,at,split);
+}

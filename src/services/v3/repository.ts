@@ -1,4 +1,4 @@
-import {focusSessionSummary} from '../../core/v3/focus-session-history.ts';
+import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
 import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,validFocusHabitBinding,HABIT_JOURNAL_LIMIT} from '../../core/v3/contracts.ts';
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
@@ -890,7 +890,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   signal?.throwIfAborted();await checkReportVersion(initial.viewVersion);signal?.throwIfAborted();
   return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
  }
- async function focusQueueModel(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal){
+ async function focusQueueModel(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string){
   counter(expectedVersion,'cursor');if(!civilDay(today)||!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||typeof text!=='string'||text.length>200)throw Error('invalid focus queue query');
   for(const id of ids)uuid(id,'entity');const day=dayProjector(timeZone),wanted=new Set(ids),needle=text.normalize('NFC').trim().toLocaleLowerCase();
   const snapshot=await read(async t=>{
@@ -913,7 +913,7 @@ export function createV3Repository(store:RecordStore,identity:Identity){
    }
    return {rows,switchReady};
   });
-  const choices:{id:EntityId;title:string;day:string|null}[]=[],backlog:EntityId[]=[],totals=new Map<EntityId,number>();let matched=0,backlogCount=0,examined=0;
+  const choices:{id:EntityId;title:string;day:string|null}[]=[],backlog:EntityId[]=[],totals=new Map<EntityId,number>(),subsequent=new Map<EntityId,number>();let matched=0,backlogCount=0,examined=0;
   const count=()=>{if(++examined>100000)throw Error('专注队列超过安全读取上限，请缩小工作空间；未生成不完整预算')};
   for await(const r of reportRows('view-active:',expectedVersion)){
    signal?.throwIfAborted();count();if(r.kind!=='task')throw Error('invalid focus task index');
@@ -924,10 +924,13 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   if(ids.length)for await(const r of reportRows('view-kind:focus:',expectedVersion)){
    signal?.throwIfAborted();count();if(r.kind!=='focus')throw Error('invalid focus index');
-   if(r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&r.cycle?.phase!=='break')totals.set(r.taskId,(totals.get(r.taskId)??0)+focusActiveMs(r));
+   if(r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&r.cycle?.phase!=='break'){
+    const ms=focusActiveMs(r);totals.set(r.taskId,(totals.get(r.taskId)??0)+ms);
+    if(since&&r.startedAt>=since)subsequent.set(r.taskId,(subsequent.get(r.taskId)??0)+ms);
+   }
   }
   signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000)})),choices,matched,backlog,backlogCount};
+  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000),...(since?{subsequentMs:subsequent.get(r.id)??0}:{})})),choices,matched,backlog,backlogCount};
  }
  async function focusSessionHistory(expectedVersion:Cursor,after?:EntityId,signal?:AbortSignal){
   counter(expectedVersion,'cursor');if(after)uuid(after,'entity');
@@ -962,6 +965,31 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,total,next:roots.length>20?page.at(-1)!.id:null,rows:summaries.map(r=>({...r,tasks:r.tasks.map(t=>({...t,title:titles.get(t.id)!}))}))};
+ }
+ async function focusRecoveryModel(sessionId:EntityId,today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
+  uuid(sessionId,'entity');counter(expectedVersion,'cursor');
+  const root=await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   if(await get<EntityId>(t,'view-business:focus:running'))throw Error('请先结束当前计时');
+   const r=await get<EntityRow>(t,key('view:',sessionId));validateRow(r,space);
+   if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid recovery session');return r;
+  });
+  const records:FocusRow[]=[];let scanned=0;
+  for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+   signal?.throwIfAborted();if(++scanned>100000)throw Error('会话恢复超过计时读取预算');
+   if(r.kind!=='focus')throw Error('invalid focus index');if(r.queuePlan?.sessionId!==sessionId)continue;
+   if(records.length>=39)throw Error('invalid recovery phase count');
+   await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+    if(canonical(await get<EntityRow>(t,key('confirmed:',r.id))??null)!==canonical(r)||await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined)throw Error('原会话尚未同步确认');
+   });
+   records.push(r);
+  }
+  const summary=focusSessionSummary(root,records);
+  if(summary.status==='running'||summary.status==='goal-reached')throw Error('会话仍在运行或已达计划目标');
+  if(!summary.endedAt)throw Error('invalid recovery end');
+  const model=await focusQueueModel(summary.tasks.map(t=>t.id),today,timeZone,'',expectedVersion,signal,summary.endedAt);
+  await checkReportVersion(expectedVersion);signal?.throwIfAborted();
+  return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
  }
  async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
@@ -1680,5 +1708,5 @@ export function createV3Repository(store:RecordStore,identity:Identity){
   }
   return result;
  });
- return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }
