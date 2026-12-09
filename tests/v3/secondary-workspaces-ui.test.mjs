@@ -29,9 +29,12 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await date.fill('2026-02-30');assert.equal(await date.getAttribute('aria-invalid'),'true');await date.press('Tab');assert.equal(await date.inputValue(),initialDay);
  await dateButton.click();
  const picker=p.locator('.date-popover[aria-label="规划日历选择器选择器"]');await picker.waitFor();
- const direct=picker.getByRole('textbox',{name:'规划日历选择器直接输入',exact:true});await direct.fill('2026-12-08');await picker.getByRole('button',{name:'应用',exact:true}).click();
- await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='2026-12-08 至 2026-12-08');
- assert.equal(await date.inputValue(),'2026-12-08');await daily.getByRole('button',{name:'下一时间范围',exact:true}).click();assert.equal(await date.inputValue(),'2026-12-09');
+ const prior=new Date(initialDay+'T00:00:00Z');prior.setUTCDate(prior.getUTCDate()-1);const priorDay=prior.toISOString().slice(0,10);
+ const direct=picker.getByRole('textbox',{name:'规划日历选择器直接输入',exact:true});await direct.fill(priorDay);await picker.getByRole('button',{name:'应用',exact:true}).click();
+ await p.waitForFunction(day=>document.querySelector('.v3-planning-heading small')?.textContent===day+' 至 '+day,priorDay);
+ assert.equal(await date.inputValue(),priorDay);await daily.getByRole('button',{name:'下一时间范围',exact:true}).click();assert.equal(await date.inputValue(),initialDay);
+ await date.fill('1900-01-01');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='1900-01-01 至 1900-01-01');assert.equal(await daily.getByRole('button',{name:'上一时间范围',exact:true}).isDisabled(),true);
+ await date.fill('9998-12-31');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='9998-12-31 至 9998-12-31');assert.equal(await daily.getByRole('button',{name:'下一时间范围',exact:true}).isDisabled(),true);
  await daily.getByRole('button',{name:'回到今天',exact:true}).click();assert.equal(await date.inputValue(),initialDay);
  const bounds=await daily.locator('.v3-planning-date-nav .date-control').evaluate(el=>({radius:parseFloat(getComputedStyle(el).borderRadius),token:parseFloat(getComputedStyle(el).getPropertyValue('--radius-control')),height:el.getBoundingClientRect().height,trigger:el.querySelector('button').getBoundingClientRect().height}));
  assert.equal(bounds.radius,bounds.token);assert.ok(bounds.height>=(viewport.width<860?46:32));if(viewport.width<860)assert.ok(bounds.trigger>=44);
@@ -121,7 +124,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await minutes.fill('');assert.equal(await startFocus.isDisabled(),true);await minutes.fill('1441');assert.equal(await startFocus.isDisabled(),true);
  await minutes.fill('35');assert.equal(await startFocus.isEnabled(),true);await geometry('focus');
  await startFocus.click();await cardFocus.getByRole('button',{name:'暂停专注',exact:true}).waitFor();
- const running=await p.evaluate(async()=>(await window.fixture.app.modulePage('focus','2026-12-09')).running);assert.equal(running.targetMinutes,35);
+ const running=await p.evaluate(async day=>(await window.fixture.app.modulePage('focus',day)).running,initialDay);assert.equal(running.targetMinutes,35);
  await cardFocus.getByRole('button',{name:'暂停专注',exact:true}).click();await cardFocus.getByRole('button',{name:'恢复专注',exact:true}).waitFor();assert.equal(await cardFocus.getAttribute('data-running'),null);
  await cardFocus.getByRole('button',{name:'取消专注',exact:true}).click();await cardFocus.getByRole('combobox',{name:'专注计时模式',exact:true}).waitFor();
  console.log('V3_SHARED_FOCUS_HABIT_CONTROLS_OK',engine.name(),viewport.width);

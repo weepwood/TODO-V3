@@ -55,6 +55,10 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await settings.getByRole('combobox',{name:'文字大小',exact:true}).click();await p.getByRole('option',{name:fontLabel,exact:true}).click();
  await p.waitForFunction(({density,font})=>document.documentElement.dataset.density===density&&document.documentElement.dataset.font===font,{density,font});
  await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar input[type=date]');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?32:40)-.5);assertGeometry(h);
+ const densityFilter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await densityFilter.click();
+ const densityPopup=p.locator('.smart-select-content[data-state=open]');await densityPopup.waitFor();
+ const optionHeight=await densityPopup.locator('.smart-select-option').first().evaluate(el=>{const s=getComputedStyle(el);return {min:parseFloat(s.minHeight),expected:parseFloat(s.getPropertyValue(innerWidth<860?'--control-touch-height':'--control-height'))}});
+ assert.equal(optionHeight.min,optionHeight.expected,JSON.stringify(optionHeight));await p.getByRole('option',{name:'进行中',exact:true}).click();await densityPopup.waitFor({state:'hidden'});
  console.log('V3_DENSITY_OK',engine.name(),viewport.width,density,font);
  }
  // Check dialog fields and actual planning geometry under the large type setting.

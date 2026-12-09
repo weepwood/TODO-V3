@@ -28,6 +28,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await aligned();assert.equal(await indicator.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
     const checkTrack=async locator=>{const g=await locator.evaluate(el=>{const s=getComputedStyle(el),button=el.querySelector('button[aria-pressed=true]'),lens=el.querySelector('.continuous-segment-indicator'),b=getComputedStyle(button),i=getComputedStyle(lens);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),button:parseFloat(b.borderTopLeftRadius),lens:parseFloat(i.borderTopLeftRadius),height:button.getBoundingClientRect().height,selectedBackground:b.backgroundColor}});assert.ok(Math.abs(g.button-Math.max(0,g.outer-g.inset))<.5&&Math.abs(g.lens-g.button)<.5,JSON.stringify(g));assert.equal(g.selectedBackground,'rgba(0, 0, 0, 0)');if(viewport.width<860)assert.ok(g.height>=44);};
     await checkTrack(tabs);
+    const itemPadding=await tabs.locator('button[aria-pressed=true]').evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft));assert.equal(itemPadding,viewport.width<860?6:14);
 
     await p.emulateMedia({reducedMotion:'no-preference'});
     const initial=await indicator.boundingBox();

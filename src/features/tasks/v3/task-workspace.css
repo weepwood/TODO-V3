@@ -16,8 +16,6 @@
 .v3-workspace .v3-form label{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);font-size:var(--font-body)}
 .v3-workspace .v3-form label:has(textarea),.v3-workspace .v3-form label:has(input[aria-label="任务标题"]){align-items:stretch;flex-direction:column}
 .v3-workspace .v3-form input:not([type=checkbox]),.v3-workspace .v3-form textarea{border:var(--control-border);border-radius:var(--radius-control);padding:var(--space-2);min-width:0;width:100%;max-width:none}
-.v3-workspace .v3-form-field{display:grid;gap:var(--space-1)}
-.v3-workspace .v3-checklist{justify-content:flex-start!important;overflow-wrap:anywhere}
 .v3-workspace .v3-notice{margin:var(--space-2) 0;padding:var(--space-3);background:var(--panel);border-radius:var(--radius-control);font-size:var(--font-body);overflow-wrap:anywhere}
 .v3-workspace .v3-notice button{margin-top:var(--space-2)}
 .v3-workspace .v3-history-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);padding:var(--space-2) 0}
@@ -30,14 +28,12 @@
 
 .v3-workspace .list-form{flex-wrap:wrap}.v3-workspace .list-form input{flex:1 1 100px;min-width:0}
 
-.v3-account-host{height:100dvh;display:flex;flex-direction:column;min-height:0}.v3-account-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--border)}.v3-account-toolbar>span:first-child{margin-right:auto}.v3-account-host>.v3-workspace{flex:1;min-height:0;height:auto}
+.v3-account-host{height:100dvh;display:flex;flex-direction:column;min-height:0}.v3-account-host>.v3-workspace{flex:1;min-height:0;height:auto}
 
 .v3-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(110px,1fr));overflow:auto;border:1px solid var(--line);border-radius:var(--radius-control);gap:1px;background:var(--line)}
 .v3-calendar-grid.single{grid-template-columns:1fr}.v3-day{min-height:108px;background:var(--panel);padding:8px;display:flex;flex-direction:column;gap:4px;min-width:0}.v3-day>strong{font-size:12px;color:var(--muted)}.v3-day.outside>strong{opacity:.55}
 .v3-plan-task,.v3-plan-event{display:flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:12px;min-width:0;overflow-wrap:anywhere;cursor:pointer;padding:4px;border-radius:4px}.v3-plan-event{background:var(--hover);border-left:2px solid var(--accent)}.v3-plan-task:hover,.v3-plan-event:hover{background:var(--hover)}
-.v3-plan-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}.v3-plan-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.v3-plan-groups>section{min-height:140px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);padding:12px}.v3-plan-card{border-bottom:1px solid var(--line);padding:8px 0;display:grid;gap:4px}.v3-plan-card small,.v3-timeline-row small{color:var(--muted);font-size:11px}
-.v3-timeline{display:grid;gap:8px;min-width:0}.v3-timeline-scale,.v3-timeline-track{display:grid;grid-template-columns:repeat(14,minmax(12px,1fr));gap:2px}.v3-timeline-scale span{text-align:center;font-size:11px;color:var(--muted)}.v3-timeline-track{min-height:12px;background:var(--panel)}.v3-timeline-cell{height:12px;background:var(--accent);border-radius:2px}.v3-timeline-cell.event{opacity:.55}.v3-timeline-row{display:grid;gap:4px;padding:8px 0;border-bottom:1px solid var(--line)}
-@media(max-width:720px){.v3-plan-groups{grid-template-columns:1fr}}
+.v3-plan-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
 
 /* Shared presentation components, with V3's bounded view adapter. */
 .v3-workspace .v3-actions>.shared-search{flex:1;min-width:100px}.v3-workspace .v3-form .detail-title{margin:0}.v3-workspace .v3-form .task-title-editor{font-size:var(--font-page-title);border:0;padding:0;line-height:1.35;resize:none;background:transparent}.v3-workspace .task-content .empty{margin-block:30px}.v3-workspace .task-row .task-title-text{overflow-wrap:anywhere}
@@ -50,16 +46,16 @@
 
 
 /* Keep page tools aligned with the shared V2 control rhythm. */
-.v3-shell .v3-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-3);min-width:0}
+.v3-shell .v3-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-3);min-width:0;background:var(--surface-subtle);border-radius:var(--radius-surface);padding:var(--space-2)}
 .v3-shell .v3-filter-bar>.shared-search{flex:1 1 150px;min-width:0}
 .v3-shell .v3-filter-bar>.smart-select-trigger{flex:0 1 auto;min-width:110px;max-width:100%}
 .v3-shell .v3-filter-bar>.secondary{white-space:normal}
 .v3-shell .v3-pagination{display:flex;align-items:center;justify-content:center;gap:var(--space-3);margin-block:var(--space-4);color:var(--muted);font-variant-numeric:tabular-nums}
-.v3-shell .v3-bulk-bar:not([data-has-selection=true]){justify-content:flex-end;min-height:24px;margin-bottom:var(--space-1)}
+.v3-shell .v3-bulk-bar:not([data-has-selection=true]){justify-content:flex-end;min-height:20px;margin:0 0 2px}
 .v3-shell .v3-inspector .v3-form{padding:var(--space-2) 0;border-bottom:0}
 .v3-shell .v3-inspector .v3-actions{margin:var(--space-2) 0}
 .v3-shell .v3-inspector .v3-form .smart-select-trigger{min-width:0;max-width:65%}
-@media(max-width:860px){.v3-shell .v3-filter-bar>.shared-search{flex-basis:100%}.v3-shell .v3-filter-bar>.smart-select-trigger{flex:1 1 110px}.v3-shell .v3-bulk-bar:not([data-has-selection=true]){min-height:44px}.v3-shell .v3-pagination{flex-wrap:wrap}}
+@media(max-width:860px){.v3-shell .v3-filter-bar>.shared-search{flex-basis:100%}.v3-shell .v3-filter-bar>.smart-select-trigger{flex:1 1 110px}.v3-shell .v3-pagination{flex-wrap:wrap}}
 
 /* One save status, not a separate form submission for every property. */
 .v3-shell .v3-inspector .detail-mode-bar{flex-wrap:wrap;gap:var(--space-1)}
@@ -70,7 +66,7 @@
 
 /* Content-first inspector. The quick controls are the original editors,
    rendered once; no duplicate popovers or independent draft state. */
-.v3-shell .detail-content[data-inspector=true] .v3-detail-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;padding:8px 0 12px;margin-bottom:8px;border-bottom:1px solid var(--line);min-width:0}
+.v3-shell .detail-content[data-inspector=true] .v3-detail-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;padding:6px 0 10px;margin-bottom:8px;border-bottom:1px solid var(--line);min-width:0}
 .v3-shell .v3-detail-quick .editable-property{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0;padding:0}
 .v3-shell .v3-detail-quick .property-label{font-size:var(--font-caption);color:var(--muted)}
 .v3-shell .v3-detail-quick .property-value{min-width:0;display:flex;align-items:center}
@@ -82,7 +78,7 @@
 .v3-shell .detail-content[data-inspector=true] .detail-section-card+.detail-section-card:not([data-dragging=true]){border-top:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-notes{margin-top:0}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-subhead{justify-content:flex-end;margin-bottom:0}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{border-color:transparent;background:transparent;min-height:42px}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{border-color:transparent;background:transparent;min-height:64px}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{border-color:var(--accent);background:var(--detail-input-bg)}
 .v3-shell .detail-content[data-inspector=true] .detail-folded-summary{padding-inline:0}
 @media(max-width:860px),(pointer:coarse){
@@ -127,9 +123,7 @@
 .v3-shell .task-capture-toolbar .quick-add{box-shadow:none;border:1px solid var(--line);background:var(--surface-subtle);border-radius:var(--radius-control)}
 .v3-shell .task-capture-toolbar .quick-add:focus-within{border-color:var(--accent);background:var(--bg)}
 .v3-shell .task-capture-toolbar .quick-add button{font-size:12px;min-width:max-content}
-.v3-shell .v3-filter-bar{background:var(--surface-subtle);border-radius:var(--radius-surface);padding:var(--space-2);margin-bottom:var(--space-3)}
 .v3-shell .v3-page-hint{margin:4px 0 8px;font-size:11px}
-.v3-shell .v3-bulk-bar:not([data-has-selection=true]){margin:0 0 2px;min-height:20px}
 .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin:12px 0 3px;padding:0 2px}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--radius-small);min-height:40px}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:6px}
@@ -137,9 +131,8 @@
 .v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
 .v3-shell .v3-statusbar>span:first-child{flex:none}
 .v3-shell .v3-status-notice{margin-inline-start:auto;min-width:0;overflow-wrap:anywhere}
-.v3-shell .toolbar .v3-sync-label{font-size:11px;color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v3-shell .toolbar .v3-sync-label{font-size:11px;color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 72px;width:72px;min-width:0}
 .v3-shell .detail-content[data-inspector=true] .detail-mode-summary{display:none}
-.v3-shell .detail-content[data-inspector=true] .v3-detail-quick{padding:6px 0 10px;gap:4px 10px}
 @media(max-width:860px){
  .v3-shell .task-content[data-workspace-module=tasks]{padding-top:10px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading{gap:8px;margin-bottom:12px}
@@ -165,7 +158,6 @@
 .v3-shell .v3-inspector .detail-header>span{margin-inline-end:auto}
 .v3-shell .v3-inspector .detail-header{gap:4px}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .v3-form{padding:0}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{min-height:64px}
 @media(max-width:860px),(pointer:coarse){
  .v3-shell .sidebar .sidebar-section-toggle{min-height:44px}
  .v3-shell .sidebar .sidebar-section-heading{padding-block:0}
@@ -203,7 +195,7 @@
 .v3-shell .focus-view .v3-focus-help{font-size:12px;color:var(--muted)}
 .v3-shell .focus-view .v3-focus-help>summary{cursor:pointer}
 .v3-shell .focus-view .v3-focus-help>small{display:block;padding-block:6px;line-height:1.6}
-.v3-shell .focus-view .v3-focus-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:var(--space-4) 0 var(--space-3)}
+.v3-shell .focus-view .v3-focus-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .v3-shell .focus-view .focus-history-day{border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;padding-inline:0;margin:0}
 @media(max-width:860px){
  .v3-shell .habits-view .habit-row{grid-template-columns:minmax(0,1fr);padding:12px;gap:10px}
@@ -224,7 +216,7 @@
 .v3-shell .v3-planning-state{min-height:20px;font-size:11px;color:var(--muted);line-height:20px;margin-inline-start:auto}
 .v3-shell .v3-planning-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--danger);font-size:12px}
 .v3-shell .v3-planning .calendar-productivity-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
-.v3-shell .v3-calendar-layer-options{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.v3-shell .v3-calendar-layer-options{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:var(--space-1);border-radius:var(--radius-control);background:var(--surface-subtle)}
 .v3-shell .v3-planning .board-status-toolbar{gap:6px;align-items:center}
 .v3-shell .v3-planning .board-grid .board-column{border:var(--surface-border);border-radius:var(--radius-surface);background:var(--surface-subtle);box-shadow:none;padding:var(--space-2)}
 .v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{border-color:var(--accent);background:var(--active)}
@@ -326,11 +318,6 @@
 .v3-shell .calendar-productivity-controls>button{
  border-radius:var(--radius-control);
 }
-.v3-shell .v3-calendar-layer-options{
- padding:4px;
- border-radius:var(--radius-control);
- background:var(--surface-subtle);
-}
 @media(max-width:860px),(pointer:coarse){
  .v3-shell .v3-calendar-surface .v3-calendar-header{padding-block:3px}
  :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event{padding-inline:2px}
@@ -399,7 +386,7 @@
  .v3-shell .v3-statistics-workspace .stats-toolbar{display:flex;flex-wrap:wrap}
  .v3-shell .v3-statistics-workspace .stats-jump{width:auto}
  .v3-shell .v3-statistics-workspace .v3-analysis-tabs{width:100%;margin-top:8px}
- .v3-shell .v3-analysis-tabs{--segment-item-padding:6px}.v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;min-height:44px}
+ .v3-shell .v3-statistics-workspace .v3-analysis-tabs{--segment-item-padding:6px}.v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;min-height:44px}
  .v3-shell .workspace-surface.task-review-dialog .snapshot-switch .smart-select-trigger{flex:1 1 150px}
 }
 
@@ -556,7 +543,6 @@
 .v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action)>svg,.v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
 :is(.dialog,.dropdown,.smart-select-content) :is(.menu-action,.smart-select-item)>svg{flex-shrink:0}
 .v3-settings-dialog .v3-settings-load{display:grid;place-items:center;min-height:240px;color:var(--muted);padding:24px}
-.v3-shell .toolbar .v3-sync-label{flex:0 0 72px;width:72px;min-width:0}
 @media(max-width:860px){
  .v3-shell .toolbar .v3-sync-label{display:none}
 }

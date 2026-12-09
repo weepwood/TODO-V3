@@ -105,11 +105,12 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   if(busy||habitDirty||next===listId||dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;
   epoch.current++;setLoading(true);setError('');setEditEvent(null);setCreateEvent(null);setListId(next);setTokens(FIRST_BATCH);
  };
- const move=(n:number)=>{
-  if(mode==='month'){
-   const [y,m]=anchor.split('-').map(Number),next=new Date(Date.UTC(y,m-1+n,1));jump(next.toISOString().slice(0,10));
-  }else jump(shiftDay(anchor,n*(mode==='week'?7:1)));
+ const adjacent=(n:number)=>{
+  const [y,m]=anchor.split('-').map(Number);
+  const next=mode==='month'?new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,10):shiftDay(anchor,n*(mode==='week'?7:1));
+  try{planningDays({...query,day:next});return next}catch{return null}
  };
+ const previousDay=adjacent(-1),nextDay=adjacent(1);
  const taskButton=(t:TaskRow,extra='',key=extra)=><button className="v3-plan-task" type="button" key={t.id+key} disabled={locked} onClick={()=>onOpen(t.id)}><span className={'v3-plan-dot p'+t.priority}/><span>{t.status==='completed'?'✓ ':''}{t.title}{extra}</span></button>;
  const eventButton=(r:CalendarRow)=><button className="v3-plan-event" type="button" key={r.id} disabled={locked} onClick={()=>{if(permitEvent())setEditEvent(r)}}>{r.title}</button>;
  const staleEvent=editEvent!==null&&(!data?.events.some(r=>r.id===editEvent.id&&r.revision===editEvent.revision)||data.viewVersion!==version);
@@ -120,7 +121,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
    {!['board','matrix'].includes(mode)&&<button type="button" className="primary" disabled={locked||dirty} onClick={()=>setCreateEvent({day:shown.day})}><Plus size={16}/>新建事件</button>}
   </header>
   <div className="v3-planning-toolbar">
-   {mode!=='board'&&<div className="v3-planning-date-nav"><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(-1)} aria-label="上一时间范围"><ChevronLeft size={18}/></button><SharedDate label="规划日期" disabled={habitDirty||busy} value={anchor} onChange={jump}/><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(1)} aria-label="下一时间范围"><ChevronRight size={18}/></button><button type="button" className="secondary compact" disabled={habitDirty||busy} onClick={()=>jump(browseQuery().day)}>回到今天</button></div>}
+   {mode!=='board'&&<div className="v3-planning-date-nav"><button type="button" className="icon-button" disabled={habitDirty||busy||!previousDay} onClick={()=>{if(previousDay)jump(previousDay)}} aria-label="上一时间范围"><ChevronLeft size={18}/></button><SharedDate label="规划日期" disabled={habitDirty||busy} value={anchor} onChange={jump}/><button type="button" className="icon-button" disabled={habitDirty||busy||!nextDay} onClick={()=>{if(nextDay)jump(nextDay)}} aria-label="下一时间范围"><ChevronRight size={18}/></button><button type="button" className="secondary compact" disabled={habitDirty||busy} onClick={()=>jump(browseQuery().day)}>回到今天</button></div>}
    <V3Select aria-label="规划清单" value={listId??''} disabled={busy||habitDirty} onValueChange={value=>changeList((value||null) as EntityId|null)}><V3Option value="">所有清单</V3Option>{listId&&!lists.some(l=>l.id===listId)&&<V3Option value={listId}>当前清单</V3Option>}{lists.map(l=><V3Option value={l.id} key={l.id}>{l.name}</V3Option>)}</V3Select>
    {['day','week'].includes(mode)&&<div className="v3-planning-tools"><button className="secondary compact" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button><button className="secondary compact" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button></div>}
    {data&&<div className="v3-planning-state" role="status">{error?'读取失败':changing&&pending?'正在切换 · 显示上次结果':pending?'正在更新':mode==='board'||mode==='matrix'?'':shown.timeZone+' · 清单筛选仅影响任务'}</div>}
