@@ -43,6 +43,12 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     assert.equal(await stats.getByRole('button',{name:'回顾报告',exact:true}).count(),0);
     assert.equal(await stats.locator('.v3-forecast-disclosure').evaluate(e=>e.open),false);
     assert.equal(await stats.locator('.points-dashboard').isVisible(),false);
+    const metricGeometry=async locator=>{const result=await locator.evaluate(el=>{const cards=[...el.children];return cards.map(card=>{const s=getComputedStyle(card),value=card.querySelector('.metric-value'),unit=card.querySelector('.metric-unit'),label=card.querySelector('small');return {pad:parseFloat(s.paddingTop),radius:parseFloat(s.borderTopLeftRadius),expectedRadius:parseFloat(s.getPropertyValue('--radius-surface')),overflow:card.scrollWidth-card.clientWidth,valueSize:parseFloat(getComputedStyle(value).fontSize),unitSize:unit?parseFloat(getComputedStyle(unit).fontSize):null,labelOverflow:label.scrollWidth-label.clientWidth}})});for(const g of result){assert.ok(g.overflow<=1&&g.labelOverflow<=1&&g.radius===g.expectedRadius&&g.pad===(viewport.width<860?8:12),JSON.stringify(g));if(g.unitSize!==null)assert.ok(g.unitSize<g.valueSize,JSON.stringify(g))}};
+    await metricGeometry(stats.locator('.stats-overview-metrics'));
+    // Test layout only: temporary synthetic display strings, not persisted data or altered business calculations.
+    const metric=stats.locator('.stats-overview-metrics .metric-value').first();
+    const originalMetric=await metric.textContent();await metric.evaluate(el=>el.textContent='123456789012345678901234567890');
+    await metricGeometry(stats.locator('.stats-overview-metrics'));await metric.evaluate((el,value)=>el.textContent=value,originalMetric);
     await check('overview');await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-overview-'+viewport.width+'.png'});
     await stats.locator('.v3-forecast-disclosure summary').click();await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();await stats.locator('.v3-forecast-disclosure summary').click();
     await tabs.getByRole('button',{name:'活动分析',exact:true}).click();
@@ -63,6 +69,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node),true);
     await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
     const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');
+    await metricGeometry(review.locator('.review-metrics'));
     await checkTrack(review.getByRole('group',{name:'回顾周期',exact:true}));
     await checkTrack(review.getByRole('group',{name:'报告展示模式',exact:true}));
 

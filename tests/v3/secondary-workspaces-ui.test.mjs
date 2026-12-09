@@ -80,6 +80,17 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const smartGeometry=await card.evaluate(el=>{const icon=el.querySelector('.v3-smart-card-icon'),glyph=icon.querySelector('svg'),main=el.querySelector('.v3-smart-card-main'),actions=el.querySelector('.v3-card-actions'),r=icon.getBoundingClientRect(),g=glyph.getBoundingClientRect(),m=main.getBoundingClientRect(),a=actions.getBoundingClientRect(),c=el.getBoundingClientRect(),s=getComputedStyle(el);return {size:r.width,glyph:g.width,iconCenter:Math.abs(r.x+r.width/2-g.x-g.width/2),verticalCenter:Math.abs(r.y+r.height/2-g.y-g.height/2),mainGap:m.x-r.right,actionGap:a.x-m.right,padding:parseFloat(s.paddingLeft),left:r.x-c.x-parseFloat(s.borderLeftWidth),right:c.right-a.right-parseFloat(s.borderRightWidth),touch:[...actions.querySelectorAll('button')].map(b=>b.getBoundingClientRect().height)}});
  assert.ok(Math.abs(smartGeometry.glyph/smartGeometry.size-.5)<.01&&smartGeometry.iconCenter<.5&&smartGeometry.verticalCenter<.5,JSON.stringify(smartGeometry));assert.ok(smartGeometry.mainGap>=8&&smartGeometry.actionGap>=8&&Math.abs(smartGeometry.left-smartGeometry.padding)<.5&&Math.abs(smartGeometry.right-smartGeometry.padding)<.5,JSON.stringify(smartGeometry));if(viewport.width<860)assert.ok(smartGeometry.touch.every(h=>h>=44));
 
+ // Real long title and keyword, then restore through the existing edit flow.
+ const longName='LongName'.repeat(25),longKeyword='LongWord'.repeat(25);
+ await card.getByRole('button',{name:'编辑 Fixture smart',exact:true}).click();
+ const longEdit=p.getByRole('dialog',{name:'编辑智能清单',exact:true});
+ await longEdit.getByLabel('智能清单名称').fill(longName);await longEdit.getByLabel('智能关键词').fill(longKeyword);
+ await longEdit.getByRole('button',{name:'保存智能清单',exact:true}).click();await longEdit.waitFor({state:'hidden'});
+ const longCard=smart.locator('.v3-smart-card').filter({hasText:longName});await longCard.waitFor();
+ await geometry('smart-long');assert.ok(await longCard.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.querySelector('.v3-smart-card-main').scrollWidth<=el.querySelector('.v3-smart-card-main').clientWidth+1));
+ await longCard.getByRole('button',{name:'编辑 '+longName,exact:true}).click();
+ await longEdit.getByLabel('智能清单名称').fill('Fixture smart');await longEdit.getByLabel('智能关键词').fill('整理今天');
+ await longEdit.getByRole('button',{name:'保存智能清单',exact:true}).click();await longEdit.waitFor({state:'hidden'});await card.waitFor();
  await card.getByRole('button',{name:'编辑 Fixture smart',exact:true}).click();const edit=p.getByRole('dialog',{name:'编辑智能清单',exact:true});await edit.getByLabel('智能清单名称').fill('Updated smart');await edit.getByRole('button',{name:'保存智能清单',exact:true}).click();await edit.waitFor({state:'hidden'});
  const updated=smart.locator('.v3-smart-card').filter({hasText:'Updated smart'});await updated.waitFor();
  // A failed read must preserve the previous card and disable its writes.
