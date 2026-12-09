@@ -62,11 +62,15 @@ const optionalPeriodDays=(v:Record<string,unknown>,clear:boolean)=>!Object.hasOw
 export function validExecutionPeriod(v:unknown):v is ExecutionPeriod{
  return exact(v,['start','end'])&&civilDay(v.start)&&civilDay(v.end)&&v.start<=v.end&&(Date.parse(v.end+'T00:00:00Z')-Date.parse(v.start+'T00:00:00Z'))/86400000<3660;
 }
-export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number;manualProgress:number|null;taskPeriod:ExecutionPeriod|null}>;
+export type ExecutionHold={kind:'waiting'|'snoozed';date:string;reason:string};
+export function validExecutionHold(v:unknown):v is ExecutionHold{
+ return exact(v,['kind','date','reason'])&&(v.kind==='waiting'||v.kind==='snoozed')&&civilDay(v.date)&&validText(v.reason,500,v.kind==='waiting');
+}
+export type TaskPatch=Partial<TaskFields&TaskTiming&{points:number;manualProgress:number|null;taskPeriod:ExecutionPeriod|null;executionHold:ExecutionHold|null}>;
 export const emptyTiming:TaskTiming={start:null,deadline:null,durationMinutes:30};
 const timing=(v:Record<string,unknown>)=>{nullableTemporal(v.start);nullableTemporal(v.deadline);if(!Number.isInteger(v.durationMinutes)||Number(v.durationMinutes)<1||Number(v.durationMinutes)>10080)throw Error('invalid duration')};
 export type Occurrence={seriesId:EntityId;day:string;ruleRevision:Revision;mode:'fixed'|'completion';previousId:EntityId|null;completedOn:string|null};
-export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;taskPeriod?:ExecutionPeriod;plan?:TaskPlan;stage?:'doing';customStage?:CustomStage;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
+export type TaskRow=TaskFields&TaskOrganization&TaskTiming&{occurrence:Occurrence|null;points:number;manualProgress?:number;taskPeriod?:ExecutionPeriod;executionHold?:ExecutionHold;plan?:TaskPlan;stage?:'doing';customStage?:CustomStage;kind:'task';id:EntityId;workspaceId:WorkspaceId;revision:Revision;status:TaskStatus;completedAt:string|null;deletedAt:string|null;createdAt:string;updatedAt:string};
 type BaseRow={id:EntityId;workspaceId:WorkspaceId;revision:Revision};
 export type ListAppearance={color:string;icon:string};
 export const validCatalogColor=(v:unknown):v is string=>typeof v==='string'&&v.length===7&&/^#[0-9a-f]{6}$/.test(v);
@@ -531,6 +535,7 @@ export function validateCommand(value:unknown):asserts value is Command{
     case 'start':case 'deadline':nullableTemporal(v);break;
     case 'durationMinutes':if(typeof v!=='number'||!Number.isInteger(v)||v<1||v>10080)throw Error('invalid task patch duration');break;
     case 'points':if(!pointsValue(v))throw Error('invalid task patch points');break;
+    case 'executionHold':if(v!==null&&!validExecutionHold(v))throw Error('invalid execution hold');break;
     case 'taskPeriod':if(v!==null&&!validExecutionPeriod(v))throw Error('invalid execution period');break;
     case 'manualProgress':if(v!==null&&!validManualProgress(v))throw Error('invalid manual progress');break;
     default:throw Error('invalid task patch field');
@@ -614,7 +619,8 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','text','done','sortKey'])||!validText(v.text,1000,true)||typeof v.done!=='boolean'||!validRank(v.sortKey))throw Error('invalid checklist row');
   uuid(v.taskId,'entity');return;
  }
- if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'taskPeriod')?['taskPeriod']:[]),...(Object.hasOwn(v,'plan')?['plan']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'taskPeriod')?['taskPeriod']:[]),...(Object.hasOwn(v,'executionHold')?['executionHold']:[]),...(Object.hasOwn(v,'plan')?['plan']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(Object.hasOwn(v,'executionHold')&&!validExecutionHold(v.executionHold))throw Error('invalid execution hold');
  if(Object.hasOwn(v,'taskPeriod')&&!validExecutionPeriod(v.taskPeriod))throw Error('invalid execution period');
  if(Object.hasOwn(v,'plan'))validateTaskPlan(v.plan);
  if(Object.hasOwn(v,'stage')&&v.stage!=='doing')throw Error('invalid pending stage');

@@ -147,7 +147,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    const organization=detail.locator('[data-detail-section=organization]');
    const expand=organization.getByRole('button',{name:'展开组织与状态',exact:true});if(await expand.count())await expand.click();
    await organization.locator('.property-grid .editable-property').first().waitFor();
-   assert.equal(await organization.locator('.property-grid .editable-property').count(),2);
+   assert.equal(await organization.locator('.property-grid .editable-property').count(),3);
    await organization.getByRole('button',{name:'任务进度',exact:true}).waitFor();
    // Tags are visible with notes and can be toggled without opening relation management.
    const notes=detail.locator('[data-detail-section=notes]');

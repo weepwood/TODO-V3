@@ -4011,3 +4011,47 @@ test('single capture uses the existing parser, explicit context precedence and l
  assert.notDeepEqual(singleCapturePreview(prefs,list.id,today,'阅读 明天',now,ctx),singleCapturePreview(prefs,list.id,'2026-12-06','阅读 明天',now,ctx));
  assert.equal(singleCapturePreview(prefs,list.id,today,'阅读 明天',Date.parse('2026-12-09T00:00:00Z'),ctx).reminder,null);
 }));
+
+test('next action page resolves dependencies beyond the scanned page and fences stale continuation',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const complete={...task,id:id(99),status:'completed',completedAt:at};
+  const pending={...task,id:id(100),title:'Pending dependency'};
+  const rows=[{...task,dependsOn:[complete.id]},{...task,id:id(3),dependsOn:[pending.id]},...Array.from({length:50},(_,i)=>({...task,id:id(10+i)})),complete,pending];
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...rows]});
+  const q={kind:'browse',view:'all',day:'2026-12-09',timeZone:'Asia/Tokyo',text:'',priority:null,listId:null,tagId:null};
+  const version=(await repo.taskWorkspace(q)).viewVersion;
+  const page=await repo.nextActionPage(q,version);
+  assert.equal(page.status,'ok');assert.ok(page.next);assert.equal(page.facts.length,50);
+  assert.deepEqual(page.facts.find(f=>f.task.id===id(2)).blockers,[]);
+  assert.deepEqual(page.facts.find(f=>f.task.id===id(3)).blockers,[pending.id]);
+  const listPage=await repo.taskWorkspace(q);assert.equal(listPage.rowBlocked[id(2)],false);assert.equal(listPage.rowBlocked[id(3)],true);
+  await repo.execute(op(99),{type:'task.complete',id:pending.id,baseRevision:'1'},at);
+  assert.equal((await repo.nextActionPage(q,version,page.next)).status,'restart');
+  const fresh=await repo.taskWorkspace(q);
+  assert.equal((await repo.nextActionPage(q,fresh.viewVersion)).facts.find(f=>f.task.id===id(3)).blockers.length,0);
+ }finally{store.destroy()}
+});
+
+test('execution hold persists independently of dates and reminders; confirmed history tracks change',()=>use(async(repo,store)=>{
+ const hold={kind:'waiting',date:'2026-12-09',reason:'等待回复'};
+ const command={type:'task.patch',id:task.id,baseRevision:'1',patch:{executionHold:hold}};
+ for(const executionHold of [{...hold,reason:''},{...hold,date:'2026-02-30'},{...hold,extra:true},{...hold,kind:'done'}]){
+  assert.throws(()=>validateCommand({...command,patch:{executionHold}}),/execution hold/);
+ }
+ store.failNext();await assert.rejects(repo.execute(op(29001),command,at),/injected/);
+ assert.equal((await repo.find(task.id)).executionHold,undefined);
+ const req=await repo.execute(op(29001),command,at);
+ store.close();store.reopen();const reopened=createV3Repository(store,scope);
+ assert.deepEqual((await reopened.find(task.id)).executionHold,hold);
+ const after={...task,revision:'2',executionHold:hold};
+ await reopened.receiveReceipt(ack(req,'1','2'));
+ await reopened.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[after]});
+ assert.deepEqual(await reopened.find(task.id),after);
+ const act=await reopened.taskActivityPage(task.id,await reopened.catalogVersion());
+ assert.ok(act.items.some(i=>i.types.includes('task.executionHold')));
+ assert.ok(act.observed.some(i=>i.fields.includes('executionHold')));
+ await reopened.execute(op(29002),{...command,baseRevision:'2',patch:{executionHold:null}},at);
+ const cleared=await reopened.find(task.id);
+ assert.equal(cleared.executionHold,undefined);assert.deepEqual(cleared.start,task.start);assert.deepEqual(cleared.deadline,task.deadline);assert.equal(cleared.durationMinutes,task.durationMinutes);
+}));

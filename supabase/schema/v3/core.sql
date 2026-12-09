@@ -403,6 +403,15 @@ BEGIN
 EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN false;
 END $$;
 ALTER TABLE todo_v3.tasks ADD COLUMN task_period jsonb CHECK(task_period IS NULL OR todo_v3.valid_execution_period(task_period));
+CREATE FUNCTION todo_v3.valid_execution_hold(v jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
+DECLARE d date;
+BEGIN
+ IF NOT coalesce(todo_v3.exact(v,ARRAY['kind','date','reason']),false) OR jsonb_typeof(v->'kind') IS DISTINCT FROM 'string' OR v->>'kind' NOT IN('waiting','snoozed') OR jsonb_typeof(v->'date') IS DISTINCT FROM 'string' OR v->>'date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' OR jsonb_typeof(v->'reason') IS DISTINCT FROM 'string' OR char_length(v->>'reason')>500 OR (v->>'kind'='waiting' AND v->>'reason' !~ '[^[:space:]]') THEN RETURN false;END IF;
+ d:=(v->>'date')::date;
+ RETURN d>=DATE '1900-01-01' AND d<=DATE '9998-12-31';
+EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN false;
+END $$;
+ALTER TABLE todo_v3.tasks ADD COLUMN execution_hold jsonb CHECK(execution_hold IS NULL OR todo_v3.valid_execution_hold(execution_hold));
 ALTER TABLE todo_v3.series ADD COLUMN period_days integer CHECK(period_days BETWEEN 1 AND 3660);
 ALTER TABLE todo_v3.templates ADD COLUMN period_days integer CHECK(period_days BETWEEN 1 AND 3660);
 ALTER TABLE todo_v3.templates ADD COLUMN content jsonb;
@@ -425,7 +434,7 @@ $$;
 CREATE FUNCTION todo_v3.task_json(r todo_v3.tasks) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path='' AS $$
  SELECT jsonb_build_object('kind','task','id',r.id,'workspaceId',r.workspace_id,'listId',r.list_id,'sectionId',r.section_id,'parentId',r.parent_id,'sortKey',r.sort_key,'start',r.start_value,'deadline',r.deadline_value,'durationMinutes',r.duration_minutes,'points',r.points,'occurrence',CASE WHEN r.series_id IS NULL THEN NULL ELSE jsonb_build_object('seriesId',r.series_id,'day',r.occurrence_day,'ruleRevision',r.rule_revision::text,'mode',r.occurrence_mode,'previousId',r.previous_id,'completedOn',r.occurrence_completed_on) END,
  'tagIds',coalesce((SELECT jsonb_agg(tag_id ORDER BY tag_id) FROM todo_v3.task_tags WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),
- 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END || CASE WHEN r.pending_stage='doing' THEN jsonb_build_object('stage','doing') ELSE '{}'::jsonb END || CASE WHEN r.custom_stage_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customStage',jsonb_build_object('listId',r.list_id,'id',r.custom_stage_id)) END || CASE WHEN r.plan IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('plan',r.plan) END || CASE WHEN r.task_period IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('taskPeriod',r.task_period) END
+ 'dependsOn',coalesce((SELECT jsonb_agg(dependency_id ORDER BY dependency_id) FROM todo_v3.task_dependencies WHERE workspace_id=r.workspace_id AND task_id=r.id),'[]'::jsonb),'revision',r.revision::text,'title',r.title,'notes',r.notes,'priority',r.priority,'status',r.status,'createdAt',todo_v3.iso(r.created_at),'updatedAt',todo_v3.iso(r.updated_at),'completedAt',todo_v3.iso(r.completed_at),'deletedAt',todo_v3.iso(r.deleted_at)) || CASE WHEN r.manual_progress IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('manualProgress',r.manual_progress) END || CASE WHEN r.pending_stage='doing' THEN jsonb_build_object('stage','doing') ELSE '{}'::jsonb END || CASE WHEN r.custom_stage_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customStage',jsonb_build_object('listId',r.list_id,'id',r.custom_stage_id)) END || CASE WHEN r.plan IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('plan',r.plan) END || CASE WHEN r.task_period IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('taskPeriod',r.task_period) END || CASE WHEN r.execution_hold IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('executionHold',r.execution_hold) END
 $$;
 CREATE FUNCTION todo_v3.authorize(actor uuid,w uuid,d uuid,g bigint,writing boolean) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
@@ -1723,12 +1732,13 @@ BEGIN
   br:=(c->>'baseRevision')::bigint;
   IF typ='task.patch' THEN
    p:=c->'patch';
-   IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','patch']) OR jsonb_typeof(p) IS DISTINCT FROM 'object' OR p='{}'::jsonb OR EXISTS(SELECT 1 FROM jsonb_object_keys(p) k WHERE k NOT IN('title','notes','priority','start','deadline','durationMinutes','points','manualProgress','taskPeriod')) THEN RAISE EXCEPTION 'invalid task patch' USING ERRCODE='22023';END IF;
+   IF NOT todo_v3.exact(c,ARRAY['type','id','baseRevision','patch']) OR jsonb_typeof(p) IS DISTINCT FROM 'object' OR p='{}'::jsonb OR EXISTS(SELECT 1 FROM jsonb_object_keys(p) k WHERE k NOT IN('title','notes','priority','start','deadline','durationMinutes','points','manualProgress','taskPeriod','executionHold')) THEN RAISE EXCEPTION 'invalid task patch' USING ERRCODE='22023';END IF;
    IF p?'title' THEN PERFORM todo_v3.wire_text(p->'title',1000,true);END IF;
    IF p?'notes' THEN PERFORM todo_v3.wire_text(p->'notes',100000,false);END IF;
    IF p?'priority' THEN PERFORM todo_v3.wire_int(p->'priority',0,3);END IF;
    IF p?'points' THEN PERFORM todo_v3.wire_int(p->'points',-99999,99999);END IF;
    IF p?'manualProgress' AND p->'manualProgress'<>'null'::jsonb THEN PERFORM todo_v3.wire_int(p->'manualProgress',0,100);END IF;
+   IF p?'executionHold' AND p->'executionHold'<>'null'::jsonb AND NOT coalesce(todo_v3.valid_execution_hold(p->'executionHold'),false) THEN RAISE EXCEPTION 'invalid execution hold' USING ERRCODE='22023';END IF;
    IF p?'taskPeriod' AND p->'taskPeriod'<>'null'::jsonb AND NOT coalesce(todo_v3.valid_execution_period(p->'taskPeriod'),false) THEN RAISE EXCEPTION 'invalid execution period' USING ERRCODE='22023';END IF;
    IF p?'durationMinutes' THEN PERFORM todo_v3.wire_int(p->'durationMinutes',1,10080);END IF;
    IF (p?'start' AND NOT coalesce(todo_v3.valid_temporal(p->'start'),false)) OR (p?'deadline' AND NOT coalesce(todo_v3.valid_temporal(p->'deadline'),false)) THEN RAISE EXCEPTION 'invalid task patch time' USING ERRCODE='22023';END IF;
@@ -1756,13 +1766,13 @@ BEGIN
   ELSIF typ='task.edit' AND r.revision>br AND ((p?'title' AND r.title_rev>br) OR (p?'notes' AND r.notes_rev>br) OR (p?'priority' AND r.priority_rev>br)) THEN status:='conflict';reason:='field-conflict';
   ELSIF (typ IN('task.patch','task.edit','task.undoEdit','task.organize','task.schedule') AND r.status='deleted') OR (typ='task.complete' AND r.status='deleted') OR (typ='task.restore' AND r.status<>'deleted') OR (typ='task.reopen' AND r.status='deleted') THEN status:='conflict';reason:='lifecycle-conflict';
   ELSIF r.plan->'locked'='true'::jsonb AND ((typ='task.patch' AND p?'start' AND p->'start' IS DISTINCT FROM r.start_value) OR (typ='task.schedule' AND c->'start' IS DISTINCT FROM r.start_value)) THEN status:='conflict';reason:='plan-locked';
-  ELSIF typ='task.patch' AND (p?'manualProgress' OR p?'taskPeriod') AND r.status<>'pending' THEN status:='conflict';reason:='lifecycle-conflict';
+  ELSIF typ='task.patch' AND (p?'manualProgress' OR p?'taskPeriod' OR p?'executionHold') AND r.status<>'pending' THEN status:='conflict';reason:='lifecycle-conflict';
   ELSE
    now_at:=greatest(now_at,r.updated_at);
    IF typ='task.patch' THEN
     -- Strict revision CAS for every included attribute. A single UPDATE,
     -- one revision and one commit; JSON null explicitly clears a time.
-    IF (coalesce(p->>'title',r.title),coalesce(p->>'notes',r.notes),coalesce((p->>'priority')::smallint,r.priority),coalesce(p->'start',r.start_value),coalesce(p->'deadline',r.deadline_value),coalesce((p->>'durationMinutes')::integer,r.duration_minutes),coalesce((p->>'points')::integer,r.points),CASE WHEN p?'manualProgress' THEN (p->>'manualProgress')::integer ELSE r.manual_progress END,CASE WHEN p?'taskPeriod' THEN nullif(p->'taskPeriod','null'::jsonb) ELSE r.task_period END) IS DISTINCT FROM (r.title,r.notes,r.priority,r.start_value,r.deadline_value,r.duration_minutes,r.points,r.manual_progress,r.task_period) THEN
+    IF (coalesce(p->>'title',r.title),coalesce(p->>'notes',r.notes),coalesce((p->>'priority')::smallint,r.priority),coalesce(p->'start',r.start_value),coalesce(p->'deadline',r.deadline_value),coalesce((p->>'durationMinutes')::integer,r.duration_minutes),coalesce((p->>'points')::integer,r.points),CASE WHEN p?'manualProgress' THEN (p->>'manualProgress')::integer ELSE r.manual_progress END,CASE WHEN p?'taskPeriod' THEN nullif(p->'taskPeriod','null'::jsonb) ELSE r.task_period END,CASE WHEN p?'executionHold' THEN nullif(p->'executionHold','null'::jsonb) ELSE r.execution_hold END) IS DISTINCT FROM (r.title,r.notes,r.priority,r.start_value,r.deadline_value,r.duration_minutes,r.points,r.manual_progress,r.task_period,r.execution_hold) THEN
      UPDATE todo_v3.tasks SET
       title_rev=CASE WHEN p?'title' AND p->>'title' IS DISTINCT FROM r.title THEN revision+1 ELSE title_rev END,
       notes_rev=CASE WHEN p?'notes' AND p->>'notes' IS DISTINCT FROM r.notes THEN revision+1 ELSE notes_rev END,
@@ -1770,6 +1780,7 @@ BEGIN
       title=coalesce(p->>'title',r.title),notes=coalesce(p->>'notes',r.notes),priority=coalesce((p->>'priority')::smallint,r.priority),
       start_value=coalesce(p->'start',r.start_value),deadline_value=coalesce(p->'deadline',r.deadline_value),duration_minutes=coalesce((p->>'durationMinutes')::integer,r.duration_minutes),points=coalesce((p->>'points')::integer,r.points),
       manual_progress=CASE WHEN p?'manualProgress' THEN (p->>'manualProgress')::integer ELSE r.manual_progress END,
+      execution_hold=CASE WHEN p?'executionHold' THEN nullif(p->'executionHold','null'::jsonb) ELSE r.execution_hold END,
       task_period=CASE WHEN p?'taskPeriod' THEN nullif(p->'taskPeriod','null'::jsonb) ELSE r.task_period END,
       revision=revision+1,updated_at=now_at WHERE workspace_id=w AND id=target RETURNING * INTO r;change:=todo_v3.task_json(r);
     END IF;

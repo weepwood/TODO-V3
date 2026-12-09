@@ -246,10 +246,11 @@ export function decide(command:Command,space:WorkspaceId,lookup:Lookup,at:string
  switch(c.type){
  case 'task.patch':{
   if(row.plan?.locked&&c.patch.start!==undefined&&canonical(c.patch.start)!==canonical(row.start))return conflict('plan-locked');
-  const {manualProgress,taskPeriod,...fields}=c.patch;
-  if((manualProgress!==undefined||taskPeriod!==undefined)&&row.status!=='pending')return conflict('lifecycle-conflict');
-  if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress)&&(taskPeriod===undefined||canonical(row.taskPeriod??null)===canonical(taskPeriod)))return accepted();
+  const {manualProgress,taskPeriod,executionHold,...fields}=c.patch;
+  if((manualProgress!==undefined||taskPeriod!==undefined||executionHold!==undefined)&&row.status!=='pending')return conflict('lifecycle-conflict');
+  if(Object.entries(fields).every(([k,v])=>canonical(row[k as keyof TaskRow])===canonical(v))&&(manualProgress===undefined||(row.manualProgress??null)===manualProgress)&&(taskPeriod===undefined||canonical(row.taskPeriod??null)===canonical(taskPeriod))&&(executionHold===undefined||canonical(row.executionHold??null)===canonical(executionHold)))return accepted();
   Object.assign(n,fields);
+  if(executionHold===null)delete n.executionHold;else if(executionHold!==undefined)n.executionHold=structuredClone(executionHold);
   if(taskPeriod===null)delete n.taskPeriod;else if(taskPeriod!==undefined)n.taskPeriod=structuredClone(taskPeriod);
   if(manualProgress===null)delete n.manualProgress;else if(manualProgress!==undefined)n.manualProgress=manualProgress;
   break;

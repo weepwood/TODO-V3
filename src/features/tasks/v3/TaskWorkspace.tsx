@@ -3,6 +3,8 @@ import {V3Select as SharedSelect,V3Option as Option} from '../../../components/T
 import {deferredWorkspace} from './deferred-workspace.ts';
 import {WorkspaceLoadBoundary} from './WorkspaceLoadBoundary.tsx';
 import {WorkspaceState} from './WorkspaceState.tsx';
+import {TaskExecutionHold} from './TaskExecutionHold.tsx';
+import {NextActionPanel} from './NextActionPanel.tsx';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {TaskDetail,TaskPriorityProperty,TaskDateTimeProperties,TaskDeadlineProperty,TaskDurationProperty,TaskPointsProperty,TaskAdvancedPlan,TaskListProperty,TaskProgressProperty,TaskStatusProperty} from '../TaskDetail.jsx';
 import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
@@ -43,7 +45,7 @@ import {useTaskListMotion} from '../../../components/useTaskListMotion.js';
 import {TaskRow as OriginalTaskRow} from '../TaskRow.jsx';
 import {desktopSelection} from '../../../core/task-list-interaction.js';
 import {defaults as shortcutDefaults,shortcutAction} from '../../../core/shortcuts.js';
-import {rowPresentation,rowScheduleCommand,canScheduleRow,canReorderRows,rowReorderCommand,canDragSectionRows,sectionDropCommand} from './row-presentation.ts';
+import {rowPresentation,rowScheduleCommand,scheduleUndoReceipt,undoRowSchedule,canScheduleRow,canReorderRows,rowReorderCommand,canDragSectionRows,sectionDropCommand} from './row-presentation.ts';
 import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
 import {TaskReview} from '../../workspaces/TaskReview.jsx';
 const WorkflowWorkspaceLoad=deferredWorkspace(()=>import('./WorkflowWorkspace.tsx').then(m=>({default:m.WorkflowWorkspace}))),WorkflowWorkspace=WorkflowWorkspaceLoad.Component;
@@ -280,6 +282,7 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
    <PropertyGrid>
     <OriginalProgress task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable locked={blocked} onChange={(value,expected)=>{if(!blocked&&(progress??undefined)===expected)setProgress(value??null)}}/>
     <OriginalStatus status={task.status==='deleted'?'trash':task.status==='completed'?'completed':task.stage??'todo'} selected={effectiveStatus(task,detail.list)} options={statusOptions(detail.list)} locked={task.status!=='pending'} disabled={blocked||unsaved} onChange={value=>{if(!blocked&&!unsaved)void run(()=>execute({type:'task.stage',id:task.id,baseRevision:task.revision,listRevision:detail.list.revision,value}))}}/>
+    <TaskExecutionHold app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run}/>
    </PropertyGrid>
    <TaskGroupEditor app={app} task={task} version={detail.viewVersion} visible={density('organization')==='full'} disabled={blocked||unsaved} run={run} onCatalog={onGroupCatalog}/>
    {(task.occurrence||detail.blockers.length>0)&&<div className="v3-form">
@@ -372,6 +375,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const lastPublished=useRef<{app:V3Application;key:string}|null>(null),readEpoch=useRef(0);
  const viewChanging=!!snapshot&&(canonical(query)!==canonical(requestedQuery)||canonical(tokens)!==canonical(requestedTokens));
  const reading=loading||(published?.app!==app||requestKey!==published.key)&&!readError;
+ const [scheduleUndo,setScheduleUndo]=useState<{app:V3Application;receipt:ReturnType<typeof scheduleUndoReceipt>}|null>(null);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<HistoryRows>([]),[historyAfter,setHistoryAfter]=useState<Cursor>();
  const [conflictOpen,setConflictOpen]=useState(false),[conflicts,setConflicts]=useState<Awaited<ReturnType<V3Application['conflicts']>>>([]);
  const [smartCreateRequested,setSmartCreateRequested]=useState(false);
@@ -611,6 +615,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const filtered=query?.kind==='search'||!!(query?.kind==='browse'&&(query.text||query.priority!==null||query.tagId!==null||query.listId!==null));
  const searchTasks=(e:FormEvent)=>{e.preventDefault();if(trash)return;if(query?.kind==='search'){choose({kind:'search',text:search});return}const base=query?.kind==='browse'?query:browseQuery('all','',query?.kind==='list'?query.listId:null);choose({...base,text:search,priority})};
  const execute=(c:Command)=>{if(!snapshot||viewChanging||readError)throw Error('view-changed');return app.executeFromView(c,snapshot.viewVersion)};
+ const scheduleFromRow=(task:TaskRow,day:string|null)=>{
+  if(busy||reading||readError||viewChanging||draftDirty.current||inlineId){setError('请先保存草稿或等待当前操作完成');return}
+  try{const command=rowScheduleCommand(task,day);if(command?.type==='task.schedule'){const receipt=scheduleUndoReceipt(task,command);void run(()=>execute(command),()=>{setScheduleUndo({app,receipt});setNotice('已调整计划日期')})}}catch(e){setError(message(e))}
+ };
+ const undoSchedule=()=>{
+  if(!snapshot||busy||reading||readError||viewChanging||draftDirty.current||inlineId||!scheduleUndo||scheduleUndo.app!==app){setError('请先保存草稿或等待当前操作完成');return}
+  const {receipt}=scheduleUndo;void run(async()=>{const detail=await app.taskDetail(receipt.before.id);if(!detail||detail.viewVersion!==snapshot.viewVersion)throw Error('view-changed');const command=undoRowSchedule(receipt,detail.task);if(command)await app.executeFromView(command,detail.viewVersion)},()=>{setScheduleUndo(null);setNotice('已恢复原计划日期')})
+ };
  const bulk=()=>{if(!activePage||!selectionValid||!selectedRows.length||draftDirty.current||inlineId||busy||reading||readError){setError('请先保存草稿并重新选择任务');return}void run(()=>app.executeFromView(completeSelected(selectedRows),activePage.viewVersion),()=>clearSelection())};
  const openBulkProperties=()=>{if(!activePage||busy||reading||readError||draftDirty.current||inlineId||!selectionValid||!selectedRows.length||selectedRows.length>50){setError('请先保存草稿并重新选择最多50项待办');return}setBulkDialog({tasks:[...selectedRows],version:activePage.viewVersion})};
  const applyBulkPriority=()=>{if(!activePage||!selectionValid||!selectedRows.length||selectedRows.length>50||draftDirty.current||inlineId||busy||reading||readError){setError('请先保存草稿并重新选择任务');return}void run(async()=>{const c=bulkPriority(selectedRows,batchPriority);if(c)await app.executeFromView(c,activePage.viewVersion)},()=>{clearSelection();setNotice('批量优先级已保存到本机')})};
@@ -780,6 +792,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
      <div className="v3-capture-preview-main" role="status" aria-live="polite">{literal?<span>将按原文创建，不提取日期或属性</span>:preview.error?<span className="task-warning">{preview.error}</span>:<><span className="v3-capture-preview-title">{preview.parsed.title}</span><span className="v3-capture-chips">{preview.parsed.date&&<span><CalendarDays size={13}/>{preview.parsed.date}{preview.parsed.time?' '+preview.parsed.time:''}</span>}{preview.parsed.priority>0&&<span><Flag size={13}/>{['','低优先级','中优先级','高优先级'][preview.parsed.priority]}</span>}{preview.parsed.points!==undefined&&<span><Gift size={13}/>{preview.parsed.points} 积分</span>}{preview.reminder&&<span>含默认提醒</span>}</span></>}</div>
      <button type="button" className="text-link" disabled={busy||reading} onClick={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}>{literal?'恢复识别':'保留原文'}</button>
     </div>}</>}
+    {snapshot&&query?.kind==='browse'&&query.view==='today'&&!filtered&&<NextActionPanel app={app} version={snapshot.viewVersion} day={query.day} zone={query.timeZone} disabled={busy||reading||!!readError||viewChanging||!!inlineId} onOpen={id=>open(id)} onRelease={task=>{if(draftDirty.current||inlineId){setError('请先保存或放弃任务草稿');return}void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{executionHold:null}}),()=>setNotice('已恢复执行'))}} undoTitle={scheduleUndo?.app===app?scheduleUndo.receipt.before.title:undefined} onUndo={undoSchedule} onSchedule={scheduleFromRow}/>}
     {sectionListId&&sectionError&&<p role="status">分组目录未完整读取：{sectionError}。跨分组拖拽暂不可用。</p>}
     {activePage&&!allLoaded&&<p className="v3-page-hint muted small">分页浏览 · 完整排序需加载全部任务</p>}
     {snapshot?.selectedSmart?.archived&&<p role="status">此智能清单已归档。</p>}
@@ -796,7 +809,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
      const list=snapshot?.rowLists.find(l=>l.id===t.listId),presentation=rowPresentation(t,localDay());
      const actionTags=[...new Map([...tags,...t.tagIds.flatMap(id=>{const tag=rowTagMap.get(id);return tag?[tag]:[]})].map(tag=>[tag.id,tag])).values()];
      const changeStatus=(value:string)=>{if(list)updateRow(t,{type:'task.stage',id:t.id,baseRevision:t.revision,listRevision:list.revision,value})};
-     const setSchedule=(date:string|null)=>{try{const command=rowScheduleCommand(t,date);if(command)updateRow(t,command)}catch(e){setError(message(e))}};
+     const setSchedule=(date:string|null)=>scheduleFromRow(t,date);
      return <SharedTaskRow key={t.id} task={presentation.task} lists={snapshot?.rowLists??[]} tags={actionTags} selected={selected===t.id} checked={checked.includes(t.id)}
       toggle={(range:boolean)=>toggleRow(t,range)} select={()=>open(t.id)} chooseRow={(e:RowSelectionEvent)=>chooseRow(t,e)} onHold={selectable?()=>{if(updateSelection([...checked,t.id]))selectionAnchor.current=t.id}:undefined}
       move={t.status==='pending'?()=>openRowDialog(t,'move'):undefined}
@@ -804,7 +817,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
       saveTemplate={t.status==='pending'&&snapshot?()=>{if(draftDirty.current||inlineId){setError('请先保存或放弃任务草稿');return}void run(()=>saveTaskTemplate(app,t,snapshot.viewVersion,newEntityId()),()=>setNotice('模板已保存到本机'))}:undefined}
       finish={()=>updateRow(t,{type:'task.complete',id:t.id,baseRevision:t.revision})} reopen={()=>updateRow(t,{type:'task.reopen',id:t.id,baseRevision:t.revision})}
       remove={()=>updateRow(t,{type:'task.delete',id:t.id,baseRevision:t.revision})} restore={()=>updateRow(t,{type:'task.restore',id:t.id,baseRevision:t.revision})}
-      today={localDay()} showCustomStatuses={!!list} onStatusChange={changeStatus} manual={canDrag} blockedTask={false} pinned={pins.includes(t.id)} togglePin={()=>pin(t.id)} conflict={false}
+      today={localDay()} showCustomStatuses={!!list} onStatusChange={changeStatus} manual={canDrag} blockedTask={t.status==='pending'&&!!snapshot?.rowBlocked[t.id]} pinned={pins.includes(t.id)} togglePin={()=>pin(t.id)} conflict={false}
       schedule={(date:string)=>setSchedule(date)} updateFields={(patch:{priority?:Priority;date?:string;stage?:string})=>{if(patch.priority!==undefined)updateRow(t,{type:'task.edit',id:t.id,baseRevision:t.revision,patch:{priority:patch.priority}});else if(patch.date==='')setSchedule(null);else if(patch.stage)changeStatus(patch.stage)}}
       toggleTag={(id:EntityId)=>{try{const command=organizeTask(t,{tagIds:t.tagIds.includes(id)?t.tagIds.filter(x=>x!==id):[...t.tagIds,id]});if(command)updateRow(t,command)}catch(e){setError(message(e))}}}
       compactLayout={compact} shortcuts={shortcuts} navigate={(key:string,range:boolean)=>navigateRow(t,key,range)} inlineEdit={inlineId===t.id}
@@ -818,7 +831,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {<Modal open={historyOpen} onClose={()=>setHistoryOpen(false)} title="操作历史" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><section className="v3-form" aria-label="操作历史">{history.map(h=><div className="v3-history-row" key={h.sequence}><span>{h.operation.command.type} · {h.outcome==='confirmed'?'已确认':'冲突'}</span><small>{h.at}</small>{h.outcome==='confirmed'&&h.beforeEdit&&<Button compact disabled={busy} onClick={()=>void run(()=>app.undoEdit(h.sequence))}><Undo2 size={14}/>撤销编辑</Button>}</div>)}<div className="v3-actions"><Button disabled={busy||historyAfter===undefined} onClick={()=>setHistoryAfter(undefined)}>首页</Button><Button disabled={busy||history.length<50} onClick={()=>setHistoryAfter(history.at(-1)?.sequence)}>下一页历史</Button></div></section></Modal>}
     {<Modal open={conflictOpen} onClose={()=>setConflictOpen(false)} title="冲突记录" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><section className="v3-form" aria-label="冲突记录">{conflicts.length===0&&<p className="muted">暂无已归档冲突</p>}{conflicts.map(c=><details key={c.operation.operationId}><summary>{c.operation.command.type} · {explain(c.receipt?.reason??c.blocked??'队列保留')}</summary><pre>{JSON.stringify(c.operation.command,null,2)}</pre><pre>{JSON.stringify(c.predicted,null,2)}</pre></details>)}</section></Modal>}
    </div>
-   <footer className="v3-statusbar" aria-label="同步状态"><span title={snapshot?'同步游标 '+snapshot.cursor:undefined}>{snapshot?'待同步 '+snapshot.pendingCount+' 项':'正在读取'}{snapshot?.rejection?' · 有冲突':''}{busy?' · 正在处理':viewChanging&&reading?' · 正在切换':readError?' · 读取失败':''}</span>{pendingModule?<span role="status" className="v3-status-notice">正在加载{pendingModule}</span>:detailPending?<span role="status" className="v3-status-notice">正在读取任务详情</span>:notice&&<span role="status" className="v3-status-notice">{notice}</span>}</footer>
+   <footer className="v3-statusbar" aria-label="同步状态"><span title={snapshot?'同步游标 '+snapshot.cursor:undefined}>{snapshot?'待同步 '+snapshot.pendingCount+' 项':'正在读取'}{snapshot?.rejection?' · 有冲突':''}{busy?' · 正在处理':viewChanging&&reading?' · 正在切换':readError?' · 读取失败':''}</span>{scheduleUndo?.app===app&&<button type="button" className="text-link" disabled={busy||reading||!!readError||viewChanging||!!inlineId} title={scheduleUndo.receipt.before.title} onClick={undoSchedule}>撤销改期</button>}{pendingModule?<span role="status" className="v3-status-notice">正在加载{pendingModule}</span>:detailPending?<span role="status" className="v3-status-notice">正在读取任务详情</span>:notice&&<span role="status" className="v3-status-notice">{notice}</span>}</footer>
   </>}>
   {palettePresent&&<CommandPalette open={palette} onClose={()=>setPalette(false)} onExited={()=>setPalettePresent(false)} entries={commands} storage={preferences} onSearchAll={searchAll} initialQuery={query?.kind==='search'?query.text:""} searchSource={paletteSource} searchVersion={reading||readError?undefined:snapshot?.viewVersion} onSelectHit={selectPaletteHit}/>}
   {searchViewPayload&&<Modal key={searchView.session} open={searchView.open} title="保存智能清单" className="entity-dialog" description="保存已应用的筛选条件，不保存搜索框中尚未执行的修改。" onClose={()=>{if(!busy)setSavedSearch(null)}} onCloseAutoFocus={undefined} onExited={searchView.onExited} onPresented={searchView.onPresented}><form onSubmit={e=>{e.preventDefault();submitSaveSearch()}}><label className="field"><span>名称</span><input aria-label="保存筛选名称" value={savedSearchName} maxLength={200} disabled={busy} onChange={e=>setSavedSearchName(e.target.value)}/></label>{snapshot?.viewVersion!==searchViewPayload.version&&<p role="alert">工作空间已变化，请重新打开。</p>}<div className="dialog-actions"><Button type="button" disabled={busy} onClick={()=>setSavedSearch(null)}>取消</Button><Button type="submit" variant="primary" disabled={busy||reading||!!readError||!savedSearchName.trim()||snapshot?.viewVersion!==searchViewPayload.version}>保存智能清单</Button></div></form></Modal>}

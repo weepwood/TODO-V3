@@ -76,7 +76,7 @@ function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
  counter(r.cursor,'cursor');
  if(r.status==='accepted')counter(r.entityRevision,'revision');else if(r.entityRevision!==null)throw Error('invalid rejection revision');
 }
-const observedFields=['title','notes','priority','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','points','manualProgress','taskPeriod','plan','stage','customStage','status','occurrence','completedAt','deletedAt'] as const;
+const observedFields=['title','notes','priority','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','points','manualProgress','taskPeriod','executionHold','plan','stage','customStage','status','occurrence','completedAt','deletedAt'] as const;
 type ObservedField=typeof observedFields[number]|'created';
 type ObservedActivity={cursor:Cursor;revision:EntityRow['revision'];at:string;fields:ObservedField[]};
 const observedPrefix=(id:EntityId)=>'observed-task:'+id+':';
@@ -1425,6 +1425,26 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const rows=page.rows.filter(r=>scope==='day'?day(r.start)===query.day:scope==='undated'?r.start===null:r.start===null||r.start.kind==='date'&&r.start.date===query.day);
   return {...page,rows};
  });
+ // One version-fenced page of pending tasks with authoritative dependency
+ // point reads, never infer readiness from missing rows in a UI page.
+ const dependencyBlockers=async(t:RecordTransaction,task:TaskRow,states:Map<EntityId,boolean>)=>{
+  const blockers:EntityId[]=[];
+  for(const id of task.dependsOn){
+   if(!states.has(id)){const row=await get<EntityRow>(t,key('view:',id));if(row!==undefined)validateRow(row,space);states.set(id,row?.kind==='task'&&row.status==='completed')}
+   if(!states.get(id))blockers.push(id);
+  }
+  return blockers;
+ };
+ const nextActionPage=(query:import('../../core/v3/task-query.ts').BrowseQuery,expected:Cursor,token:TaskPageToken|null=null)=>read(async t=>{
+  counter(expected,'cursor');
+  if(query.kind!=='browse'||query.view!=='all'||query.priority!==null||query.listId!==null||query.tagId!==null||query.text!=='')throw Error('invalid action query');
+  const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const page=await readTaskPage(t,query,50,token);if(page.status!=='ok')return page;
+  const states=new Map<EntityId,boolean>();
+  const facts=[];
+  for(const task of page.rows)facts.push({task,blockers:await dependencyBlockers(t,task,states)});
+  return {...page,facts};
+ });
  const focusTaskPicker=(query:import('../../core/v3/task-query.ts').BrowseQuery,selectedId:EntityId|null,token:TaskPageToken|null=null)=>read(async t=>{
   if(query.kind!=='browse'||query.view!=='all'||query.priority!==null||query.listId!==null||query.tagId!==null)throw Error('invalid focus task query');
   const page=await readTaskPage(t,query,50,token);
@@ -1462,11 +1482,13 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const sidebarSmart=smartPage.slice(0,50).map(r=>{if(r.kind!=='smart-list')throw Error('invalid smart list index');return r});
   const rowLists=new Map<EntityId,ListRow>(lists.map(r=>[r.id,r])),rowTags=new Map<EntityId,CatalogRow>(tags.filter((r):r is CatalogRow=>r.kind==='tag').map(r=>[r.id,r]));
   const rowSections=new Map<EntityId,CatalogRow>(),rowChecklist:Record<string,{total:number;done:number}|null>={};
+  const rowBlocked:Record<string,boolean>={},dependencyStates=new Map<EntityId,boolean>();
   let checklistBudget=1000;
   if(page?.status==='ok')for(const row of page.rows){
    if(!rowLists.has(row.listId)){const l=await get<EntityRow>(t,key('view:',row.listId));validateRow(l,space);if(l.kind!=='list')throw Error('invalid row list');rowLists.set(l.id,l)}
    if(row.sectionId&&!rowSections.has(row.sectionId)){const section=await get<EntityRow>(t,key('view:',row.sectionId));validateRow(section,space);if(section.kind!=='section'||section.listId!==row.listId)throw Error('invalid row section');rowSections.set(section.id,section)}
    for(const id of row.tagIds)if(!rowTags.has(id)){const tag=await get<EntityRow>(t,key('view:',id));validateRow(tag,space);if(tag.kind!=='tag')throw Error('invalid row tag');rowTags.set(id,tag)}
+   if(row.status==='pending')rowBlocked[row.id]=(await dependencyBlockers(t,row,dependencyStates)).length>0;
    // Bounded view-specific metadata; unknown is null, not a fabricated empty checklist.
    if(checklistBudget<=0){rowChecklist[row.id]=null;continue}
    const cap=Math.min(101,checklistBudget),children=await queryIndex(t,'view-child:'+row.id+':checklist:',cap);
@@ -1475,7 +1497,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    rowChecklist[row.id]=children.length===cap?null:{total:children.length,done};
   }
   const first=await firstPending(t,identity,m);
-  return {rowSections:[...rowSections.values()],sidebarSmart,sidebarSmartMore:smartPage.length>50,rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
+  return {rowSections:[...rowSections.values()],sidebarSmart,sidebarSmartMore:smartPage.length>50,rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,rowBlocked,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
  });
  // A single read transaction observes both streams and their fence. Each
  // stream advances by last examined identity, never by last matching row.
@@ -1954,7 +1976,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   for(const [k,raw] of page){
    if(!/^history:[0-9]{19}$/.test(k))throw Error('invalid history sequence');
    const h=readHistory(raw),c=h.operation.command,commands=c.type==='transaction.apply'?c.commands:[c];
-   const types=commands.filter(c=>c.id===id||c.type==='task.create'&&c.parent?.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type);
+   const types=commands.filter(c=>c.id===id||c.type==='task.create'&&c.parent?.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type==='task.patch'&&Object.hasOwn(c.patch,'executionHold')?'task.executionHold':c.type);
    if(types.length)items.push({sequence:counter(BigInt(k.slice(8)).toString(),'cursor'),at:h.at,outcome:h.outcome,types:[...new Set(types)]});
   }
   const observed=(await t.scan(observedPrefix(id),30)).map(([k,raw])=>{const r=readObserved(raw);if(k!==observedPrefix(id)+r.cursor.padStart(19,'0')||BigInt(r.cursor)>BigInt(m.cursor))throw Error('invalid observed task cursor');return r}).reverse();
@@ -2111,5 +2133,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

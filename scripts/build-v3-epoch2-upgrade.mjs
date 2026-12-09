@@ -4,9 +4,22 @@ export const upgradeSteps=[
  'device-management-upgrade.sql','task-patch-upgrade.sql','task-progress-upgrade.sql',
  'task-status-upgrade.sql','task-plan-upgrade.sql','task-plan-start-upgrade.sql',
  'task-period-child-upgrade.sql','checklist-lifecycle-upgrade.sql','checklist-window-upgrade.sql',
- 'period-inheritance-upgrade.sql','focus-clock-upgrade.sql','template-capture-upgrade.sql','focus-cycle-upgrade.sql','habit-lifecycle-upgrade.sql','habit-schedule-upgrade.sql','habit-reminder-upgrade.sql','focus-habit-upgrade.sql','habit-target-upgrade.sql','habit-journal-upgrade.sql','focus-queue-upgrade.sql','focus-habit-binding-upgrade.sql','focus-cycle-habit-upgrade.sql','focus-queue-budget-upgrade.sql','focus-queue-split-upgrade.sql','sync-epoch2-gateway.sql'
+ 'period-inheritance-upgrade.sql','focus-clock-upgrade.sql','template-capture-upgrade.sql','focus-cycle-upgrade.sql','habit-lifecycle-upgrade.sql','habit-schedule-upgrade.sql','habit-reminder-upgrade.sql','focus-habit-upgrade.sql','habit-target-upgrade.sql','habit-journal-upgrade.sql','focus-queue-upgrade.sql','focus-habit-binding-upgrade.sql','focus-cycle-habit-upgrade.sql','focus-queue-budget-upgrade.sql','focus-queue-split-upgrade.sql','task-execution-hold','sync-epoch2-gateway.sql'
 ];
+function executionHoldBody(){
+ const core=readFileSync(new URL('core.sql',root),'utf8');
+ const definition=(name,replace=false)=>{
+  const marker='CREATE FUNCTION todo_v3.'+name+'(',start=core.indexOf(marker),end=core.indexOf('$$;',start);
+  if(start<0||end<0||core.indexOf(marker,start+marker.length)!==-1)throw Error('unexpected canonical definition: '+name);
+  const sql=core.slice(start,end+3);
+  return replace?sql.replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION'):sql;
+ };
+ const column=core.split('\n').filter(line=>line.startsWith('ALTER TABLE todo_v3.tasks ADD COLUMN execution_hold '));
+ if(column.length!==1)throw Error('unexpected execution hold column');
+ return [definition('valid_execution_hold'),column[0],definition('task_json',true),definition('push',true)].join('\n');
+}
 function body(file){
+ if(file==='task-execution-hold')return executionHoldBody();
  const text=readFileSync(new URL(file,root),'utf8').replace(/\r\n/g,'\n').trim();
  const lines=text.split('\n'),begin=lines.indexOf('BEGIN;'),end=lines.lastIndexOf('COMMIT;');
  if(begin<0||end!==lines.length-1||lines.filter(s=>s==='BEGIN;'||s==='COMMIT;').length!==2||lines.slice(0,begin).some(s=>s.trim()&&!s.trim().startsWith('--'))||lines.some(s=>s.startsWith('\\')))throw Error('unexpected transaction boundary: '+file);

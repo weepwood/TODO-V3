@@ -1,8 +1,9 @@
+import {executionHoldLabel} from '../../../core/v3/next-action.ts';
 import {initialRanks} from '../../../core/v3/group-order.ts';
-import {transactionCommand,validateCommand} from '../../../core/v3/contracts.ts';
+import {transactionCommand,validateCommand,nextCounter} from '../../../core/v3/contracts.ts';
 import type {TaskRow,Command,ListRow,EntityId,CatalogRow,TransactionMember} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
-import {temporalLabel,scheduleTask,reorderList} from './task-intents.ts';
+import {temporalLabel,scheduleTask,reorderList,taskEditFingerprint} from './task-intents.ts';
 export function rowPresentation(row:TaskRow,today:string,now=Date.now()){
  const start=row.start,deadline=row.deadline;
  const date=start?.kind==='date'?start.date:start?.kind==='floating'?start.dateTime.slice(0,10):'';
@@ -10,7 +11,7 @@ export function rowPresentation(row:TaskRow,today:string,now=Date.now()){
  const startLabel=start&&(start.kind==='instant'||start.kind==='zoned')?temporalLabel(start):null;
  const overdue=deadline?.kind==='date'?deadline.date<today:deadline?.kind==='floating'?new Date(deadline.dateTime).getTime()<now:deadline?Date.parse(deadline.timestamp)<now:false;
  return {task:{id:row.id,title:row.title,listId:row.listId,priority:row.priority,status:row.status,stage:row.stage??'todo',customStage:row.customStage,deletedAt:row.deletedAt,completedAt:row.completedAt,tags:row.tagIds,date,time,duration:row.durationMinutes,points:row.points,manualProgress:row.manualProgress},
-  source:{startLabel,deadlineLabel:deadline?temporalLabel(deadline):null,deadlineOverdue:overdue,recurring:row.occurrence!==null,canSchedule:canScheduleRow(row)}};
+  source:{executionHoldLabel:executionHoldLabel(row,today),startLabel,deadlineLabel:deadline?temporalLabel(deadline):null,deadlineOverdue:overdue,recurring:row.occurrence!==null,canSchedule:canScheduleRow(row)}};
 }
 export function canScheduleRow(row:TaskRow){
  return row.status==='pending'&&row.occurrence===null&&!row.plan?.locked&&!row.plan?.segments.length&&(!row.start||row.start.kind==='date'||row.start.kind==='floating');
@@ -19,6 +20,18 @@ export function rowScheduleCommand(row:TaskRow,date:string|null):Command|null{
  if(!canScheduleRow(row))throw Error('请在详情中调整此任务的计划时间');
  const start:TemporalValue|null=date===null?null:row.start?.kind==='floating'?{kind:'floating',dateTime:date+'T'+row.start.dateTime.slice(11)}:{kind:'date',date};
  return scheduleTask(row,{start,deadline:row.deadline,durationMinutes:row.durationMinutes});
+}
+
+// Session-only compensating command. An intervening edit (even an
+// unrelated attribute) invalidates the receipt; never overwrite later data.
+export function scheduleUndoReceipt(row:TaskRow,command:Extract<Command,{type:'task.schedule'}>){
+ if(command.id!==row.id||command.baseRevision!==row.revision)throw Error('invalid schedule receipt');
+ const after={...row,start:command.start,deadline:command.deadline,durationMinutes:command.durationMinutes,revision:nextCounter(row.revision,'revision')};
+ return {before:structuredClone(row),after:taskEditFingerprint(after)};
+}
+export function undoRowSchedule(receipt:ReturnType<typeof scheduleUndoReceipt>,current:TaskRow):Command|null{
+ if(!canScheduleRow(current)||taskEditFingerprint(current)!==receipt.after)throw Error('任务已变化，不能安全撤销改期');
+ return scheduleTask(current,{start:receipt.before.start,deadline:receipt.before.deadline,durationMinutes:receipt.before.durationMinutes});
 }
 
 // A visible page is never a reorder snapshot unless the full unfiltered list
