@@ -25,13 +25,18 @@
 }
 :is(.v2,.v3-shell) .timeline{position:relative}
 :is(.v2,.v3-shell) .planner-gesture-capacity{position:absolute;top:0;inset-inline-end:0;z-index:5;pointer-events:none;max-width:85%;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--space-2);box-shadow:0 2px 8px #0001}
-.weekly-hours-row{display:grid;grid-template-columns:minmax(65px,1fr) minmax(0,1.4fr) minmax(0,1.4fr);align-items:center;gap:8px}
+.planning-preview-fields{display:grid;gap:var(--space-3);border:0;margin:0;padding:0;min-width:0}
+.planning-preview-fields>section{min-width:0}
+.planning-preview-fields>.workspace-actions{padding-block:0 var(--space-2);justify-content:flex-start}
+.planning-preview-fields>.workspace-actions>.compact-checkbox{min-width:0;overflow-wrap:anywhere}
+.planning-preview-fields .record-row>span,.planning-preview-fields .record-row>small{min-width:0;overflow-wrap:anywhere}
+.weekly-hours-row{display:grid;grid-template-columns:minmax(65px,1fr) minmax(0,1.4fr) minmax(0,1.4fr);align-items:center;gap:var(--space-2)}
 .weekly-hours-row>.compact-checkbox{white-space:nowrap}
 @media(max-width:520px){.weekly-hours-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.weekly-hours-row>.compact-checkbox{grid-column:1/-1}}
 .dialog.weekly-planner-dialog,.dialog.structured-dialog.weekly-planner-dialog{width:min(860px,calc(100vw - 32px));max-width:none}
-.weekly-planner-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+.weekly-planner-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:var(--space-4);align-items:start}
 .weekly-planner-grid>section{min-width:0}
-.weekly-planner-grid h3{margin:0 0 8px;font-size:var(--font-size-body,14px)}
+.weekly-planner-grid h3{margin:0 0 var(--space-2);font-size:var(--font-heading)}
 .weekly-planner-dialog .weekly-hours-list{max-height:none;overflow:visible}
 @media(max-width:700px){.weekly-planner-grid{grid-template-columns:minmax(0,1fr);gap:12px}.dialog.weekly-planner-dialog,.dialog.structured-dialog.weekly-planner-dialog{width:calc(100vw - 24px)}}
 .elapsed-day-timeline .time-block-layout{grid-template-columns:110px minmax(0,1fr)}

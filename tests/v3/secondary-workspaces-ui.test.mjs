@@ -41,6 +41,8 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const smartPlan=p.getByRole('dialog',{name:'智能时间安排',exact:true}),week=p.getByRole('dialog',{name:'工作周与多日重排',exact:true});
  await smartPlan.getByRole('combobox',{name:'安排范围',exact:true}).click();await p.getByRole('option',{name:'3 日',exact:true}).click();
  await smartPlan.getByRole('region',{name:'智能安排容量',exact:true}).locator('.record-row').first().waitFor().catch(async e=>{console.log('SMART_PREVIEW_DIAGNOSTIC',await smartPlan.innerText());throw e});
+ const verifyPreview=async locator=>{const before=await locator.evaluate(el=>{const h=el.querySelector('.dialog-head').getBoundingClientRect(),b=el.querySelector('.dialog-body'),f=el.querySelector('.dialog-actions').getBoundingClientRect(),r=el.getBoundingClientRect(),fields=el.querySelector('.planning-preview-fields');return {head:h.top,footer:f.top,bottom:f.bottom,dialogBottom:r.bottom,overflow:el.scrollHeight-el.clientHeight,bodyOverflow:b.scrollWidth-b.clientWidth,gap:parseFloat(getComputedStyle(fields).gap)}});assert.ok(before.overflow<=1&&before.bodyOverflow<=1&&before.bottom<=before.dialogBottom&&before.gap===12,JSON.stringify(before));await locator.locator('.dialog-body').evaluate(el=>el.scrollTop=el.scrollHeight);const after=await locator.evaluate(el=>({head:el.querySelector('.dialog-head').getBoundingClientRect().top,footer:el.querySelector('.dialog-actions').getBoundingClientRect().top}));assert.ok(Math.abs(before.head-after.head)<1&&Math.abs(before.footer-after.footer)<1,JSON.stringify(after));await locator.locator('.dialog-body').evaluate(el=>el.scrollTop=0)};
+ await verifyPreview(smartPlan);
  const closing=p.locator('.professional-form-dialog[data-state=closed]');
  await smartPlan.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'attached'});
  assert.equal(await closing.evaluate(el=>el.inert),true);
@@ -58,6 +60,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await smartPlan.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'detached'});
  await weekButton.click();await week.getByRole('button',{name:'预览多日重排',exact:true}).waitFor();
  await week.locator('[aria-label="多日容量"] .record-row').first().waitFor();
+ await verifyPreview(week);
  const timeGeometry=await week.locator('.time-control').first().evaluate(el=>{const s=getComputedStyle(el),step=el.querySelector('.time-picker-trigger'),i=getComputedStyle(step);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
  assert.ok(Math.abs(timeGeometry.inner-Math.max(0,timeGeometry.outer-timeGeometry.inset))<=.5,JSON.stringify(timeGeometry));
 

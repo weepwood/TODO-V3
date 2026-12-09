@@ -32,20 +32,20 @@
  .dialog-head>.icon-button{width:var(--control-touch-height);height:var(--control-touch-height)}
 }
 
-/* Complex forms: retain title and commit controls while only the body scrolls. */
-.dialog.structured-dialog{display:flex;flex-direction:column;overflow:hidden;gap:var(--space-3);width:min(640px,calc(100vw - 24px));max-height:min(82dvh,calc(100dvh - 24px))}
-.dialog.structured-dialog>.dialog-head,.dialog.structured-dialog>.dialog-description{flex:none;margin:0}
-.dialog.structured-dialog>.dialog-body{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:0 3px 2px;scrollbar-gutter:stable;display:grid;align-content:start;gap:var(--space-2)}
-.dialog.structured-dialog>.dialog-body>.field{margin:0}
-.dialog.structured-dialog>.dialog-actions{flex:none;margin:0;padding-top:var(--space-3);border-top:var(--surface-border)}
-@media(max-width:600px){.dialog.structured-dialog{max-height:calc(100dvh - 24px);padding:var(--space-3)}.dialog.structured-dialog>.dialog-actions>button{flex:1;min-width:0;white-space:normal}.dialog.structured-dialog>.dialog-body{scrollbar-gutter:auto}}
-
-/* Native form remains the submission boundary; only the body scrolls.
-   Opt in explicitly so legacy dialog/sheet layout is not affected. */
-.dialog.form-layout-dialog{display:flex;flex-direction:column;overflow:hidden;gap:var(--space-3)}
-.dialog.form-layout-dialog>.dialog-head{flex:none;margin:0}
+/* Fixed header/actions, independently scrolling body. Structured previews
+   and native forms share the layout contract, not the submit mechanism. */
+.dialog:is(.structured-dialog,.form-layout-dialog){display:flex;flex-direction:column;overflow:hidden;gap:var(--space-3)}
+.dialog.structured-dialog{width:min(640px,calc(100vw - 24px));max-height:min(82dvh,calc(100dvh - 24px))}
+.dialog:is(.structured-dialog,.form-layout-dialog)>:is(.dialog-head,.dialog-description){flex:none;margin:0}
 .dialog.form-layout-dialog>form{display:flex;flex-direction:column;gap:var(--space-3);min-height:0;min-width:0;margin:0;padding:0;border:0}
-.form-layout-dialog>form>.dialog-body{display:grid;align-content:start;gap:var(--space-3);min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:2px;scrollbar-gutter:stable}
+:is(.structured-dialog,.form-layout-dialog>form)>.dialog-body{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:2px;scrollbar-gutter:stable;display:grid;align-content:start;gap:var(--space-3)}
+.structured-dialog>.dialog-body>.field{margin:0}
+:is(.structured-dialog,.form-layout-dialog>form)>.dialog-actions{flex:none;margin:0;padding-top:var(--space-2);border-top:var(--surface-border)}
+@media(max-width:600px){
+ .dialog:is(.structured-dialog,.form-layout-dialog){max-height:calc(100dvh - 24px);padding:var(--space-3)}
+ :is(.structured-dialog,.form-layout-dialog>form)>.dialog-body{scrollbar-gutter:auto}
+ :is(.structured-dialog,.form-layout-dialog>form)>.dialog-actions>button{flex:1;min-width:0;white-space:normal}
+}
 .form-layout-dialog .dialog-body .v3-form{display:grid;gap:var(--space-3);min-width:0}
 .form-layout-dialog .dialog-body label{display:grid;gap:var(--space-1);min-width:0;font-size:var(--font-body);line-height:1.4;overflow-wrap:anywhere}
 .form-layout-dialog .dialog-body label:has(>input[type=checkbox]),.form-layout-dialog .dialog-body label:has(>input[type=radio]){display:flex;align-items:center;gap:var(--space-2)}
@@ -55,9 +55,7 @@
 .form-layout-dialog .dialog-body :is(small,p){margin:0;line-height:1.5;overflow-wrap:anywhere}
 .form-layout-dialog .dialog-body fieldset{min-width:0;border:var(--surface-border);border-radius:var(--radius-control);padding:var(--space-2);display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .form-layout-dialog .dialog-body legend{max-width:100%;overflow-wrap:anywhere}
-.form-layout-dialog>form>.dialog-actions{flex:none;margin:0;padding-top:var(--space-2);border-top:var(--surface-border)}
 @media(max-width:860px),(pointer:coarse){.form-layout-dialog .dialog-body :is(input:not([type=checkbox]):not([type=radio]),textarea){min-height:var(--control-touch-height);font-size:16px}.form-layout-dialog .dialog-body label:has(>input[type=checkbox]),.form-layout-dialog .dialog-body label:has(>input[type=radio]){min-height:var(--control-touch-height)}}
-@media(max-width:600px){.dialog.form-layout-dialog{padding:var(--space-3)}.form-layout-dialog>form>.dialog-body{scrollbar-gutter:auto}.form-layout-dialog>form>.dialog-actions>button{flex:1;min-width:0;white-space:normal}}
 
 /* Exiting portals must not capture a new pointer during dialog handoff. */
 .overlay[data-state=closed],.dialog[data-state=closed]{pointer-events:none!important}

@@ -37,7 +37,7 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
   try{if(await run(()=>app.executeSmartPlanning(model.query,model.placements,selected,model.viewVersion)))onClose();else setRetry(n=>n+1)}finally{setSaving(false)}
  };
  return <Modal open={open} title="智能时间安排" description="按截止期限、优先级安排未定时任务，避开完整本机日程。只安排选定清单的候选，但容量包含所有清单。剩余专注按已完成会话扣减；不自动移动锁定、重复或有关联的任务。未拉取的远端变化不在此预览中。" className="professional-form-dialog" onClose={()=>{if(open&&!saving&&!busy)onClose()}} onExited={onExited} onCloseAutoFocus={undefined} onPresented={onPresented}>
-  <fieldset disabled={!open||saving||busy} style={{border:0,margin:0,padding:0,minWidth:0}}>
+  <fieldset disabled={!open||saving||busy} className="planning-preview-fields">
    <div className="workspace-actions">
     <Select aria-label="安排范围" value={String(days)} onValueChange={(v:string)=>setDays(Number(v) as 1|3|7)}>{[1,3,7].map(n=><Option key={n} value={String(n)}>{n} 日</Option>)}</Select>
     <Select aria-label="规划预留余量" value={String(reserve)} onValueChange={(v:string)=>setReserve(Number(v))}>{[0,10,20,30,40,50].map(n=><Option key={n} value={String(n)}>预留 {n}% 空闲时间</Option>)}</Select>
