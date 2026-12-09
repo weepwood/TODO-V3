@@ -1,6 +1,5 @@
 /* Settings, goals and workflow editor. */
 /* Preferences are a category workspace, not one long settings document. */
-.v3-settings-dialog .settings-layout[data-category-mode=true] .settings-section[hidden]{display:none!important}
 .v3-settings-dialog .settings-layout[data-category-mode=true] .settings-section{margin:0;padding:0;border:0;min-height:0}
 .v3-settings-dialog .settings-section-heading{margin-bottom:20px}
 .v3-settings-dialog .settings-section-body>:is(.settings-group,.appearance-settings,.shortcut-settings){background:transparent;box-shadow:none;border:0;padding:0 0 18px;border-bottom:var(--surface-border);border-radius:0}

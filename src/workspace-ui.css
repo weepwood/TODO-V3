@@ -14,7 +14,6 @@
 :is(.v2,.v3-shell) .sidebar .nav-row{border-radius:7px}
 :is(.v2,.v3-shell) .task-content .heading{border-bottom-color:var(--line)}
 :is(.v2,.v3-shell) .task-group .list-caption{font-weight:600;letter-spacing:.01em}
-:is(.v2,.v3-shell) .detail-group .detail-kicker{color:var(--text);font-size:13px}
 :is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
 :is(.v2,.v3-shell) .task-row:hover .task-more,:is(.v2,.v3-shell) .task-row:focus-within .task-more{opacity:1}
 @media(max-width:860px){

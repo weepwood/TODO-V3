@@ -12,7 +12,6 @@
 :is(.v2,.v3-shell) .task-body span{font-weight:500}
 :is(.v2,.v3-shell) .task-more{flex:none}
 :is(.v2,.v3-shell) .detail-title textarea{font-weight:600;line-height:1.5}
-:is(.v2,.v3-shell) .detail-group .detail-kicker{font-weight:600}
 :is(.v2,.v3-shell) .detail-content .field>span{white-space:normal;overflow-wrap:anywhere}
 :is(.v2,.v3-shell) .bulk-bar{gap:12px}
 :is(.v2,.v3-shell) .task-row[data-dragging=true]{box-shadow:var(--shadow);z-index:5;position:relative;background:var(--bg)}

@@ -3,8 +3,6 @@
 :is(.v2,.v3-shell) :is(.secondary,.primary,.sort select,.bulk-bar select,.bulk-bar input,.calendar-info input,.planner-hours input){border-radius:var(--control-radius);min-height:var(--control-height)}
 :is(.v2,.v3-shell) .toolbar{gap:var(--control-gap);border-bottom:1px solid var(--line)}
 :is(.v2,.v3-shell) .heading .eyebrow{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:500}
-:is(.v2,.v3-shell) .task-shortcut-hint{display:flex;align-items:center;gap:13px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:8px 0 2px}
-:is(.v2,.v3-shell) .task-shortcut-hint kbd{font:inherit;padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text)}
 
 :is(.v2,.v3-shell) .task-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:5px}
 :is(.v2,.v3-shell) .list-caption{font-weight:600;letter-spacing:.01em}
@@ -15,7 +13,6 @@
 :is(.v2,.v3-shell) .calendar-wrap{container-type:inline-size}
 @container (min-width:800px){.calendar-workspace.with-agenda{grid-template-columns:minmax(0,1fr) minmax(185px,240px)}}
 @container (max-width:799px){.calendar-workspace.with-agenda{grid-template-columns:minmax(0,1fr)}.calendar-agenda{max-height:350px}}
-@media(pointer:coarse){:is(.v2,.v3-shell) .task-shortcut-hint{display:none}}
 .work-budget{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:14px;background:var(--panel)}
 .work-budget>div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}.work-budget>div span{color:var(--muted);font-variant-numeric:tabular-nums}.work-budget progress{width:100%;height:7px;accent-color:var(--accent);border:0;appearance:none;-webkit-appearance:none;background:var(--line);border-radius:999px;overflow:hidden}.work-budget p{margin:0;overflow-wrap:anywhere}
 .backlog-filter{display:grid;gap:6px;margin:8px 0 12px}.backlog-filter>select{min-width:0;width:100%;padding:7px 9px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:7px;font-size:12px}
@@ -76,15 +73,13 @@
 .column-empty{min-height:82px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;padding:12px;border:0;color:var(--muted);font-size:12px;text-align:center}
 .column-empty small{font-size:11px}
 .habits-view .empty,.focus-view .empty{padding:30px 16px;border:1px dashed var(--line);border-radius:9px;margin-top:12px}
-.stat-note{margin:6px 0 0}
 @media(prefers-reduced-motion:no-preference){:is(.v2,.v3-shell) .detail-exit{animation:detail-dismiss var(--motion-exit) ease-in both;pointer-events:none}@keyframes detail-dismiss{to{opacity:0;transform:translateX(8px)}}}
 
 /* Signed task points: color is supplementary to the explicit numeric sign. */
 .points-positive{color:#177b52}.points-negative{color:#b84450}
 [data-theme=dark] .points-positive,.dark .points-positive{color:#66d4a2}
 [data-theme=dark] .points-negative,.dark .points-negative{color:#ff9099}
-.task-points{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;padding:2px 5px;border:1px solid currentColor;border-radius:5px}
-.points-hint{margin:3px 0 8px}.bulk-points{display:flex;align-items:center;gap:3px}.bulk-points input{width:66px}
+.task-points{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;padding:2px 5px;border:1px solid currentColor;border-radius:5px}.bulk-points{display:flex;align-items:center;gap:3px}.bulk-points input{width:66px}
 .points-dashboard{display:grid;gap:12px;margin-bottom:16px}.points-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.points-header h2{font-size:17px;margin:0 0 4px}.points-header p{margin:0}.points-total{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}.points-total strong{font-size:24px;font-variant-numeric:tabular-nums}
 .points-dashboard .stat-grid,.points-dashboard .stat-card{margin:0}.points-legend{display:flex;gap:12px;align-items:center;font-size:11px;margin:6px 0 12px}.points-legend small{color:var(--muted)}
 .points-trend{display:flex;gap:3px;overflow-x:auto;padding-bottom:6px}.points-day{display:grid;grid-template-rows:58px 58px 18px;flex:1;min-width:15px;align-items:stretch;justify-items:stretch}.points-up,.points-down{display:flex;justify-content:center;min-width:0}.points-up{align-items:flex-end;border-bottom:1px solid var(--line)}.points-down{align-items:flex-start}.points-day i{display:block;width:min(22px,72%);border-radius:3px 3px 0 0;background:currentColor}.points-up i{color:#23875d}.points-down i{color:#c4525d;border-radius:0 0 3px 3px}.points-day small{text-align:center;font-size:9px;color:var(--muted);white-space:nowrap}

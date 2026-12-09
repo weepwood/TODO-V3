@@ -81,3 +81,7 @@ V3 日期、日期时间、时间、数字草稿、搜索、单选分段、操�
 ### 视觉密度与空间节奏
 
 卡片内边距使用 card-padding / card-compact-padding，卡片间距使用 card-gap，指标使用 metric-padding / metric-font。紧凑、标准、舒展由 tokens.css 赋值，窄屏采用受限的留白和指标字号；触控最小尺寸独立于密度。原生/Glisse 专属主题仍可通过明确的材质变体保留独有外观。侧栏图标槽 nav-icon-slot 与实际 glyph icon-control 分离；指标、菜单尾部采用 icon-caption，智能清单图标块使用 icon-tile / icon-tile-glyph。页面不再以固定行高覆盖共享 task-row-height，或重新规定 DateControl 内部尺寸。使用宽度约束适配上下文，不复制公共控件内部几何。
+
+### 历史选择器退役与语义可见性
+
+删除历史类名须先检查当前仓库全部源码引用、动态拼接、第三方渲染及共享旧入口；文本搜索缺失只作为候选，不能作为自动 purge 的充分依据。混合选择器仅删确认废弃的分支，保留有效分支和级联顺序。统计面板由 StatsView 声明 hidden，WorkspaceMetrics / PointsStats 接收可见性属性，面板不卸载，避免丢失筛选状态。共享 .stats > [hidden] 和 .settings-section[hidden] 仅为语义隐藏提供必要的 display 防护。保留 reduced-motion、打印隔离、退场隔离、第三方兼容等明确用途的 important；不以消灭 important 数量为目标。

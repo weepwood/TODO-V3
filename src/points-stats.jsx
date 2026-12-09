@@ -6,7 +6,7 @@ import {cumulativePoints} from './core/points-program.js';
 import {ChartNoAxesColumn,Search} from 'lucide-react';
 import {PointsProgram} from './points-rewards.jsx';
 function Tone({value}){return <span className={value>0?'points-positive':value<0?'points-negative':'muted'}>{signedPoints(value)}</span>}
-export function PointsStats({tasks,lists,days,today,list,data,edit,blocked,source=null}){
+export function PointsStats({tasks,lists,days,today,list,data,edit,blocked,source=null,hidden=false}){
  const [page,setPage]=useState(0),[kind,setKind]=useState('all'),[query,setQuery]=useState(''),[selectedDay,setSelectedDay]=useState('');
  const stats=useMemo(()=>summarizePoints(tasks,{since:days[0],today,list}),[tasks,days[0],today,list]);
  const labels=useMemo(()=>new Map(lists.map(l=>[l.id,l.name])),[lists]);
@@ -16,7 +16,7 @@ export function PointsStats({tasks,lists,days,today,list,data,edit,blocked,sourc
  const max=Math.max(1,...Array.from(stats.daily.values(),x=>Math.max(x.positive,-x.negative)));
  const curve=cumulativePoints(stats,days);const lo=Math.min(0,...curve.map(p=>p.net)),hi=Math.max(0,...curve.map(p=>p.net)),span=Math.max(1,hi-lo);const left=Math.max(36,Math.max(String(lo).length,String(hi).length)*6+8),x=i=>left+i*(560-left)/(curve.length-1),y=n=>14+(hi-n)*112/span;const path=curve.map((p,i)=>(i?"L":"M")+x(i)+" "+y(p.net)).join(" ");
  useEffect(()=>{setSelectedDay('');setPage(0)},[days[0],today,list]);
- return <section className="points-dashboard" aria-label="积分统计">
+ return <section className="points-dashboard" aria-label="积分统计" hidden={hidden}>
  <header className="points-header"><div><h2 tabIndex={-1}>任务积分</h2><p className="muted small">按完成日期统计；撤销完成或删除任务将移除对应积分。</p></div><span className="points-total">累计净积分 <strong><Tone value={stats.total.net}/></strong></span></header>
  <div className="stat-grid points-metrics">{[['区间净积分',stats.period.net],['区间获得',stats.period.positive],['区间扣除',stats.period.negative]].map(([n,v])=><div key={n}><small>{n}</small><strong><Tone value={v}/></strong></div>)}<div><small>计分任务</small><strong>{stats.period.count}</strong></div></div>
  <div className="points-chart-grid"><section className="stat-card"><h3>每日积分趋势</h3><div className="points-legend"><span className="points-positive">● 获得</span><span className="points-negative">● 扣除</span><small>中线为 0</small></div>

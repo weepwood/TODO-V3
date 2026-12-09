@@ -8,6 +8,8 @@
 .settings-navigation button svg{flex:none}
 .settings-navigation button.active{background:var(--active);color:var(--accent-text);font-weight:600}
 .settings-sections{min-height:0;min-width:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:16px 24px 24px;outline-offset:-2px}
+/* Category sections stay mounted but never participate in layout when hidden. */
+.settings-section[hidden]{display:none!important}
 .settings-section{min-width:0;margin:0 0 var(--space-6);padding:0 0 var(--space-6);border-bottom:1px solid var(--line)}
 .settings-section:last-child{min-height:100%;margin:0;padding-bottom:0;border-bottom:0}
 .settings-section-heading{margin-bottom:var(--space-4)}

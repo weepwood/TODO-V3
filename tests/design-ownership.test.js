@@ -158,3 +158,23 @@ test('surface rhythm, metric scale and icon slots resolve through semantic token
  assert.doesNotMatch(read('features/tasks/v3/styles/task-shell.css'),/\.task-row\{[^}]*min-height:/);
  assert.doesNotMatch(business,/\.workspace-actions \.date-control>:is\(input,\.date-trigger\)/);
 });
+
+
+test('retired inspector and shortcut classes do not return as stylesheet branches',()=>{
+ const retired=['detail-kicker','task-shortcut-hint','stat-note','points-hint','detail-tags-notes','task-shortcuts','detail-field-grid','batch-capture-trigger','detail-facts','detail-summary-stack','detail-note-summary','property-edit-hint','timeline-caption','pomodoro-segment-labels','markdown-bullet','note-url','detail-section-head','calendar-display-settings','smart-select-item'];
+ const re=new RegExp('\\.(?:'+retired.join('|')+')(?![\\w-])');
+ const sheets=readdirSync(src,{recursive:true}).filter(f=>f.endsWith('.css'));
+ for(const file of sheets)assert.doesNotMatch(read(file),re,file);
+});
+
+test('statistic panel visibility is semantic, retains state and has a single hidden guard',()=>{
+ const stats=read('features/workspaces/StatsView.jsx'),analysis=read('features/tasks/v3/styles/analysis.css');
+ assert.match(stats,/const panelHidden=section=>!!source&&panel!==section/);
+ for(const panel of ['overview','activity','points'])assert.ok(stats.includes("hidden={panelHidden('"+panel+"')}"));
+ assert.doesNotMatch(analysis,/\[data-analysis-panel=/);
+ assert.match(read('features/workspaces/WorkspaceMetrics.jsx'),/hidden=\{hidden\}/);
+ assert.match(read('points-stats.jsx'),/hidden=\{hidden\}/);
+ assert.match(read('business-design.css'),/\.stats>\[hidden\]\{display:none!important\}/);
+ assert.match(read('components/settings-layout.css'),/\.settings-section\[hidden\]\{display:none!important\}/);
+ assert.doesNotMatch(read('features/tasks/v3/styles/settings-workflows.css'),/\.settings-section\[hidden\]/);
+});

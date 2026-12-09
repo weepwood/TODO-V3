@@ -28,7 +28,7 @@
  .v3-shell [data-workspace-module=board] .v3-planning-state:empty,.v3-shell [data-workspace-module=matrix] .v3-planning-state:empty{display:none}
  .v3-shell .v3-planning .calendar-productivity-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .v3-shell .v3-planning .calendar-productivity-controls>.v3-calendar-layer-options{grid-column:1/-1;grid-row:auto}
- .v3-shell .v3-planning .calendar-productivity-controls>.secondary,.v3-shell .v3-planning .calendar-productivity-controls>.calendar-display-settings{min-width:0;width:100%}
+ .v3-shell .v3-planning .calendar-productivity-controls>.secondary{min-width:0;width:100%}
 }
 
 /* FullCalendar 7: semantic table + our own hook classes, not v6 or

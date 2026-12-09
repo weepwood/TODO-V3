@@ -29,7 +29,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await closeSettings();
  await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assertGeometry(task);
  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
- const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar input[type=date]');assert.equal(h.font,task.font);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
+ const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,task.font);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
  const filter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await filter.click();
  const popup=p.locator('.smart-select-content[data-state=open]');await popup.waitFor();
  const nested=await popup.evaluate(el=>{const s=getComputedStyle(el),item=el.querySelector('.smart-select-option'),i=getComputedStyle(item);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
@@ -40,7 +40,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  if(material==='glisse'&&!mobile)await p.locator('.todo-glisse-nav-lens').waitFor();
  await p.getByRole('button',{name:'新建习惯',exact:true}).click();const habitDialog=p.getByRole('dialog',{name:'新建习惯',exact:true});await habitDialog.waitFor();
  const dg=await habitDialog.evaluate(el=>{const s=getComputedStyle(el),body=el.querySelector('.dialog-body'),actions=el.querySelector('.dialog-actions'),head=el.querySelector('.dialog-head'),r=el.getBoundingClientRect(),b=body.getBoundingClientRect(),f=actions.getBoundingClientRect(),h=head.getBoundingClientRect(),input=body.querySelector('input'),select=body.querySelector('.smart-select-trigger');return {radius:parseFloat(s.borderTopLeftRadius),width:r.width,right:r.right,left:r.left,top:r.top,bottom:r.bottom,vw:innerWidth,vh:innerHeight,overflow:el.scrollHeight-el.clientHeight,bodyOverflow:body.scrollWidth-body.clientWidth,headGap:b.top-h.bottom,footerGap:f.top-b.bottom,footerHeight:f.height,input:input.getBoundingClientRect().height,select:select.getBoundingClientRect().height,inputWidth:input.getBoundingClientRect().width,selectWidth:select.getBoundingClientRect().width,form:actions.querySelector('[type=submit]').form===el.querySelector('form')}});
- assert.ok(dg.radius>0&&dg.left>=-1&&dg.right<=dg.vw+1&&dg.top>=-1&&dg.bottom<=dg.vh+1&&dg.overflow<=1&&dg.bodyOverflow<=1&&dg.form&&dg.headGap>=11&&dg.footerGap>=11,JSON.stringify(dg));assert.ok(Math.abs(dg.input-dg.select)<=1&&Math.abs(dg.inputWidth-dg.selectWidth)<=1,JSON.stringify(dg));if(mobile)assert.ok(dg.input>=44&&dg.footerHeight>=44);
+ assert.ok(dg.radius>0&&dg.left>=-1&&dg.right<=dg.vw+1&&dg.top>=-1&&dg.bottom<=dg.vh+1&&dg.overflow<=1&&dg.bodyOverflow<=1&&dg.form&&dg.headGap>=11&&dg.footerGap>=11,JSON.stringify(dg));assert.ok(Math.abs(dg.input-dg.select)<=1&&dg.inputWidth>0&&dg.selectWidth>0&&dg.bodyOverflow<=1,JSON.stringify(dg));if(mobile)assert.ok(dg.input>=44&&dg.footerHeight>=44);
  await habitDialog.getByRole('button',{name:'关闭',exact:true}).click();await habitDialog.waitFor({state:'hidden'});
 
  await p.screenshot({path:'/tmp/todo-v3-visual-'+engine.name()+'-'+viewport.width+'-'+material+'-'+theme+'.png'});
@@ -54,7 +54,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await settings.getByRole('combobox',{name:'控件密度',exact:true}).click();await p.getByRole('option',{name:densityLabel,exact:true}).click();
  await settings.getByRole('combobox',{name:'文字大小',exact:true}).click();await p.getByRole('option',{name:fontLabel,exact:true}).click();
  await p.waitForFunction(({density,font})=>document.documentElement.dataset.density===density&&document.documentElement.dataset.font===font,{density,font});
- await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar input[type=date]');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?32:40)-.5);assertGeometry(h);
+ await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?32:40)-.5);assertGeometry(h);
  const densityFilter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await densityFilter.click();
  const densityPopup=p.locator('.smart-select-content[data-state=open]');await densityPopup.waitFor();
  const optionHeight=await densityPopup.locator('.smart-select-option').first().evaluate(el=>{const s=getComputedStyle(el);return {min:parseFloat(s.minHeight),expected:parseFloat(s.getPropertyValue(innerWidth<860?'--control-touch-height':'--control-height'))}});

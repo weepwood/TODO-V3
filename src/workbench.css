@@ -47,11 +47,8 @@
 :is(.v2,.v3-shell) .list-caption{padding:3px 0 6px;border-bottom:1px solid var(--line);font-size:12px}
 :is(.v2,.v3-shell) .details{width:350px;background:var(--bg)}
 :is(.v2,.v3-shell) .detail-title textarea{font-size:18px;font-weight:600;letter-spacing:-.2px;line-height:1.45}
-.detail-kicker{font-size:11px;color:var(--muted);padding:8px 0 10px;border-top:1px solid var(--line);font-weight:600}
 :is(.v2,.v3-shell) .detail-content .field>span{font-size:12px}
 :is(.v2,.v3-shell) .detail-content h3{font-size:12px;font-weight:650;margin:17px 0 8px}
-.detail-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.detail-section-head h3{margin:0!important}
 .note-mode,.note-format{display:flex;align-items:center;gap:3px}
 .note-mode{background:var(--panel);padding:3px;border-radius:6px}
 .note-mode button,.note-format button{display:inline-flex;align-items:center;gap:4px;padding:4px 6px;font-size:11px;color:var(--muted);border-radius:4px}
@@ -61,7 +58,6 @@
 .markdown-preview{min-height:90px;border:1px solid var(--line);border-radius:6px;margin-top:9px;padding:10px;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
 .markdown-preview h4{margin:5px 0;font-size:14px}
 .markdown-preview code{padding:2px 4px;background:var(--panel);border-radius:3px}
-.markdown-bullet{padding-left:8px}.note-url{color:var(--accent-text)}
 .detail-extra{border-top:1px solid var(--line);margin-top:18px}
 .detail-extra h3{display:flex;align-items:center;gap:5px}
 .detail-extra .record-row{font-size:12px;gap:8px}

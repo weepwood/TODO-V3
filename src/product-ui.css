@@ -8,9 +8,7 @@
 :is(.v2,.v3-shell) .task-content{scrollbar-gutter:stable}
 :is(.v2,.v3-shell) .view-toolbar{gap:8px}
 :is(.v2,.v3-shell) .detail-group:first-child{padding-top:4px}
-:is(.v2,.v3-shell) .detail-group .detail-kicker{border:0;padding:0;font-size:12px;font-weight:650;color:var(--text);margin-bottom:10px}
 :is(.v2,.v3-shell) .detail-content .field>:last-child{max-width:100%;min-width:0}
-:is(.v2,.v3-shell) .detail-content .detail-group .points-hint{padding:0 0 6px}
 @media(prefers-reduced-motion:no-preference){
  :is(.v2,.v3-shell) :is(.nav-row,.rail button,.icon-button,.primary,.secondary,.tag-chip),.smart-select-trigger,.settings-navigation button{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast),transform var(--ui-fast)}
  /* Sortable rows delegate transform transitions to dnd-kit; the pointer
@@ -48,14 +46,12 @@
  :is(.v2,.v3-shell).compact-mobile .task-check.p1::before{border-color:#4388d8}
  :is(.v2,.v3-shell).compact-mobile .task-check.p2::before{border-color:#d39531}
  :is(.v2,.v3-shell).compact-mobile .task-check.p3::before{border-color:#d45b5b}
- :is(.v2,.v3-shell).compact-mobile .task-shortcut-hint{display:none}
  :is(.v2,.v3-shell).compact-mobile .details{top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));max-width:none}
  :is(.v2,.v3-shell).compact-mobile .detail-header{min-height:58px;padding:0 12px;font-size:16px}
  :is(.v2,.v3-shell).compact-mobile .detail-header .icon-button{width:44px;height:44px}
  :root[data-density] :is(.v2,.v3-shell).compact-mobile .detail-content .field,:is(.v2,.v3-shell).compact-mobile .detail-content .field{grid-template-columns:minmax(85px,1fr) minmax(0,1.5fr);min-height:48px;font-size:14px;margin-bottom:10px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .field>:is(input,button){min-height:44px;font-size:15px}
  :is(.v2,.v3-shell).compact-mobile .detail-title textarea{font-size:19px}
- :is(.v2,.v3-shell).compact-mobile .detail-group .detail-kicker{font-size:14px}
  :is(.v2,.v3-shell).compact-mobile .detail-content :is(.secondary,.primary,.date-trigger){min-height:44px}
  :is(.v2,.v3-shell).compact-mobile .tag-chip{min-height:36px;font-size:13px}
 

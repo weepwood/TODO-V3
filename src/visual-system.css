@@ -4,7 +4,6 @@
 :is(.v2,.v3-shell) .toolbar .primary,:is(.v2,.v3-shell) .toolbar-add{border-radius:var(--radius-control);box-shadow:none}
 :is(.v2,.v3-shell) .task-content>.heading{border-bottom:0;margin-bottom:14px}
 :is(.v2,.v3-shell) .detail-group+.detail-group{border-top:1px solid var(--line)}
-:is(.v2,.v3-shell) .detail-content .detail-kicker{letter-spacing:.01em}
 .board-column,.habit-row,.focus-card,.calendar-agenda,.work-budget,.planner-overview{border-radius:var(--surface-radius);box-shadow:var(--surface-shadow)}
 .board-column{border-color:transparent;background:var(--panel)}
 .board-column h3{border-bottom:0;margin-bottom:8px;padding-bottom:0}

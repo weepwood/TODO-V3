@@ -11,12 +11,6 @@
 .v3-shell .v3-statistics-workspace .stats-toolbar{border:0;margin:0;padding:0;gap:8px}
 .v3-shell .v3-statistics-workspace .stats-jump{display:flex;flex-wrap:wrap;gap:4px}
 .v3-shell .v3-statistics-workspace .v3-analysis-tabs{display:flex;width:max-content;max-width:100%;--segment-surface:var(--surface-subtle);--segment-item-padding:14px;margin:var(--space-1) 0 var(--space-3)}
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>[data-analysis-section]:not([data-analysis-section=overview]),
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>.points-dashboard,
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=activity]>[data-analysis-section]:not([data-analysis-section=activity]),
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=activity]>:is(.stats-overview-metrics,.points-dashboard),
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=points]>[data-analysis-section],
-.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=points]>.stats-overview-metrics{display:none!important}
 .v3-shell .v3-statistics-workspace .stats-section-title{margin:0;font-size:15px}
 .v3-shell .v3-statistics-workspace .stat-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
 /* Shared metric-card layout; no density/font override per page. */

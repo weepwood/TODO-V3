@@ -52,11 +52,16 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await metricGeometry(stats.locator('.stats-overview-metrics'));await metric.evaluate((el,value)=>el.textContent=value,originalMetric);
     await check('overview');await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-overview-'+viewport.width+'.png'});
     await stats.locator('.v3-forecast-disclosure summary').click();await stats.getByRole('heading',{name:'效率趋势与时长参考',exact:true}).waitFor();await stats.locator('.v3-forecast-disclosure summary').click();
-    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();
+    const visibility=async expected=>{const items=await stats.locator('.stats').evaluate(el=>[...el.children].filter(n=>n.hasAttribute('data-analysis-section')||n.matches('.stats-overview-metrics,.points-dashboard')).map(n=>({panel:n.dataset.analysisSection||(n.matches('.points-dashboard')?'points':'overview'),hidden:n.hidden,display:getComputedStyle(n).display})));assert.ok(items.length>2);for(const item of items){assert.equal(item.hidden,item.panel!==expected,JSON.stringify(item));assert.equal(item.display==='none',item.panel!==expected,JSON.stringify(item))}};
+    await visibility('overview');
+    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();await visibility('activity');
     const heat=stats.getByRole('group',{name:'热力图指标',exact:true}).getByRole('button',{name:'专注时间',exact:true});await heat.click();
     await stats.locator('.activity-drill').waitFor();await check('activity');
-    await tabs.getByRole('button',{name:'任务积分',exact:true}).click();await stats.getByRole('region',{name:'积分兑换',exact:true}).waitFor();await check('points');
-    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();assert.equal(await heat.getAttribute('aria-pressed'),'true');
+    await tabs.getByRole('button',{name:'任务积分',exact:true}).click();await stats.getByRole('region',{name:'积分兑换',exact:true}).waitFor();await visibility('points');await check('points');
+    const pointsSearch=stats.getByRole('textbox',{name:'搜索积分明细',exact:true});await pointsSearch.fill('retained-filter');
+    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();assert.equal(await heat.getAttribute('aria-pressed'),'true');await visibility('activity');
+    await tabs.getByRole('button',{name:'任务积分',exact:true}).click();assert.equal(await pointsSearch.inputValue(),'retained-filter');await visibility('points');
+    await tabs.getByRole('button',{name:'活动分析',exact:true}).click();await visibility('activity');
     // A synthetic write invalidates the statistic without unmounting its filters.
     await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace;window.fixture.statsProbe={original,holds:[],node:document.querySelector('.stats')};app.statisticsWorkspace=async(...args)=>{const data=await original(...args);return new Promise((resolve,reject)=>window.fixture.statsProbe.holds.push({resolve:()=>resolve(data),reject:()=>reject(Error('synthetic stats read failure'))}))};const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Synthetic refresh',notes:'',priority:0})});
     await p.waitForFunction(()=>window.fixture.statsProbe.holds.length>0);
