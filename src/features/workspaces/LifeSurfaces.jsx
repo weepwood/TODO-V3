@@ -42,3 +42,11 @@ export function FocusTaskSelect({value,options,onChange,disabled=false,onSearchC
 export function HabitQuickAdd({name,onName,onSubmit,disabled=false,submitDisabled=false,children,after}){
  return <form className="quick-add" onSubmit={e=>{e.preventDefault();if(!disabled&&!submitDisabled)onSubmit()}}><Plus size={18}/><input aria-label="习惯名称" placeholder="添加每日习惯" value={name} maxLength={200} disabled={disabled} onChange={e=>onName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229))e.preventDefault()}}/>{children}<button type="submit" disabled={disabled||submitDisabled}>添加</button>{after}</form>;
 }
+
+export function FocusPage({source}){
+ return <section className="focus-view" aria-label={source.label||'专注'}>{source.heading}{source.notice}{source.toolbar}{source.card&&<FocusCard {...source.card}/>} {source.queue}{source.history}{source.footer}{source.settings}</section>;
+}
+
+export function HabitsPage({source}){
+ return <section className="habits-view" aria-label={source.label||'习惯'}>{source.heading}{source.notice}{source.metrics}{source.capture}{source.toolbar}{source.cards}{source.empty}{source.footer}{source.dialog}</section>;
+}

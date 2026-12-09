@@ -1059,6 +1059,7 @@ test('V3 local goal preferences are account-scoped and cannot read legacy task s
  a.setItem('todo-period-goals-v1','{}');assert.equal(b.getItem('todo-period-goals-v1'),null);
  assert.equal(values.has('todo-period-goals-v1'),false);
  a.setItem('todo-weekly-hours-v1','[]');assert.equal(a.getItem('todo-weekly-hours-v1'),'[]');assert.equal(b.getItem('todo-weekly-hours-v1'),null);assert.equal(values.has('todo-weekly-hours-v1'),false);
+ for(const key of ['todo-planner-preferences-v1','todo-work-hours-presets-v1']){a.setItem(key,'[]');assert.equal(a.getItem(key),'[]');assert.equal(b.getItem(key),null);assert.equal(values.has(key),false)}
  assert.throws(()=>a.getItem('todo-data-v2'),/unsupported UI preference/);
 });
 
@@ -1707,7 +1708,7 @@ test('calendar supplemental layers use actual completion, habit target and focus
  const archived={...series,id:id(9122),archived:true};
  const existing={...task,id:id(9123),title:'Existing occurrence',start:{kind:'date',date:'2026-12-06'},occurrence:{seriesId:series.id,day:'2026-12-06',ruleRevision:'1',mode:'fixed',previousId:null,completedOn:null}};
  const deleted={...existing,id:id(9124),start:{kind:'date',date:'2026-12-07'},status:'deleted',deletedAt:at,occurrence:{...existing.occurrence,day:'2026-12-07'}};
- const done={...task,status:'completed',completedAt:'2026-12-05T23:30:00.000Z',updatedAt:'2026-12-05T23:30:00.000Z'};
+ const done={...task,revision:'2',status:'completed',completedAt:'2026-12-05T23:30:00.000Z',updatedAt:'2026-12-05T23:30:00.000Z'};
  const habit={kind:'habit',id:id(9125),workspaceId:w,revision:'2',name:'Water',mode:'quantity',target:8,unit:'cup',archived:false};
  const checkin={kind:'checkin',id:id(9126),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:4,targetAtRecord:4,targetRevision:'1'};
  const focus={kind:'focus',id:id(9127),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2026-12-05T23:30:00.000Z',endedAt:'2026-12-05T23:32:30.000Z',status:'finished'};
@@ -1730,7 +1731,7 @@ test('calendar supplemental layers use actual completion, habit target and focus
 }));
 test('annual calendar does not label unread dense months as zero',()=>use(async repo=>{
  const rows=Array.from({length:1001},(_,i)=>({...task,id:id(92000+i),title:'Dense '+i,start:{kind:'date',date:'2026-06-15'}}));
- await repo.bootstrap({...initial,cursor:'1',rows:[list,...rows]});
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...rows]});
  const v=await repo.catalogVersion(),year=await repo.calendarYear({year:2026,today:'2026-01-01',zone:'UTC',listId:null,layers:['task']},v);
  assert.equal(year.status,'ok');assert.ok(year.unknownMonths.includes(6));assert.equal(Object.hasOwn(year.counts,'2026-06-15'),false);
  assert.ok(!year.unknownMonths.includes(12));

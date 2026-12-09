@@ -1,3 +1,4 @@
+import {CalendarFrame,CalendarSurface,CalendarPage} from './features/workspaces/CalendarSurface.jsx';
 import {CalendarAgendaHeader,CalendarAgendaRow} from './components/CalendarAgenda.jsx';
 import {CalendarGrid} from './components/CalendarGrid.jsx';
 import {CALENDAR_DISPLAY_KEY,CALENDAR_LAYER_COLORS,readCalendarDisplay,normalizeCalendarDisplay,applyCalendarDisplay,calendarLegendItems} from './core/calendar-display.js';
@@ -8,7 +9,6 @@ import {periodEvents} from './core/task-period.ts';
 import {CalendarYear} from './components/CalendarYear.jsx';
 import {calendarProjection,calendarEventMatches} from './core/calendar-projection.js';
 import {SmartSelect,SelectOption} from './components/SmartSelect.jsx';
-import './calendar-productivity.css';
 import {uniqueWallInstant} from './core/wall-time.ts';
 import {blockMinutes,expandPlanBlocks,planBlockSnapshot} from './core/plan-block.ts';
 import {eventColor} from './core/workspace-visual.js';
@@ -23,13 +23,9 @@ import {parseCalendar} from './ical-import.js';
 import {Plus} from 'lucide-react';
 import {Modal,Field} from './ui.jsx';
 const pending=d=>d.tasks.filter(t=>!t.deletedAt&&t.status==='pending');
-export function CalendarFrame({main,agenda,display}){
- return <div className={'calendar-workspace '+(agenda?'with-agenda':'')}><div className="calendar-main" data-calendar-density={display.density} data-calendar-title={display.titleMode} data-calendar-max-events={display.dayMaxEvents}>{main}</div>{agenda}</div>;
-}
-function CalendarSurface({children}){return <div className="calendar-wrap">{children}</div>}
+export {CalendarFrame};
 export default function CalendarView({source,...legacy}){
- if(source)return <CalendarSurface>{source.toolbar}<CalendarFrame main={source.main} agenda={source.agenda} display={source.display}/>{source.dialogs}</CalendarSurface>;
- return <LegacyCalendarView {...legacy}/>;
+ return source?<CalendarPage source={source}/>:<LegacyCalendarView {...legacy}/>;
 }
 function LegacyCalendarView({active=true,showTaskPeriods=false,compactLayout,data,patch,changeBlock,select,add,today,conflicts,update,feeds,planningDate,setPlanningDate,storage}){
  const [yearView,setYearView]=useState(false),[layers,setLayers]=useState(()=>readCalendarLayers(storage)),[filter,setFilter]=useState({kind:'all',listId:'',tagId:''});

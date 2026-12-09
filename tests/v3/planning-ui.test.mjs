@@ -433,7 +433,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
      assert.equal(data.pending,1);assert.deepEqual(data.task.deadline,{kind:'date',date:'2026-12-09'});assert.deepEqual(data.locked.plan,{minutes:30,segments:[],locked:true});
      if(target==='row')assert.ok(data.task.sortKey<data.locked.sortKey);
      await groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
-     const create=groupPage.getByRole('dialog',{name:'新建分组'});await create.getByLabel('分类名称').fill('New group');await create.getByRole('button',{name:'保存分类'}).click();
+     const create=groupPage.getByRole('dialog',{name:'新建分组'});await create.getByLabel('新分组名称').fill('New group');await create.getByRole('button',{name:'创建分组'}).click();
      await groupPage.getByRole('button',{name:'分组操作 New group',exact:true}).click();await groupPage.getByRole('menuitem',{name:'编辑分组',exact:true}).click();
      const rename=groupPage.getByRole('dialog',{name:'重命名分组'});await rename.getByLabel('分类名称').fill('Renamed group');await rename.getByRole('button',{name:'保存分类'}).click();
      await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor();

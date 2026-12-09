@@ -3,7 +3,7 @@ import {AGENDA_DRAG_TYPE,useAgendaPlacement} from './useAgendaPlacement.ts';
 import {readPlannerPreferences,plannerVisibleHours,writePlannerPreferences} from '../../../core/planner-preferences.js';
 import {PlannerHoursDialog} from './PlannerPreferences.tsx';
 import type {PlannerPreferences} from './PlannerPreferences.tsx';
-import {PlannerView,PlannerPanes} from '../../../views.jsx';
+import {PlannerPage,PlannerPanes} from '../../workspaces/PlannerSurface.jsx';
 import {PlanningAgenda} from './PlanningAgenda.tsx';
 import {useCompactLayout} from '../../../components/useCompactLayout.js';
 import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
@@ -35,7 +35,7 @@ import type {Run} from './TaskOrganization.tsx';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {planningNames} from './workspace-metadata.ts';
-const OriginalPlanner=PlannerView as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalPlanner=PlannerPage as unknown as ComponentType<{source:Record<string,unknown>}>;
 const SharedPanes=PlannerPanes as unknown as ComponentType<Record<string,unknown>>;
 const Metrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
 

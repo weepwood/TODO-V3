@@ -11,12 +11,11 @@ import {FocusQueueWorkspace} from './FocusQueueWorkspace.tsx';
 import {readFocusCycle} from './focus-preferences.ts';
 import {FocusCyclePreferences} from './FocusCyclePreferences.tsx';
 import {useFocusTaskBinding} from './FocusTaskBinding.tsx';
-import {FocusView,HabitsView} from '../../../views.jsx';
 import type {UiPreferences} from './ui-preferences.ts';
 import {useEffect,useState,useCallback} from 'react';
 import type {ComponentType} from 'react';
 import {Clock,Play,Pause,Square,RotateCcw,Plus} from 'lucide-react';
-import {FocusCard,FocusHistory,HabitCard,HabitDayButton,HabitQuantityProgress,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from '../../workspaces/LifeSurfaces.jsx';
+import {FocusPage,HabitsPage,FocusCard,FocusHistory,HabitCard,HabitDayButton,HabitQuantityProgress,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from '../../workspaces/LifeSurfaces.jsx';
 import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
 import {HabitLifecycleActions} from '../../../components/HabitLifecycle.jsx';
 import {HabitMonthGrid,HabitMonthNavigation} from '../../../components/HabitMonthGrid.jsx';
@@ -106,8 +105,8 @@ const habitLabels={active:'进行中',paused:'已暂停',archived:'已归档'} a
 
 const SharedPresets=FocusDurationPresets as unknown as ComponentType<{presets:number[];value:number;onSelect:(n:number)=>void;disabled:boolean}>;
 const SharedHabitFilter=HabitStatusFilter as unknown as ComponentType<{value:string;onValueChange:(v:string)=>void;disabled:boolean}>;
-const OriginalFocus=FocusView as unknown as ComponentType<{source:Record<string,unknown>}>;
-const OriginalHabits=HabitsView as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalFocus=FocusPage as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalHabits=HabitsPage as unknown as ComponentType<{source:Record<string,unknown>}>;
 const ModeSwitch=FocusModeSwitch as unknown as ComponentType<{value:string;options:{value:string;label:string}[];disabled:boolean;onChange:(v:string)=>void}>;
 const BoundTask=FocusTaskSelect as unknown as ComponentType<{value:string;options:{id:string;title:string}[];disabled:boolean;onChange:()=>void}>;
 const QuickHabit=HabitQuickAdd as unknown as ComponentType<{name:string;onName:(value:string)=>void;onSubmit:()=>void;disabled:boolean;submitDisabled:boolean}>;

@@ -82,7 +82,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await hours.getByRole('textbox',{name:'工作开始时间',exact:true}).fill('08:30');
  await hours.getByRole('textbox',{name:'工作结束时间',exact:true}).fill('17:30');
  // The error uses the reserved header slot instead of moving the controls.
- const hoursField=hours.locator('.field-stable').filter({has:hours.locator('input[aria-label="工作结束时间"]')});
+ const hoursField=hours.locator('.field-stable').filter({has:p.locator('input[aria-label="工作结束时间"]')});
  const endTime=hours.getByRole('textbox',{name:'工作结束时间',exact:true});
  const fieldGeometry=el=>{const r=el.getBoundingClientRect(),input=el.querySelector('input').getBoundingClientRect();return {height:r.height,inputTop:input.top-r.top}};
  const endBefore=await hoursField.evaluate(fieldGeometry);
@@ -223,7 +223,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await p.waitForFunction(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');return JSON.stringify(await app.listTasks(list.id)).includes('Fixture repeat')});
  await rule.getByRole('button',{name:'编辑规则 Fixture repeat',exact:true}).click();await rule.getByLabel('编辑规则标题').fill('Changed repeat');await rule.getByRole('button',{name:'保存重复规则',exact:true}).click();await series.getByRole('button',{name:'编辑规则 Changed repeat',exact:true}).waitFor();
  await open('业务模块','奖励');const reward=p.getByRole('region',{name:'奖励',exact:true});await reward.getByRole('button',{name:'新建奖励',exact:true}).click();const rewardForm=p.getByRole('dialog',{name:'新建奖励',exact:true});await rewardForm.getByLabel('业务名称').fill('Fixture reward');const rewardAmount=rewardForm.getByLabel('业务数量');
- const rewardField=rewardForm.locator('.field-stable').filter({has:rewardAmount});
+ const rewardField=rewardForm.locator('.field-stable').filter({has:p.getByLabel('业务数量')});
  const rewardBefore=await rewardField.evaluate(fieldGeometry);
  const beforeInvalidReward=await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount);
  await rewardAmount.fill('100000');

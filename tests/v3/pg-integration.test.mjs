@@ -1491,7 +1491,9 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await month.locator('[data-planning-event="event:'+event.id+'"]').first().click();
     await page.getByRole('dialog',{name:'编辑日历事件',exact:true}).getByLabel('编辑事件标题').fill('Unsaved event draft');
     assert.equal((await sendPlan(1,{type:'calendar.edit',id:event.id,baseRevision:event.revision,title:'Remote event',start:event.start,end:event.end,archived:false})).status,'accepted');
-    await syncUi();
+    // Real background synchronization while the modal owns focus. The
+    // backdrop intentionally makes the manual toolbar action inaccessible.
+    await page.evaluate(()=>window.ui.app.sync());
     await page.getByRole('dialog',{name:'编辑日历事件',exact:true}).getByRole('alert').filter({hasText:'事件已变化'}).waitFor();
     assert.equal(await page.getByRole('dialog',{name:'编辑日历事件',exact:true}).getByLabel('编辑事件标题').inputValue(),'Unsaved event draft');
     assert.ok(await page.getByRole('dialog',{name:'编辑日历事件',exact:true}).getByRole('button',{name:'保存事件标题',exact:true}).isDisabled());

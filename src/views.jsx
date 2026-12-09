@@ -1,5 +1,6 @@
+import {PlannerPanes,PlannerSurface,PlannerPage} from './features/workspaces/PlannerSurface.jsx';
 import {plannerVisibleHours} from './core/planner-preferences.js';
-import {FocusCard,FocusHistory,HabitCard,HabitDayButton,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from './features/workspaces/LifeSurfaces.jsx';
+import {FocusPage,HabitsPage,FocusCard,FocusHistory,HabitCard,HabitDayButton,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from './features/workspaces/LifeSurfaces.jsx';
 import {renderViewTaskCard as card} from './components/BoardView.jsx';
 import {AnimatedDetails} from './components/AnimatedDetails.jsx';
 import {useDisclosureMotion} from './components/useDisclosureMotion.js';
@@ -57,13 +58,9 @@ export const pending=d=>d.tasks.filter(t=>!t.deletedAt&&t.status==='pending');
 const timeText=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':');
 
 export {BoardView} from './components/BoardView.jsx';
-export function PlannerPanes({compactLayout,pane,onPane,timeline,backlog,timelineCount,backlogCount,gridRef}){
- return <>{compactLayout&&<Segmented as="nav" className="planner-pane-nav workspace-segment" label="规划工作区" options={[{value:'timeline',label:<>日程时间轴 {timelineCount!==undefined&&<small>{timelineCount}</small>}</>},{value:'backlog',label:<>待安排任务 {backlogCount!==undefined&&<small>{backlogCount}</small>}</>}]} value={pane} onValueChange={onPane}/>}
- <div className="planner-grid" ref={gridRef} data-mobile-pane={pane}><section className="timeline" hidden={compactLayout&&pane!=='timeline'}>{timeline}</section><section className="unscheduled" hidden={compactLayout&&pane!=='backlog'}>{backlog}</section></div></>;
-}
-function PlannerSurface({embedded,children,label}){return <section className={'planner'+(label?' v3-planning':'')} data-embedded={embedded||undefined} aria-label={label}>{children}</section>}
+export {PlannerPanes};
 export function PlannerView({source,...legacy}){
- if(source)return <PlannerSurface label={source.label}>{source.heading}{source.toolbar}{source.notice}{source.overview}{source.habits}{source.panes}{source.footer}{source.dialogs}</PlannerSurface>;
+ if(source)return <PlannerPage source={source}/>;
  return <LegacyPlannerView {...legacy}/>;
 }
 function LegacyPlannerView({embedded=false,blocked=false,compactLayout,data,select,patch,today,applyPlan,changeBlock,planningDate,setPlanningDate,openCalendar,preferencesStorage,update}){
@@ -138,8 +135,7 @@ function LegacyPlannerView({embedded=false,blocked=false,compactLayout,data,sele
 }
 // The original page owns the presentation; each host supplies its own data and command adapter.
 export function FocusView({source,...legacy}){
- if(!source)return <LegacyFocusView {...legacy}/>;
- return <section className="focus-view" aria-label={source.label||'专注'}>{source.heading}{source.notice}{source.toolbar}{source.card&&<FocusCard {...source.card}/>} {source.queue}{source.history}{source.footer}{source.settings}</section>;
+ return source?<FocusPage source={source}/>:<LegacyFocusView {...legacy}/>;
 }
 function LegacyFocusView({data,update,initialSetup,preferencesStorage}){
  const now=useFocusClock(data.timer);
@@ -162,8 +158,7 @@ function LegacyFocusView({data,update,initialSetup,preferencesStorage}){
  return <FocusView source={{toolbar:<div className="view-toolbar focus-settings workspace-actions"><span className="muted">今日已完成 {cycles} 个番茄钟 · 每 {config.cycles} 次长休息</span><button className="secondary compact" onClick={()=>setConfigOpen(true)}>周期设置</button></div>,card:card.props,queue:<FocusQueue data={data} update={update} today={todayFocus} storage={preferencesStorage} onBind={value=>{setTask(value);setMode('focus');setCustomOpen(false)}}/>,history:<FocusHistory groups={history} count={data.sessions.length} taskTitle={s=>taskTitles.get(s.taskId)||'自由专注'} description={s=>(s.mode==='stopwatch'?'正向计时':'番茄钟')+(linkedHabits.has(s.id)?' · '+linkedHabits.get(s.id).name+' +'+linkedHabits.get(s.id).amount+' 分钟':'')} action={s=><button className="text-link" onClick={()=>{if(confirm(linkedHabits.has(s.id)?'删除此专注记录并撤回对应习惯增量？':'删除此专注记录？'))update(d=>deleteFocusSession(d,s))}}>删除</button>}/>,settings:<Modal open={configOpen} onClose={()=>setConfigOpen(false)} title="专注周期设置">{[['focus','专注分钟'],['break','短休息分钟'],['longBreak','长休息分钟'],['cycles','长休息前的番茄钟数']].map(([key,label])=><Field key={key} label={label}><NumberField label={label} min={1} max={key==='cycles'?12:180} value={config[key]} onCommit={value=>update(d=>({...d,focusConfig:{...d.focusConfig,[key]:value}}))}/></Field>)}<label className="compact-checkbox"><CheckInput checked={config.autoContinue===true} onChange={e=>update(d=>({...d,focusConfig:{...d.focusConfig,autoContinue:e.target.checked}}))}/> 自动开始下一阶段</label><FocusRecordPreference config={config} update={update}/><PomodoroPreferences config={config} update={update}/><p className="muted small">长时间休眠或关闭后不会补记未实际进行的连续专注。</p><p className="muted small">周期设置用于下次启动或切换模式，不改变运行中的计时。</p><div className="dialog-actions"><button className="primary" onClick={()=>{if(!timer)setMinutes(mode==='break'?config.break:config.focus);setConfigOpen(false)}}>完成</button></div></Modal>}}/>;
 }
 export function HabitsView({source,...legacy}){
- if(!source)return <LegacyHabitsView {...legacy}/>;
- return <section className="habits-view" aria-label={source.label||'习惯'}>{source.heading}{source.notice}{source.metrics}{source.capture}{source.toolbar}{source.cards}{source.empty}{source.footer}{source.dialog}</section>;
+ return source?<HabitsPage source={source}/>:<LegacyHabitsView {...legacy}/>;
 }
 function LegacyHabitsView({data,update,today}){
  const [name,setName]=useState(''),[goal,setGoal]=useState(7),[kind,setKind]=useState('check'),[target,setTarget]=useState(30),[step,setStep]=useState(10),[unit,setUnit]=useState('分钟');
