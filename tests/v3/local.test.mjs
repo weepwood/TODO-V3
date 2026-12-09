@@ -528,6 +528,32 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   assert.equal((await repo.modulePage('habit','2026-12-05')).checkins[0].amount,0);
  }finally{store.destroy()}
 });
+test('planning agenda preserves bounded continuation and explicit placement semantics',async()=>{
+ const {agendaScheduleCommand}=await import('../../src/core/v3/plan-blocks.ts');
+ const store=sqliteFixture();try{
+  const repo=createV3Repository(store,scope),day='2026-12-09',zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dated={...task,id:id(710),title:'Date only',start:{kind:'date',date:day}};
+  const timed={...task,id:id(711),title:'Timed',start:{kind:'floating',dateTime:day+'T10:00'}};
+  const absent={...task,id:id(712),title:'Unscheduled',deadline:{kind:'date',date:'2026-12-11'}};
+  const others=Array.from({length:101},(_,i)=>({...task,id:id(1000+i),title:'Other date '+i,start:{kind:'date',date:'2026-12-10'},sortKey:(BigInt(i+1)*1000000n).toString(16).padStart(16,'0')}));
+  await repo.bootstrap({...initial,rows:[list,...others,dated,timed,absent]});
+  const query={kind:'browse',view:'all',day,timeZone:zone,text:'',priority:null,listId:null,tagId:null};
+  const first=await repo.planningAgenda(query,'all');
+  assert.equal(first.status,'ok');assert.equal(first.rows.length,0);assert.ok(first.next);
+  const second=await repo.planningAgenda(query,'all',first.next);
+  assert.deepEqual(new Set(second.rows.map(r=>r.id)),new Set([dated.id,absent.id]));assert.equal(second.viewVersion,first.viewVersion);
+  const unscheduled=await repo.planningAgenda({...query,view:'someday'},'undated');assert.deepEqual(unscheduled.rows.map(r=>r.id),[absent.id]);
+  assert.throws(()=>agendaScheduleCommand(timed,day,'09:00',zone),/不可安排/);
+  assert.throws(()=>agendaScheduleCommand({...absent,plan:{minutes:30,segments:[],locked:true}},day,'09:00',zone),/已锁定/);
+  assert.throws(()=>agendaScheduleCommand(absent,'2026-02-30','',zone),/无效安排日期/);
+  assert.throws(()=>agendaScheduleCommand(absent,day,'25:00',zone),/不能唯一解析/);
+  assert.equal(agendaScheduleCommand(dated,day,'',zone),null);
+  const command=agendaScheduleCommand(absent,day,'09:00',zone);
+  await repo.execute(op(1),command,at,'application',second.viewVersion);
+  const placed=await repo.find(absent.id);assert.deepEqual(placed.start,{kind:'floating',dateTime:day+'T09:00'});assert.deepEqual(placed.deadline,absent.deadline);assert.equal(placed.durationMinutes,absent.durationMinutes);
+  assert.equal((await repo.planningAgenda(query,'all',first.next)).status,'restart');
+ }finally{store.destroy()}
+});
 test('focus task picker fences pending candidates, pagination and selected-task lookup',async()=>{
  const store=sqliteFixture();try{
   const repo=createV3Repository(store,scope);

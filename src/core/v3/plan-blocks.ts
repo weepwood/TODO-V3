@@ -1,5 +1,7 @@
-import {canonical,validateTaskPlan} from './contracts.ts';
+import {canonical,validateTaskPlan,validateCommand} from './contracts.ts';
 import type {TaskRow,TaskPlan,PlanSegment,Command,Cursor} from './contracts.ts';
+import {civilDay} from './recurrence.ts';
+import {civilDateTime} from './temporal.ts';
 import {uniqueWallInstant} from '../wall-time.ts';
 import {daySegments} from '../productivity.js';
 import {taskConflicts} from '../advanced.ts';
@@ -47,4 +49,17 @@ export function blockCommand(row:TaskRow,expected:GestureSnapshot,fields:Gesture
  }
  if(dt===row.start.dateTime)return null;
  return {type:'task.patch',id:row.id,baseRevision:row.revision,patch:{start:{kind:'floating',dateTime:dt}}};
+}
+
+// Explicit manual placement never overwrites a timed/absolute value or a
+// locked block. The caller executes under the same agenda viewVersion.
+export function agendaScheduleCommand(row:TaskRow,date:string,time:string,zone=Intl.DateTimeFormat().resolvedOptions().timeZone):Command|null{
+ if(row.status!=='pending'||row.occurrence||row.plan?.locked||row.start&&row.start.kind!=='date')throw Error('任务已定时、已锁定或不可安排');
+ if(!civilDay(date))throw Error('无效安排日期');
+ const dt=date+'T'+time;
+ if(time&&(zone!==Intl.DateTimeFormat().resolvedOptions().timeZone||!civilDateTime(dt)||!resolvedWall(dt)))throw Error('当地时间不存在或不能唯一解析');
+ const start=time?{kind:'floating' as const,dateTime:dt}:{kind:'date' as const,date};
+ if(canonical(row.start)===canonical(start))return null;
+ const command:Command={type:'task.patch',id:row.id,baseRevision:row.revision,patch:{start}};
+ validateCommand(command);return command;
 }

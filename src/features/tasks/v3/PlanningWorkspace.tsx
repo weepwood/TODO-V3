@@ -1,3 +1,7 @@
+import {PlannerView,PlannerPanes} from '../../../views.jsx';
+import {PlanningAgenda} from './PlanningAgenda.tsx';
+import {useCompactLayout} from '../../../components/useCompactLayout.js';
+import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {PlannedHabits} from './PlannedHabits.tsx';
 import {CalendarWorkspace} from './CalendarWorkspace.tsx';
@@ -10,7 +14,7 @@ import TimeBlocks from '../../../time-blocks.jsx';
 import {blockProjection,blockCommand} from '../../../core/v3/plan-blocks.ts';
 import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ChevronLeft,ChevronRight,Plus} from 'lucide-react';
+import {ChevronLeft,ChevronRight,Plus,Clock,Layers,AlertCircle} from 'lucide-react';
 import {Modal} from '../../../ui.jsx';
 import {DateControl} from '../../../components/DatePicker.jsx';
 import type {ComponentType} from 'react';
@@ -27,6 +31,9 @@ import type {Run} from './TaskOrganization.tsx';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {planningNames} from './workspace-metadata.ts';
+const OriginalPlanner=PlannerView as unknown as ComponentType<{source:Record<string,unknown>}>;
+const SharedPanes=PlannerPanes as unknown as ComponentType<Record<string,unknown>>;
+const Metrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
 const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
 const SharedDate=DateControl as unknown as ComponentType<{value:string;label:string;disabled:boolean;onChange:(date:string)=>void|string}>;
 const FIRST_BATCH:(PlanningToken|null)[]=[null];
@@ -59,6 +66,8 @@ function EditEventDialog({row,busy,disabled,stale,save,onClose,open,onExited,onP
  </SharedModal>;
 }
 export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirty,preferences}:{app:V3Application;mode:Exclude<PlanningMode,'timeline'>;version:Cursor;lists:ListRow[];busy:boolean;run:Run;onOpen:(id:EntityId)=>void;onDirty:(dirty:boolean)=>void;preferences:UiPreferences}){
+ const compact=useCompactLayout(),[pane,setPane]=useState('timeline'),[hourHeight,setHourHeight]=useState(56),[visual,setVisual]=useState(true);
+ const gridRef=useRef<HTMLDivElement|null>(null);
  const [anchor,setAnchor]=useState(()=>browseQuery().day),[listId,setListId]=useState<EntityId|null>(null);
  const [timeZone,setZone]=useState(()=>browseQuery().timeZone);
  const [tokens,setTokens]=useState<(PlanningToken|null)[]>(FIRST_BATCH),[published,setPublished]=useState<{app:V3Application;query:PlanningQuery;tokens:(PlanningToken|null)[];data:Page;key:string}|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[retry,retryRead]=useState(0);
@@ -116,40 +125,48 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const staleEvent=editEvent!==null&&(!data?.events.some(r=>r.id===editEvent.id&&r.revision===editEvent.revision)||data.viewVersion!==version);
  const blocks=useMemo(()=>data&&mode==='day'?blockProjection(data.tasks,shown.day,shown.timeZone):null,[data,mode,shown.day,shown.timeZone]);
  const first=days[0],last=days.at(-1)!;
- return <section className="v3-planning" aria-label={planningNames[mode]}>
-  <header className="v3-planning-heading"><div><h1>{planningNames[mode]}</h1><small>{mode==='month'?shown.day.slice(0,7).replace('-',' 年 ')+' 月':mode==='board'?'按任务状态与属性组织':first+' 至 '+last}</small></div>
+ const heading=<header className="v3-planning-heading"><div><h1>{planningNames[mode]}</h1><small>{mode==='month'?shown.day.slice(0,7).replace('-',' 年 ')+' 月':mode==='board'?'按任务状态与属性组织':first+' 至 '+last}</small></div>
    {!['board','matrix'].includes(mode)&&<button type="button" className="primary" disabled={locked||dirty} onClick={()=>setCreateEvent({day:shown.day})}><Plus size={16}/>新建事件</button>}
-  </header>
-  <div className="v3-planning-toolbar">
+  </header>;
+ const toolbar=<div className="v3-planning-toolbar">
    {mode!=='board'&&<div className="v3-planning-date-nav"><button type="button" className="icon-button" disabled={habitDirty||busy||!previousDay} onClick={()=>{if(previousDay)jump(previousDay)}} aria-label="上一时间范围"><ChevronLeft size={18}/></button><SharedDate label="规划日期" disabled={habitDirty||busy} value={anchor} onChange={jump}/><button type="button" className="icon-button" disabled={habitDirty||busy||!nextDay} onClick={()=>{if(nextDay)jump(nextDay)}} aria-label="下一时间范围"><ChevronRight size={18}/></button><button type="button" className="secondary compact" disabled={habitDirty||busy} onClick={()=>jump(browseQuery().day)}>回到今天</button></div>}
    <V3Select aria-label="规划清单" value={listId??''} disabled={busy||habitDirty} onValueChange={value=>changeList((value||null) as EntityId|null)}><V3Option value="">所有清单</V3Option>{listId&&!lists.some(l=>l.id===listId)&&<V3Option value={listId}>当前清单</V3Option>}{lists.map(l=><V3Option value={l.id} key={l.id}>{l.name}</V3Option>)}</V3Select>
    {['day','week'].includes(mode)&&<div className="v3-planning-tools"><button className="secondary compact" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button><button className="secondary compact" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button></div>}
    {data&&<div className="v3-planning-state" role="status">{error?'读取失败':changing&&pending?'正在切换 · 显示上次结果':pending?'正在更新':mode==='board'||mode==='matrix'?'':shown.timeZone+' · 清单筛选仅影响任务'}</div>}
-  </div>
+  </div>;
+ const notice=<>
   {smartPresence.present&&<SmartPlanningDialog key={smartPresence.session} open={smartPlan} onExited={smartPresence.onExited} onPresented={smartPresence.onPresented} app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
   {weeklyPresence.present&&<WeeklyPlanner key={weeklyPresence.session} open={weekly} onExited={weeklyPresence.onExited} onPresented={weeklyPresence.onPresented} storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
   {error&&<p role="alert" className="v3-planning-read-error">{error}{data?' · 保留上次读取结果，暂不可编辑':''}<button className="secondary compact" onClick={()=>{epoch.current++;setError('');setLoading(true);setTokens(FIRST_BATCH);retryRead(v=>v+1)}}>重新读取</button></p>}
   {!data&&!error&&<p role="status">正在读取规划…</p>}
-
-  {mode==='day'&&data&&<PlannedHabits key={shown.day} app={app} day={shown.day} version={data.viewVersion} busy={locked} run={run} onDirty={setHabitDirty}/>}
-  {data&&<>
-   {blocks&&<section aria-label="每日时间块">
+ </>;
+ const habits=mode==='day'&&data&&<PlannedHabits key={shown.day} app={app} day={shown.day} version={data.viewVersion} busy={locked} run={run} onDirty={setHabitDirty}/>;
+ const timeline=blocks&&data&&<section aria-label="每日时间块">
     <p className="muted small">本批浮动时间块（跨日延续按本地时间显示）；仅用于操作当前批次，不计算完整容量。绝对时间、指定时区及无法唯一解析的时间保留原日期标记。</p>
     {blocks.omitted>0&&<p role="status">有 {blocks.omitted} 个时间块未投影至可编辑时间轴。</p>}
-    <TimeBlocks segments={blocks.segments} start={0} end={24} date={shown.day} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} today={browseQuery().day} onDateChange={undefined}/>
-   </section>}
-    {mode==='board'||mode==='matrix'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={shown.listId} version={data.viewVersion} busy={locked} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences} mode={mode} today={shown.day} zone={shown.timeZone}/>:mode==='month'||mode==='week'?<CalendarWorkspace app={app} key={mode} mode={mode} anchor={shown.day} zone={shown.timeZone} version={data.viewVersion} rows={data.tasks} events={data.events} busy={locked||dirty} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} onEvent={row=>{if(permitEvent())setEditEvent(row)}} onDay={d=>{if(!locked)jump(d)}} preferences={preferences}/>:<div className={'v3-calendar-grid '+(mode==='day'?'single':'')} role="group" aria-label="日期网格">
+    <div className="workspace-actions v3-timeline-tools"><button type="button" className="secondary compact" aria-pressed={visual} onClick={()=>setVisual(v=>!v)}>{visual?"列表模式":"时间块模式"}</button><V3Select aria-label="时间轴密度" value={String(hourHeight)} onValueChange={v=>setHourHeight(Number(v))}><V3Option value="56">紧凑</V3Option><V3Option value="80">标准</V3Option><V3Option value="112">展开</V3Option></V3Select></div>
+    {visual?<TimeBlocks hourHeight={hourHeight} segments={locked||dirty?blocks.segments.map(t=>({...t,planLocked:true})):blocks.segments} start={0} end={24} date={shown.day} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||dirty||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} today={browseQuery().day} onDateChange={undefined}/>:<div className="v3-timeline-list">{[...blocks.segments].sort((a,b)=>a.time.localeCompare(b.time)).map(t=><div key={t.id} className="record-row"><small>{t.time}–{t.endTime}</small><button type="button" className="text-link" disabled={locked} onClick={()=>onOpen((t.ownerId||t.id) as EntityId)}>{data.tasks.find(r=>r.id===(t.ownerId||t.id))?.title??t.id}</button></div>)}{!blocks.segments.length&&<small className="muted">本批没有可显示的浮动时间块。</small>}</div>}
+   </section>;
+ const surface=data&&(mode==='board'||mode==='matrix'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={shown.listId} version={data.viewVersion} busy={locked} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences} mode={mode} today={shown.day} zone={shown.timeZone}/>:mode==='month'||mode==='week'?<CalendarWorkspace app={app} key={mode} mode={mode} anchor={shown.day} zone={shown.timeZone} version={data.viewVersion} rows={data.tasks} events={data.events} busy={locked||dirty} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} onEvent={row=>{if(permitEvent())setEditEvent(row)}} onDay={d=>{if(!locked)jump(d)}} preferences={preferences} lists={lists} listId={shown.listId}/>:<div className={'v3-calendar-grid '+(mode==='day'?'single':'')} role="group" aria-label="日期网格">
     {days.map(d=><section className={'v3-day'} key={d} aria-label={d}><strong>{d}</strong>
      {data.tasks.flatMap(t=>{const s=taskSpan(t,day);return s.start===d&&s.deadline===d?[taskButton(t,' · 开始/截止')]:[...(s.start===d?[taskButton(t,' · 开始')]:[]),...(s.deadline===d?[taskButton(t,' · 截止')]:[]),...(s.span&&d>s.span.from&&d<s.span.to?[taskButton(t,' · 计划区间')]:[])]})}
      {data.tasks.filter(t=>t.status==='pending'&&t.start&&t.start.kind!=='date'&&(()=>{const s=blockSpan(t.start,t.plan?.minutes??t.durationMinutes,shown.timeZone);return d>s.from&&d<=s.to})()).map(t=>taskButton(t,' · 主时间块延续'))}
      {data.tasks.flatMap(t=>t.status==='pending'?planSegments(t,shown.timeZone).filter(s=>d>=s.from&&d<=s.to).map(s=>taskButton(t,' · 补充段 '+s.dateTime+' ('+s.minutes+' 分钟)',s.id)):[])}
      {data.events.filter(r=>{const s=calendarSpan(r,day);return d>=s.from&&d<=s.to}).map(eventButton)}
     </section>)}
-   </div>}
+   </div>);
+ const footer=data&&<>
    {(shownTokens.length>1||data.next)&&<div className="v3-actions v3-planning-pagination"><button className="secondary" disabled={locked||dirty||shownTokens.length===1} onClick={()=>{epoch.current++;setLoading(true);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {shownTokens.length} 批 · {data.tasks.length} 个任务、{data.events.length} 个事件</small><button className="secondary" disabled={locked||dirty||!data.next} onClick={()=>{epoch.current++;setLoading(true);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>}
    {data.next&&<p className="muted small">尚有记录未检查；本批空白不代表全部无任务。</p>}
+ </>;
+ const dialogs=data&&<>
    {createView.value&&<CreateEventDialog key={createView.session} day={createView.value.day} open={createView.open} onExited={createView.onExited} onPresented={createView.onPresented} busy={busy} disabled={locked} onClose={()=>setCreateEvent(null)} save={draft=>void run(()=>app.executeFromView({type:'calendar.create',id:newEntityId(),title:draft.title,start:{kind:'date',date:draft.start},end:{kind:'date',date:draft.end}},data.viewVersion),()=>setCreateEvent(null))}/>}
    {editView.value&&<EditEventDialog key={editView.session} row={editView.value} open={editView.open} onExited={editView.onExited} onPresented={editView.onPresented} busy={busy} disabled={locked} stale={staleEvent} onClose={()=>setEditEvent(null)} save={title=>{const row=editEvent;if(row)void run(()=>app.executeFromView({type:'calendar.edit',id:row.id,baseRevision:row.revision,title,start:row.start,end:row.end,archived:row.archived},data.viewVersion),()=>setEditEvent(null))}}/>}
-  </>}
- </section>
+ </>;
+ if(mode==='day'){
+  const overview=blocks&&<Metrics className="planner-overview" label="本批规划概览" items={[{label:'本批时间块',value:blocks.segments.length,unit:'项',icon:Layers},{label:'本批计划时长',value:blocks.segments.reduce((n,t)=>n+t.segmentMinutes,0),unit:'分钟',icon:Clock},{label:'本批重叠标记',value:blocks.conflicts.size,unit:'项',icon:AlertCircle}]}/>;
+  const panes=data&&<SharedPanes compactLayout={compact} pane={pane} onPane={(v:string)=>{setPane(v);requestAnimationFrame(()=>gridRef.current?.scrollIntoView({block:'start',behavior:'instant'}))}} timelineCount={blocks?.segments.length} gridRef={gridRef} timeline={<>{timeline}{surface}</>} backlog={<PlanningAgenda app={app} day={shown.day} zone={shown.timeZone} listId={shown.listId} lists={lists} version={data.viewVersion} busy={locked||dirty} run={run} onOpen={onOpen}/>}/>;
+  return <OriginalPlanner source={{label:planningNames[mode],heading,toolbar,notice,overview,habits,panes,footer,dialogs}}/>;
+ }
+ return <section className="v3-planning" aria-label={planningNames[mode]}>{heading}{toolbar}{notice}{surface}{footer}{dialogs}</section>;
 }

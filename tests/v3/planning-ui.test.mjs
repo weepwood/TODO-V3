@@ -114,6 +114,15 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
 
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
    await month.getByLabel('规划日期').fill('2026-12-06');
+   // Agenda shares the original calendar frame; placement persists via the fenced port.
+   const agendaId=await page.evaluate(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list'))[0],id=crypto.randomUUID();await app.execute({type:'task.create',id,listId:list.id,title:'Agenda placement fixture',notes:'',priority:0});return id});
+   await month.getByRole('button',{name:'显示任务栏',exact:true}).click();
+   const agenda=month.getByRole('complementary',{name:'日历任务栏',exact:true});
+   await agenda.locator('.shared-segment').getByText('待安排',{exact:true}).click();
+   await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
+   await agenda.getByRole('button',{name:'安排 Agenda placement fixture',exact:true}).click();
+   await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-06',agendaId);
+   await month.getByRole('button',{name:'隐藏任务栏',exact:true}).click();await agenda.waitFor({state:'detached'});
    const event=month.locator('[data-planning-event="task:'+taskId+'"]').first();await event.waitFor();
    const target=month.locator('[data-date="2026-12-07"]').first();await target.waitFor();
    await event.scrollIntoViewIfNeeded();await target.scrollIntoViewIfNeeded();
