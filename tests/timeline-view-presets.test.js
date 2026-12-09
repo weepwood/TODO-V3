@@ -20,7 +20,15 @@ test('预设只保存显示配置，旧配置兼容，标记及当前数据不�
 test('完成率与工时加权进度分开，明确覆盖率，排除跳过与删除',()=>{
  const t=(id,p)=>({...newTask(id,'work','',id),...p});
  const tasks=[t('a',{status:'completed',duration:60}),t('b',{stage:'doing',duration:120,manualProgress:25}),t('c',{duration:30}),t('d',{duration:0,manualProgress:100}),t('s',{status:'skipped'}),t('x',{deletedAt:'2028-02-29T00:00:00Z'}),t('o',{listId:'personal',status:'completed'})];
- const r=projectOverview(tasks,{scope:'work'});assert.deepEqual(r,{total:4,completed:1,doing:1,todo:2,estimated:3,estimatedMinutes:210,covered:2,coveredMinutes:180,weightedProgress:50,completion:25});
+ const r=projectOverview(tasks,{scope:'work'});assert.deepEqual(r,{total:4,completed:1,doing:1,todo:2,estimated:3,estimatedMinutes:210,covered:2,coveredMinutes:180,weightedProgress:50,completion:25,progressLow:null,progressHigh:null});
  assert.equal(projectOverview(tasks,{scope:'work',progress:false}).weightedProgress,null);
  assert.equal(projectOverview([]).completion,null);assert.equal(projectOverview(tasks,{scope:'work'}).total,4);
+});
+
+test('完整预计工时的进度上下界保留未知，不把未知作为实际零进度',()=>{
+ const tasks=[{id:'a',listId:'work',status:'completed',duration:30},{id:'b',listId:'work',status:'pending',duration:60,manualProgress:50},{id:'c',listId:'work',status:'pending',duration:30}];
+ const r=projectOverview(tasks,{scope:'work'});
+ assert.equal(r.weightedProgress,66);assert.equal(r.progressLow,50);assert.equal(r.progressHigh,75);
+ assert.equal(projectOverview(tasks,{progress:false}).progressLow,null);
+ assert.equal(projectOverview([...tasks,{id:'d',status:'pending',duration:0}]).progressHigh,null);
 });

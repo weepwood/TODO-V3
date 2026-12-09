@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initialState,newTask} from '../src/core/domain.js';
 import {timelineWindow,timelineProjection,normalizeTimelinePreferences} from '../src/core/project-timeline.js';
-import {projectPhases,groupTimelineRows,milestoneProjection,normalizeMilestones,setMilestone,removeMilestone,MAX_MILESTONES} from '../src/core/timeline-phases.js';
+import {projectPhases,groupTimelineRows,milestoneProjection,milestoneSummary,normalizeMilestones,setMilestone,removeMilestone,MAX_MILESTONES} from '../src/core/timeline-phases.js';
 const today='2028-02-25',task=(id,date,p={})=>({...newTask(id,'work',date,id),...p});
 test('阶段按清单与分组ID聚合，完成率不等于进度均值，统计窗口外及未安排',()=>{
  const s=initialState();s.lists.find(l=>l.id==='work').sections=[{id:'design',name:'设计'},{id:'dev',name:'开发'}];
@@ -29,4 +29,11 @@ test('本机标记校验去重、容量、修改和移除不写任务',()=>{
  assert.deepEqual(removeMilestone(rows,'a'),[]);
  const full=Array.from({length:MAX_MILESTONES},(_,i)=>({taskId:String(i),date:today}));assert.equal(setMilestone(full,'new',today),full);
  assert.deepEqual(normalizeTimelinePreferences({milestones:rows,showMilestones:false}).milestones,rows);
+});
+
+test('里程碑汇总不受甘特日期范围影响，当前标记与完成日分开，缺失不猜测',()=>{
+ const tasks=[task('a','',{status:'completed',completedDay:'2028-02-25'}),task('b','',{status:'completed',completedDay:'2028-02-27'}),task('c','',{status:'completed'}),task('d',''),task('e',''),task('f','',{listId:'personal'}),task('g','')];
+ const marks=tasks.map(t=>({taskId:t.id,date:t.id==='e'?'2028-02-27':t.id==='g'?'2028-03-01':'2028-02-26'})).concat({taskId:'missing',date:today});
+ const r=milestoneSummary(marks,tasks,{scope:'work',today:'2028-02-27'});
+ assert.deepEqual(r.counts,{onTime:1,late:1,completedUnknown:1,overdue:1,today:1,upcoming:1});assert.equal(r.total,6);assert.equal(r.unavailable,1);
 });

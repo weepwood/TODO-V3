@@ -36,3 +36,20 @@ export function milestoneProjection(marks,tasks,window,{scope='',completed=false
   return [{...m,task,offset:calendarDaysBetween(window.start,m.date),state:task.status==='completed'?'completed':m.date<today?'overdue':m.date===today?'today':'upcoming'}];
  }).sort((a,b)=>a.date.localeCompare(b.date)||a.taskId.localeCompare(b.taskId));
 }
+
+// Current local delivery marks, independent of the Gantt viewport and
+// completed-task visibility. Marks are not historical deadline snapshots.
+export function milestoneSummary(marks,tasks,{scope='',today}={}){
+ const byId=new Map(tasks.map(t=>[t.id,t])),counts={onTime:0,late:0,completedUnknown:0,overdue:0,today:0,upcoming:0},rows=[];
+ let unavailable=0;
+ for(const m of marks){
+  const task=byId.get(m.taskId);
+  if(!task||task.deletedAt||!['pending','completed'].includes(task.status)){unavailable++;continue}
+  if(scope&&task.listId!==scope)continue;
+  const completedDay=task.completedDay??null;
+  const state=task.status==='completed'?completedDay?(completedDay<=m.date?'onTime':'late'):'completedUnknown':m.date<today?'overdue':m.date===today?'today':'upcoming';
+  counts[state]++;rows.push({...m,task,state,completedDay});
+ }
+ rows.sort((a,b)=>a.date.localeCompare(b.date)||a.taskId.localeCompare(b.taskId));
+ return {counts,rows,unavailable,total:rows.length};
+}

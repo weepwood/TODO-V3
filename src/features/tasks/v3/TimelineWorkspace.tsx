@@ -11,11 +11,12 @@ import type {UiPreferences} from './ui-preferences.ts';
 type Result=Extract<Awaited<ReturnType<V3Application['timelineWorkspace']>>,{status:'ok'}>;
 const OriginalTimeline=ProjectTimeline as unknown as ComponentType<Record<string,unknown>>;
 export function TimelineWorkspace({app,version,today,zone,lists,busy,onOpen,preferences,run}:{app:V3Application;version:Cursor;today:string;zone:string;lists:ListRow[];busy:boolean;onOpen:(id:EntityId)=>void;preferences:UiPreferences;run:Run}){
- const compact=useCompactLayout(),[scope,setScope]=useState<EntityId|null>(null),[result,setResult]=useState<Result|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[attempt,retry]=useState(0);
+ const compact=useCompactLayout(),[scope,setScope]=useState<EntityId|null>(null),[published,setPublished]=useState<{app:V3Application;result:Result}|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[attempt,retry]=useState(0);
+ const result=published?.app===app?published.result:null;
  const readScope=result?.scopeId===null&&result.complete?null:scope;
  useEffect(()=>{
   const controller=new AbortController();let active=true;setLoading(true);setError('');
-  app.timelineWorkspace(version,readScope,controller.signal).then(p=>{if(!active)return;if(p.status==='restart'){setResult(null);setError('数据版本已变化，请重新读取');return}setResult(p)}).catch(e=>{if(active){setResult(null);setError(String(e))}}).finally(()=>{if(active)setLoading(false)});
+  app.timelineWorkspace(version,readScope,controller.signal).then(p=>{if(!active)return;if(p.status==='restart'){setPublished(null);setError('数据版本已变化，请重新读取');return}setPublished({app,result:p})}).catch(e=>{if(active){setPublished(null);setError(String(e))}}).finally(()=>{if(active)setLoading(false)});
   return()=>{active=false;controller.abort()};
  },[app,version,readScope,attempt]);
  const current=result?.viewVersion===version&&(result.scopeId===scope||result.scopeId===null&&result.complete)?result:null,complete=!!current?.complete&&!loading&&!busy;

@@ -59,3 +59,17 @@ export function analyzeCPM(tasks,{scope='',periods=false,assumeOneDay=false}={})
  path.reverse();
  return {state:'ready',duration,nodes:order.map(id=>nodes.get(id)),criticalIds,criticalEdges,path,issues,ignored,assumed,total:nodes.size};
 }
+
+// A single-task duration perturbation on an already validated DAG.
+// Recompute max-plus earliest times; never shift persisted calendar dates.
+export function simulateCPMDelay(analysis,id,days){
+ if(analysis.state!=='ready'||!Number.isInteger(days)||days<1||days>365||!analysis.nodes.some(n=>n.task.id===id))return null;
+ const ends=new Map(),affected=[];let duration=0;
+ for(const n of analysis.nodes){
+  const es=n.pre.reduce((max,p)=>Math.max(max,ends.get(p)??0),0),ef=es+n.duration+(n.task.id===id?days:0);
+  ends.set(n.task.id,ef);duration=Math.max(duration,ef);
+  if(ef>n.ef)affected.push({id:n.task.id,title:n.task.title,listId:n.task.listId,sectionId:n.task.sectionId??null,startDelay:es-n.es,endDelay:ef-n.ef,originalEnd:n.ef,simulatedEnd:ef});
+ }
+ const chosen=analysis.nodes.find(n=>n.task.id===id);
+ return {id,days,baseline:analysis.duration,duration,projectDelay:duration-analysis.duration,availableFloat:chosen.float,affected};
+}

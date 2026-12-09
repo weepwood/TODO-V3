@@ -1,7 +1,23 @@
 import React,{useState} from 'react';
+import {simulateCPMDelay} from '../core/timeline-cpm.js';
+import {SmartSelect,SelectOption} from './SmartSelect.jsx';
 import {CheckInput} from '../design-system/Controls.jsx';
 const reasons={duration:'缺少明确任务周期',external:'存在清单外未完成前置',skipped:'前置任务已跳过但仍阻塞'};
 const PAGE=25;
+function DelaySimulation({analysis,select}){
+ const [taskId,setTaskId]=useState(''),[days,setDays]=useState('3');
+ const id=analysis.nodes.some(n=>n.task.id===taskId)?taskId:analysis.path[0]??analysis.nodes[0]?.task.id;
+ const model=simulateCPMDelay(analysis,id,Number(days));
+ return <details className="timeline-cpm-detail"><summary>延期影响模拟</summary>
+ <small className="muted">假设单个任务的完整模型工期增加指定天数；按全部清单内依赖重新计算。其他任务工期不变，不改动实际日程，也不预测真实交付日期。</small>
+ <div className="workspace-actions"><SmartSelect aria-label="延期模拟任务" value={id} onValueChange={setTaskId}>{analysis.nodes.map(n=><SelectOption key={n.task.id} value={n.task.id}>{n.task.title}</SelectOption>)}</SmartSelect><SmartSelect aria-label="增加模型工期" value={days} onValueChange={setDays}>{['1','3','7','14','30'].map(d=><SelectOption key={d} value={d}>{d} 天</SelectOption>)}</SmartSelect></div>
+ {model&&<><div className="timeline-cpm-metrics"><div><small>原模型工期</small><strong>{model.baseline} 天</strong></div><div><small>模拟模型工期</small><strong data-delay-duration>{model.duration} 天</strong></div><div><small>项目模型延期</small><strong data-delay-project>{model.projectDelay} 天</strong></div></div>
+ <small>原总时差 {model.availableFloat} 天 · {model.affected.length-1} 项后续任务最早完成推迟 · 涉及 {new Set(model.affected.map(r=>r.sectionId??null)).size} 个分组（含未分组）</small>
+ <div className="timeline-risk-rows">{model.affected.slice(0,25).map(r=><div className="record-row" key={r.id}><button type="button" className="text-link" onClick={()=>select(r.id)}>{r.title}</button><small>最早开始 +{r.startDelay} 天 · 完成 +{r.endDelay} 天</small></div>)}</div>
+ {model.affected.length>25&&<small>显示前25项，共 {model.affected.length} 项受影响任务。</small>}</>}
+ </details>;
+}
+
 export default function TimelineCPM({analysis,scopeName,assumeOneDay,onAssumption,select}){
  const ready=analysis.state==='ready';
  const names=new Map(analysis.nodes.map(n=>[n.task.id,n.task.title]));
@@ -20,6 +36,7 @@ export default function TimelineCPM({analysis,scopeName,assumeOneDay,onAssumptio
  {ready&&<>
  <div className="timeline-cpm-metrics"><div><small>模型工期</small><strong data-cpm-duration>{analysis.duration} 天</strong></div><div><small>零时差任务</small><strong>{analysis.criticalIds.size} / {analysis.total}</strong></div><div><small>单日假设任务</small><strong>{analysis.assumed} 项</strong></div></div>
  <div className="timeline-cpm-path"><strong>一条代表性关键路径</strong><span>{analysis.path.slice(0,30).map(id=>names.get(id)).join(' → ')}{analysis.path.length>30?' …（共 '+analysis.path.length+' 项）':''}</span><small>并列关键路径的所有零时差任务均高亮；实际甘特条位置不变。</small></div>
+ <DelaySimulation analysis={analysis} select={select}/>
  </>}
  </section>;
 }

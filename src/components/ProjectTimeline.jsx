@@ -6,7 +6,7 @@ import {projectRisks,RISK_LABELS} from '../core/timeline-risk.js';
 import TimelineRisk from './TimelineRisk.jsx';
 import {analyzeCPM} from '../core/timeline-cpm.js';
 import TimelineCPM,{TimelineCPMDetails} from './TimelineCPM.jsx';
-import {projectPhases,phaseKey,groupTimelineRows,milestoneProjection} from '../core/timeline-phases.js';
+import {projectPhases,phaseKey,groupTimelineRows,milestoneProjection,milestoneSummary} from '../core/timeline-phases.js';
 import {MilestoneManager,PhaseSummary} from './TimelineMilestones.jsx';
 import {timelineDependencies,timelineEdgeSelection} from '../core/timeline-dependencies.js';
 import {TimelineDependencyLines,TimelineRelationDetails} from './TimelineDependencies.jsx';
@@ -57,6 +57,7 @@ export default function ProjectTimeline({data,today,select,selected,showPeriods,
  const phases=useMemo(()=>prefs.phases&&complete?projectPhases(data.tasks,data.lists,{scope,periods:showPeriods,progress:showProgress}):[],[prefs.phases,complete,data.tasks,data.lists,scope,showPeriods,showProgress]);
  const ordered=useMemo(()=>prefs.phases?groupTimelineRows(result.rows,phases,data.lists):result.rows,[prefs.phases,result.rows,phases,data.lists]);
  const marks=useMemo(()=>prefs.showMilestones?milestoneProjection(prefs.milestones,data.tasks,window,{scope,completed,today}):[],[prefs.showMilestones,prefs.milestones,data.tasks,window,scope,completed,today]);
+ const milestoneReport=useMemo(()=>prefs.showMilestones&&complete?milestoneSummary(prefs.milestones,data.tasks,{scope,today}):null,[prefs.showMilestones,prefs.milestones,complete,data.tasks,scope,today]);
  const markMap=useMemo(()=>new Map(prefs.milestones.map(m=>[m.taskId,m])),[prefs.milestones]);
  const visible=useMemo(()=>timelinePage(ordered,page),[ordered,page]),unscheduled=timelinePage(result.unscheduled,unPage),lists=new Map(data.lists.map(l=>[l.id,l]));
  const cpm=useMemo(()=>prefs.cpm&&!canEdit&&cpmReady?analyzeCPM(data.tasks,{scope,periods:showPeriods,assumeOneDay:prefs.cpmAssumeOneDay}):null,[prefs.cpm,prefs.cpmAssumeOneDay,canEdit,cpmReady,data.tasks,scope,showPeriods]);
@@ -113,6 +114,9 @@ export default function ProjectTimeline({data,today,select,selected,showPeriods,
  {prefs.risk&&canEdit&&<small className="muted">周期编辑期间暂停风险分析。</small>}
  {risk&&<TimelineRisk key={'risk:'+scope} analysis={risk} scopeName={lists.get(scope)?.name} select={select} cpmReady={cpm?.state==='ready'} usesMilestones={prefs.showMilestones}/>}
  {prefs.phases&&complete&&<details className="timeline-unscheduled timeline-phase-overview"><summary>阶段概览 · {phases.length} 组</summary><small className="muted">按已有清单分组统计全部待办和已完成任务（含当前范围外及未安排），不含跳过和回收站。完成率按任务数（阶段条填充表示完成率，不是连续工时）；记录进度均值仅统计有进度的任务。</small><div>{phases.map(p=><PhaseSummary key={p.key} phase={p} showProgress={showProgress}/>)}</div></details>}
+ {milestoneReport&&<details className="timeline-unscheduled"><summary>里程碑交付概览 · {milestoneReport.total} 项</summary><small className="muted">按当前本机标记与当前任务完成日期对照，不受时间窗影响，不是历史交付承诺。未读取或不可用的标记 {milestoneReport.unavailable} 项；不计入汇总。</small>
+ <div className="timeline-cpm-metrics">{[['按期完成','onTime'],['延期完成','late'],['完成日期未知','completedUnknown'],['已逾期','overdue'],['今日到期','today'],['未来节点','upcoming']].map(([label,k])=><div key={k}><small>{label}</small><strong>{milestoneReport.counts[k]}</strong></div>)}</div>
+ <div>{milestoneReport.rows.map(r=><div className="record-row" key={r.taskId}><button type="button" className="text-link" onClick={()=>select(r.taskId)}>{r.task.title}</button><small>{r.date} · {{onTime:'按期完成',late:'延期完成',completedUnknown:'完成日期未知',overdue:'已逾期',today:'今日到期',upcoming:'未来节点'}[r.state]}{r.completedDay?' · 完成于 '+r.completedDay:''}</small></div>)}</div></details>}
  {prefs.showMilestones&&<div className="timeline-dependency-summary" role="status"><span>{!complete?'已读取':'当前范围'} {marks.length} 个里程碑 · {marks.filter(m=>m.state==='overdue').length} 个日期已过且任务未完成</span><span>菱形：本机交付日期标记</span></div>}
  <div className="timeline-scroll" ref={scroll} data-scale={prefs.scale} data-window-start={window.start} data-day-width={width} style={{'--timeline-day-width':width+'px'}} tabIndex={0} role="region" aria-label="项目甘特时间线，可横向滚动">
  <div className="timeline-grid" data-dependencies={showRelations||undefined} style={{'--timeline-days':window.days}}>
