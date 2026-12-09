@@ -1,3 +1,6 @@
+import {validText} from '../../core/v3/contracts.ts';
+import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
+import type {ProjectArchive,ProjectBaseline,ProjectMark} from '../../core/v3/project-archive.ts';
 import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
 import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
 import {durationSamples,frozenDurationSamples,durationForecast} from '../../core/duration-forecast.js';
@@ -111,7 +114,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -1003,6 +1006,44 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
  }
  async function checkReportVersion(version:Cursor){await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed')})}
+ const projectArchiveKey=(id:EntityId)=>'project-archive:'+id;
+ const readProjectArchives=async(t:RecordTransaction)=>{
+  // Read small pages and retain only directory metadata; the requested
+  // baseline is loaded by ID separately instead of retaining all bodies.
+  const entries:({id:EntityId;kind:ProjectArchive['kind'];listId:EntityId;name:string;zone:string;capturedAt:string;taskCount:number})[]=[];
+  let after:string|undefined;const baselines=new Set<EntityId>();
+  for(;;){const records=await t.scan('project-archive:',4,after);
+   for(const [k,raw] of records){const r:unknown=JSON.parse(raw);validateProjectArchive(r);if(k!==projectArchiveKey(r.id))throw Error('项目归档身份不一致');if(r.kind==='baseline'){if(baselines.has(r.listId))throw Error('项目基线重复');baselines.add(r.listId)}
+    entries.push({id:r.id,kind:r.kind,listId:r.listId,name:r.name,zone:r.zone,capturedAt:r.capturedAt,taskCount:r.tasks.length});if(entries.length>PROJECT_ARCHIVE_LIMIT)throw Error('项目归档目录超出上限');
+   }
+   if(records.length<4)break;after=records.at(-1)![0];
+  }
+  return entries;
+ };
+ async function projectArchiveCatalog(version:Cursor){
+  counter(version,'cursor');return read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');const rows=await readProjectArchives(t);
+   return {viewVersion:version,pendingCount:m.pendingCount,rows:rows.sort((a,b)=>b.capturedAt.localeCompare(a.capturedAt)||a.id.localeCompare(b.id))};
+  });
+ }
+ async function readProjectArchive(id:EntityId,version:Cursor){
+  uuid(id,'entity');counter(version,'cursor');return read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<unknown>(t,projectArchiveKey(id));validateProjectArchive(r);if(r.id!==id)throw Error('项目归档身份不一致');return r});
+ }
+ async function captureProjectArchive(id:EntityId,listId:EntityId,kind:'baseline'|'review',zone:string,marks:ProjectMark[],notes:string,version:Cursor,at:string){
+  uuid(id,'entity');uuid(listId,'entity');counter(version,'cursor');const copied=structuredClone(marks);validateProjectMarks(copied);if(kind!=='baseline'&&kind!=='review'||!validText(notes,8000)||kind==='baseline'&&notes!=='')throw Error('项目归档参数无效');
+  const initial=await read(async t=>{
+   const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');if(m.pendingCount)throw Error('请先同步待确认操作，再保存项目归档');
+   const rows=await readProjectArchives(t);if(rows.length>=PROJECT_ARCHIVE_LIMIT)throw Error('已达50份项目归档上限');if(rows.some(r=>r.id===id))throw Error('项目归档不可覆盖');
+   const found=rows.find(r=>r.kind==='baseline'&&r.listId===listId);if(kind==='baseline'&&found)throw Error('项目基线已冻结，不可覆盖');
+   const baseline=found?await get<unknown>(t,projectArchiveKey(found.id)):null;if(baseline!==null){validateProjectArchive(baseline);if(baseline.kind!=='baseline'||baseline.id!==found?.id)throw Error('项目基线身份不一致')}
+   const list=await get<EntityRow>(t,key('view:',listId));validateRow(list,space);if(list.kind!=='list')throw Error('目标清单不可用');return {name:list.name,baseline,cursor:m.cursor};
+  });
+  const aggregate=projectArchiveAccumulator(listId,zone,at,copied,kind==='review'?initial.baseline:null);
+  for await(const r of reportRows('view-active:',version)){if(r.kind!=='task')throw Error('invalid archive task');aggregate.task(r)}
+  if(kind==='review')for await(const r of reportRows('view-kind:focus:',version)){if(r.kind!=='focus')throw Error('invalid archive focus');aggregate.focus(r)}
+  const header={format:1 as const,id,listId,name:initial.name,zone,capturedAt:at,cursor:initial.cursor,viewVersion:version};
+  const value:ProjectArchive=kind==='baseline'?aggregate.baseline(header):aggregate.review(header,notes);
+  return write(async t=>{const m=await meta(t);if(m.viewVersion!==version||m.cursor!==initial.cursor)throw Error('view-changed');if(m.pendingCount)throw Error('请先同步待确认操作，再保存项目归档');if(await t.get(projectArchiveKey(id))!==undefined)throw Error('项目归档不可覆盖');await put(t,projectArchiveKey(id),value);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value});
+ }
  async function projectForecast(query:ProjectForecastQuery,version:Cursor,now:number,signal?:AbortSignal){
   const q=structuredClone(query);validateProjectForecast(q);counter(version,'cursor');
   const name=await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',q.listId));validateRow(r,space);if(r.kind!=='list')throw Error('目标清单不可用');return r.name});
@@ -2345,5 +2386,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -4384,3 +4384,45 @@ test('R4 project forecast includes external prerequisites, reserves running focu
  for(const i of [0,5])overlap.focus({kind:'focus',id:id(31030+i),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(now-(30-i)*60000).toISOString(),endedAt:new Date(now-(10-i)*60000).toISOString(),status:'finished'});
  const unknown=overlap.result('0',0,{count:0,factor:null});assert.equal(unknown.solo.finish,null);assert.match(unknown.solo.rows[0].reason,/重叠/);
 });
+
+test('R4 project archive freezes original membership, timing and marks, retains moved and missing separately and exports immutable evidence',async()=>{
+ const {projectReviewSummary}=await import('../../src/core/v3/project-archive.ts'),store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,capture='2026-12-07T09:00:00.000Z',finish='2026-12-09T12:00:00.000Z',done='2026-12-08T12:00:00.000Z',other={...list,id:id(31100),name:'Other'};
+  const a={...task,durationMinutes:60},b={...task,id:id(31101)},c={...task,id:id(31102)},added={...task,id:id(31103)},baselineId=id(31110),reviewId=id(31111),marks=[{taskId:a.id,date:'2026-12-07'},{taskId:b.id,date:'2026-12-08'},{taskId:c.id,date:'2026-12-09'}];
+  await repo.bootstrap({...initial,rows:[list,other,a,b,c]});
+  const v=await repo.catalogVersion();
+  store.failNext();await assert.rejects(repo.captureProjectArchive(baselineId,list.id,'baseline',zone,marks,'',v,capture),/injected/);
+  assert.equal((await repo.projectArchiveCatalog(v)).rows.length,0);
+  const baseline=await repo.captureProjectArchive(baselineId,list.id,'baseline',zone,marks,'',v,capture);
+  assert.equal(baseline.tasks.length,3);
+  const v1=await repo.catalogVersion();
+  await assert.rejects(repo.captureProjectArchive(id(31112),list.id,'baseline',zone,marks,'',v1,capture),/不可覆盖/);
+  await assert.rejects(repo.captureProjectArchive(reviewId,list.id,'review',zone,marks,'',v,finish),/view-changed/);
+  const completed={...a,revision:'2',status:'completed',completedAt:done,updatedAt:done,durationMinutes:90},moved={...b,revision:'2',listId:other.id,updatedAt:done},missing={...c,revision:'2',status:'deleted',deletedAt:done,updatedAt:done};
+  const session=(n,taskId,start,end,extra={})=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt:start,endedAt:end,status:'finished',...extra});
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[completed,moved,missing,added,session(31120,a.id,'2026-12-07T10:00:00.000Z','2026-12-07T10:30:00.000Z',{clock:{pausedAt:null,pausedMs:600000,changedAt:'2026-12-07T10:20:00.000Z'}}),session(31121,a.id,'2026-12-07T08:00:00.000Z','2026-12-07T08:15:00.000Z'),session(31122,b.id,'2026-12-07T11:00:00.000Z','2026-12-07T11:10:00.000Z')]});
+  const v2=await repo.catalogVersion(),review=await repo.captureProjectArchive(reviewId,list.id,'review',zone,[{taskId:a.id,date:'2026-12-09'}],'保留复盘总结',v2,finish),s=projectReviewSummary(review);
+  assert.deepEqual(review.baseline,baseline);assert.equal(s.total,2);assert.equal(s.completed,1);assert.equal(s.added,1);
+  assert.deepEqual(s.rows.map(r=>r.membership),['retained','moved','missing']);assert.equal(s.rows[0].changed,true);
+  assert.equal(s.matched,1);assert.equal(s.estimated,60);assert.equal(s.recorded,20);assert.equal(s.bias,-40);assert.equal(s.recordedFocus,35);assert.equal(s.knownFocus,1);
+  assert.deepEqual(s.baselineMarks.map(m=>m.state),['late','moved','missing']);assert.equal(s.marks[0].state,'onTime');
+  const latest=await repo.catalogVersion();
+  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...completed,revision:'3',title:'New title',durationMinutes:100}]});
+  store.close();store.reopen();const reopened=createV3Repository(store,scope),v3=await reopened.catalogVersion();
+  assert.notEqual(v3,latest);assert.deepEqual(await reopened.readProjectArchive(reviewId,v3),review);
+  assert.equal((await reopened.projectArchiveCatalog(v3)).rows.length,2);
+  assert.equal((await reopened.syncState()).pendingCount,0);
+  await reopened.execute(op(31130),{type:'task.edit',id:a.id,baseRevision:'3',patch:{title:'Pending'}},finish);
+  await assert.rejects(reopened.captureProjectArchive(id(31113),list.id,'review',zone,[],'',await reopened.catalogVersion(),finish),/同步待确认/);
+ }finally{store.destroy()}
+});
+
+test('R4 project review without baseline retains unknown effort and excludes overlapping focus',async()=>{
+ const {projectArchiveAccumulator,projectReviewSummary}=await import('../../src/core/v3/project-archive.ts');
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,at='2026-12-09T12:00:00.000Z',a=projectArchiveAccumulator(list.id,zone,at,[],null);
+ a.task(task);
+ for(const [n,start,end] of [[31140,'09:00','09:30'],[31141,'09:15','09:45']])a.focus({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-09T'+start+':00.000Z',endedAt:'2026-12-09T'+end+':00.000Z',status:'finished'});
+ const review=a.review({format:1,id:id(31142),listId:list.id,name:list.name,zone,capturedAt:at,cursor:'0',viewVersion:'0'},''),s=projectReviewSummary(review);
+ assert.equal(s.added,null);assert.equal(s.recordedFocus,null);assert.equal(s.bias,null);assert.equal(review.focus[0].all,null);assert.equal(review.baseline,null);
+});

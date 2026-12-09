@@ -1,3 +1,6 @@
+import {TIMELINE_PREFS_KEY} from '../project-timeline.js';
+import {validateProjectMarks} from './project-archive.ts';
+import type {ProjectMark} from './project-archive.ts';
 import {dayProjector,shiftDay} from './planning.ts';
 import {resolvedWall} from './plan-blocks.ts';
 import {canonical,validExecutionPeriod,validateCommand} from './contracts.ts';
@@ -23,4 +26,10 @@ export function timelinePeriodCommand(row:TaskRow,version:Cursor,zone:string,exp
  if(!validExecutionPeriod(period))throw Error('无效执行周期');
  if(canonical(period)===canonical(row.taskPeriod??null))return null;
  const c:Command={type:'task.patch',id:row.id,baseRevision:row.revision,patch:{taskPeriod:period}};validateCommand(c);return c;
+}
+
+export function readProjectArchiveMarks(preferences:{getItem:(key:string)=>string|null}):ProjectMark[]{
+ const raw=preferences.getItem(TIMELINE_PREFS_KEY);if(raw===null)return [];
+ const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw Error('时间线设置损坏，未保存归档');
+ const marks=data.milestones??[];validateProjectMarks(marks);return marks;
 }
