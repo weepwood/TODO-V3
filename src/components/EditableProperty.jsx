@@ -4,21 +4,21 @@ import {ChevronDown} from 'lucide-react';
 import {useTransientPopover,popoverGeometry,useAnchoredPopoverMotion,OverlayScope} from '../design-system/popover.js';
 
 // The label and value occupy the same grid cell throughout interaction.
-export function EditableProperty({label,value,readOnly=false,children}){
+export function EditableProperty({label,value,readOnly=false,children,className=''}){
  const labelId=useId();
- return <div className="editable-property" data-readonly={readOnly||undefined}>
+ return <div className={'editable-property'+(className?' '+className:'')} data-readonly={readOnly||undefined}>
   <span className="property-label" id={labelId}>{label}</span>
   <div className="property-value" aria-labelledby={labelId}>{readOnly?<span className="property-readonly">{value??'—'}</span>:children}</div>
  </div>
 }
 export function PropertyGrid({children}){return <div className="property-grid">{children}</div>}
-export function PropertyPopover({label,value,children,className='',chevron=true,triggerClassName='',dialogLabel}){
+export function PropertyPopover({label,value,children,className='',chevron=true,triggerClassName='',dialogLabel,disabled=false}){
  const [open,setOpen]=useState(false),[session,setSession]=useState(0);
  const change=next=>{if(next)setSession(n=>n+1);setOpen(next)};
  const motion=useAnchoredPopoverMotion({exit:true});
  useTransientPopover(open,()=>setOpen(false));
  return <Popover.Root open={open} onOpenChange={change}>
-  <Popover.Trigger asChild><button {...motion.trigger} type="button" className={'property-trigger '+triggerClassName} aria-label={label}><span>{value}</span>{chevron&&<ChevronDown size={14} aria-hidden="true"/>}</button></Popover.Trigger>
+  <Popover.Trigger asChild><button {...motion.trigger} type="button" className={'property-trigger '+triggerClassName} aria-label={label} disabled={disabled}><span>{value}</span>{chevron&&<ChevronDown size={14} aria-hidden="true"/>}</button></Popover.Trigger>
   <Popover.Portal><Popover.Content {...motion.content} className={'property-popover '+className} aria-label={dialogLabel||label+'设置'} {...popoverGeometry}><OverlayScope open={open} key={session}>{children(()=>setOpen(false))}</OverlayScope></Popover.Content></Popover.Portal>
  </Popover.Root>
 }

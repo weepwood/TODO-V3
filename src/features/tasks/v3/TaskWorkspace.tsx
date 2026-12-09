@@ -2,7 +2,7 @@ import {deferredWorkspace} from './deferred-workspace.ts';
 import {WorkspaceLoadBoundary} from './WorkspaceLoadBoundary.tsx';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
-import {TaskDetail,TaskPriorityProperty,TaskDateTimeProperties,TaskDeadlineProperty,TaskDurationProperty,TaskPointsProperty,TaskAdvancedPlan} from '../TaskDetail.jsx';
+import {TaskDetail,TaskPriorityProperty,TaskDateTimeProperties,TaskDeadlineProperty,TaskDurationProperty,TaskPointsProperty,TaskAdvancedPlan,TaskListProperty,TaskProgressProperty,TaskStatusProperty} from '../TaskDetail.jsx';
 import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
 import {ColorControl} from '../../../components/ColorControl.jsx';
 import {validListAppearance} from '../../../core/v3/contracts.ts';
@@ -26,7 +26,6 @@ import {TaskPlanEditor} from './TaskPlanEditor.tsx';
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import {statusOptions,effectiveStatus} from '../../../core/v3/task-status.ts';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
-import {TaskProgressEditor,ProgressValue} from '../TaskProgress.jsx';
 import {useEffect,useMemo,useRef,useState,Suspense} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
 import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical,ListChecks,Link2,Paperclip,ListTree} from 'lucide-react';
@@ -82,6 +81,7 @@ const SmartListsLoad=deferredWorkspace(()=>import('./SmartLists.tsx').then(m=>({
 const BusinessWorkspaceLoad=deferredWorkspace(()=>import('./BusinessWorkspace.tsx').then(m=>({default:m.BusinessWorkspace}))),BusinessWorkspace=BusinessWorkspaceLoad.Component;
 import {moduleNames,planningNames,type ModuleKind} from './workspace-metadata.ts';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
+import {TaskTags} from './TaskTags.tsx';
 import {TaskOrganizationEditor,browseQuery} from './TaskOrganization.tsx';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
 import {newEntityId,editTask,patchTask,civilEditorValue,civilEditorChange,civilDeadlineChange,organizeTask,taskFields,taskTiming,scheduleTask,moveTask,priorityFromInput,temporalLabel,taskEditFingerprint,completeSelected,reorderList,saveTaskTemplate,bulkPriority,duplicateTaskFromView} from './task-intents.ts';
@@ -94,6 +94,10 @@ const OriginalDeadline=TaskDeadlineProperty as unknown as ComponentType<{task:{d
 const OriginalDuration=TaskDurationProperty as unknown as ComponentType<{duration:number;locked:boolean;max:number;onChange:(v:number)=>void}>;
 const OriginalPoints=TaskPointsProperty as unknown as ComponentType<{points:number;locked:boolean;onChange:(v:number)=>void}>;
 const OriginalAdvancedPlan=TaskAdvancedPlan as unknown as ComponentType<{open:boolean;onToggle:(v:boolean)=>void;summary:string[];children:ReactNode;after:ReactNode}>;
+type StatusOption=ReturnType<typeof statusOptions>[number];
+const OriginalList=TaskListProperty as unknown as ComponentType<{list:ListRow;lists:ListRow[];locked:boolean;disabled:boolean;onChange:(value:string)=>void;label:string;controlLabel:string;className:string}>;
+const OriginalProgress=TaskProgressProperty as unknown as ComponentType<{task:{title:string;status:string;manualProgress?:number};summary:{total:number;done:number}|null;locked:boolean;editable:boolean;onChange:(value:number|undefined,expected:number|undefined)=>void}>;
+const OriginalStatus=TaskStatusProperty as unknown as ComponentType<{status:string;selected:StatusOption|null;options:StatusOption[];locked:boolean;disabled:boolean;onChange:(value:string)=>void}>;
 const OriginalPriority=TaskPriorityProperty as unknown as ComponentType<{priority:Priority;locked:boolean;onChange:(value:Priority)=>void}>;
 const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
@@ -258,7 +262,7 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
    notice:<>{stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('')}}}>载入新版本</Button></div>}{task.status==='deleted'&&<p className="muted">已移入回收站</p>}</>,
    titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/>,
    editStatus:task.status==='pending'?<div className="v3-edit-status"><span role="status">{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failedDraft===draftKey?'保存失败，草稿已保留':dirty?(!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span><div className="v3-edit-status-actions">{dirty&&<button type="button" className="text-link" disabled={blocked||closing||composing||notesExpanded||!validDraft} onClick={()=>void commit(saveKind())}>{failedDraft===draftKey?'重试保存':'保存任务'}</button>}<button type="button" className="text-link" aria-pressed={autoSave} disabled={blocked||closing} onClick={setSaveMode}>{autoSave?'自动保存：开':'自动保存：关'}</button></div></div>:null,
-   quickProperties:<div className="v3-detail-quick" role="group" aria-label="任务快捷属性"><OriginalDateTime showTime={false} {...dateTimeProps}/><OriginalPriority priority={fields.priority} locked={blocked||task.status!=='pending'} onChange={priority=>setFields(f=>({...f,priority}))}/><div className="editable-property v3-quick-list"><span className="property-label">所属清单</span><div className="property-value"><SharedSelect aria-label="移动任务" disabled={blocked||dirty} value={task.listId} onValueChange={value=>{const target=lists.find(l=>l.id===value);if(target){const c=moveTask(task,target.id);if(c)void run(()=>execute(c))}}}>{!lists.some(l=>l.id===task.listId)&&<Option value={task.listId}>{detail.list.name}</Option>}{lists.map(l=><Option key={l.id} value={l.id}>{l.name}</Option>)}</SharedSelect></div></div></div>,
+   quickProperties:<div className="v3-detail-quick" role="group" aria-label="任务快捷属性"><OriginalDateTime showTime={false} {...dateTimeProps}/><OriginalPriority priority={fields.priority} locked={blocked||task.status!=='pending'} onChange={priority=>setFields(f=>({...f,priority}))}/><OriginalList className="v3-quick-list" label="所属清单" controlLabel="移动任务" list={detail.list} lists={lists.some(l=>l.id===task.listId)?lists:[detail.list,...lists]} locked={task.status!=='pending'} disabled={blocked||unsaved} onChange={value=>{if(blocked||unsaved)return;const target=lists.find(l=>l.id===value);if(target){const c=moveTask(task,target.id);if(c)void run(()=>execute(c))}}}/></div>,
    sectionCards:[
     section('plan','时间、提醒与计划',CalendarDays,<><PropertyGrid>
     <OriginalDateTime showDate={false} {...dateTimeProps}/>
@@ -273,21 +277,16 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
    </OriginalAdvancedPlan>
 </>,[civilStart.time?civilStart.time:'',task.deadline?'截止 '+temporalLabel(task.deadline):'',task.plan?.locked?'计划锁定':''].filter(Boolean).join(' · ')),
     section('organization','组织与状态',Layers,<>
-   <div className="v3-form">
-    <h3>任务进度</h3>
-    <TaskProgressEditor task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable disabled={blocked||task.status!=='pending'} onChange={(value:number|undefined,expected:number|undefined)=>{if(!blocked&&task.status==='pending'&&(progress??undefined)===expected)setProgress(value??null)}}/>
-
-   </div>
-
-   <div className="v3-form">
-    <label>状态{task.status==='pending'?<SharedSelect aria-label="状态" disabled={blocked||dirty} value={effectiveStatus(task,detail.list)?.id??"todo"} onValueChange={(value:string)=>{if(!blocked&&!dirty)void run(()=>execute({type:'task.stage',id:task.id,baseRevision:task.revision,listRevision:detail.list.revision,value}))}}>{statusOptions(detail.list).map(r=><Option key={r.id} value={r.id}><span className="custom-status-label">{r.color&&<i style={{background:r.color}}/>}{r.name}</span></Option>)}</SharedSelect>:<span>{task.status==='completed'?'已完成':'已删除'}</span>}</label>
-   </div>
+   <PropertyGrid>
+    <OriginalProgress task={{title:task.title,status:task.status,manualProgress:progress??undefined}} summary={detail.checklistSummary} editable locked={blocked} onChange={(value,expected)=>{if(!blocked&&(progress??undefined)===expected)setProgress(value??null)}}/>
+    <OriginalStatus status={task.status==='deleted'?'trash':task.status==='completed'?'completed':task.stage??'todo'} selected={effectiveStatus(task,detail.list)} options={statusOptions(detail.list)} locked={task.status!=='pending'} disabled={blocked||unsaved} onChange={value=>{if(!blocked&&!unsaved)void run(()=>execute({type:'task.stage',id:task.id,baseRevision:task.revision,listRevision:detail.list.revision,value}))}}/>
+   </PropertyGrid>
    {(task.occurrence||detail.blockers.length>0)&&<div className="v3-form">
     {task.occurrence&&<p className="muted">重复实例 · {task.occurrence.day}（完成后重复需专用操作）</p>}
     {detail.blockers.length>0&&<p role="status" className="muted">还有 {detail.blockers.length} 个未完成前置任务</p>}
    </div>}
 </>,task.manualProgress!=null?task.manualProgress+'%':undefined),
-    section('notes','备注与标签',FileText,<><div className="v3-form"><MarkdownNotes showHeading={false} label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/></div></>,fields.notes?fields.notes.trim().slice(0,120):'点击展开添加备注'),
+    section('notes','备注与标签',FileText,<><TaskTags app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} tags={detail.assignedTags}/><div className="v3-form"><MarkdownNotes showHeading={false} label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/></div></>,[fields.notes?fields.notes.trim().slice(0,120):'点击展开添加备注',task.tagIds.length?task.tagIds.length+' 个标签':null].filter(Boolean).join(' · ')),
     section('checklist','检查清单',ListChecks,<><ChecklistSection app={app} task={task} rows={detail.checklist} version={detail.viewVersion} complete={detail.checklistSummary?.total===detail.checklist.length&&!detail.nextChecklist} orderReady={detail.checklistOrderReady} previous={detail.previousChecklist} following={detail.followingChecklist} disabled={blocked||dirty} run={run} item={item} onItem={setItem} onCreated={()=>setItem('')}/>
     {detail.nextChecklist&&<Button disabled={busy} onClick={()=>onChecklistPage(detail.nextChecklist!)}>下一页检查项</Button>}
     {detail.previousChecklist&&<Button compact disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button>}</>,detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:'检查项数量超出读取预算',detail.checklistSummary?detail.checklistSummary.done+'/'+detail.checklistSummary.total:undefined),

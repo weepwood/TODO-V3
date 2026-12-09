@@ -142,6 +142,26 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.locator('.task-body').filter({hasText:'Save on close'}).click();
    await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
    assert.equal(await detail.locator('.detail-section-stack [data-detail-section]').first().getAttribute('data-detail-section'),'checklist');
+   // Shared original property rows: list identity and status/progress geometry.
+   assert.equal(await quick.locator('.v3-quick-list .property-list-value svg').count(),1);
+   const organization=detail.locator('[data-detail-section=organization]');
+   const expand=organization.getByRole('button',{name:'展开组织与状态',exact:true});if(await expand.count())await expand.click();
+   await organization.locator('.property-grid .editable-property').first().waitFor();
+   assert.equal(await organization.locator('.property-grid .editable-property').count(),2);
+   await organization.getByRole('button',{name:'任务进度',exact:true}).waitFor();
+   // Tags are visible with notes and can be toggled without opening relation management.
+   const notes=detail.locator('[data-detail-section=notes]');
+   await notes.getByText('#重要',{exact:true}).waitFor();
+   await notes.getByRole('button',{name:'编辑标签',exact:true}).click();
+   const tags=page.getByRole('dialog',{name:'编辑标签设置',exact:true});
+   const development=tags.getByRole('button',{name:'#开发',exact:true});
+   await development.waitFor();await development.click();
+   await notes.getByText('#开发',{exact:true}).waitFor();
+   await page.waitForFunction(async id=>{const app=window.fixture.app;const d=await app.taskDetail(id);return d.assignedTags.some(t=>t.name==='开发')&&d.assignedTags.some(t=>t.name==='重要')},id);
+   await development.click();
+   await notes.getByText('#开发',{exact:true}).waitFor({state:'detached'});
+   await tags.getByRole('button',{name:'完成',exact:true}).click();
+   await tags.waitFor({state:'hidden'});
    await detail.getByRole('button',{name:'关闭详情',exact:true}).click();await detail.waitFor({state:'detached'});
    const capture=page.getByRole('textbox',{name:'新任务名称',exact:true});
    await capture.fill('Continuous capture one');await capture.press('Enter');await page.locator('.task-body').filter({hasText:'Continuous capture one'}).waitFor();await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='新任务名称');assert.equal(await detail.count(),0);

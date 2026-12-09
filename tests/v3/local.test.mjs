@@ -376,6 +376,22 @@ test('task workspace and detail query one revision, pagination is bound to query
  assert.equal(trash.page.rows[0].id,task.id);assert.equal(trash.pendingCount,2);
  assert.equal((await repo.taskDetail(task.id)).task.status,'deleted');
 }));
+test('task detail includes only assigned tags from the same view and follows tag changes',async()=>{
+ const store=sqliteFixture();try{
+  const repo=createV3Repository(store,scope);
+  const chosen={kind:'tag',id:id(70),workspaceId:w,revision:'1',name:'Chosen'};
+  const other={...chosen,id:id(71),name:'Other'};
+  await repo.bootstrap({...initial,rows:[list,{...task,tagIds:[chosen.id]},chosen,other]});
+  const first=await repo.taskDetail(task.id);
+  assert.deepEqual(first.assignedTags,[chosen]);
+  assert.equal(first.viewVersion,(await repo.taskOrganization(task.id)).viewVersion);
+  await repo.execute(op(1),{type:'task.organize',id:task.id,baseRevision:'1',listId:task.listId,sectionId:null,parentId:null,tagIds:[other.id],dependsOn:[],sortKey:task.sortKey},at);
+  const next=await repo.taskDetail(task.id);
+  assert.notEqual(next.viewVersion,first.viewVersion);
+  assert.deepEqual(next.assignedTags,[other]);
+  assert.deepEqual(next.task.tagIds,[other.id]);
+ }finally{store.destroy()}
+});
 test('application disposal fences stale callbacks and waits for in-flight durable actions',()=>use(async(repo,store)=>{
  const transport={bootstrap(){throw Error('unexpected')},push(){throw Error('offline')},pull(){throw Error('offline')},ack(){throw Error('offline')}};
  const app=await openV3Application(store,scope,transport,()=>at);

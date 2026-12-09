@@ -1633,6 +1633,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const task=await get<EntityRow>(t,key('view:',id));if(task===undefined||task.kind==='task-tombstone')return null;
   validateRow(task,space);if(task.kind!=='task')throw Error('invalid task detail');
   const list=await get<EntityRow>(t,key('view:',task.listId));validateRow(list,space);if(list.kind!=='list')throw Error('invalid task list');
+  // Assigned tags are point reads in the same fenced detail transaction.
+  // Never load the full tag catalog just to render the note header.
+  const assignedTags:CatalogRow[]=[];
+  for(const tagId of task.tagIds){const row=await get<EntityRow>(t,key('view:',tagId));validateRow(row,space);if(row.kind!=='tag')throw Error('invalid task tag');assignedTags.push(row)}
   const all=await queryIndex(t,'view-child:'+id+':checklist:',101,checklistAfter);
   const checklist:ChecklistRow[]=all.slice(0,100).map(r=>{if(r.kind!=='checklist')throw Error('invalid checklist');return r});
   const blockers:EntityId[]=[];
@@ -1640,7 +1644,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const summary=await checklistSummary(t,id);
   let checklistOrderReady=summary!==null&&task.status!=='deleted'&&await t.get(key('tail:',task.id))===undefined&&await t.get(key('batch-lock:',task.id))===undefined;
   if(checklistOrderReady)for(const r of checklist)if(await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined){checklistOrderReady=false;break}
-  return {viewVersion:m.viewVersion,task,list,checklist,checklistSummary:summary,checklistOrderReady,previousChecklist:checklistAfter??null,followingChecklist:all.length>100?all[100].id:null,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+  return {viewVersion:m.viewVersion,task,list,assignedTags,checklist,checklistSummary:summary,checklistOrderReady,previousChecklist:checklistAfter??null,followingChecklist:all.length>100?all[100].id:null,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
  });
  const taskChildrenPage=(id:EntityId,expected:Cursor,after?:EntityId)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');const m=await meta(t);
