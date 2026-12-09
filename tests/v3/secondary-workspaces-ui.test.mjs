@@ -58,6 +58,9 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await smartPlan.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'detached'});
  await weekButton.click();await week.getByRole('button',{name:'预览多日重排',exact:true}).waitFor();
  await week.locator('[aria-label="多日容量"] .record-row').first().waitFor();
+ const timeGeometry=await week.locator('.time-control').first().evaluate(el=>{const s=getComputedStyle(el),step=el.querySelector('.time-picker-trigger'),i=getComputedStyle(step);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
+ assert.ok(Math.abs(timeGeometry.inner-Math.max(0,timeGeometry.outer-timeGeometry.inset))<=.5,JSON.stringify(timeGeometry));
+
  const monday=week.getByRole('checkbox',{name:'周一',exact:true}),wasChecked=await monday.isChecked();await monday.click();
  p.once('dialog',d=>d.dismiss());await week.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(await monday.isChecked(),!wasChecked);
  p.once('dialog',d=>d.accept());await week.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'attached'});
@@ -92,6 +95,9 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await focus.getByRole('combobox',{name:'专注计时模式',exact:true}).click();await p.getByRole('option',{name:'番茄倒计时',exact:true}).click();
  const cardFocus=focus.locator('.focus-card'),minutes=cardFocus.getByRole('spinbutton',{name:'专注目标分钟',exact:true}),startFocus=cardFocus.getByRole('button',{name:'开始专注',exact:true});
  await minutes.waitFor();assert.equal(await minutes.inputValue(),'25');
+ const numberGeometry=await minutes.evaluate(input=>{const el=input.closest('.number-control'),s=getComputedStyle(el),step=el.querySelector('.number-step'),i=getComputedStyle(step);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
+ assert.ok(Math.abs(numberGeometry.inner-Math.max(0,numberGeometry.outer-numberGeometry.inset))<=.5,JSON.stringify(numberGeometry));
+
  assert.equal(await cardFocus.getByRole('button',{name:'25 分钟',exact:true}).getAttribute('aria-pressed'),'true');
  await cardFocus.getByRole('button',{name:'45 分钟',exact:true}).click();assert.equal(await minutes.inputValue(),'45');assert.equal(await cardFocus.getByRole('button',{name:'45 分钟',exact:true}).getAttribute('aria-pressed'),'true');
  await cardFocus.getByRole('button',{name:'专注目标分钟减少',exact:true}).click();assert.equal(await minutes.inputValue(),'44');

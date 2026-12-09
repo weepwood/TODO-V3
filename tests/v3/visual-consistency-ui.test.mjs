@@ -30,6 +30,11 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assertGeometry(task);
  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
  const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar input[type=date]');assert.equal(h.font,task.font);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
+ const filter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await filter.click();
+ const popup=p.locator('.smart-select-content[data-state=open]');await popup.waitFor();
+ const nested=await popup.evaluate(el=>{const s=getComputedStyle(el),item=el.querySelector('.smart-select-option'),i=getComputedStyle(item);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
+ assert.ok(Math.abs(nested.inner-Math.max(0,nested.outer-nested.inset))<=.5,JSON.stringify(nested));
+ await p.getByRole('option',{name:'进行中',exact:true}).click();await popup.waitFor({state:'hidden'});
  const contrast=await p.locator('.v3-life-heading .primary').evaluate(el=>{const s=getComputedStyle(el),rgb=c=>c.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number),lum=c=>rgb(c).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0),a=lum(s.color),b=lum(s.backgroundColor);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)});
  assert.ok(contrast>=4.5,material+' '+theme+' primary contrast '+contrast);
  if(material==='glisse'&&!mobile)await p.locator('.todo-glisse-nav-lens').waitFor();

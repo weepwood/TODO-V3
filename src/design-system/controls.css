@@ -75,14 +75,14 @@
 @media(max-width:860px),(pointer:coarse){.date-control{min-height:46px}.date-control>input{height:44px;font-size:16px}.date-control>.date-trigger{height:44px;width:44px;min-width:44px}}
 /* Authoritative number/time geometry. Consumers can set width or surface
    via contextual properties; no internal padding/height overrides needed. */
-.number-control,.time-control{display:flex;align-items:center;min-width:0;max-width:100%;height:var(--control-height);padding:3px;gap:3px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--panel);overflow:hidden}
+.number-control,.time-control{display:flex;--compound-inset:3px;--compound-border:1px;--compound-inner-radius:max(0px,calc(var(--radius-control) - var(--compound-inset) - var(--compound-border)));align-items:center;min-width:0;max-width:100%;height:var(--control-height);padding:var(--compound-inset);gap:var(--compound-inset);border:var(--compound-border) solid transparent;border-radius:var(--radius-control);background:var(--panel);overflow:hidden}
 .time-control{display:inline-flex;width:132px}
 .number-value{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;height:100%;gap:3px}
 .number-control .number-value>.number-field,.time-control>input{border:0;border-radius:0;box-shadow:none;background:transparent;min-width:0;max-width:none;width:0;flex:1;height:100%;font-variant-numeric:tabular-nums;color:var(--text);font-size:var(--numeric-font)}
 .number-control .number-value>.number-field{text-align:center;padding:0 4px;font-weight:550;appearance:textfield}
 .number-field::-webkit-inner-spin-button,.number-field::-webkit-outer-spin-button{appearance:none;margin:0}
 .time-control>input{padding:0 8px;outline-offset:-2px}
-.number-step,.time-picker-trigger{height:100%;width:30px;flex:none;display:grid;place-items:center;border:0;border-radius:var(--radius-small);background:transparent;color:var(--muted);padding:0}
+.number-step,.time-picker-trigger{height:100%;width:30px;flex:none;display:grid;place-items:center;border:0;border-radius:var(--compound-inner-radius);background:transparent;color:var(--muted);padding:0}
 .number-step:disabled{opacity:.35}
 .number-unit{flex:none;color:var(--muted);font-size:10px;padding-inline-end:4px}
 .number-control:focus-within,.time-control:focus-within{border-color:var(--accent)}
@@ -103,7 +103,7 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 .group-collapse>small{margin-inline-start:auto}
 .group-collapse:not(:disabled):hover{background:var(--hover)}
 @media(prefers-reduced-motion:no-preference){.number-step,.time-picker-trigger{transition:background-color var(--motion-fast),color var(--motion-fast)}}
-@media(max-width:860px){.number-control,.time-control{height:50px;padding:2px}.number-step,.time-picker-trigger{width:44px;min-height:44px}.number-control .number-field,.time-control>input{font-size:16px}.group-collapse{min-height:44px}}
+@media(max-width:860px){.number-control,.time-control{height:50px;--compound-inset:2px}.number-step,.time-picker-trigger{width:44px;min-height:44px}.number-control .number-field,.time-control>input{font-size:16px}.group-collapse{min-height:44px}}
 @media(forced-colors:active){.field-feedback[data-tone=error]{color:CanvasText}.field-control .number-control[data-invalid=true],.time-control[data-invalid=true],.date-control[data-invalid=true]{border:2px solid CanvasText}}
 /* Gallery uses theme surfaces, not a hardcoded light palette. */
 .gallery-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3)}
