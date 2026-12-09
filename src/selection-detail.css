@@ -1,3 +1,9 @@
+/* Quick capture base geometry, before contextual task-capture-toolbar rules. */
+:is(.v2,.v3-shell) .quick-add{border:1px solid var(--line);background:var(--panel);padding:7px 9px 7px 12px;min-height:46px;margin-bottom:16px;border-radius:10px;transition:border-color .14s,box-shadow .14s}
+:is(.v2,.v3-shell) .quick-add:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent)}
+@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .quick-add{min-height:50px;padding:7px 9px;margin-bottom:2px}}
+@media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .quick-add{transition:none}}
+
 /* Visual refinement: semantic selection markers, intentional whitespace and
    compact inspector layout. No imported illustration or font assets. */
 
@@ -37,7 +43,6 @@
 .task-shortcuts summary{cursor:pointer;list-style:none;padding:6px;border-radius:6px}
 .task-shortcuts summary:hover{background:var(--hover)}
 :is(.v2,.v3-shell) .task-shortcuts .task-shortcut-hint{position:absolute;z-index:20;top:100%;left:0;width:max-content;max-width:240px;margin:4px 0 0;display:grid;gap:9px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
-:is(.v2,.v3-shell) .detail-content{container-type:inline-size;padding:18px clamp(12px,1.5vw,24px) 26px}
 :is(.v2,.v3-shell) .detail-content fieldset{display:grid;gap:var(--inspector-gap)}
 :is(.v2,.v3-shell) .detail-content .detail-group,:is(.v2,.v3-shell) .detail-content .detail-group+.detail-group{
  border:0;border-radius:var(--inspector-radius);background:var(--bg);padding:14px 14px 12px;margin:0;
@@ -73,7 +78,6 @@
  :is(.v2,.v3-shell).compact-mobile{--task-row-height:62px;--task-row-padding:5px}
  :is(.v2,.v3-shell).compact-mobile .task-row{gap:5px;padding-inline-end:2px}
  :is(.v2,.v3-shell).compact-mobile .task-row,:is(.v2,.v3-shell).compact-mobile .task-row:not(.selected):not(.checked){padding-inline-start:11px}
- :is(.v2,.v3-shell).compact-mobile .detail-content{padding:14px 12px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .detail-group{padding:12px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .detail-group .field{min-height:48px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .detail-group .field>span{font-size:13px}

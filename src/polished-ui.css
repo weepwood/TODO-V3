@@ -9,11 +9,9 @@
 @media(max-width:860px){
  :is(.v2,.v3-shell).compact-mobile .workspace-title h1{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
  :is(.v2,.v3-shell).compact-mobile .workspace-title .muted{margin:0;font-size:13px}
- :is(.v2,.v3-shell).compact-mobile .heading{padding-bottom:12px;gap:10px}
 
  :is(.v2,.v3-shell).compact-mobile .task-more{touch-action:manipulation}
  :is(.v2,.v3-shell).compact-mobile .bulk-bar{min-height:40px;margin-bottom:4px}
- :is(.v2,.v3-shell).compact-mobile .quick-add{margin-bottom:2px}
  :is(.v2,.v3-shell).compact-mobile .task-group{margin-top:3px}
  :is(.v2,.v3-shell).compact-mobile .task-content>.empty{min-height:180px}
  .date-direct input[type=text]{min-height:44px;font-size:16px}
@@ -23,7 +21,6 @@
 @media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .task-row{animation:none!important;transition:none!important}}
 
 /* Editor and time-axis polish; state/commit logic stays in existing components. */
-:is(.v2,.v3-shell) .detail-title{align-items:flex-start;gap:10px}
 :is(.v2,.v3-shell) .detail-title .task-title-editor{box-sizing:border-box;min-height:32px;max-height:180px;resize:none;overflow-wrap:anywhere;padding-block:2px}
 :is(.v2,.v3-shell) .detail-title .task-check{flex:none;margin-top:5px}
 .timeline-now{position:absolute;inset-inline:0;height:1px;background:var(--accent);z-index:5;pointer-events:none}

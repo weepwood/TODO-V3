@@ -1,3 +1,10 @@
+/* Shared workbench heading geometry. Feature headings retain their own
+   higher-specificity layouts; material themes retain typography overrides. */
+:is(.v2,.v3-shell) .heading{align-items:end;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+:is(.v2,.v3-shell) .heading h1{font-size:27px;letter-spacing:-.035em;font-weight:650}
+@media(max-width:1150px){:is(.v2,.v3-shell) .heading{flex-wrap:wrap}}
+@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .heading{align-items:flex-start;gap:10px;margin-bottom:14px;padding-bottom:12px}}
+
 /* Shell design owns the top-level rhythm. Existing density/font preferences
    remain authoritative for task rows and controls. */
 :root{
