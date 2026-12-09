@@ -88,7 +88,17 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await daily.getByRole('button',{name:'工作时段',exact:true}).click();
  assert.equal(await hours.getByRole('textbox',{name:'工作开始时间',exact:true}).inputValue(),'08:30');
  assert.equal(await hours.getByRole('textbox',{name:'工作结束时间',exact:true}).inputValue(),'17:30');
- await hours.getByRole('button',{name:'取消',exact:true}).click();await hours.waitFor({state:'hidden'});
+ // The shared time primitive must be inert during the retained exit.
+ await p.emulateMedia({reducedMotion:'no-preference'});
+ await p.addStyleTag({content:'.dialog.professional-form-dialog[data-state=closed]{animation-duration:450ms!important}'});
+ await hours.getByRole('button',{name:'取消',exact:true}).click();
+ const exitingHours=p.locator('.dialog.professional-form-dialog[data-state=closed]').filter({has:p.locator('input[aria-label="工作开始时间"]')});
+ await exitingHours.waitFor({state:'attached'});
+ assert.equal(await exitingHours.locator('input[aria-label="工作开始时间"]').isDisabled(),true);
+ assert.equal(await exitingHours.locator('button[aria-label="工作开始时间选择器"]').isDisabled(),true);
+ assert.equal(await exitingHours.locator('input[aria-label="工作开始时间"]').inputValue(),'08:30');
+ await exitingHours.waitFor({state:'detached'});
+ await p.emulateMedia({reducedMotion:'reduce'});
  assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),pendingBeforePrefs);
  // Restore the original fixture's session display controls.
  await daily.getByRole('combobox',{name:'时间轴密度',exact:true}).click();await p.getByRole('option',{name:'标准',exact:true}).click();

@@ -5,8 +5,7 @@
 .v3-shell .sidebar .nav-row>.sidebar-row-icon>svg{display:block;flex:none;width:16px;height:16px}
 .v3-shell .sidebar .nav-row>.sidebar-row-label{line-height:1.35;align-self:center}
 .v3-shell .sidebar .nav-row>.sidebar-row-meta{align-items:center;line-height:1.35}
-.v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action):has(>svg):not(.todo-glass-action){display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
-.v3-shell :is(button.primary,button.secondary,button.ghost,button.text-link,button.outline-action)>svg,.v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
+.v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
 :is(.dialog,.dropdown,.smart-select-content) :is(.menu-action,.smart-select-item)>svg{flex-shrink:0}
 .v3-settings-dialog .v3-settings-load{display:grid;place-items:center;min-height:240px;color:var(--muted);padding:24px}
 @media(max-width:860px){

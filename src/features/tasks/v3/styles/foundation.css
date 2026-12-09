@@ -12,11 +12,10 @@
 
 .v3-workspace .details{width:auto;min-width:0}
 .v3-workspace .v3-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:var(--space-3) 0}
-.v3-workspace .secondary,.v3-workspace .primary{margin:0}
 .v3-workspace .v3-form{display:grid;gap:var(--space-2);padding:var(--space-4) 0;border-bottom:1px solid var(--line)}
 .v3-workspace .v3-form label{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);font-size:var(--font-body)}
 .v3-workspace .v3-form label:has(textarea),.v3-workspace .v3-form label:has(input[aria-label="任务标题"]){align-items:stretch;flex-direction:column}
-.v3-workspace .v3-form input:not([type=checkbox]):where(:not([type=radio],:is(.date-control,.time-control,.number-control,.shared-search) input)),.v3-workspace .v3-form textarea{border:var(--control-border);border-radius:var(--radius-control);padding:var(--space-2);min-width:0;width:100%;max-width:none}
+.v3-workspace .v3-form input:not([type=checkbox]):where(:not([type=radio],[type=hidden],[type=range],[type=file],:is(.date-control,.time-control,.number-control,.shared-search) input)),.v3-workspace .v3-form textarea{border:var(--control-border);border-radius:var(--radius-control);padding:var(--space-2);min-width:0;width:100%;max-width:none}
 .v3-workspace .v3-notice{margin:var(--space-2) 0;padding:var(--space-3);background:var(--panel);border-radius:var(--radius-control);font-size:var(--font-body);overflow-wrap:anywhere}
 .v3-workspace .v3-notice button{margin-top:var(--space-2)}
 .v3-workspace .v3-history-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);padding:var(--space-2) 0}

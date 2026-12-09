@@ -1,3 +1,5 @@
+import {SharedAction as Button,SharedCheck as Checkbox} from '../../../components/TypedControls.ts';
+import {V3Select as SharedSelect,V3Option as Option} from '../../../components/TypedSelect.ts';
 import {deferredWorkspace} from './deferred-workspace.ts';
 import {WorkspaceLoadBoundary} from './WorkspaceLoadBoundary.tsx';
 import {WorkspaceState} from './WorkspaceState.tsx';
@@ -27,9 +29,9 @@ import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import {statusOptions,effectiveStatus} from '../../../core/v3/task-status.ts';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {useEffect,useMemo,useRef,useState,Suspense} from 'react';
-import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
+import type {ComponentType,ReactNode,FormEvent} from 'react';
 import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical,ListChecks,Link2,Paperclip,ListTree} from 'lucide-react';
-import {ActionButton,Empty,Menu,ContextMenu,InlineTitle} from '../../../ui.jsx';
+import {Empty,Menu,ContextMenu,InlineTitle} from '../../../ui.jsx';
 import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
@@ -61,7 +63,6 @@ import {DndContext,PointerSensor,KeyboardSensor,useSensor,useSensors,closestCent
 import {SortableContext,useSortable,verticalListSortingStrategy,sortableKeyboardCoordinates,arrayMove} from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
 import {Disclosure} from '../../../design-system/Disclosure.jsx';
-import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
 import {usePanelLayout,PanelHandle} from '../../../panel-layout.jsx';
 import {MarkdownNotes} from '../../../detail-tools.jsx';
 import {detailCloseDuration,useDetailMotion} from '../../../components/useDetailMotion.js';
@@ -70,7 +71,7 @@ import type {UiPreferences} from './ui-preferences.ts';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
 
 import {PropertyGrid} from '../../../components/EditableProperty.jsx';
-import {CheckInput,SearchField} from '../../../design-system/Controls.jsx';
+import {SearchField} from '../../../design-system/Controls.jsx';
 import {canonical,nextCounter} from '../../../core/v3/contracts.ts';
 import type {Command,EntityId,TaskFields,TaskRow,TaskTiming,ListRow,Cursor,Priority,CatalogRow,SmartFilter} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
@@ -101,8 +102,6 @@ const OriginalList=TaskListProperty as unknown as ComponentType<{list:ListRow;li
 const OriginalProgress=TaskProgressProperty as unknown as ComponentType<{task:{title:string;status:string;manualProgress?:number};summary:{total:number;done:number}|null;locked:boolean;editable:boolean;onChange:(value:number|undefined,expected:number|undefined)=>void}>;
 const OriginalStatus=TaskStatusProperty as unknown as ComponentType<{status:string;selected:StatusOption|null;options:StatusOption[];locked:boolean;disabled:boolean;onChange:(value:string)=>void}>;
 const OriginalPriority=TaskPriorityProperty as unknown as ComponentType<{priority:Priority;locked:boolean;onChange:(value:Priority)=>void}>;
-const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
-const SharedSelect=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
 function EditCatalog({dialog,folders,busy,stale,onSave,onClose,open,onExited,onPresented}:DialogPresentation&{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null,appearance?:ListAppearance|null,firstTask?:string)=>void;onClose:()=>void}){
  const [name,setName]=useState(dialog.row?.name??''),[folder,setFolder]=useState<EntityId|null>(dialog.row?.kind==='list'?dialog.row.folderId:null);
  const label={list:'清单',folder:'文件夹',tag:'标签',section:'分组'}[dialog.kind];
@@ -128,9 +127,6 @@ function OrderRow({row,index,count,disabled,move}:{row:TaskRow;index:number;coun
  return <div ref={sortable.setNodeRef} className="v3-history-row task-row" style={{transform:CSS.Translate.toString(sortable.transform),transition:sortable.transition}}><button type="button" className="icon-button drag-handle" aria-label={'拖动 '+row.title} ref={sortable.setActivatorNodeRef} {...sortable.attributes} {...sortable.listeners}><GripVertical size={15}/></button><span>{row.title}</span><Button compact disabled={disabled||index===0} aria-label={'上移 '+row.title} onClick={()=>move(index,-1)}>↑</Button><Button compact disabled={disabled||index===count-1} aria-label={'下移 '+row.title} onClick={()=>move(index,1)}>↓</Button></div>
 }
 
-type ButtonProps=ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'secondary'|'danger';compact?:boolean;children?:ReactNode};
-const Button=ActionButton as ComponentType<ButtonProps>;
-const Checkbox=CheckInput as ComponentType<React.InputHTMLAttributes<HTMLInputElement>>;
 type Workspace=Awaited<ReturnType<V3Application['taskWorkspace']>>;
 type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
 type HistoryRows=Awaited<ReturnType<V3Application['history']>>;

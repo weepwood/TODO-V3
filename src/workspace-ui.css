@@ -1,7 +1,5 @@
 /* Reminder editing and workspace refinements reuse the current semantic tokens. */
 
-.datetime-trigger svg{flex:none;color:var(--muted)}.datetime-trigger span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.datetime-trigger[data-state=open],.datetime-trigger:focus-visible{border-color:var(--accent)}
 .datetime-popover{z-index:var(--popup-z-control);width:min(320px,calc(100vw - 24px));max-height:var(--radix-popover-content-available-height);overflow:auto;padding:14px;transform-origin:var(--radix-popover-content-transform-origin)}
 .datetime-popover header{display:grid;gap:4px;margin-bottom:14px}.datetime-popover header small{font-size:11px;color:var(--muted)}
 .datetime-date-label,.datetime-time-label{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:10px;margin:10px 0;font-size:13px}
@@ -20,7 +18,6 @@
 :is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
 :is(.v2,.v3-shell) .task-row:hover .task-more,:is(.v2,.v3-shell) .task-row:focus-within .task-more{opacity:1}
 @media(max-width:860px){
- .datetime-trigger{min-height:44px;font-size:13px}
  .datetime-date-label .date-trigger,.datetime-actions button{min-height:44px}
  :is(.v2,.v3-shell).compact-mobile .task-row .task-more{opacity:1}
  :is(.v2,.v3-shell).compact-mobile .detail-content .extra-reminder{gap:6px}

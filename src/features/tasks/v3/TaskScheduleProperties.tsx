@@ -1,8 +1,7 @@
+import {SharedDateTimeControl as DateTime,SharedDateControl as Day} from '../../../components/TypedControls.ts';
 import {useEffect,useState} from 'react';
 import type {ComponentType,ReactNode} from 'react';
 import {EditableProperty,PropertyPopover} from '../../../components/EditableProperty.jsx';
-import {DateTimeControl} from '../../../components/DateTimeControl.jsx';
-import {DateControl} from '../../../components/DatePicker.jsx';
 import {nextCompletionDay,effectiveRecurrenceDay,civilDay} from '../../../core/v3/recurrence.ts';
 import {civilDateTime} from '../../../core/v3/temporal.ts';
 import {reminderBefore} from '../../../core/civil-reminder.ts';
@@ -18,8 +17,6 @@ type Execute=(command:()=>Command,done?:()=>void)=>void;
 type Props={app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run};
 const Property=EditableProperty as unknown as ComponentType<{label:string;value:ReactNode;readOnly:boolean;children:ReactNode}>;
 const Popover=PropertyPopover as unknown as ComponentType<{label:string;value:ReactNode;className:string;disabled:boolean;children:(close:()=>void)=>ReactNode}>;
-const DateTime=DateTimeControl as unknown as ComponentType<{label:string;value:string;onChange:(value:string)=>void;required:boolean;disabled:boolean;defaultDate?:string}>;
-const Day=DateControl as unknown as ComponentType<{label:string;value:string;onChange:(value:string)=>void;disabled:boolean;draftMode?:boolean}>;
 
 export function advanceCommand(data:Pick<Schedule,'task'|'series'>,completedOn:string,newId:()=>EntityId=newEntityId):Command{
  const {task,series}=data;

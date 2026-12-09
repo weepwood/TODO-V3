@@ -19,15 +19,24 @@
 .dropdown-item.menu-action>:is(.menu-action-check,.menu-action-arrow){display:block;flex:none;margin-inline-start:auto}
 .dropdown-item[data-disabled]{opacity:.45}
 .dropdown-separator{height:1px;background:var(--line);margin:var(--space-1) 0}
+/* Select popup geometry belongs to the shared overlay owner. */
+.smart-select-content{z-index:var(--popup-z-control);width:max-content;max-width:min(420px,calc(100vw - 24px));min-width:min(max(160px,var(--radix-select-trigger-width)),calc(100vw - 24px));max-height:min(340px,var(--radix-select-content-available-height));overflow:hidden;transform-origin:var(--radix-select-content-transform-origin)}
+.smart-select-viewport{padding:0;max-height:inherit;overflow:auto}
+.smart-select-option{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:13px;line-height:1.45;outline:none;cursor:default;user-select:none;overflow-wrap:anywhere}
+.smart-select-option[data-highlighted]:not([data-disabled]){background:var(--hover)}
+.smart-select-option[data-disabled]{opacity:.45}
+.smart-select-check{display:grid;place-items:center;flex:none;color:var(--accent-text)}
+.smart-select-scroll{display:flex;justify-content:center;align-items:center;height:25px;color:var(--muted);background:var(--bg)}
 .smart-select-content .smart-select-viewport{padding:0}
 .dropdown,.smart-select-content{--popup-inset:var(--space-1);--popup-item-radius:max(0px,calc(var(--popup-radius) - var(--popup-inset) - 1px));padding:var(--popup-inset)}
 .smart-select-option,.dropdown-item{min-height:var(--control-height);border-radius:var(--popup-item-radius);margin:0}
 .smart-select-option:last-child,.dropdown-item:last-child{margin-bottom:0}
-.smart-select-option[data-state=checked]{background:var(--active)}
+.smart-select-option[data-state=checked]{background:var(--active);color:var(--accent-text);font-weight:550}
 .smart-select-option[data-state=checked][data-highlighted]{background:var(--active);outline:1px solid var(--accent);outline-offset:-1px}
 .dropdown-item[data-highlighted]:not([data-disabled]){background:var(--hover);outline:none}
 @media(max-width:860px),(pointer:coarse){
  .smart-select-option,.dropdown-item{min-height:var(--control-touch-height)}
+ .smart-select-option{font-size:15px;padding:8px 12px}
  .dropdown [role=menuitem]{display:flex;align-items:center}
  .dialog-head>.icon-button{width:var(--control-touch-height);height:var(--control-touch-height)}
 }
@@ -49,13 +58,13 @@
 :is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body .v3-form{display:grid;gap:var(--space-3);min-width:0}
 .form-layout-dialog .dialog-body label,[data-dialog-layout=structured] .dialog-body>label,[data-dialog-layout=structured] .dialog-body .v3-form>label{display:grid;gap:var(--space-1);min-width:0;font-size:var(--font-body);line-height:1.4;overflow-wrap:anywhere}
 :is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=checkbox]),:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=radio]){display:flex;align-items:center;gap:var(--space-2)}
-:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body :is(input:not([type=checkbox]):not([type=radio]),textarea):where(:not(:is(.date-control,.time-control,.number-control,.shared-search) input)){box-sizing:border-box;width:100%;min-width:0;min-height:var(--control-height);border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);color:var(--text);font:inherit;padding:var(--space-2)}
+:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body :is(input:not([type=checkbox]):not([type=radio]),textarea):where(:not([type=hidden],[type=range],[type=file],:is(.date-control,.time-control,.number-control,.shared-search) input)){box-sizing:border-box;width:100%;min-width:0;min-height:var(--control-height);border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);color:var(--text);font:inherit;padding:var(--space-2)}
 :is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body .smart-select-trigger{width:100%;min-width:0}
 :is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body textarea{min-height:calc(var(--control-height)*2);resize:vertical}
 .form-layout-dialog .dialog-body :is(small,p){margin:0;line-height:1.5;overflow-wrap:anywhere}
 .form-layout-dialog .dialog-body fieldset{min-width:0;border:var(--surface-border);border-radius:var(--radius-control);padding:var(--space-2);display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .form-layout-dialog .dialog-body legend{max-width:100%;overflow-wrap:anywhere}
-@media(max-width:860px),(pointer:coarse){:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body :is(input:not([type=checkbox]):not([type=radio]),textarea):where(:not(:is(.date-control,.time-control,.number-control,.shared-search) input)){min-height:var(--control-touch-height);font-size:16px}:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=checkbox]),:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=radio]){min-height:var(--control-touch-height)}}
+@media(max-width:860px),(pointer:coarse){:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body :is(input:not([type=checkbox]):not([type=radio]),textarea):where(:not([type=hidden],[type=range],[type=file],:is(.date-control,.time-control,.number-control,.shared-search) input)){min-height:var(--control-touch-height);font-size:16px}:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=checkbox]),:is(.form-layout-dialog,[data-dialog-layout=structured]) .dialog-body label:has(>input[type=radio]){min-height:var(--control-touch-height)}}
 
 /* Exiting portals must not capture a new pointer during dialog handoff. */
 .overlay[data-state=closed],.dialog[data-state=closed]{pointer-events:none!important}

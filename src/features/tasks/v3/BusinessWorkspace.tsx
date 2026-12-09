@@ -1,3 +1,4 @@
+import {SharedDateControl as HabitDate,SharedDraftNumber as SharedNumber} from '../../../components/TypedControls.ts';
 import {useRetainedDialog} from './useRetainedDialog.ts';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
@@ -10,7 +11,6 @@ import {readFocusCycle} from './focus-preferences.ts';
 import {FocusCyclePreferences} from './FocusCyclePreferences.tsx';
 import {useFocusTaskBinding} from './FocusTaskBinding.tsx';
 import {FocusView,HabitsView} from '../../../views.jsx';
-import {DateControl} from '../../../components/DatePicker.jsx';
 import type {UiPreferences} from './ui-preferences.ts';
 import {useEffect,useState,useCallback} from 'react';
 import type {ComponentType} from 'react';
@@ -22,7 +22,6 @@ import {HabitMonthGrid} from '../../../components/HabitMonthGrid.jsx';
 import {useFocusClock} from '../../../components/useFocusClock.js';
 import {TemplateCreate} from '../../../components/TemplateCreate.jsx';
 import {SharedDialog} from '../../../components/TypedDialog.ts';
-import {DraftNumberField} from '../../../design-system/Controls.jsx';
 import {shiftDay} from '../../../core/v3/planning.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
 import {groupFocusRecords} from '../../../core/workspace-visual.js';
@@ -104,12 +103,10 @@ const habitLabels={active:'进行中',paused:'已暂停',archived:'已归档'} a
 const SharedMonth=HabitMonthGrid as unknown as ComponentType<Record<string,unknown>>;
 const SharedPresets=FocusDurationPresets as unknown as ComponentType<{presets:number[];value:number;onSelect:(n:number)=>void;disabled:boolean}>;
 const SharedHabitFilter=HabitStatusFilter as unknown as ComponentType<{value:string;onValueChange:(v:string)=>void;disabled:boolean}>;
-const SharedNumber=DraftNumberField as unknown as ComponentType<{label:string;value:string;onValueChange:(v:string)=>void;min:number;max:number;unit:string;disabled:boolean}>;
 const OriginalFocus=FocusView as unknown as ComponentType<{source:Record<string,unknown>}>;
 const OriginalHabits=HabitsView as unknown as ComponentType<{source:Record<string,unknown>}>;
 const ModeSwitch=FocusModeSwitch as unknown as ComponentType<{value:string;options:{value:string;label:string}[];disabled:boolean;onChange:(v:string)=>void}>;
 const BoundTask=FocusTaskSelect as unknown as ComponentType<{value:string;options:{id:string;title:string}[];disabled:boolean;onChange:()=>void}>;
-const HabitDate=DateControl as unknown as ComponentType<{label:string;value:string;onChange:(v:string)=>void;disabled:boolean}>;
 const QuickHabit=HabitQuickAdd as unknown as ComponentType<{name:string;onName:(value:string)=>void;onSubmit:()=>void;disabled:boolean;submitDisabled:boolean}>;
 function HabitCapture({disabled,execute,onDirty}:{disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void}){
  const [name,setName]=useState('');

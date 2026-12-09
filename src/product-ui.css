@@ -2,17 +2,6 @@
    Semantic theme tokens stay owned by the existing appearance system. */
 :root{--ui-radius:10px;--ui-fast:var(--motion-fast);--ui-normal:var(--motion-popup);--ui-ease:var(--motion-ease)}
 
-.smart-select-trigger>span{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.smart-select-trigger[data-placeholder],.smart-select-trigger[data-placeholder]>span{color:var(--muted)}
-.smart-select-chevron{color:var(--muted);flex:none}
-.smart-select-content{z-index:var(--popup-z-control);width:max-content;max-width:min(420px,calc(100vw - 24px));min-width:min(max(160px,var(--radix-select-trigger-width)),calc(100vw - 24px));max-height:min(340px,var(--radix-select-content-available-height));overflow:hidden;transform-origin:var(--radix-select-content-transform-origin)}
-.smart-select-viewport{padding:0;max-height:inherit;overflow:auto}
-.smart-select-option{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:13px;line-height:1.45;outline:none;cursor:default;user-select:none;overflow-wrap:anywhere}
-.smart-select-option[data-highlighted]{background:var(--hover)}
-.smart-select-option[data-state=checked]{color:var(--accent-text);font-weight:550}
-.smart-select-option[data-disabled]{opacity:.45}
-.smart-select-check{display:grid;place-items:center;flex:none;color:var(--accent-text)}
-.smart-select-scroll{display:flex;justify-content:center;align-items:center;height:25px;color:var(--muted);background:var(--bg)}
 .field .smart-select-trigger{width:100%;min-width:0}
 .sort .smart-select-trigger{max-width:150px}
 .backlog-filter .smart-select-trigger{width:100%}
@@ -31,7 +20,7 @@
  :is(.v2,.v3-shell) .task-content{animation:ui-workspace-in var(--motion-popup) var(--motion-ease)}
  @keyframes ui-workspace-in{from{opacity:.82;translate:0 3px}to{opacity:1;translate:0 0}}
 }
-@media(hover:hover) and (pointer:fine){.smart-select-trigger:hover{background:var(--hover)}.settings-navigation button:hover:not(.active){background:var(--hover)}}
+@media(hover:hover) and (pointer:fine){.settings-navigation button:hover:not(.active){background:var(--hover)}}
 @media(max-width:860px){
  .app:is(.v2,.v3-shell).compact-mobile{--control-height:44px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
  :is(.v2,.v3-shell).compact-mobile .task-content{scrollbar-gutter:auto}
@@ -69,8 +58,6 @@
  :is(.v2,.v3-shell).compact-mobile .detail-group .detail-kicker{font-size:14px}
  :is(.v2,.v3-shell).compact-mobile .detail-content :is(.secondary,.primary,.date-trigger){min-height:44px}
  :is(.v2,.v3-shell).compact-mobile .tag-chip{min-height:36px;font-size:13px}
- .smart-select-trigger{min-height:44px;font-size:14px}
- .smart-select-option{font-size:15px;padding:8px 12px}
 
  .dialog:not(.mobile-more-sheet){max-width:calc(100vw - 20px)}
 

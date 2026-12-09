@@ -1,6 +1,9 @@
 /* Shared action geometry also applies in Radix portals. */
 .secondary,.primary,.ghost,.outline-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--control-height);border:1px solid transparent;border-radius:var(--radius-control);padding:6px 11px;font-size:var(--control-font);line-height:1.35;margin:0}
 .secondary.compact,.primary.compact,.ghost.compact,.outline-action.compact{padding:5px 7px}
+:where(button.primary,button.secondary,button.ghost,button.outline-action):not(.todo-glass-action)>svg{display:block;flex:none}
+:where(button.text-link):has(>svg):not(.todo-glass-action){display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
+:where(button.text-link)>svg{display:block;flex:none}
 .secondary{background:var(--action-surface);color:var(--text);box-shadow:none}
 .secondary:hover:not(:disabled){background:var(--action-hover)}
 .ghost{background:transparent;color:var(--text)}
@@ -16,6 +19,10 @@
    Inspector/toolbar-specific density and composite controls remain contextual. */
 .smart-select-trigger,.date-trigger,.datetime-trigger,.color-picker-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;min-height:var(--control-height);padding:6px 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--panel);color:var(--text);font-size:var(--control-font);line-height:1.4;text-align:left;vertical-align:middle}
 .smart-select-trigger{justify-content:space-between}
+.smart-select-trigger>span{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.smart-select-trigger[data-placeholder],.smart-select-trigger[data-placeholder]>span{color:var(--muted)}
+.smart-select-chevron{display:block;color:var(--muted);flex:none}
+.datetime-trigger[data-state=open]{border-color:var(--accent)}
 .date-trigger,.datetime-trigger{font-variant-numeric:tabular-nums}
 :is(.date-trigger,.datetime-trigger,.color-picker-trigger)>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.date-trigger,.datetime-trigger,.color-picker-trigger)>svg{flex:none;color:var(--muted)}
@@ -29,6 +36,8 @@
 .shared-search{display:flex;align-items:center;gap:var(--space-2);width:100%;min-width:0;min-height:var(--control-height);padding:0 8px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--panel);color:var(--muted)}
 .shared-search>input{flex:1;width:0;min-width:0;background:transparent;border:0;padding:0;min-height:0;line-height:1.4;box-shadow:none;color:var(--text)}
 .shared-search:focus-within{border-color:var(--accent)}
+.shared-search[data-disabled=true],.time-control[data-disabled=true]{opacity:.6}
+.shared-search[data-disabled=true]>.search-clear,.time-control[data-disabled=true]>.time-picker-trigger{cursor:default}
 .shared-search .search-clear{flex:none;width:26px;height:26px}
 .planner .backlog-filter .shared-search{min-width:0}
 .shared-check,.shared-radio{accent-color:var(--accent);flex-shrink:0}
@@ -106,7 +115,7 @@
 .number-step:disabled{opacity:.35}
 .number-unit{flex:none;color:var(--muted);font-size:10px;padding-inline-end:4px}
 .number-control:focus-within,.time-control:focus-within{border-color:var(--accent)}
-.number-step:not(:disabled):hover,.time-picker-trigger:hover,.time-picker-trigger[data-state=open]{background:var(--active);color:var(--accent-text)}
+.number-step:not(:disabled):hover,.time-picker-trigger:not(:disabled):hover,.time-picker-trigger[data-state=open]:not(:disabled){background:var(--active);color:var(--accent-text)}
 .command-palette .shared-search{min-height:44px}
 html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent)}
 .field-control{display:grid;gap:5px;min-width:0}

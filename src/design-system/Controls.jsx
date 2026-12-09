@@ -4,8 +4,8 @@ import React,{useLayoutEffect,useRef} from 'react';
 import {Search,X,Minus,Plus,Flag,Inbox,Layers,FolderOpen,Circle,Clock,CheckCircle2,SkipForward,Trash2} from 'lucide-react';
 
 // Preserve native input semantics; these are controlled visual primitives.
-export function SearchField({value,onValueChange,className='',inputRef,clearLabel='清除搜索内容',...props}){
- return <div className={'shared-search '+className}><Search size={16} aria-hidden="true"/><input {...props} ref={inputRef} value={value} onChange={e=>onValueChange(e.target.value)}/>{value&&<button type="button" className="icon-button search-clear" aria-label={clearLabel} onClick={()=>onValueChange('')}><X size={15}/></button>}</div>
+export function SearchField({value,onValueChange,className='',inputRef,clearLabel='清除搜索内容',disabled=false,...props}){
+ return <div className={'shared-search '+className} data-disabled={disabled||undefined}><Search size={16} aria-hidden="true"/><input {...props} disabled={disabled} ref={inputRef} value={value} onChange={e=>onValueChange(e.target.value)}/>{value&&<button type="button" className="icon-button search-clear" aria-label={clearLabel} disabled={disabled} onClick={()=>{if(!disabled)onValueChange('')}}><X size={15}/></button>}</div>
 }
 export function CheckInput({className='',...props}){return <input {...props} type="checkbox" className={'shared-check '+className}/>}
 export function RadioInput({className='',...props}){return <input {...props} type="radio" className={'shared-radio '+className}/>}

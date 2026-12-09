@@ -1,11 +1,9 @@
+import {SharedSearch as Search,SharedSegment as Segment,SharedTimeControl as Time} from '../../../components/TypedControls.ts';
 import {useEffect,useState,useRef} from 'react';
 import {createCalendarAgendaDrag,writeAgendaDragData} from '../../../components/CalendarAgendaDrag.js';
 import {GripVertical} from 'lucide-react';
 import {AGENDA_DRAG_TYPE} from './useAgendaPlacement.ts';
 import type {AgendaPlacement} from './useAgendaPlacement.ts';
-import type {ComponentType} from 'react';
-import {SearchField,Segmented} from '../../../design-system/Controls.jsx';
-import {TimeControl} from '../../../components/TimeControl.jsx';
 import {agendaScheduleCommand} from '../../../core/v3/plan-blocks.ts';
 import {canonical} from '../../../core/v3/contracts.ts';
 import type {Cursor,EntityId,ListRow} from '../../../core/v3/contracts.ts';
@@ -15,9 +13,6 @@ import type {Run} from './TaskOrganization.tsx';
 import {temporalLabel} from './task-intents.ts';
 type Scope='day'|'undated'|'all';
 type Page=Extract<Awaited<ReturnType<V3Application['planningAgenda']>>,{status:'ok'}>;
-const Search=SearchField as unknown as ComponentType<{value:string;onValueChange:(v:string)=>void;'aria-label':string;placeholder:string;maxLength:number}>;
-const Segment=Segmented as unknown as ComponentType<{label:string;className:string;continuous:boolean;value:string;options:{value:string;label:string}[];onValueChange:(v:string)=>void}>;
-const Time=TimeControl as unknown as ComponentType<{label:string;value:string;onChange:(v:string)=>void}>;
 export function PlanningAgenda({app,day,zone,listId,lists,version,busy,run,onOpen,calendar=false,placement}:{app:V3Application;day:string;zone:string;listId:EntityId|null;lists:ListRow[];version:Cursor;busy:boolean;run:Run;onOpen:(id:EntityId)=>void;calendar?:boolean;placement?:AgendaPlacement}){
  const [scope,setScope]=useState<Scope>(calendar?'day':'all'),[text,setText]=useState(''),[time,setTime]=useState(''),[retry,setRetry]=useState(0);
  const [pages,setPages]=useState<(TaskPageToken|null)[]>([null]);
@@ -60,7 +55,7 @@ export function PlanningAgenda({app,day,zone,listId,lists,version,busy,run,onOpe
   <div className="calendar-agenda-head"><div><h3>{calendar?'任务安排':'待安排任务'}</h3><small>{day}</small></div><span className="muted small">本批 {rows.length} 项</span></div>
   <Segment continuous className="workspace-segment segmented" label={calendar?'日历任务范围':'待安排任务范围'} options={options} value={scope} onValueChange={v=>{if(v==='day'||v==='undated'||v==='all'){placement?.clear();setScope(v);setPages([null])}}}/>
   <Search aria-label={calendar?'日历任务搜索':'待安排任务搜索'} placeholder="搜索任务…" value={text} maxLength={200} onValueChange={v=>{placement?.clear();setText(v);setPages([null])}}/>
-  {(!calendar||scope==='undated')&&<div className="agenda-time"><label>安排时间<Time label="待安排任务时间" value={time} onChange={setTime}/></label><small>留空仅安排日期；不改变截止日期和其他属性。</small></div>}
+  {(!calendar||scope==='undated')&&<div className="agenda-time"><label>安排时间<Time label="待安排任务时间" value={time} disabled={locked} onChange={setTime}/></label><small>留空仅安排日期；不改变截止日期和其他属性。</small></div>}
   {error?<p role="alert">{error} <button type="button" className="text-link" onClick={()=>{setPages([null]);setRetry(n=>n+1)}}>重新读取</button></p>:!current?<small role="status">正在读取任务…</small>:null}
   {rows.map(t=><div key={t.id} className="agenda-task">{placement&&(!calendar||scope==='undated')&&(!t.start||t.start.kind==='date')&&!t.occurrence&&!t.plan?.locked&&<button type="button" className="agenda-drag v3-agenda-drag" data-agenda-id={t.id} aria-label={'拖动安排 '+t.title} title={calendar?'拖入日历安排':'拖入时间轴安排'} disabled={locked} draggable={!calendar&&!locked} onDragStart={e=>{if(calendar||locked||!current){e.preventDefault();return}placement.begin(t,current.viewVersion,zone);writeAgendaDragData(e.dataTransfer,AGENDA_DRAG_TYPE,t.id)}} onDragEnd={()=>placement.clear()}><GripVertical size={16}/></button>}<button type="button" className="agenda-title"  disabled={locked} onClick={()=>onOpen(t.id)}><span className={'priority-dot p'+t.priority}/><span>{t.title}<small>{t.start?temporalLabel(t.start):'未安排'} · {lists.find(l=>l.id===t.listId)?.name??'所属清单'}</small></span></button>{(!calendar||scope==='undated')&&(!t.start||t.start.kind==='date')&&<button type="button" className="text-link" aria-label={'安排 '+t.title} disabled={locked||!!t.occurrence||!!t.plan?.locked||!time&&t.start?.kind==='date'&&t.start.date===day} onClick={()=>{if(!current||locked)return;void run(async()=>{const command=agendaScheduleCommand(t,day,time,zone);if(command)await app.executeFromView(command,current.viewVersion)})}}>安排</button>}</div>)}
   {current&&!rows.length&&<p className="muted small">{current.next?'本批暂无匹配任务，可继续下一批。':'本批暂无匹配任务。'}</p>}

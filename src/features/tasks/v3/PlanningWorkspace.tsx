@@ -1,3 +1,4 @@
+import {SharedDateControl as SharedDate} from '../../../components/TypedControls.ts';
 import {AGENDA_DRAG_TYPE,useAgendaPlacement} from './useAgendaPlacement.ts';
 import {readPlannerPreferences,plannerVisibleHours,writePlannerPreferences} from '../../../core/planner-preferences.js';
 import {PlannerHoursDialog} from './PlannerPreferences.tsx';
@@ -20,7 +21,6 @@ import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Plus,Clock,Layers,AlertCircle} from 'lucide-react';
 import {SharedDialog} from '../../../components/TypedDialog.ts';
-import {DateControl} from '../../../components/DatePicker.jsx';
 import type {ComponentType} from 'react';
 import {canonical} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -39,7 +39,6 @@ const OriginalPlanner=PlannerView as unknown as ComponentType<{source:Record<str
 const SharedPanes=PlannerPanes as unknown as ComponentType<Record<string,unknown>>;
 const Metrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
 
-const SharedDate=DateControl as unknown as ComponentType<{value:string;label:string;disabled:boolean;onChange:(date:string)=>void|string}>;
 const FIRST_BATCH:(PlanningToken|null)[]=[null];
 type Page=Extract<Awaited<ReturnType<V3Application['planningPage']>>,{status:'ok'}>;
 type EventDraft={title:string;start:string;end:string};

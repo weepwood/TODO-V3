@@ -105,3 +105,28 @@ test('base breadcrumb, inspector field sizing and board select geometry do not r
  assert.match(read('business-views.css'),/\.board-task-card \.smart-select-trigger\{font-size:var\(--control-font\)\}/);
  assert.doesNotMatch(read('visual-system.css'),/\.board-task-card \.smart-select-trigger\{/);
 });
+
+
+test('picker and action primitive base styles live in the shared owners',()=>{
+ const product=read('product-ui.css'),workspace=read('workspace-ui.css'),controls=read('design-system/controls.css'),overlays=read('design-system/overlays.css');
+ assert.doesNotMatch(product,/\.smart-select-(?:option|content|viewport|check|scroll|chevron)\s*\{/);
+ assert.doesNotMatch(product,/\.smart-select-trigger\s*\{min-height:/);
+ assert.doesNotMatch(workspace,/\.datetime-trigger\s*\{min-height:/);
+ assert.match(controls,/\.smart-select-chevron\{display:block;color:var\(--muted\);flex:none\}/);
+ assert.match(overlays,/\.smart-select-option\[data-state=checked\]\{background:var\(--active\);color:var\(--accent-text\);font-weight:550\}/);
+ assert.match(controls,/button\.primary,button\.secondary,button\.ghost,button\.outline-action\):not\(\.todo-glass-action\)>svg\{display:block;flex:none\}/);
+ assert.doesNotMatch(read('features/tasks/v3/styles/workspace-controls.css'),/\.v3-shell :is\(button\.primary,button\.secondary/);
+});
+
+test('V3 date, time and search adapters use one typed primitive facade',()=>{
+ const dir='features/tasks/v3/',files=readdirSync(new URL(dir,src)).filter(f=>f.endsWith('.tsx'));
+ for(const file of files)assert.doesNotMatch(read(dir+file),/(?:DateControl|DateTimeControl|TimeControl|SearchField|DraftNumberField) as unknown as ComponentType/,file);
+ const typed=read('components/TypedControls.ts');
+ for(const primitive of ['SharedDateControl','SharedDateTimeControl','SharedTimeControl','SharedDraftNumber','SharedSearch','SharedSegment','SharedAction','SharedCheck'])assert.ok(typed.includes('export const '+primitive),primitive);
+});
+
+test('raw form rules do not style file, range, or hidden inputs as text fields',()=>{
+ for(const f of ['design-system/overlays.css','features/tasks/v3/styles/foundation.css']){
+  assert.match(read(f),/\[type=hidden\],\[type=range\],\[type=file\]/,f);
+ }
+});

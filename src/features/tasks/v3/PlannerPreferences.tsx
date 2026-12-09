@@ -1,7 +1,6 @@
+import {SharedTimeControl as Time} from '../../../components/TypedControls.ts';
 import {useState} from 'react';
-import type {ComponentType} from 'react';
 import {SharedDialog} from '../../../components/TypedDialog.ts';
-import {TimeControl} from '../../../components/TimeControl.jsx';
 import {readPlannerPreferences,writePlannerPreferences,validWorkHours,readWorkHours,saveWorkHours,deleteWorkHours} from '../../../core/planner-preferences.js';
 import {readWeek} from '../../../core/v3/weekly-planning.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
@@ -11,7 +10,6 @@ import type {DialogPresentation} from './useRetainedDialog.ts';
 export type PlannerPreferences=ReturnType<typeof readPlannerPreferences>;
 type Hours={start:string;end:string};
 type Preset=Hours&{name:string};
-const Time=TimeControl as unknown as ComponentType<{label:string;value:string;required:boolean;onChange:(v:string)=>void}>;
 
 export function PlannerHoursDialog({open,onExited,onPresented,storage,value,day,onSave,onClose}:DialogPresentation&{storage:UiPreferences;value:PlannerPreferences;day:string;onSave:(v:PlannerPreferences)=>void;onClose:()=>void}){
  const [hours,setHours]=useState<Hours>({start:value.workStart,end:value.workEnd}),[name,setName]=useState('');
@@ -23,7 +21,7 @@ export function PlannerHoursDialog({open,onExited,onPresented,storage,value,day,
  return <SharedDialog open={open} onExited={onExited} onPresented={onPresented} title="工作时段与模板" className="professional-form-dialog" onClose={close}>
   <fieldset disabled={!open} className="planning-preview-fields">
    <p className="muted small">用于时间轴显示范围及智能安排的单日备选时段。已保存工作周优先；不会修改现有任务或事件。</p>
-   <div className="workspace-actions"><label>工作开始<Time label="工作开始时间" value={hours.start} required onChange={v=>setHours(h=>({...h,start:v}))}/></label><label>工作结束<Time label="工作结束时间" value={hours.end} required onChange={v=>setHours(h=>({...h,end:v}))}/></label></div>
+   <div className="workspace-actions"><label>工作开始<Time label="工作开始时间" value={hours.start} required disabled={!open} onChange={v=>setHours(h=>({...h,start:v}))}/></label><label>工作结束<Time label="工作结束时间" value={hours.end} required disabled={!open} onChange={v=>setHours(h=>({...h,end:v}))}/></label></div>
    {!valid&&<p role="alert">工作结束时间须晚于开始时间。</p>}
    <button type="button" className="secondary compact" onClick={useWeek}>使用当日工作周时段</button>
    <h3>工作时段模板</h3>
