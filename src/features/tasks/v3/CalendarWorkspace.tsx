@@ -1,5 +1,8 @@
+import {planningDays,dayProjector} from '../../../core/v3/planning.ts';
+import {canonical} from '../../../core/v3/contracts.ts';
 import {useAgendaPlacement} from './useAgendaPlacement.ts';
-import {useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {CalendarYear} from '../../../components/CalendarYear.jsx';
 import CalendarView from '../../../calendar.jsx';
 import {PlanningAgenda} from './PlanningAgenda.tsx';
 import type {ComponentType} from 'react';
@@ -8,8 +11,8 @@ import {CalendarGrid} from '../../../components/CalendarGrid.jsx';
 import {CalendarDisplaySettings,CalendarLayerLegend,CalendarLayerOptions} from '../../../components/CalendarDisplaySettings.jsx';
 import {readCalendarDisplay,normalizeCalendarDisplay,applyCalendarDisplay,CALENDAR_DISPLAY_KEY,calendarLegendItems,CALENDAR_LAYER_COLORS} from '../../../core/calendar-display.js';
 import {readCalendarLayers,saveCalendarLayers} from '../../../core/calendar-layer-preferences.js';
-import {calendarFacts,calendarGestureCommand} from '../../../core/v3/calendar-view.ts';
-import type {CalendarFact,CalendarGesture} from '../../../core/v3/calendar-view.ts';
+import {calendarFacts,calendarGestureCommand,calendarFactLayer,extraCalendarLayers} from '../../../core/v3/calendar-view.ts';
+import type {CalendarFact,CalendarGesture,CalendarLayer,ExtraCalendarLayer} from '../../../core/v3/calendar-view.ts';
 import type {CalendarRow,TaskRow,EntityId,Cursor,ListRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Run} from './TaskOrganization.tsx';
@@ -18,6 +21,9 @@ type GridEvent={id:string;start:Date|null;end:Date|null;allDay:boolean;extendedP
 type Change={event:GridEvent;oldEvent:GridEvent;jsEvent?:{type:string};revert:()=>void};
 type CalendarApi={getDate:()=>Date;gotoDate:(date:string)=>void};
 const OriginalCalendar=CalendarView as unknown as ComponentType<{source:Record<string,unknown>}>;
+const OriginalYear=CalendarYear as unknown as ComponentType<Record<string,unknown>>;
+type Supplement=Extract<Awaited<ReturnType<V3Application['calendarSupplement']>>,{status:'ok'}>;
+type YearModel=Extract<Awaited<ReturnType<V3Application['calendarYear']>>,{status:'ok'}>;
 const OriginalGrid=CalendarGrid as unknown as ComponentType<Record<string,unknown>>;
 const Settings=CalendarDisplaySettings as unknown as ComponentType<Record<string,unknown>>;
 const LayerOptions=CalendarLayerOptions as unknown as ComponentType<Record<string,unknown>>;
@@ -26,15 +32,35 @@ const day=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),Stri
 export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy,partial,run,onOpen,onEvent,onDay,preferences,lists,listId}:{app:V3Application;mode:'month'|'week';anchor:string;zone:string;version:Cursor;rows:TaskRow[];events:CalendarRow[];busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;onEvent:(row:CalendarRow)=>void;onDay:(d:string)=>void;preferences:UiPreferences;lists:ListRow[];listId:EntityId|null}){
  const compact=useCompactLayout();
  const ref=useRef<{getApi:()=>CalendarApi}|null>(null);
- const [layersOpen,setLayersOpen]=useState(false),[agendaOpen,setAgendaOpen]=useState(false);
+ const [layersOpen,setLayersOpen]=useState(false),[agendaOpen,setAgendaOpen]=useState(false),[yearView,setYearView]=useState(false),[year,setYear]=useState(()=>Math.min(9997,Number(anchor.slice(0,4))));
  const [display,setDisplay]=useState(()=>readCalendarDisplay(preferences));
  const [layers,setLayers]=useState(()=>readCalendarLayers(preferences)),[layerError,setLayerError]=useState('');
- const placement=useAgendaPlacement({app,version,zone,busy:busy||!agendaOpen,run});
- const available=[['task','任务安排'],['period','任务周期'],['deadline','截止日期'],['external','日历事件']];
+ const placement=useAgendaPlacement({app,version,zone,busy:busy||!agendaOpen||yearView,run});
+ const available:[CalendarLayer,string][]=[['task','任务安排'],['period','任务周期'],['deadline','截止日期'],['external','日历事件'],['completed','完成记录'],['habit','习惯达标'],['focus','专注记录'],['forecast','重复预测']];
+ const enabled=available.filter(([k])=>layers[k]).map(([k])=>k);
+ const extra=enabled.filter((k):k is ExtraCalendarLayer=>extraCalendarLayers.includes(k as ExtraCalendarLayer));
+ const today=dayProjector(zone)({kind:'instant',timestamp:new Date().toISOString()})!;
+ const days=planningDays({mode,day:anchor,timeZone:zone,listId});
+ const supplementQuery={from:days[0],to:days.at(-1)!,today,zone,listId,layers:extra};
+ const yearQuery={year,today,zone,listId,layers:enabled};
+ const [retry,setRetry]=useState(0),[supplement,setSupplement]=useState<{app:V3Application;key:string;data:Supplement}|null>(null),[annual,setAnnual]=useState<{app:V3Application;key:string;data:YearModel}|null>(null),[readError,setReadError]=useState<{app:V3Application;key:string;text:string}|null>(null);
+ const key=canonical([version,yearView,yearView?yearQuery:supplementQuery,retry]);
+ useEffect(()=>{
+  if(busy||!yearView&&!extra.length)return;
+  const controller=new AbortController();setReadError(null);
+  if(yearView)app.calendarYear(yearQuery,version,controller.signal).then(data=>{if(controller.signal.aborted)return;if(data.status==='ok')setAnnual({app,key,data});else setReadError({app,key,text:'日历数据版本已变化，请重新读取'})}).catch(e=>{if(!controller.signal.aborted)setReadError({app,key,text:String(e)})});
+  else app.calendarSupplement(supplementQuery,version,controller.signal).then(data=>{if(controller.signal.aborted)return;if(data.status==='ok')setSupplement({app,key,data});else setReadError({app,key,text:'日历数据版本已变化，请重新读取'})}).catch(e=>{if(!controller.signal.aborted)setReadError({app,key,text:String(e)})});
+  return()=>controller.abort();
+ },[app,key,busy]);
+ const currentExtra=!yearView&&extra.length&&supplement?.app===app&&supplement.key===key?supplement.data:null;
+ const currentYear=yearView&&annual?.app===app&&annual.key===key?annual.data:null;
+ const error=readError?.app===app&&readError.key===key?readError.text:null;
+ const incomplete=yearView?currentYear?.incomplete:currentExtra?.incomplete;
+
  const changeLayer=(key:string,value:boolean)=>{const next=saveCalendarLayers(preferences,layers,key,value);if(next){setLayers(next);setLayerError('')}else setLayerError('图层设置保存失败，原配置未改变')};
  const facts=useMemo(()=>calendarFacts(rows,events,version,zone),[rows,events,version,zone]);
- const presented=useMemo(()=>facts.filter(f=>f.extendedProps.task?layers.task:f.extendedProps.periodFor?layers.period:f.extendedProps.deadlineFor?layers.deadline:layers.external).map(f=>applyCalendarDisplay({...f,color:CALENDAR_LAYER_COLORS[f.extendedProps.task?'task':f.extendedProps.periodFor?'period':f.extendedProps.deadlineFor?'deadline':'external'],contrastColor:'var(--text)',editable:!busy&&f.editable,startEditable:!busy&&f.startEditable,durationEditable:!busy&&f.durationEditable},display)),[facts,layers,busy,display]);
- useLayoutEffect(()=>{const api=ref.current?.getApi();if(api&&day(api.getDate())!==anchor)api.gotoDate(anchor)},[anchor]);
+ const presented=useMemo(()=>[...facts,...(currentExtra?.facts??[])].filter(f=>layers[calendarFactLayer(f)]).map(f=>applyCalendarDisplay({...f,color:CALENDAR_LAYER_COLORS[calendarFactLayer(f)],contrastColor:'var(--text)',editable:!busy&&f.editable,startEditable:!busy&&f.startEditable,durationEditable:!busy&&f.durationEditable},display)),[facts,currentExtra,layers,busy,display]);
+ useLayoutEffect(()=>{const api=ref.current?.getApi();if(!yearView&&api&&day(api.getDate())!==anchor)api.gotoDate(anchor)},[anchor,yearView]);
  const change=(operation:'move'|'resize')=>(info:Change)=>{
   const expected=info.oldEvent.extendedProps.gesture as CalendarGesture|undefined,start=info.event.start,end=info.event.end,allDay=info.event.allDay;
   info.revert();if(busy||info.jsEvent?.type==='touchcancel')return;
@@ -44,11 +70,15 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
   void run(async()=>{const c=calendarGestureCommand(row,expected,version,zone,operation,target);if(c)await app.executeFromView(c,version)});
  };
  const main=<>
-  <div className="calendar-productivity-controls"><button type="button" className="secondary compact" aria-pressed={agendaOpen} onClick={()=>setAgendaOpen(v=>!v)}>{agendaOpen?"隐藏任务栏":"显示任务栏"}</button><button type="button" className="secondary compact" aria-expanded={layersOpen} onClick={()=>setLayersOpen(v=>!v)}>日历图层</button>{layersOpen&&<LayerOptions className="v3-calendar-layer-options" available={available} layers={layers} onChange={changeLayer}/>}<Settings value={display} available={available} compact={compact} onSave={(value:unknown)=>{const next=normalizeCalendarDisplay(value);try{preferences.setItem(CALENDAR_DISPLAY_KEY,JSON.stringify(next))}catch{return false}setDisplay(next);return true}}/></div>
+  <div className="calendar-productivity-controls"><button type="button" className="secondary compact" aria-pressed={yearView} disabled={busy} onClick={()=>{placement.clear();if(!yearView)setYear(Math.min(9997,Number(anchor.slice(0,4))));setYearView(v=>!v)}}>{yearView?"返回"+(mode==='month'?"月历":"周历"):"年度日历"}</button><button type="button" className="secondary compact" aria-pressed={agendaOpen} disabled={yearView} onClick={()=>setAgendaOpen(v=>!v)}>{agendaOpen?"隐藏任务栏":"显示任务栏"}</button><button type="button" className="secondary compact" aria-expanded={layersOpen} onClick={()=>setLayersOpen(v=>!v)}>日历图层</button>{layersOpen&&<LayerOptions className="v3-calendar-layer-options" available={available} layers={layers} onChange={changeLayer}/>}<Settings value={display} available={available} compact={compact} onSave={(value:unknown)=>{const next=normalizeCalendarDisplay(value);try{preferences.setItem(CALENDAR_DISPLAY_KEY,JSON.stringify(next))}catch{return false}setDisplay(next);return true}}/></div>
   {layerError&&<p role="alert" className="task-warning">{layerError}</p>}
   {display.legend&&<Legend items={calendarLegendItems(available,layers,{},display).map((item:{key:string;label:string;color:string;followsList:boolean})=>({...item,followsList:false}))}/>}
-  {partial&&<p role="status" className="muted">当前批次 · 日期网格可能还有未加载的任务或事件。</p>}
-  <div className="v3-calendar-surface" data-calendar-view={mode}><OriginalGrid rounded calendarRef={ref} initialView={mode==='month'?'dayGridMonth':'timeGridWeek'} initialDate={anchor} planningDate={anchor} events={presented} display={display} headerToolbar={false} droppable={agendaOpen&&!busy} drop={(info:{draggedEl:HTMLElement;date:Date;allDay:boolean;jsEvent?:{type:string}})=>{if(busy||info.jsEvent?.type==='touchcancel'||!info.draggedEl.matches('.v3-agenda-drag')){placement.clear();return}placement.drop(info.draggedEl.dataset.agendaId??'',day(info.date),info.allDay?'':info.date.toTimeString().slice(0,5))}} editable={!busy} eventDrop={change('move')} eventResize={change('resize')} dateClick={(info:{dateStr:string})=>onDay(info.dateStr.slice(0,10))} eventClick={(info:{event:GridEvent})=>{if(busy)return;const p=info.event.extendedProps;if(p.ownerId||p.deadlineFor)onOpen((p.ownerId??p.deadlineFor)!);else if(p.eventId){const row=events.find(r=>r.id===p.eventId);if(row)onEvent(row)}}} eventDidMount={(info:{el:HTMLElement;event:GridEvent})=>{info.el.dataset.planningEvent=info.event.id}}/></div>
+  {!yearView&&partial&&<p role="status" className="muted">当前批次 · 日期网格可能还有未加载的任务或事件。</p>}
+  {error?<p role="alert" className="task-warning">{error} <button type="button" className="text-link" onClick={()=>setRetry(n=>n+1)}>重新读取</button></p>:!busy&&(yearView?!currentYear:extra.length>0&&!currentExtra)&&<p role="status" className="muted">正在读取{yearView?'年度统计':'补充图层'}…</p>}
+  {!!currentYear?.unknownMonths.length&&<p role="status" className="muted">{currentYear.unknownMonths.length} 个月统计未完整，斜纹日期不表示无日程；可返回月历查看具体记录。</p>}
+  {!!incomplete?.length&&<p role="status" className="muted">读取预算或索引尚未满足：{available.filter(([k])=>incomplete.includes(k as ExtraCalendarLayer)).map(([,label])=>label).join('、')}。统计不完整。</p>}
+  {layers.forecast&&<p className="muted small">重复预测仅依据当前规则与本机可见实例，不代表已生成任务，不可拖动；完成后重复不预测。永久删除后已丢失实例关联的日期可能再次成为预测。</p>}
+  {yearView?<OriginalYear year={year} dayCounts={currentYear?.counts??{}} unknownMonths={currentYear?.unknownMonths??[]} loading={!currentYear} today={today} selected={anchor} selectionHint="点击日期返回当前日历。" onYear={(v:number)=>{if(v>=1900&&v<=9997)setYear(v)}} onSelect={(d:string)=>{if(!busy){setYearView(false);onDay(d)}}}/>:<div className="v3-calendar-surface"  data-calendar-view={mode}><OriginalGrid rounded calendarRef={ref} initialView={mode==='month'?'dayGridMonth':'timeGridWeek'} initialDate={anchor} planningDate={anchor} events={presented} display={display} headerToolbar={false} droppable={agendaOpen&&!busy} drop={(info:{draggedEl:HTMLElement;date:Date;allDay:boolean;jsEvent?:{type:string}})=>{if(busy||info.jsEvent?.type==='touchcancel'||!info.draggedEl.matches('.v3-agenda-drag')){placement.clear();return}placement.drop(info.draggedEl.dataset.agendaId??'',day(info.date),info.allDay?'':info.date.toTimeString().slice(0,5))}} editable={!busy} eventDrop={change('move')} eventResize={change('resize')} dateClick={(info:{dateStr:string})=>onDay(info.dateStr.slice(0,10))} eventClick={(info:{event:GridEvent})=>{if(busy)return;const p=info.event.extendedProps;if(p.ownerId||p.deadlineFor)onOpen((p.ownerId??p.deadlineFor)!);else if(p.eventId){const row=events.find(r=>r.id===p.eventId);if(row)onEvent(row)}}} eventDidMount={(info:{el:HTMLElement;event:GridEvent})=>{info.el.dataset.planningEvent=info.event.id}}/></div>}
  </>;
- return <OriginalCalendar source={{display,main,agenda:agendaOpen?<PlanningAgenda app={app} day={anchor} zone={zone} listId={listId} lists={lists} version={version} busy={busy} run={run} onOpen={onOpen} calendar placement={placement}/>:null}}/>;
+ return <OriginalCalendar source={{display,main,agenda:agendaOpen&&!yearView?<PlanningAgenda app={app} day={anchor} zone={zone} listId={listId} lists={lists} version={version} busy={busy} run={run} onOpen={onOpen} calendar placement={placement}/>:null}}/>;
 }

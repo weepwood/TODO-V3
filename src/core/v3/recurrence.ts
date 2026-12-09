@@ -25,7 +25,16 @@ export function validRule(v:FixedRule):boolean{
  * with Monday-based week intervals for selected weekdays. Invalid ordinal
  * dates skip that month, never silently clamp a complex monthly rule. */
 export function occursOn(rule:FixedRule,day:string):boolean{
- if(!validRule(rule)||!civilDay(day)||day<rule.startsOn||rule.endsOn!==null&&day>rule.endsOn||rule.options?.excludedDays.includes(day))return false;
+ return validRule(rule)&&occursOnValidated(rule,day);
+}
+// Read-only range projections can validate a rule once instead of rebuilding
+// its time-zone validator for every day. The snapshot is isolated from callers.
+export function occurrenceMatcher(rule:FixedRule):(day:string)=>boolean{
+ const snapshot=structuredClone(rule),valid=validRule(snapshot);
+ return day=>valid&&occursOnValidated(snapshot,day);
+}
+function occursOnValidated(rule:FixedRule,day:string):boolean{
+ if(!civilDay(day)||day<rule.startsOn||rule.endsOn!==null&&day>rule.endsOn||rule.options?.excludedDays.includes(day))return false;
  const [y,m,d]=day.split('-').map(Number),[sy,sm,sd]=rule.startsOn.split('-').map(Number);
  if(rule.frequency==='completion')return day===rule.startsOn;
  if(rule.frequency==='monthly'||rule.frequency==='monthly-rule'){

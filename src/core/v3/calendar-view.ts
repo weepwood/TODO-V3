@@ -2,14 +2,15 @@ import {canonical,validateCommand} from './contracts.ts';
 import type {CalendarRow,TaskRow,Cursor,Command,EntityId} from './contracts.ts';
 import type {TemporalValue} from './temporal.ts';
 import {calendarSpan,dayProjector,shiftDay} from './planning.ts';
-import {civilDay} from './recurrence.ts';
+import {civilDay,occurrenceMatcher} from './recurrence.ts';
+import type {SeriesRow} from './contracts.ts';
 import {uniqueWallInstant} from '../wall-time.ts';
 import {blockProjection,blockCommand} from './plan-blocks.ts';
 import type {GestureSnapshot} from './plan-blocks.ts';
 import {planBlockSnapshot} from '../plan-block.ts';
 type MoveKind='date'|'floating';
 export type CalendarGesture={row:TaskRow;version:Cursor;zone:string;segmentId:string|null;kind:MoveKind};
-export type CalendarFact={id:string;title:string;start:string;end?:string;allDay:boolean;editable:boolean;startEditable:boolean;durationEditable:boolean;extendedProps:{task:boolean;ownerId?:EntityId;deadlineFor?:EntityId;periodFor?:EntityId;eventId?:EntityId;gesture?:CalendarGesture}};
+export type CalendarFact={id:string;title:string;start:string;end?:string;allDay:boolean;editable:boolean;startEditable:boolean;durationEditable:boolean;extendedProps:{task:boolean;ownerId?:EntityId;deadlineFor?:EntityId;periodFor?:EntityId;eventId?:EntityId;gesture?:CalendarGesture;historyKind?:'completed'|'habit'|'focus';forecast?:boolean;seriesId?:EntityId}};
 const wall=(dt:string)=>uniqueWallInstant(dt.slice(0,10),dt.slice(11));
 const localZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
 function timestamp(v:TemporalValue,zone:string):number|null{
@@ -65,4 +66,25 @@ export function calendarGestureCommand(row:TaskRow,expected:CalendarGesture,vers
  // Moving across DST must not silently change the intended duration.
  if(target.minutes!==snapshot.duration)throw Error('移动后时长改变，请在详情调整');
  return blockCommand(row,prior,{date:target.date,time:target.time},version);
+}
+
+export type ExtraCalendarLayer='completed'|'habit'|'focus'|'forecast';
+export type CalendarLayer=ExtraCalendarLayer|'task'|'period'|'deadline'|'external';
+export const extraCalendarLayers:ExtraCalendarLayer[]=['completed','habit','focus','forecast'];
+export function calendarFactLayer(f:CalendarFact):CalendarLayer{
+ const p=f.extendedProps;return p.historyKind??(p.forecast?'forecast':p.periodFor?'period':p.deadlineFor?'deadline':p.task?'task':'external');
+}
+export function calendarMarker(id:string,title:string,date:string,props:CalendarFact['extendedProps']):CalendarFact{
+ return {id,title,start:date,allDay:true,editable:false,startEditable:false,durationEditable:false,extendedProps:props};
+}
+export function calendarForecastDays(series:SeriesRow,from:string,to:string,today:string):string[]{
+ if(!civilDay(from)||!civilDay(to)||!civilDay(today)||from>to||Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z')>366*86400000)throw Error('invalid forecast range');
+ if(series.archived||series.frequency==='completion')return [];
+ const days:string[]=[],matches=occurrenceMatcher(series);
+ const start=[from,today,series.startsOn].sort().at(-1)!,end=series.endsOn&&series.endsOn<to?series.endsOn:to;
+ for(let d=start;d<=end;d=shiftDay(d,1))if(matches(d)&&(!series.periodDays||civilDay(shiftDay(d,series.periodDays-1))))days.push(d);
+ return days;
+}
+export function calendarFactDate(f:CalendarFact,zone:string):string{
+ return f.allDay?f.start.slice(0,10):dayProjector(zone)({kind:'instant',timestamp:f.start})!;
 }

@@ -1689,6 +1689,40 @@ test('V3 original statistics projection uses full fenced current facts and autho
  const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,version,controller.signal),{name:'AbortError'});
 }));
 
+test('calendar supplemental layers use actual completion, habit target and focus elapsed facts; forecasts never materialize',()=>use(async repo=>{
+ const series={kind:'series',id:id(9120),workspaceId:w,revision:'1',listId:list.id,title:'Daily fixture',notes:'',priority:0,frequency:'daily',interval:1,startsOn:'2026-12-05',endsOn:'2026-12-09',archived:false};
+ const completion={...series,id:id(9121),frequency:'completion'};
+ const archived={...series,id:id(9122),archived:true};
+ const existing={...task,id:id(9123),title:'Existing occurrence',start:{kind:'date',date:'2026-12-06'},occurrence:{seriesId:series.id,day:'2026-12-06',ruleRevision:'1',mode:'fixed',previousId:null,completedOn:null}};
+ const deleted={...existing,id:id(9124),start:{kind:'date',date:'2026-12-07'},status:'deleted',deletedAt:at,occurrence:{...existing.occurrence,day:'2026-12-07'}};
+ const done={...task,status:'completed',completedAt:'2026-12-05T23:30:00.000Z',updatedAt:'2026-12-05T23:30:00.000Z'};
+ const habit={kind:'habit',id:id(9125),workspaceId:w,revision:'2',name:'Water',mode:'quantity',target:8,unit:'cup',archived:false};
+ const checkin={kind:'checkin',id:id(9126),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:4,targetAtRecord:4,targetRevision:'1'};
+ const focus={kind:'focus',id:id(9127),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2026-12-05T23:30:00.000Z',endedAt:'2026-12-05T23:32:30.000Z',status:'finished'};
+ const cancelled={...focus,id:id(9128),status:'cancelled'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,done,series,completion,archived,existing,deleted,habit,checkin,focus,cancelled]});
+ const version=await repo.catalogVersion(),query={from:'2026-12-01',to:'2026-12-31',today:'2026-12-06',zone:'Asia/Tokyo',listId:null,layers:['completed','habit','focus','forecast']};
+ const result=await repo.calendarSupplement(query,version);
+ assert.equal(result.status,'ok');assert.deepEqual(result.incomplete,[]);
+ assert.deepEqual(result.facts.map(f=>f.id).sort(),['history:completed:'+done.id,'history:habit:'+habit.id+':2026-12-06','history:focus:'+focus.id,'forecast:'+series.id+':2026-12-08','forecast:'+series.id+':2026-12-09'].sort());
+ assert.ok(result.facts.every(f=>f.allDay&&!f.editable&&!f.extendedProps.gesture));
+ assert.equal(result.facts.find(f=>f.extendedProps.historyKind==='completed').start,'2026-12-06');
+ const scoped=await repo.calendarSupplement({...query,listId:list.id},version);assert.ok(scoped.facts.every(f=>f.extendedProps.historyKind!=='habit'));
+ const year=await repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers:query.layers},version);
+ assert.deepEqual(year.unknownMonths,[]);assert.deepEqual(year.counts,{'2026-12-06':3,'2026-12-08':1,'2026-12-09':1});
+ assert.equal((await repo.syncState()).pendingCount,0);
+ await assert.rejects(repo.calendarSupplement({...query,to:'2028-12-31'},version),/invalid calendar/);
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers:['task']},version,controller.signal),{name:'AbortError'});
+ await repo.execute(op(9120),{type:'task.edit',id:existing.id,baseRevision:'1',patch:{notes:'Changed'}},at);
+ assert.equal((await repo.calendarSupplement(query,version)).status,'restart');
+}));
+test('annual calendar does not label unread dense months as zero',()=>use(async repo=>{
+ const rows=Array.from({length:1001},(_,i)=>({...task,id:id(92000+i),title:'Dense '+i,start:{kind:'date',date:'2026-06-15'}}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,...rows]});
+ const v=await repo.catalogVersion(),year=await repo.calendarYear({year:2026,today:'2026-01-01',zone:'UTC',listId:null,layers:['task']},v);
+ assert.equal(year.status,'ok');assert.ok(year.unknownMonths.includes(6));assert.equal(Object.hasOwn(year.counts,'2026-06-15'),false);
+ assert.ok(!year.unknownMonths.includes(12));
+}));
 test('V3 content archive is read-only, checks checksum and relationships, includes local visible edits without operation queue',()=>use(async(repo,store)=>{
  const {createContentArchive,inspectContentArchive,compareContent}=await import('../../src/core/v3/content-archive.ts');
  const before=await repo.contentImage();assert.equal(before.pendingCount,0);

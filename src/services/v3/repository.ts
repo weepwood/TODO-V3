@@ -1,3 +1,5 @@
+import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
+import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
 import {key,get,put} from './record-json.ts';
 import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {checkImmutable} from './entity-continuity.ts';
@@ -1537,6 +1539,83 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return {...first,tasks,events,boardLists:[...lists.values()],boardTags:[...tags.values()],examinedTasks:examined-examinedEvents,examinedEvents,next:null};
  };
+ // Supplemental calendar facts are read-only. Each enabled layer has a
+ // strict scan/output budget, and an incomplete layer is explicitly marked.
+ const calendarSupplement=(query:{from:string;to:string;today:string;zone:string;listId:EntityId|null;layers:ExtraCalendarLayer[]},expected:Cursor,signal?:AbortSignal)=>read(async t=>{
+  const {from,to,today,zone,listId,layers}=query;
+  counter(expected,'cursor');if(listId!==null)uuid(listId,'entity');
+  if(!civilDay(from)||!civilDay(to)||!civilDay(today)||from>to||Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z')>366*86400000||!Array.isArray(layers)||layers.some(k=>!extraCalendarLayers.includes(k))||new Set(layers).size!==layers.length)throw Error('invalid calendar supplemental query');
+  const project=dayProjector(zone),m=await meta(t);signal?.throwIfAborted();
+  if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
+  const facts:CalendarFact[]=[],incomplete:ExtraCalendarLayer[]=[],inRange=(d:string)=>d>=from&&d<=to;
+  const owners=new Map<string,EntityRow|undefined>();
+  const owner=async(id:EntityId)=>{if(!owners.has(id))owners.set(id,await get<EntityRow>(t,key('view:',id)));return owners.get(id)};
+  const date=(stamp:string)=>project({kind:'instant',timestamp:stamp})!;
+  const indexed=await t.get(statisticsReady)==='1';
+  for(const layer of layers){
+   signal?.throwIfAborted();const output:CalendarFact[]=[];let limited=false;
+   const add=(fact:CalendarFact)=>{if(output.length>=1000){limited=true;return}output.push(fact)};
+   if(layer==='forecast'){
+    const series=await queryIndex(t,'view-kind:series:',101);
+    limited=series.length>100;let checks=0;
+    outer:for(const r of series.slice(0,100)){
+     signal?.throwIfAborted();if(r.kind!=='series')throw Error('invalid series index');
+     if(r.archived||r.frequency==='completion'||listId!==null&&r.listId!==listId)continue;
+     for(const d of calendarForecastDays(r,from,to,today)){
+      signal?.throwIfAborted();if(++checks>4000){limited=true;break outer}
+      if(await t.get('view-business:series:'+r.id+':'+d)!==undefined||await t.get('confirmed-business:series:'+r.id+':'+d)!==undefined)continue;
+      add(calendarMarker('forecast:'+r.id+':'+d,'预测 · '+r.title,d,{task:false,forecast:true,seriesId:r.id}));
+      if(limited&&output.length>=1000)break outer;
+     }
+    }
+   }else if(layer==='habit'&&listId!==null){
+    // Habit records have no list ownership; a list filter excludes them.
+   }else if(!indexed)limited=true;
+   else {
+    const kind=layer==='completed'?'task':layer==='habit'?'checkin':'focus';
+    const prefix=statisticsPrefix+kind+':'+(layer==='completed'&&listId!==null?listId+':':'');
+    const rows=await t.scan(prefix,2001);limited=rows.length>2000;
+    for(const [k,raw] of rows.slice(0,2000)){
+     signal?.throwIfAborted();
+     if(layer==='completed'){
+      const r=readStatisticsTask(k,raw);if(r.status!=='completed'||!r.completedAt)continue;
+      const d=date(r.completedAt);if(inRange(d))add(calendarMarker('history:completed:'+r.id,'完成 · '+r.title,d,{task:false,historyKind:'completed',ownerId:r.id}));
+     }else if(layer==='habit'){
+      const r=readStatisticsCheckin(k,raw);if(!inRange(r.day))continue;
+      const h=await owner(r.habitId);if(h?.kind!=='habit')throw Error('invalid habit history owner');
+      if(r.amount>=(r.targetAtRecord??h.target))add(calendarMarker('history:habit:'+r.habitId+':'+r.day,'习惯 · '+h.name,r.day,{task:false,historyKind:'habit'}));
+     }else{
+      const r=readStatisticsFocus(k,raw),d=date(r.startedAt);if(!inRange(d))continue;
+      const task=r.taskId?await owner(uuid(r.taskId,'entity')):undefined;
+      if(listId!==null&&(task?.kind!=='task'||task.listId!==listId))continue;
+      add(calendarMarker('history:focus:'+r.id,'专注 '+Math.floor(r.seconds/60)+' 分钟 · '+(task?.kind==='task'?task.title:'未绑定或不可读取任务'),d,{task:false,historyKind:'focus'}));
+     }
+    }
+   }
+   facts.push(...output);if(limited)incomplete.push(layer);
+  }
+  signal?.throwIfAborted();return {status:'ok' as const,viewVersion:m.viewVersion,facts,incomplete};
+ });
+ // Twelve bounded monthly windows, aggregating counts only. A partial month
+ // is never filled with fabricated zero values. No persisted report cache.
+ const calendarYear=async(query:{year:number;today:string;zone:string;listId:EntityId|null;layers:CalendarLayer[]},expected:Cursor,signal?:AbortSignal)=>{
+  const {year,today,zone,listId,layers}=query;counter(expected,'cursor');
+  if(!Number.isInteger(year)||year<1900||year>9997||!civilDay(today)||!Array.isArray(layers)||layers.some(k=>!['task','period','deadline','external',...extraCalendarLayers].includes(k))||new Set(layers).size!==layers.length)throw Error('invalid year calendar query');
+  dayProjector(zone);if(listId!==null)uuid(listId,'entity');
+  const counts:Record<string,number>={},unknownMonths:number[]=[];
+  const add=(f:CalendarFact)=>{const date=calendarFactDate(f,zone);if(date.startsWith(String(year)+'-'))counts[date]=(counts[date]??0)+1};
+  if(layers.some(k=>!extraCalendarLayers.includes(k as ExtraCalendarLayer)))for(let month=1;month<=12;month++){
+   signal?.throwIfAborted();const prefix=year+'-'+String(month).padStart(2,'0');
+   const page=await boardWindow({mode:'month',day:prefix+'-01',timeZone:zone,listId},expected,signal);
+   if(page.status==='restart')return page;
+   if(page.next){unknownMonths.push(month);continue}
+   for(const f of calendarFacts(page.tasks,page.events,expected,zone))if(layers.includes(calendarFactLayer(f))&&calendarFactDate(f,zone).startsWith(prefix))add(f);
+  }
+  const extra=await calendarSupplement({from:year+'-01-01',to:year+'-12-31',today,zone,listId,layers:layers.filter((k):k is ExtraCalendarLayer=>extraCalendarLayers.includes(k as ExtraCalendarLayer))},expected,signal);
+  if(extra.status==='restart')return extra;
+  for(const f of extra.facts)add(f);
+  return {status:'ok' as const,viewVersion:expected,counts,unknownMonths:extra.incomplete.length?Array.from({length:12},(_,i)=>i+1):unknownMonths,incomplete:extra.incomplete};
+ };
  const timelineWorkspace=(expected:Cursor,scopeId:EntityId|null=null,signal?:AbortSignal)=>read(async t=>{
   counter(expected,'cursor');if(scopeId)uuid(scopeId,'entity');signal?.throwIfAborted();
   const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
@@ -2032,5 +2111,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

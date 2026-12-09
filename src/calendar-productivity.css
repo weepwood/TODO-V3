@@ -72,3 +72,5 @@
 /* Toast actions are restored as soon as the agenda pointer is released. */
 .app[data-calendar-gesture=true] .toast{opacity:0;animation:none!important;pointer-events:none}
 .app[data-calendar-gesture=true] .toast button{pointer-events:none}
+
+.calendar-year [data-density="unknown"]{background:repeating-linear-gradient(135deg,var(--panel),var(--panel) 4px,var(--hover) 4px,var(--hover) 8px);color:var(--muted)}

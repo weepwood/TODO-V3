@@ -211,7 +211,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await waitForState(page,async id=>(await window.fixture.app.find(id)).taskPeriod?.end==='2026-12-14',taskId);
    const saved=await page.evaluate(id=>window.fixture.app.find(id),taskId);
    assert.deepEqual(saved.start,before.start);assert.deepEqual(saved.deadline,before.deadline);assert.equal(saved.durationMinutes,before.durationMinutes);
-   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,4);
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+4);
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
    const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
@@ -223,6 +223,18 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();
    assert.equal(await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).isChecked(),false);
    await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
+   const beforeYear=(await page.evaluate(()=>window.fixture.app.syncState())).pendingCount;
+   await monthAgain.getByRole('button',{name:'年度日历',exact:true}).click();
+   const yearView=monthAgain.getByRole('region',{name:'年度日历',exact:true});await yearView.getByRole('heading',{name:'2026 年',exact:true}).waitFor();
+   await yearView.locator('button[aria-label^="2026-12-08 · "]:not([data-density=unknown])').waitFor();
+   assert.equal(await yearView.locator('.calendar-year-month').count(),12);
+   await yearView.getByRole('button',{name:'下一年',exact:true}).click();
+   await yearView.getByRole('heading',{name:'2027 年',exact:true}).waitFor();
+   await yearView.getByRole('button',{name:'上一年',exact:true}).click();
+   await yearView.locator('button[aria-label^="2026-12-08 · "]').click();
+   await yearView.waitFor({state:'detached'});
+   await monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first().waitFor();
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,beforeYear);
    console.log('V3_TIMELINE_PERIOD_POINTER_AND_CALENDAR_OK '+engine.name());
    await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
    await page.locator('.task-body').filter({hasText:'Future fixture'}).click();
@@ -245,7 +257,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await checks.getByRole('button',{name:'上移检查项 Window check 100',exact:true}).click();
    await waitForState(page,async()=>{const rows=await window.fixture.app.listChildren(window.fixture.futureId,'checklist',500);return rows[99].text==='Window check 100'&&rows[100].text==='Window check 099'});
    await checks.getByRole('textbox',{name:'编辑检查项 Window check 100',exact:true}).waitFor();
-   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,5);
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+5);
    const ordered=await page.evaluate(()=>window.fixture.app.listChildren(window.fixture.futureId,'checklist',500));
    assert.equal(ordered.length,125);assert.equal(ordered[98].revision,'1');assert.equal(ordered[101].revision,'1');assert.equal(ordered[99].done,true);assert.equal(ordered[100].done,false);
    console.log('V3_CHECKLIST_CROSS_PAGE_UI_OK '+engine.name());
