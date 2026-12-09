@@ -4255,3 +4255,37 @@ test('R3 followup delivery is same-day, scoped, deduplicated with an atomic loca
   assert.equal(queue.rows[0].held,true);assert.equal(queue.rows[1].held,false);
  }finally{store.destroy()}
 });
+
+test('R4 project goals union list and explicit task membership, fence edits and keep global progress independent',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const date='2026-12-09',zone='UTC',doneAt=date+'T11:00:00.000Z',other={...list,id:id(30800),name:'Other'},a={...task,status:'completed',completedAt:doneAt,updatedAt:doneAt},b={...a,id:id(30801),listId:other.id},c={...a,id:id(30802),status:'pending',completedAt:null},old={...a,id:id(30803),createdAt:'2026-11-30T00:00:00.000Z',completedAt:'2026-11-30T23:59:00.000Z'},removed={...a,id:id(30804),status:'deleted',deletedAt:doneAt};
+  const focus=(n,taskId,startedAt=date+'T09:00:00.000Z',status='finished')=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt,endedAt:new Date(Date.parse(startedAt)+30*60000).toISOString(),status});
+  await repo.bootstrap({...initial,rows:[list,other,a,b,c,old,removed,focus(30811,a.id),focus(30812,b.id),focus(30813,c.id),focus(30814,null),focus(30815,removed.id),focus(30816,a.id,date+'T09:00:00.000Z','cancelled')]});
+  const goal={id:id(30820),period:'2026-12',title:'Project',listIds:[list.id],taskIds:[a.id,b.id],completed:3,focusMinutes:120},v=await repo.catalogVersion();
+  await assert.rejects(repo.saveProjectGoal(goal.id,{...goal,taskIds:[b.id,b.id]},v),/重复/);
+  await assert.rejects(repo.saveProjectGoal(goal.id,{...goal,taskIds:[removed.id]},v),/不可用/);
+  store.failNext();await assert.rejects(repo.saveProjectGoal(goal.id,goal,v),/injected/);
+  assert.equal(await repo.catalogVersion(),v);
+  await repo.saveProjectGoal(goal.id,goal,v);
+  await assert.rejects(repo.saveProjectGoal(goal.id,goal,v),/view-changed/);
+  await assert.rejects(repo.projectGoalModel(goal.period,date,zone,v),/view-changed/);
+  const next=await repo.catalogVersion(),m=await repo.projectGoalModel(goal.period,date,zone,next),r=m.rows[0];
+  const {groups,topContributors,...total}=r;
+  assert.deepEqual(total,{goal,active:4,pending:1,completed:2,contributors:3,focusMinutes:90});
+  assert.deepEqual(groups,[{listId:list.id,members:3,completed:1,focusMinutes:60},{listId:other.id,members:1,completed:1,focusMinutes:30}]);
+  assert.deepEqual(topContributors.map(t=>[t.id,t.completed,t.focusMinutes]),[[a.id,true,30],[b.id,true,30],[c.id,false,30]]);
+  assert.equal(m.labels[list.id],list.name);assert.equal(m.labels[b.id],b.title);
+  assert.equal((await repo.goalProgress([date],zone,next))[date].monthlyFocus,150);
+  assert.equal((await repo.projectGoalModel('2026',date,zone,next)).rows.length,0);
+  // Move the pending list member away; explicitly linked tasks continue contributing.
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...c,revision:'2',listId:other.id}]});
+  const last=await repo.catalogVersion(),changed=await repo.projectGoalModel(goal.period,date,zone,last);
+  assert.deepEqual([changed.rows[0].active,changed.rows[0].completed,changed.rows[0].focusMinutes],[3,2,60]);
+  store.close();store.reopen();const reopened=createV3Repository(store,scope);
+  assert.deepEqual((await reopened.projectGoalModel(goal.period,date,zone,last)).rows,changed.rows);
+  await reopened.saveProjectGoal(goal.id,null,last);
+  assert.equal((await reopened.projectGoalModel(goal.period,date,zone,await reopened.catalogVersion())).rows.length,0);
+  assert.equal((await reopened.find(a.id)).status,'completed');
+ }finally{store.destroy()}
+});
