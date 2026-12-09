@@ -84,6 +84,7 @@ for db in postgres v3_fresh; do
  test "$(PGDATABASE="$db" psql -X -qAt -v ON_ERROR_STOP=1 -c 'SELECT todo_v3.sync_frame_bytes()')" = "$frame_budget"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/execution-hold.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/relative-reminder.sql"
+ PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/bundle-template.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-byte-budget.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-snapshot.sql"
  PGDATABASE="$db" psql -X -v ON_ERROR_STOP=1 -f "$(dirname "$0")/sync-retention.sql"

@@ -4289,3 +4289,58 @@ test('R4 project goals union list and explicit task membership, fence edits and 
   assert.equal((await reopened.find(a.id)).status,'completed');
  }finally{store.destroy()}
 });
+
+test('R4 bundle template preview expands relative dates and variables, creates one atomic fresh graph and preserves definitions',async()=>{
+ const {validateBundle,bundlePreview,bundleCommand}=await import('../../src/core/v3/bundle-template.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const a=id(30901),b=id(30902),c=id(30903),node=(key,title,extra={})=>({key,title,notes:'',priority:2,durationMinutes:30,points:0,dayOffset:0,deadlineOffset:null,parent:null,dependencies:[],checklist:[],tagIds:[],...extra});
+  const template={id:id(30910),name:'Release',nodes:[node(c,'发布 {{清单}}',{dayOffset:3,deadlineOffset:4,dependencies:[b]}),node(b,'审查 {{项目}}',{parent:a,dependencies:[a],dayOffset:1,checklist:['测试 {{日期}}']}),node(a,'准备 {{项目}}',{notes:'{{清单}}',dayOffset:-1})]};
+  const input={templateId:template.id,listId:list.id,anchor:'2028-02-29',project:'V3'};
+  await repo.bootstrap({...initial,rows:[list]});
+  const v=await repo.catalogVersion();
+  assert.throws(()=>validateBundle({...template,nodes:template.nodes.map(n=>n.key===a?{...n,dependencies:[c]}:n)}),/循环/);
+  assert.throws(()=>validateBundle({...template,nodes:template.nodes.map(n=>n.key===a?{...n,checklist:Array(40).fill('a')}:n.key===b?{...n,checklist:Array(10).fill('b')}:n)}),/预算/);
+  assert.throws(()=>bundlePreview(template,{...input,project:''},list.name),/项目变量/);
+  assert.throws(()=>bundlePreview(template,{...input,anchor:'9998-12-31'},list.name),/日期/);
+  store.failNext();await assert.rejects(repo.saveBundleTemplate(template.id,template,v),/injected/);assert.equal((await repo.bundleTemplateModel(v)).rows.length,0);
+  await repo.saveBundleTemplate(template.id,template,v);
+  await assert.rejects(repo.previewBundle(input,v),/view-changed/);
+  const version=await repo.catalogVersion(),preview=await repo.previewBundle(input,version);
+  assert.deepEqual(preview.rows.map(n=>[n.key,n.date,n.deadlineDate]),[[a,'2028-02-28',null],[b,'2028-03-01',null],[c,'2028-03-03','2028-03-04']]);
+  assert.equal(preview.entityCount,4);assert.equal(preview.rows[1].checklist[0],'测试 2028-03-01');
+  await assert.rejects(repo.executeBundle(input,{...preview,totalMinutes:0},version,op(30901),at),/预览已变化/);
+  store.failNext();await assert.rejects(repo.executeBundle(input,preview,version,op(30902),at),/injected/);
+  assert.equal((await repo.syncState()).pendingCount,0);assert.equal((await repo.listTasks(list.id)).length,0);
+  const o=await repo.executeBundle(input,preview,version,op(30903),at);
+  assert.equal(o.command.type,'transaction.apply');assert.equal(o.command.commands.length,4);
+  const [first,child,check,last]=o.command.commands;
+  assert.equal((await repo.find(first.id)).title,'准备 V3');
+  assert.deepEqual((await repo.find(child.id)).dependsOn,[first.id]);assert.equal((await repo.find(child.id)).parentId,first.id);
+  assert.equal((await repo.find(check.id)).taskId,child.id);assert.equal((await repo.find(check.id)).done,false);
+  assert.deepEqual((await repo.find(last.id)).deadline,{kind:'date',date:'2028-03-04'});
+  assert.deepEqual((await repo.find(last.id)).dependsOn,[child.id]);
+  assert.equal((await repo.syncState()).pendingCount,1);
+  const latest=await repo.catalogVersion();await assert.rejects(repo.executeBundle(input,preview,version,op(30904),at),/view-changed/);
+  store.close();store.reopen();const reopened=createV3Repository(store,scope);
+  assert.deepEqual((await reopened.bundleTemplateModel(latest)).rows,[template]);
+  const second=await reopened.executeBundle(input,await reopened.previewBundle(input,latest),latest,op(30905),at);
+  assert.ok(second.command.commands.every(n=>!o.command.commands.some(old=>old.id===n.id)));
+  assert.equal((await reopened.syncState()).pendingCount,2);
+  await reopened.saveBundleTemplate(template.id,null,await reopened.catalogVersion());
+  assert.equal((await reopened.bundleTemplateModel(await reopened.catalogVersion())).rows.length,0);assert.ok(await reopened.find(first.id));
+ }finally{store.destroy()}
+});
+
+test('R4 initial dependencies reject self, missing and deleted tasks and roll back entire transaction',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list]});
+  const a=id(30920),b=id(30921),create=(id,dependsOn)=>({type:'task.create',id,listId:list.id,title:'Bundle task',notes:'',priority:0,initial:{durationMinutes:30,points:0,startDate:null,dependsOn}});
+  assert.throws(()=>validateCommand(create(a,[a])),/initial dependencies/);
+  assert.throws(()=>validateCommand({...create(a,[]),initial:{...create(a,[]).initial,deadlineDate:'2028-02-30'}}),/initial deadline/);
+  await assert.rejects(repo.execute(op(30920),{type:'transaction.apply',id:a,commands:[create(a,[]),create(b,[id(30999)])]},at),/task-link-not-active/);
+  assert.equal(await repo.find(a),undefined);assert.equal((await repo.syncState()).pendingCount,0);
+  assert.equal((await repo.listTasks(list.id)).length,0);
+ }finally{store.destroy()}
+});

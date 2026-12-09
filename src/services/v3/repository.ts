@@ -1,3 +1,5 @@
+import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
+import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../core/v3/project-goals.ts';
 import {executionHeld} from '../../core/v3/next-action.ts';
@@ -106,7 +108,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -204,7 +206,7 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  if(c.type==='task.create'||c.type==='section.create'||c.type==='series.create'||c.type==='series.edit')await load(c.listId);
  if(c.type==='task.create'&&c.parent)await load(c.parent.id);
  if(c.type==='task.create'&&c.initial?.sectionId)await load(c.initial.sectionId);
- if(c.type==='task.create')for(const id of c.initial?.tagIds??[])await load(id);
+ if(c.type==='task.create')for(const id of [...(c.initial?.tagIds??[]),...(c.initial?.dependsOn??[])])await load(id);
  if(c.type==='habit.checkin')await load(c.habitId);
  if(c.type==='habit.correct'||c.type==='habit.increment'||c.type==='habit.logAdjust'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
  const loadFocusTask=async(id:EntityId)=>{const row=await load(id);if(row?.kind==='task')for(const dep of row.dependsOn)await load(dep)};
@@ -1045,6 +1047,44 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   for await(const row of reportRows('view-kind:focus:',expectedVersion)){if(row.kind!=='focus')throw Error('invalid goal focus index');aggregate.focus(row)}
   await checkReportVersion(expectedVersion);
   return aggregate.result();
+ }
+ // Bundle definitions are local, while instantiated tasks are ordinary
+ // synced entities in one existing transaction. Never split an instance.
+ const bundleTemplates=async(t:RecordTransaction)=>{const rows=await get<unknown>(t,'bundle-templates')??[];validateBundles(rows);return rows};
+ async function bundleTemplateModel(version:Cursor){
+  counter(version,'cursor');return read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');
+   const rows=await bundleTemplates(t),tags:Record<string,string|null>={};
+   for(const id of new Set(rows.flatMap(b=>b.nodes.flatMap(n=>n.tagIds)))){const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);tags[id]=r.kind==='tag'?r.name:null}else tags[id]=null}
+   return {viewVersion:version,rows,tags};
+  });
+ }
+ async function saveBundleTemplate(id:EntityId,value:BundleTemplate|null,version:Cursor){
+  uuid(id,'entity');counter(version,'cursor');const copy=structuredClone(value);if(copy){validateBundle(copy);if(copy.id!==id)throw Error('组合模板身份不一致')}
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');const rows=await bundleTemplates(t);
+   if(!copy&&!rows.some(r=>r.id===id))throw Error('组合模板不存在');
+   if(copy)for(const ref of new Set(copy.nodes.flatMap(n=>n.tagIds))){const r=await get<EntityRow>(t,key('view:',ref));validateRow(r,space);if(r.kind!=='tag')throw Error('标签不可用')}
+   const next=copy?[...rows.filter(r=>r.id!==id),copy]:rows.filter(r=>r.id!==id);validateBundles(next);
+   await put(t,'bundle-templates',next);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+  });
+ }
+ async function bundlePreviewIn(t:RecordTransaction,input:BundleInput,version:Cursor){
+  if((await meta(t)).viewVersion!==version)throw Error('view-changed');
+  const template=(await bundleTemplates(t)).find(r=>r.id===input.templateId);if(!template)throw Error('组合模板不存在');
+  const list=await get<EntityRow>(t,key('view:',input.listId));validateRow(list,space);if(list.kind!=='list')throw Error('目标清单不可用');
+  for(const ref of new Set(template.nodes.flatMap(n=>n.tagIds))){const r=await get<EntityRow>(t,key('view:',ref));validateRow(r,space);if(r.kind!=='tag')throw Error('标签不可用')}
+  return bundlePreview(template,input,list.name);
+ }
+ async function previewBundle(input:BundleInput,version:Cursor){
+  const copy=structuredClone(input);validateBundleInput(copy);counter(version,'cursor');return read(t=>bundlePreviewIn(t,copy,version));
+ }
+ async function executeBundle(input:BundleInput,expected:BundlePreview,version:Cursor,operationId:OperationId,at:string){
+  const copy=structuredClone(input),proposal=structuredClone(expected);validateBundleInput(copy);counter(version,'cursor');
+  return write(async t=>{
+   const current=await bundlePreviewIn(t,copy,version);if(!sameBundlePreview(current,proposal))throw Error('组合预览已变化，请重新预览');
+   const ids=Array.from({length:current.entityCount},()=>uuid(crypto.randomUUID(),'entity'));
+   return stage(t,operationId,bundleCommand(current,ids),at,'application',version);
+  });
  }
  // Local project goals are independent of general period targets and sync.
  const projectGoals=async(t:RecordTransaction)=>{const rows=await get<unknown>(t,'project-goals')??[];validateProjectGoals(rows);return rows};
@@ -2286,5 +2326,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -1,3 +1,4 @@
+import {BundleTemplates} from './BundleTemplates.tsx';
 import {integerFeedback,formInteger as int} from '../../../core/v3/form-validation.ts';
 import {SharedDateControl as HabitDate,SharedDraftNumber as SharedNumber,SharedFeedbackField as Feedback} from '../../../components/TypedControls.ts';
 import {useRetainedDialog} from './useRetainedDialog.ts';
@@ -323,6 +324,7 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty,pref
  return <section className={kind==='template'||kind==='series'||kind==='reward'?'v3-templates':'v3-form'} aria-label={moduleNames[kind]}>{heading}
  {kind==='template'&&<div className="v3-template-toolbar"><input aria-label="搜索本页模板" placeholder="搜索本页模板" value={templateQuery} onChange={e=>setTemplateQuery(e.target.value)} disabled={seriesDrafts.length>0}/><SharedSelect aria-label="模板状态筛选" value={templateFilter} onValueChange={setTemplateFilter} disabled={seriesDrafts.length>0}><SharedOption value="all">全部模板</SharedOption><SharedOption value="active">可用模板</SharedOption><SharedOption value="archived">已归档</SharedOption></SharedSelect><small>{data?visibleRows.length+' / '+data.rows.length+' 项 · 本页':''}</small></div>}
   {notice}
+  {kind==='template'&&data&&<BundleTemplates app={app} version={version} today={day} lists={data.lists} templates={data.rows.filter((r):r is TemplateRow=>r.kind==='template')} disabled={disabled||createOpen||seriesDrafts.some(id=>id!=='bundle-templates')} run={run} onDirty={reportDirty}/>}
   {data&&<>
    {!modalCreation?<CreateForm key={kind} kind={kind} data={data} day={day} disabled={disabled} execute={execute}/>:creation.present&&<CreateForm key={kind+creation.session} kind={kind} data={data} day={day} disabled={disabled||!createOpen} busy={busy} execute={execute} open={createOpen} onExited={creation.onExited} onPresented={creation.onPresented} onClose={closeCreate}/>}
 
@@ -337,7 +339,7 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty,pref
      {row.kind==='reward'&&<><small>{row.cost} 积分</small><button className="secondary" disabled={disabled||row.archived||data.balance<row.cost} onClick={()=>execute(()=>({type:'reward.redeem',id:newEntityId(),rewardId:row.id,rewardRevision:row.revision}))}>兑换 {row.name}</button></>}
      {row.kind==='redemption'&&<><small>{row.cost} 积分 · {row.refundedAt?'已退款':'已兑换'}</small><button className="secondary" disabled={disabled||row.refundedAt!==null} onClick={()=>execute(()=>({type:'reward.refund',id:row.id,baseRevision:row.revision}))}>退回积分 {row.name}</button></>}
      {row.kind==='calendar'&&<small>{temporalLabel(row.start)} → {temporalLabel(row.end)}</small>}
-     {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} tags={data.templateTags} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
+     {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} tags={data.templateTags} disabled={disabled||seriesDrafts.includes('bundle-templates')} execute={execute} onDirty={reportDirty}/>}
      {!cardKind&&archiveAction}
     </article>
    })}
