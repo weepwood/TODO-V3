@@ -61,22 +61,18 @@
 .workspace-actions :is(.secondary,.smart-select-trigger,.date-control){background:var(--panel)}
 .workspace-actions :is(.secondary,.smart-select-trigger):hover:not(:disabled){background:var(--hover)}
 .workspace-actions :is(button.secondary,button.primary,.smart-select-trigger,.date-control){min-height:var(--control-height);border-radius:var(--radius-control)}
-.workspace-actions .date-control{height:var(--control-height);box-sizing:border-box}
-:is(.v2,.v3-shell) .workspace-actions .date-control>:is(input,.date-trigger){height:100%;min-height:0;border-radius:0}
-.workspace-actions .date-control>.date-trigger{width:var(--control-height);min-width:var(--control-height)}
-@media(max-width:860px),(pointer:coarse){.workspace-actions .date-control{height:46px;min-height:46px}.workspace-actions .date-control>.date-trigger{width:44px;min-width:44px}}
 .module-summary{display:flex;align-items:center;gap:var(--space-4);flex-wrap:wrap;padding:var(--space-3);margin:0 0 var(--space-3);border:1px solid var(--line);border-radius:var(--radius-surface);background:var(--panel);color:var(--muted);font-size:var(--control-font)}
 .module-summary strong{font-size:var(--font-page-title);color:var(--text);font-variant-numeric:tabular-nums;font-weight:600}
 .module-summary>small{margin-left:auto;font-size:var(--font-caption)}
 .metric-cards>div>small{display:flex;align-items:center;gap:var(--space-1);min-width:0;line-height:1.45;color:var(--muted)}
 .metric-cards>div>small>span{min-width:0;overflow-wrap:anywhere}
-.metric-cards>div>small>svg{flex:none}
+.metric-cards>div>small>svg{display:block;flex:none;width:var(--icon-caption);height:var(--icon-caption)}
 .metric-cards>div[data-tone=warning]>small{color:var(--danger)}
-.metric-cards>div>strong{font-size:var(--font-metric);font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.metric-cards>div>strong{font-size:var(--metric-font);font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
 .metric-cards>div>strong>.metric-value{overflow-wrap:anywhere}
 .metric-cards>div>strong>.metric-unit{font-size:var(--font-caption);font-weight:500;letter-spacing:normal;color:var(--muted);white-space:nowrap}
 .planner .planner-overview.metric-cards{gap:var(--space-2);padding:0;background:transparent;border:0;box-shadow:none}
-.planner .planner-overview.metric-cards>div{padding:var(--space-3);border:var(--surface-border);border-radius:var(--radius-surface);background:var(--panel);min-width:0}
+.planner .planner-overview.metric-cards>div{padding:var(--metric-padding);border:var(--surface-border);border-radius:var(--radius-surface);background:var(--panel);min-width:0}
 .board-column h3 .lane-heading{display:flex;align-items:center;gap:7px;background:transparent;color:var(--text);font-size:var(--font-body);padding:0;font-weight:600}
 .lane-dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 [data-lane-key=doing] .lane-dot,[data-lane-key=important] .lane-dot{background:var(--accent)}
@@ -111,7 +107,6 @@
  .module-summary>small{margin-left:0;flex-basis:100%}
  .focus-card .focus-options{grid-template-columns:minmax(0,1fr)}
  .focus-options .number-control{min-width:0}
- .planner .planner-overview.metric-cards>div{padding:var(--space-2)}
 }
 
 /* Timeline gesture feedback: geometry and hit areas remain library-owned. */

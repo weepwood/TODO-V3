@@ -4,7 +4,7 @@
 .v3-shell .v3-template-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .v3-shell .v3-template-toolbar>input{min-width:0;max-width:100%;width:240px;border:var(--control-border);border-radius:var(--radius-control);padding:8px 10px;min-height:var(--control-height);background:var(--bg)}
 .v3-shell .v3-template-toolbar>small{color:var(--muted);margin-inline-start:auto}
-.v3-shell .v3-template-card{min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;border:var(--surface-border);border-radius:var(--radius-surface);padding:var(--surface-padding);gap:var(--space-2);background:var(--bg);box-shadow:none}
+.v3-shell .v3-template-card{min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;border:var(--surface-border);border-radius:var(--radius-surface);padding:var(--card-padding);gap:var(--card-gap);background:var(--bg);box-shadow:none}
 .v3-shell .v3-card-header{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-width:0}
 .v3-shell .v3-card-title{min-width:0;max-width:100%;font-size:var(--font-heading);font-weight:600;line-height:1.4;overflow-wrap:anywhere;text-align:start}
 .v3-shell .v3-card-actions{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-1);flex:none}
@@ -14,8 +14,7 @@
 .v3-shell .v3-template-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-1)}
 .v3-shell .v3-template-card>button{justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:860px){
- .v3-shell .v3-template-card{padding:var(--space-3)}
  .v3-shell .v3-card-actions>.v3-template-archive{min-height:var(--control-touch-height)}
- .v3-shell .v3-template-toolbar>input{flex:1;min-width:110px;width:auto;min-height:44px}
- .v3-shell .v3-template-actions>button{min-height:44px}
+ .v3-shell .v3-template-toolbar>input{flex:1;min-width:110px;width:auto;min-height:var(--control-touch-height)}
+ .v3-shell .v3-template-actions>button{min-height:var(--control-touch-height)}
 }

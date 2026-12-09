@@ -12,6 +12,18 @@
  --radius-control:8px;
  --radius-surface:12px;
  --control-height:36px;
+ --icon-control:16px;
+ --icon-caption:14px;
+ --icon-tile:36px;
+ --icon-tile-glyph:18px;
+ --nav-icon-slot:18px;
+ --card-padding:var(--space-4);
+ --card-compact-padding:var(--space-3);
+ --card-gap:var(--space-2);
+ --metric-padding:var(--space-3);
+ --metric-font-base:var(--font-metric);
+ --metric-font-offset:0px;
+ --compound-touch-height:50px;
  --control-font:12px;
  --numeric-font:14px;
  --popup-radius:10px;
@@ -62,6 +74,16 @@
 :root[data-density=regular],.component-gallery[data-preview-density=regular]{--control-height:36px}
 :root[data-density=relaxed],.component-gallery[data-preview-density=relaxed]{--control-height:40px}
 :root[data-density=relaxed]{--task-row-height:56px;--task-row-padding:10px}
+/* Surface density is intentionally bounded; touch target floors are independent. */
+:root[data-density=compact]{--card-padding:var(--space-3);--card-compact-padding:var(--space-2);--metric-padding:var(--space-2);--card-gap:var(--space-1)}
+:root[data-density=relaxed]{--card-padding:var(--space-6);--card-compact-padding:var(--space-4);--metric-padding:var(--space-4);--card-gap:var(--space-3)}
+:root[data-font=small]{--metric-font-offset:-2px}
+:root[data-font=large]{--metric-font-offset:2px}
+:root{--metric-font:calc(var(--metric-font-base) + var(--metric-font-offset))}
+@media(max-width:860px){
+ :root{--metric-font-base:20px;--card-padding:var(--space-3);--card-compact-padding:var(--space-2);--metric-padding:var(--space-2);--icon-tile:32px;--icon-tile-glyph:16px}
+ :root[data-density=relaxed]{--card-padding:var(--space-4);--card-compact-padding:var(--space-3);--metric-padding:var(--space-3)}
+}
 :root[data-font=small],.component-gallery[data-preview-font=small]{--control-font:11px;--numeric-font:12px}
 :root[data-font=normal],.component-gallery[data-preview-font=normal]{--control-font:12px;--numeric-font:14px}
 :root[data-font=large],.component-gallery[data-preview-font=large]{--control-font:14px;--numeric-font:16px}

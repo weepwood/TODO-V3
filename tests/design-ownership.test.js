@@ -144,3 +144,17 @@ test('stable field feedback has a persistent in-flow header and accessible descr
  assert.doesNotMatch(css,/\.field-stable-message[^{}]*\{[^}]*text-overflow:ellipsis/);
  assert.match(read('features/tasks/v3/BusinessWorkspace.tsx'),/numericError\|\|!name.trim\(\)/);
 });
+
+
+test('surface rhythm, metric scale and icon slots resolve through semantic tokens',()=>{
+ const tokens=read('design-system/tokens.css'),analysis=read('features/tasks/v3/styles/analysis.css'),business=read('business-design.css');
+ for(const name of ['card-padding','card-compact-padding','card-gap','metric-padding','metric-font','icon-control','icon-caption','nav-icon-slot','icon-tile','icon-tile-glyph','compound-touch-height'])assert.match(tokens,new RegExp('--'+name+':'));
+ assert.match(analysis,/padding:var\(--metric-padding\)/);
+ assert.doesNotMatch(analysis,/metric-cards>div>strong\{[^}]*font-size:/);
+ assert.match(business,/\.metric-cards>div>strong\{font-size:var\(--metric-font\)/);
+ assert.match(read('features/tasks/v3/styles/template-cards.css'),/padding:var\(--card-padding\);gap:var\(--card-gap\)/);
+ assert.match(read('selection-detail.css'),/\.sidebar-row-icon\{[^}]*width:var\(--nav-icon-slot\)/);
+ assert.doesNotMatch(read('features/tasks/v3/styles/workspace-controls.css'),/\.nav-row>\.sidebar-row-icon/);
+ assert.doesNotMatch(read('features/tasks/v3/styles/task-shell.css'),/\.task-row\{[^}]*min-height:/);
+ assert.doesNotMatch(business,/\.workspace-actions \.date-control>:is\(input,\.date-trigger\)/);
+});

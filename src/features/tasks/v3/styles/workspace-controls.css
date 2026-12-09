@@ -1,8 +1,6 @@
 /* Shared workspace alignment and portal menu variants. */
 /* Common icon/label centerlines. Scope to controls; do not change chart,
    checklist or multi-line task text baselines. */
-.v3-shell .sidebar .nav-row>.sidebar-row-icon{display:inline-grid;place-items:center;flex:0 0 18px;width:18px;height:18px;line-height:1}
-.v3-shell .sidebar .nav-row>.sidebar-row-icon>svg{display:block;flex:none;width:16px;height:16px}
 .v3-shell .sidebar .nav-row>.sidebar-row-label{line-height:1.35;align-self:center}
 .v3-shell .sidebar .nav-row>.sidebar-row-meta{align-items:center;line-height:1.35}
 .v3-shell .toolbar button>svg,.v3-shell .rail>button>svg{display:block;flex-shrink:0}
@@ -17,7 +15,7 @@
 .v3-shell .v3-life-heading>.v3-refresh-status{margin-inline-start:auto;min-width:0;flex:0 1 60px;white-space:nowrap;font-size:var(--font-caption);color:var(--muted);text-align:end}
 .v3-shell .toolbar .v3-account-entry{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:var(--control-height);padding-inline:8px;border-radius:var(--radius-control);font-size:var(--control-font);line-height:1.35;white-space:nowrap}
 .v3-shell .toolbar .v3-account-entry:hover{background:var(--hover)}
-@media(max-width:860px){.v3-shell .toolbar .v3-account-entry{min-height:44px}}
+@media(max-width:860px){.v3-shell .toolbar .v3-account-entry{min-height:var(--control-touch-height)}}
 @media(max-width:380px){.v3-shell .toolbar .v3-account-entry>span{display:none}}
 /* Keep all critical controls reachable even in a 320px account viewport.
    The toolbar menu always offers quick capture, including non-task views. */
@@ -31,7 +29,7 @@
 /* The workspace dropdown is a portal, so scope it directly, not via .v3-shell.
    All nine actions share a 16px icon column and a consistent text inset. */
 .dropdown.v3-workspace-menu{min-width:180px}
-.dropdown.v3-workspace-menu .dropdown-item.menu-action{display:grid;grid-template-columns:16px minmax(0,1fr) 14px;align-items:center;column-gap:9px;padding-inline:10px;min-height:var(--control-height)}
+.dropdown.v3-workspace-menu .dropdown-item.menu-action{display:grid;grid-template-columns:var(--icon-control) minmax(0,1fr) var(--icon-caption);align-items:center;column-gap:9px;padding-inline:10px;min-height:var(--control-height)}
 .dropdown.v3-workspace-menu .menu-action-label{white-space:nowrap}
 .dropdown.v3-workspace-menu .menu-action-check{justify-self:end}
 .v3-shell:not(.compact-mobile) .v3-labelled-rail>.v3-settings-entry{flex:none;margin-block-start:2px}

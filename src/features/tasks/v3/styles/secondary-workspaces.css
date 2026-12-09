@@ -1,9 +1,9 @@
 /* Secondary workspace state, smart lists and recurrence. */
 /* Secondary workspaces use the same heading, list rhythm and state surfaces. */
 .v3-shell .v3-smart-workspace{display:grid;gap:var(--surface-gap);align-content:start;min-width:0}
-.v3-shell .v3-smart-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);min-width:0;padding:var(--space-3);border:var(--surface-border);border-radius:var(--radius-surface);background:var(--bg)}
-.v3-shell .v3-smart-card-icon{--card-icon-size:36px;--card-glyph-size:18px;width:var(--card-icon-size);height:var(--card-icon-size);display:grid;place-items:center;flex:none;border-radius:var(--radius-control);background:var(--surface-subtle);color:var(--muted)}
-.v3-shell .v3-smart-card-icon>svg{display:block;width:var(--card-glyph-size);height:var(--card-glyph-size)}
+.v3-shell .v3-smart-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);min-width:0;padding:var(--card-compact-padding);border:var(--surface-border);border-radius:var(--radius-surface);background:var(--bg)}
+.v3-shell .v3-smart-card-icon{width:var(--icon-tile);height:var(--icon-tile);display:grid;place-items:center;flex:none;border-radius:var(--radius-control);background:var(--surface-subtle);color:var(--muted)}
+.v3-shell .v3-smart-card-icon>svg{display:block;width:var(--icon-tile-glyph);height:var(--icon-tile-glyph)}
 .v3-shell .v3-smart-card-main{min-width:0;display:grid;gap:var(--space-1);overflow-wrap:anywhere}
 .v3-shell .v3-smart-name{padding:0;justify-self:start;min-height:0;white-space:normal}
 .v3-shell .v3-smart-name:hover{color:var(--accent)}
@@ -21,9 +21,8 @@
 .v3-shell .v3-activity-workspace .aw-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
 .v3-shell .v3-activity-workspace .aw-metrics>div{background:var(--surface-subtle);border-color:transparent}
 @media(max-width:860px){
- .v3-shell .v3-smart-card{padding:var(--space-2);gap:var(--space-2)}
+ .v3-shell .v3-smart-card{gap:var(--card-gap)}
  .v3-shell .v3-smart-card .v3-card-actions>:is(.icon-button,.secondary){min-height:var(--control-touch-height);min-width:var(--control-touch-height)}
- .v3-shell .v3-smart-card-icon{--card-icon-size:32px;--card-glyph-size:16px}
  .v3-shell .v3-smart-name{min-height:var(--control-touch-height)}
  .v3-shell .v3-workspace-state[data-kind=error]{flex-wrap:wrap}
 }

@@ -77,3 +77,7 @@ V3 日期、日期时间、时间、数字草稿、搜索、单选分段、操�
 ### 稳定型表单反馈
 
 有即时验证的创建表单与设置表单可采用 SharedFeedbackField / FeedbackField 的 layout="stable"。标签和反馈位于控件上方同一行网格，反馈靠右；头部始终预留两行提示高度，普通短提示变化不改变输入控件位置。禁止绝对定位覆盖输入框或以省略号隐藏错误；较窄视口、放大字体、超长译文允许自然换行并增加高度。原有横向 Field 和全局/业务错误保留其语义。原生字段及共享控件通过 label/id、aria-describedby、aria-invalid/required 关联，稳定提示区域使用 polite live region，避免重复 assertive 宣告。整数即时校验和提交转换共享同一严格语法及上下限。
+
+### 视觉密度与空间节奏
+
+卡片内边距使用 card-padding / card-compact-padding，卡片间距使用 card-gap，指标使用 metric-padding / metric-font。紧凑、标准、舒展由 tokens.css 赋值，窄屏采用受限的留白和指标字号；触控最小尺寸独立于密度。原生/Glisse 专属主题仍可通过明确的材质变体保留独有外观。侧栏图标槽 nav-icon-slot 与实际 glyph icon-control 分离；指标、菜单尾部采用 icon-caption，智能清单图标块使用 icon-tile / icon-tile-glyph。页面不再以固定行高覆盖共享 task-row-height，或重新规定 DateControl 内部尺寸。使用宽度约束适配上下文，不复制公共控件内部几何。

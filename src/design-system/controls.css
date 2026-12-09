@@ -142,7 +142,7 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 .group-collapse>small{margin-inline-start:auto}
 .group-collapse:not(:disabled):hover{background:var(--hover)}
 @media(prefers-reduced-motion:no-preference){.number-step,.time-picker-trigger{transition:background-color var(--motion-fast),color var(--motion-fast)}}
-@media(max-width:860px){.number-control,.time-control{height:50px;--compound-inset:2px}.number-step,.time-picker-trigger{width:44px;min-height:44px}.number-control .number-field,.time-control>input{font-size:16px}.group-collapse{min-height:44px}}
+@media(max-width:860px),(pointer:coarse){.number-control,.time-control{height:var(--compound-touch-height);--compound-inset:2px}.number-step,.time-picker-trigger{width:var(--control-touch-height);min-height:var(--control-touch-height)}.number-control .number-field,.time-control>input{font-size:16px}.group-collapse{min-height:var(--control-touch-height)}}
 @media(forced-colors:active){.field-feedback[data-tone=error]{color:CanvasText}.field-control .number-control[data-invalid=true],.time-control[data-invalid=true],.date-control[data-invalid=true]{border:2px solid CanvasText}}
 /* Gallery uses theme surfaces, not a hardcoded light palette. */
 .gallery-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3)}

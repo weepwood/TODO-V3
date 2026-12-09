@@ -38,7 +38,7 @@
 .v3-shell .task-capture-toolbar .quick-add button{font-size:12px;min-width:max-content}
 .v3-shell .v3-page-hint{margin:4px 0 8px;font-size:11px}
 .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin:12px 0 3px;padding:0 2px}
-.v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--radius-small);min-height:40px}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--radius-small)}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:6px}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--font-body)}
 .v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
@@ -50,7 +50,6 @@
  .v3-shell .task-content[data-workspace-module=tasks]{padding-top:10px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading{gap:8px;margin-bottom:12px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{gap:0;flex-wrap:nowrap}
- .v3-shell .task-content[data-workspace-module=tasks] .task-row{min-height:44px}
  .v3-shell .toolbar .v3-sync-label{max-width:64px}
  .v3-shell .workspace>.v3-statusbar{padding:3px 8px}
  .v3-shell .v3-bulk-bar:not([data-has-selection=true]){min-height:44px}
