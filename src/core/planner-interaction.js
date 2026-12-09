@@ -20,19 +20,7 @@ export function projectedCapacity(tasks,renderId,date,time,minutes,start,end){
  const p=projectBlock(tasks,renderId,date,time,minutes);if(!p||!validWorkHours(start,end))return null;
  const ranges=busyRanges(p.projected);return {overlaps:p.overlaps,days:p.dates.map(date=>({date,...(elapsedWindow(ranges,date,start,end)||{remaining:null})}))};
 }
-export const WORK_HOURS_KEY='todo-work-hours-presets-v1';
-export function readWorkHours(storage){
- const raw=storage.getItem(WORK_HOURS_KEY);if(raw===null)return [];
- const rows=JSON.parse(raw);
- if(!Array.isArray(rows)||rows.length>20||new Set(rows.map(r=>r.name)).size!==rows.length||!rows.every(r=>typeof r.name==='string'&&r.name.trim()&&r.name.length<=40&&validWorkHours(r.start,r.end)))throw Error('工作时段模板损坏，原数据保留');
- return rows;
-}
-export function saveWorkHours(storage,name,start,end){
- name=name.trim();if(!name||name.length>40||!validWorkHours(start,end))throw Error('模板名称或时段无效');
- const rows=readWorkHours(storage);if(rows.some(r=>r.name===name))throw Error('模板名称已存在');if(rows.length>=20)throw Error('最多20份模板');
- const next=[...rows,{name,start,end}];storage.setItem(WORK_HOURS_KEY,JSON.stringify(next));return next;
-}
-export function deleteWorkHours(storage,name){const next=readWorkHours(storage).filter(r=>r.name!==name);storage.setItem(WORK_HOURS_KEY,JSON.stringify(next));return next}
+export {WORK_HOURS_KEY,readWorkHours,saveWorkHours,deleteWorkHours} from './planner-preferences.js';
 
 // Conservative reflow: only simple movable tasks on the selected day that
 // overlap another block. Keep locked, recurring, related and multi-block work fixed.

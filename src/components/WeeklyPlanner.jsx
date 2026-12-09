@@ -1,3 +1,4 @@
+import {readPlannerPreferences} from '../core/planner-preferences.js';
 import React,{useState,useMemo,useEffect,useRef} from 'react';
 import {Modal,ActionButton} from '../ui.jsx';
 import {TimeControl} from './TimeControl.jsx';
@@ -9,7 +10,7 @@ import {shiftDay,validDate,civilWeekday} from '../core/domain.js';
 export default function WeeklyPlanner({storage,data,date,update,onClose,open=true,onExited=/** @type {(()=>void)|undefined} */(undefined),onPresented=/** @type {(()=>void)|undefined} */(undefined),v3=/** @type {{version:string|undefined,busy:boolean,zone:string,load:(query:import("../core/v3/weekly-planning.ts").WeeklyQuery,version:string,now:number,signal:AbortSignal)=>Promise<import("../core/v3/weekly-planning.ts").WeeklyModel>,apply:(query:import("../core/v3/weekly-planning.ts").WeeklyQuery,proposal:import("../core/v3/weekly-planning.ts").Move[],version:string)=>Promise<boolean>}|undefined} */(undefined)}){
  const [remote,setRemote]=useState(null),[retry,setRetry]=useState(0),[applying,setApplying]=useState(false);
 
- const [initial]=useState(()=>{try{return {rows:readWeek(storage)||defaultWeek(),error:''}}catch(e){return {rows:defaultWeek(),error:e.message}}});
+ const [initial]=useState(()=>{const prefs=readPlannerPreferences(storage),fallback=v3?defaultWeek().map(r=>({...r,start:prefs.workStart,end:prefs.workEnd})):defaultWeek();try{return {rows:readWeek(storage)||fallback,error:''}}catch(e){return {rows:fallback,error:e.message}}});
  const [saved,setSaved]=useState(initial.rows);
  const [week,setWeek]=useState(initial.rows),[days,setDays]=useState(7),[proposal,setProposal]=useState(null),[message,setMessage]=useState(initial.error);
  const legacyBudgets=useMemo(()=>v3?[]:Array.from({length:days},(_,i)=>shiftDay(date,i)).filter(validDate).map(d=>{const h=week[civilWeekday(d)];return {date:d,enabled:h.enabled,budget:h.enabled?elapsedBudget([...data.tasks,...calendarBusy(data.calendarEvents)],d,h.start,h.end):null}}),[v3!==undefined,data,date,week,days]);

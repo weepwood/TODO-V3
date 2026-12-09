@@ -528,6 +528,23 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   assert.equal((await repo.modulePage('habit','2026-12-05')).checkins[0].amount,0);
  }finally{store.destroy()}
 });
+test('planner display preferences and work-hour templates share injected storage without changing task data',async()=>{
+ const {readPlannerPreferences,writePlannerPreferences,plannerVisibleHours,readWorkHours,saveWorkHours,deleteWorkHours,PLANNER_PREFS_KEY,WORK_HOURS_KEY}=await import('../../src/core/planner-preferences.js');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const storage=memoryPreferences(),separate=memoryPreferences(),initial=readPlannerPreferences(storage);
+ const next=writePlannerPreferences(storage,{...initial,workStart:'08:30',workEnd:'21:30',hourHeight:80,visual:false});
+ assert.deepEqual(readPlannerPreferences(storage),next);assert.deepEqual(readPlannerPreferences(separate),initial);
+ assert.deepEqual(plannerVisibleHours(next,[]),{start:8,end:22});
+ assert.deepEqual(plannerVisibleHours(next,[{time:'06:15',endTime:'23:15'}]),{start:6,end:24});
+ assert.deepEqual(plannerVisibleHours({...next,allHours:true},[]),{start:0,end:24});
+ const raw=storage.getItem(PLANNER_PREFS_KEY);
+ assert.throws(()=>writePlannerPreferences(storage,{...next,workStart:'22:00'}),/结束时间/);assert.equal(storage.getItem(PLANNER_PREFS_KEY),raw);
+ const failure={...storage,setItem(){throw Error('storage failure')}};assert.throws(()=>writePlannerPreferences(failure,{...next,visual:true}),/storage failure/);assert.equal(storage.getItem(PLANNER_PREFS_KEY),raw);
+ assert.deepEqual(saveWorkHours(storage,'  Late  ','11:00','20:00'),[{name:'Late',start:'11:00',end:'20:00'}]);
+ assert.throws(()=>saveWorkHours(storage,'Late','09:00','18:00'),/已存在/);assert.deepEqual(readWorkHours(separate),[]);
+ assert.deepEqual(deleteWorkHours(storage,'Late'),[]);
+ storage.setItem(WORK_HOURS_KEY,'not-json');assert.throws(()=>saveWorkHours(storage,'New','09:00','18:00'));assert.equal(storage.getItem(WORK_HOURS_KEY),'not-json');
+});
 test('planning agenda preserves bounded continuation and explicit placement semantics',async()=>{
  const {agendaScheduleCommand}=await import('../../src/core/v3/plan-blocks.ts');
  const store=sqliteFixture();try{

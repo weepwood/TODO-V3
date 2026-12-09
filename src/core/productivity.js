@@ -1,3 +1,4 @@
+import {validWorkHours} from './planner-preferences.js';
 import {blockInterval,busyRanges,elapsedWindow,representableStart} from './time-intervals.ts';
 import {shiftDay,validDate,civilWeekday} from './domain.js';
 import {blockMinutes,expandPlanBlocks} from './plan-block.ts';
@@ -119,7 +120,7 @@ export function daySegments(tasks,date){
   return [{...t,planSegments:[],duration:blockMinutes(t),time:new Date(left).toTimeString().slice(0,5),endTime:right===+end?'24:00':new Date(right).toTimeString().slice(0,5),segmentMinutes:Math.round((right-left)/60000),carryIn:a<+start,carryOut:b>+end}];
  }).sort((a,b)=>a.time.localeCompare(b.time));
 }
-export function validWorkHours(start,end){return /^([01]\d|2[0-3]):[0-5]\d$/.test(start)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(end)&&start<end}
+export {validWorkHours} from './planner-preferences.js';
 
 // Wall-clock planning budget: merge overlaps before calculating occupied time.
 export function workBudget(segments,start,end){
@@ -131,9 +132,4 @@ export function workBudget(segments,start,end){
  return {capacity:hi-lo,occupied,remaining:hi-lo-occupied,free};
 }
 
-export const PLANNER_PREFS_KEY='todo-planner-preferences-v1';
-export function normalizePlannerPreferences(value){
- const start=value?.workStart,end=value?.workEnd;
- return {workStart:validWorkHours(start,end)?start:'09:00',workEnd:validWorkHours(start,end)?end:'18:00',allHours:value?.allHours===true,visual:value?.visual!==false,hourHeight:[56,80,112].includes(value?.hourHeight)?value.hourHeight:56};
-}
-export function readPlannerPreferences(storage){try{return normalizePlannerPreferences(JSON.parse(storage?.getItem(PLANNER_PREFS_KEY)||'{}'))}catch{return normalizePlannerPreferences({})}}
+export {PLANNER_PREFS_KEY,normalizePlannerPreferences,readPlannerPreferences} from './planner-preferences.js';

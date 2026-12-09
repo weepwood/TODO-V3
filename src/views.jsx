@@ -1,3 +1,4 @@
+import {plannerVisibleHours} from './core/planner-preferences.js';
 import {FocusCard,FocusHistory,HabitCard,HabitDayButton,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from './features/workspaces/LifeSurfaces.jsx';
 import {renderViewTaskCard as card} from './components/BoardView.jsx';
 import {AnimatedDetails} from './components/AnimatedDetails.jsx';
@@ -112,7 +113,7 @@ function LegacyPlannerView({embedded=false,blocked=false,compactLayout,data,sele
    for(const [a,b] of w.free){const slot=representableStart(date,a,Math.min(b,deadlineEnd(t.deadline)??Infinity),len);if(slot)return slot.time}return null;
   }catch(e){setWeekMessage(e.message);return null}
  }
- const hours=segments.map(t=>Number(t.time.slice(0,2))),endHours=segments.map(t=>Number(t.endTime.slice(0,2))+(t.endTime.endsWith(':00')?0:1)),start=allHours?0:hours.reduce((n,h)=>Math.min(n,h),Math.min(8,Number(workStart.slice(0,2)||8))),end=allHours?24:Math.min(24,endHours.reduce((n,h)=>Math.max(n,h),Math.max(20,Number(workEnd.slice(0,2)||20))));
+ const {start,end}=plannerVisibleHours({workStart,workEnd,allHours,visual,hourHeight},segments);
  function reflowOptions(){return {week:ignoreWeek?null:readWeek(preferencesStorage),notBefore:Date.now()}}
  function openReflow(){try{setReflow({date,start:workStart,end:workEnd,rows:previewReflow(data,date,workStart,workEnd,reflowOptions())})}catch(e){setWeekMessage(e.message)}}
  function confirmReflow(){if(blocked)return;try{const fresh=previewReflow(data,reflow.date,reflow.start,reflow.end,reflowOptions());if(JSON.stringify(fresh)!==JSON.stringify(reflow.rows)){setReflow(r=>({...r,rows:fresh}));return}update(d=>applyReflow(d,reflow.date,reflow.start,reflow.end,reflow.rows,reflowOptions()));setReflow(null)}catch(e){setWeekMessage(e.message);setReflow(null)}}

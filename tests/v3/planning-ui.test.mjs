@@ -115,14 +115,23 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
    await month.getByLabel('规划日期').fill('2026-12-06');
    // Agenda shares the original calendar frame; placement persists via the fenced port.
-   const agendaId=await page.evaluate(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list'))[0],id=crypto.randomUUID();await app.execute({type:'task.create',id,listId:list.id,title:'Agenda placement fixture',notes:'',priority:0});return id});
+   const agendaId=await page.evaluate(async()=>{const app=window.fixture.app,listId=crypto.randomUUID(),id=crypto.randomUUID();await app.execute({type:'list.create',id:listId,name:'Agenda test list'});await app.execute({type:'task.create',id,listId,title:'Agenda placement fixture',notes:'',priority:0});return id});
    await month.getByRole('button',{name:'显示任务栏',exact:true}).click();
    const agenda=month.getByRole('complementary',{name:'日历任务栏',exact:true});
    await agenda.locator('.shared-segment').getByText('待安排',{exact:true}).click();
    await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
    await agenda.getByRole('button',{name:'安排 Agenda placement fixture',exact:true}).click();
    await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-06',agendaId);
+   const dragId=await page.evaluate(async id=>{const app=window.fixture.app,row=await app.find(id),next=crypto.randomUUID();await app.execute({type:'task.create',id:next,listId:row.listId,title:'Agenda drag fixture',notes:'',priority:0});return next},agendaId);
+   await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda drag fixture');
+   const sourceHandle=agenda.getByRole('button',{name:'拖动安排 Agenda drag fixture',exact:true});
+   const targetDay=month.locator('[data-date="2026-12-08"]').first();
+   await sourceHandle.scrollIntoViewIfNeeded();await targetDay.scrollIntoViewIfNeeded();
+   const sourceBox=await sourceHandle.boundingBox(),targetBox=await targetDay.boundingBox();assert.ok(sourceBox&&targetBox);
+   await page.mouse.move(sourceBox.x+sourceBox.width/2,sourceBox.y+sourceBox.height/2);await page.mouse.down();await page.mouse.move(sourceBox.x+sourceBox.width/2-8,sourceBox.y+sourceBox.height/2,{steps:4});await page.mouse.move(targetBox.x+targetBox.width/2,targetBox.y+Math.min(36,targetBox.height/2),{steps:20});await page.mouse.up();
+   await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-08',dragId);
    await month.getByRole('button',{name:'隐藏任务栏',exact:true}).click();await agenda.waitFor({state:'detached'});
+   const pendingBeforeMoves=(await page.evaluate(()=>window.fixture.app.syncState())).pendingCount;
    const event=month.locator('[data-planning-event="task:'+taskId+'"]').first();await event.waitFor();
    const target=month.locator('[data-date="2026-12-07"]').first();await target.waitFor();
    await event.scrollIntoViewIfNeeded();await target.scrollIntoViewIfNeeded();
@@ -134,7 +143,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await waitForState(page,async id=>{const row=await window.fixture.app.find(id);return row.priority===2&&row.start?.date==='2026-12-08'},taskId);
    const actual=await page.evaluate(id=>window.fixture.app.find(id),taskId);assert.deepEqual(actual.deadline,{kind:'date',date:'2026-12-09'});
    assert.equal(await matrix.getByRole('combobox',{name:'象限 Locked fixture',exact:true}).isDisabled(),true);
-   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,2);
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+2);
    console.log('V3_PLANNING_POINTER_MATRIX_OK '+engine.name());
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'项目时间线',exact:true}).click();
    const timeline=page.getByRole('region',{name:'项目时间线',exact:true});
@@ -164,7 +173,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const milestone=page.getByRole('dialog',{name:'编辑里程碑',exact:true});
    await milestone.getByRole('textbox',{name:'里程碑日期',exact:true}).fill('2026-12-10');await milestone.getByRole('button',{name:'保存里程碑',exact:true}).click();
    await timeline.locator('[data-milestone-task="'+taskId+'"]').waitFor();
-   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,2);
+   assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+2);
    assert.deepEqual(await page.evaluate(id=>window.fixture.app.find(id),taskId),actual);
    console.log('V3_ORIGINAL_TIMELINE_OK '+engine.name());
    await timeline.getByRole('group',{name:'时间线尺度'}).getByRole('button',{name:'日',exact:true}).click();

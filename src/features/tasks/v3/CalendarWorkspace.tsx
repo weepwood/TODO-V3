@@ -1,3 +1,4 @@
+import {useAgendaPlacement} from './useAgendaPlacement.ts';
 import {useLayoutEffect,useMemo,useRef,useState} from 'react';
 import CalendarView from '../../../calendar.jsx';
 import {PlanningAgenda} from './PlanningAgenda.tsx';
@@ -28,6 +29,7 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
  const [layersOpen,setLayersOpen]=useState(false),[agendaOpen,setAgendaOpen]=useState(false);
  const [display,setDisplay]=useState(()=>readCalendarDisplay(preferences));
  const [layers,setLayers]=useState(()=>readCalendarLayers(preferences)),[layerError,setLayerError]=useState('');
+ const placement=useAgendaPlacement({app,version,zone,busy:busy||!agendaOpen,run});
  const available=[['task','任务安排'],['period','任务周期'],['deadline','截止日期'],['external','日历事件']];
  const changeLayer=(key:string,value:boolean)=>{const next=saveCalendarLayers(preferences,layers,key,value);if(next){setLayers(next);setLayerError('')}else setLayerError('图层设置保存失败，原配置未改变')};
  const facts=useMemo(()=>calendarFacts(rows,events,version,zone),[rows,events,version,zone]);
@@ -46,7 +48,7 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
   {layerError&&<p role="alert" className="task-warning">{layerError}</p>}
   {display.legend&&<Legend items={calendarLegendItems(available,layers,{},display).map((item:{key:string;label:string;color:string;followsList:boolean})=>({...item,followsList:false}))}/>}
   {partial&&<p role="status" className="muted">当前批次 · 日期网格可能还有未加载的任务或事件。</p>}
-  <div className="v3-calendar-surface" data-calendar-view={mode}><OriginalGrid rounded calendarRef={ref} initialView={mode==='month'?'dayGridMonth':'timeGridWeek'} initialDate={anchor} planningDate={anchor} events={presented} display={display} headerToolbar={false} editable={!busy} eventDrop={change('move')} eventResize={change('resize')} dateClick={(info:{dateStr:string})=>onDay(info.dateStr.slice(0,10))} eventClick={(info:{event:GridEvent})=>{if(busy)return;const p=info.event.extendedProps;if(p.ownerId||p.deadlineFor)onOpen((p.ownerId??p.deadlineFor)!);else if(p.eventId){const row=events.find(r=>r.id===p.eventId);if(row)onEvent(row)}}} eventDidMount={(info:{el:HTMLElement;event:GridEvent})=>{info.el.dataset.planningEvent=info.event.id}}/></div>
+  <div className="v3-calendar-surface" data-calendar-view={mode}><OriginalGrid rounded calendarRef={ref} initialView={mode==='month'?'dayGridMonth':'timeGridWeek'} initialDate={anchor} planningDate={anchor} events={presented} display={display} headerToolbar={false} droppable={agendaOpen&&!busy} drop={(info:{draggedEl:HTMLElement;date:Date;allDay:boolean;jsEvent?:{type:string}})=>{if(busy||info.jsEvent?.type==='touchcancel'||!info.draggedEl.matches('.v3-agenda-drag')){placement.clear();return}placement.drop(info.draggedEl.dataset.agendaId??'',day(info.date),info.allDay?'':info.date.toTimeString().slice(0,5))}} editable={!busy} eventDrop={change('move')} eventResize={change('resize')} dateClick={(info:{dateStr:string})=>onDay(info.dateStr.slice(0,10))} eventClick={(info:{event:GridEvent})=>{if(busy)return;const p=info.event.extendedProps;if(p.ownerId||p.deadlineFor)onOpen((p.ownerId??p.deadlineFor)!);else if(p.eventId){const row=events.find(r=>r.id===p.eventId);if(row)onEvent(row)}}} eventDidMount={(info:{el:HTMLElement;event:GridEvent})=>{info.el.dataset.planningEvent=info.event.id}}/></div>
  </>;
- return <OriginalCalendar source={{display,main,agenda:agendaOpen?<PlanningAgenda app={app} day={anchor} zone={zone} listId={listId} lists={lists} version={version} busy={busy} run={run} onOpen={onOpen} calendar/>:null}}/>;
+ return <OriginalCalendar source={{display,main,agenda:agendaOpen?<PlanningAgenda app={app} day={anchor} zone={zone} listId={listId} lists={lists} version={version} busy={busy} run={run} onOpen={onOpen} calendar placement={placement}/>:null}}/>;
 }

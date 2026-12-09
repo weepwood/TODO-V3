@@ -75,6 +75,27 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await week.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'detached'});
  await p.emulateMedia({reducedMotion:'reduce'});
  console.log('V3_PLANNING_PREVIEW_EXIT_OK',engine.name(),viewport.width);
+ // Single-day settings persist without any task transaction.
+ const pendingBeforePrefs=await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount);
+ await daily.getByRole('button',{name:'工作时段',exact:true}).click();
+ const hours=p.getByRole('dialog',{name:'工作时段与模板',exact:true});
+ await hours.getByRole('textbox',{name:'工作开始时间',exact:true}).fill('08:30');
+ await hours.getByRole('textbox',{name:'工作结束时间',exact:true}).fill('17:30');
+ await hours.getByRole('textbox',{name:'时段模板名称',exact:true}).fill('Fixture hours');
+ await hours.getByRole('button',{name:'保存当前时段为模板',exact:true}).click();
+ await hours.getByRole('button',{name:'应用 Fixture hours',exact:true}).waitFor();
+ await hours.getByRole('button',{name:'保存工作时段',exact:true}).click();await hours.waitFor({state:'hidden'});
+ await daily.getByRole('button',{name:'工作时段',exact:true}).click();
+ assert.equal(await hours.getByRole('textbox',{name:'工作开始时间',exact:true}).inputValue(),'08:30');
+ assert.equal(await hours.getByRole('textbox',{name:'工作结束时间',exact:true}).inputValue(),'17:30');
+ await hours.getByRole('button',{name:'取消',exact:true}).click();await hours.waitFor({state:'hidden'});
+ assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),pendingBeforePrefs);
+ // Restore the original fixture's session display controls.
+ await daily.getByRole('combobox',{name:'时间轴密度',exact:true}).click();await p.getByRole('option',{name:'标准',exact:true}).click();
+ await daily.getByRole('button',{name:'显示全天',exact:true}).click();
+ await daily.getByRole('button',{name:'仅工作时段',exact:true}).waitFor();
+ await geometry('planner-preferences');
+
  await open('智能清单','管理智能清单');const smart=p.getByRole('region',{name:'智能清单',exact:true});
  await smart.getByRole('heading',{name:'暂无智能清单',exact:true}).waitFor();
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();

@@ -15,7 +15,7 @@ import {SearchField,Segmented} from "./design-system/Controls.jsx";
 import {TimeControl} from './components/TimeControl.jsx';
 import {DateControl} from './components/DatePicker.jsx';
 import React,{useEffect,useState,useRef,useMemo} from 'react';
-import {Draggable} from '@fullcalendar/react/interaction';
+import {createCalendarAgendaDrag} from './components/CalendarAgendaDrag.js';
 import {dayKey,id,validDate,validTime} from './core/domain.js';
 import {fetchFeed} from './calendar-feeds.js';
 import {parseCalendar} from './ical-import.js';
@@ -43,7 +43,7 @@ function LegacyCalendarView({active=true,showTaskPeriods=false,compactLayout,dat
  const agendaTasks=useMemo(()=>pending(data).filter(t=>(agendaFilter==='day'?t.date===planningDate:!t.date)&&t.title.toLowerCase().includes(agendaQuery.toLowerCase())&&(!filter.listId||t.listId===filter.listId)&&(!filter.tagId||t.tags?.includes(filter.tagId))).sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')||b.priority-a.priority),[data.tasks,agendaFilter,planningDate,agendaQuery,filter.listId,filter.tagId]);
  useEffect(()=>{
   const el=agendaRef.current;if(!active||!agenda||!el)return;
-  const drag=new Draggable(el,{itemSelector:'.agenda-drag',minDistance:6,longPressDelay:300,eventData:()=>({create:false})});
+  const drag=createCalendarAgendaDrag(el,{itemSelector:'.agenda-drag',minDistance:6,longPressDelay:300,eventData:()=>({create:false})});
   // FullCalendar hit-tests the topmost element. Temporarily yield the toast
   // surface to the calendar while this handle owns a pointer, including touch.
   const app=el.closest('.app');let owner=null,frame=0;

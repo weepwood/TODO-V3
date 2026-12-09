@@ -1,3 +1,4 @@
+import {readPlannerPreferences} from '../../../core/planner-preferences.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ReactNode,InputHTMLAttributes} from 'react';
 import {Modal,ActionButton} from '../../../ui.jsx';
@@ -14,10 +15,11 @@ const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const Select=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
 const Checkbox=CheckInput as ComponentType<InputHTMLAttributes<HTMLInputElement>>;
 export function SmartPlanningDialog({app,preferences,date,zone,listId,version,busy,run,onClose,open,onExited,onPresented}:DialogPresentation&{app:V3Application;preferences:UiPreferences;date:string;zone:string;listId:EntityId|null;version:Cursor;busy:boolean;run:Run;onClose:()=>void}){
- const [saved]=useState(()=>{try{return {week:readWeek(preferences)??defaultWeek(),error:''}}catch(e){return {week:defaultWeek(),error:String(e)}}});
+ const [hours]=useState(()=>readPlannerPreferences(preferences));
+ const [saved]=useState(()=>{const fallback=defaultWeek().map(r=>({...r,start:hours.workStart,end:hours.workEnd}));try{return {week:readWeek(preferences)??fallback,error:''}}catch(e){return {week:fallback,error:String(e)}}});
  const [days,setDays]=useState<1|3|7>(1),[split,setSplit]=useState(true),[reserve,setReserve]=useState(10),[backlog,setBacklog]=useState(true),[ignore,setIgnore]=useState(false);
  const [retry,setRetry]=useState(0),[result,setResult]=useState<{key:string;model:SmartModel|null;error:string}|null>(null),[excluded,setExcluded]=useState<EntityId[]>([]),[saving,setSaving]=useState(false);
- const query=useMemo<SmartQuery>(()=>({date,zone,days,week:ignore?Array.from({length:7},(_,day)=>({day,enabled:true,start:'09:00',end:'18:00'})):saved.week,split,reserve,includeBacklog:backlog,listId}),[date,zone,days,saved,ignore,split,reserve,backlog,listId]);
+ const query=useMemo<SmartQuery>(()=>({date,zone,days,week:ignore?Array.from({length:7},(_,day)=>({day,enabled:true,start:hours.workStart,end:hours.workEnd})):saved.week,split,reserve,includeBacklog:backlog,listId}),[date,zone,days,saved,ignore,split,reserve,backlog,listId,hours]);
  const key=JSON.stringify([query,version,retry]),liveResult=result?.key===key?result:null;
  const exitResult=useRef(liveResult);if(open)exitResult.current=liveResult;
  const current=open?liveResult:exitResult.current,model=current?.model;
@@ -43,7 +45,7 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
     <Select aria-label="规划预留余量" value={String(reserve)} onValueChange={(v:string)=>setReserve(Number(v))}>{[0,10,20,30,40,50].map(n=><Option key={n} value={String(n)}>预留 {n}% 空闲时间</Option>)}</Select>
     <label className="compact-checkbox"><Checkbox checked={split} onChange={e=>setSplit(e.target.checked)}/>允许拆分时间段</label>
     <label className="compact-checkbox"><Checkbox checked={backlog} onChange={e=>setBacklog(e.target.checked)}/>包含积压任务</label>
-    <label className="compact-checkbox"><Checkbox checked={ignore} onChange={e=>setIgnore(e.target.checked)}/>本规划会话忽略工作周（每天 09:00–18:00）</label>
+    <label className="compact-checkbox"><Checkbox checked={ignore} onChange={e=>setIgnore(e.target.checked)}/>本规划会话忽略工作周（每天 {hours.workStart}–{hours.workEnd}）</label>
    </div>
    {saved.error&&!ignore?<p role="alert">{saved.error}；请修正配置或显式忽略。</p>:!current?<p role="status">正在读取完整规划数据…</p>:current.error?<p role="alert">{current.error}</p>:null}
    {model?.blocked&&<p role="status">{model.blocked}</p>}
