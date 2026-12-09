@@ -40,7 +40,6 @@
  :is(.v2,.v3-shell).compact-mobile .toolbar .icon-button,:is(.v2,.v3-shell).compact-mobile .toolbar-add{width:44px;min-width:44px;height:44px;min-height:44px;flex:none}
  :is(.v2,.v3-shell).compact-mobile .toolbar-add{font-size:0;gap:0;padding:0;justify-content:center}
  :is(.v2,.v3-shell).compact-mobile .toolbar-add svg{width:22px;height:22px}
- :is(.v2,.v3-shell).compact-mobile .breadcrumb{display:none}
  :is(.v2,.v3-shell).compact-mobile .sidebar{left:env(safe-area-inset-left,0px);width:min(320px,88vw);padding:16px 12px;bottom:calc(66px + env(safe-area-inset-bottom,0px))}
  :root[data-density] :is(.v2,.v3-shell).compact-mobile .nav-row,:is(.v2,.v3-shell).compact-mobile .nav-row{min-height:46px;height:46px;font-size:14px}
  :is(.v2,.v3-shell).compact-mobile .nav-wrap>.icon-button{width:44px;height:44px}

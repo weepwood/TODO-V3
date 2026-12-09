@@ -84,3 +84,24 @@ test('V3 feature dialogs use the typed facade and no private modal casts',()=>{
  }
  assert.match(read('components/TypedDialog.ts'),/SharedDialog=Modal as unknown as ComponentType<DialogProps>/);
 });
+
+
+test('application and fixture entries share one ordered global style manifest',()=>{
+ const entry=read('app-styles.js'),names=[...entry.matchAll(/import '\.\/([^']+\.css)';/g)].map(m=>m[1]);
+ assert.equal(names.length,28);assert.equal(new Set(names).size,names.length);
+ assert.deepEqual(names.slice(0,3),['design-system/tokens.css','styles.css','design-system/overlays.css']);
+ assert.deepEqual(names.slice(-3),['design-system/controls.css','design-system/glisse-theme.css','design-system/native-appearance.css']);
+ for(const name of names)assert.ok(read(name).length>0,name);
+ for(const path of ['main.jsx','v3-entry.jsx','../tests/v3/ui-entry.tsx']){
+  const source=read(path);assert.equal([...source.matchAll(/import '[^']*app-styles\.js';/g)].length,1,path);
+  assert.doesNotMatch(source,/import ['"](?:\.\/|\.\.\/\.\.\/src\/)[^'"]+\.css['"]/);
+ }
+});
+
+test('base breadcrumb, inspector field sizing and board select geometry do not regain redundant owners',()=>{
+ assert.doesNotMatch(read('product-ui.css'),/\.compact-mobile \.breadcrumb\{display:none\}/);
+ assert.match(read('shell-design.css'),/\.compact-mobile \.breadcrumb\{display:none\}/);
+ assert.match(read('workbench-interactions.css'),/\.detail-content \.field>:last-child\{justify-self:stretch\}/);
+ assert.match(read('business-views.css'),/\.board-task-card \.smart-select-trigger\{font-size:var\(--control-font\)\}/);
+ assert.doesNotMatch(read('visual-system.css'),/\.board-task-card \.smart-select-trigger\{/);
+});

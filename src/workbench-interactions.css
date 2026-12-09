@@ -40,7 +40,7 @@
 .quick-capture-dialog .dialog-input{font-size:15px;min-height:42px}
 .capture-preview{display:grid;gap:4px;margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow-wrap:anywhere}
 .capture-preview strong{font-size:13px;font-weight:600}.capture-preview small{font-size:12px;color:var(--muted)}
-:is(.v2,.v3-shell) .detail-content .field>:last-child{justify-self:stretch;min-width:0;max-width:100%}
+:is(.v2,.v3-shell) .detail-content .field>:last-child{justify-self:stretch}
 
 
 /* Bounded date and time controls. Command palette layout belongs to command-points.css. */

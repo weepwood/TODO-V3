@@ -61,3 +61,9 @@ V3 唯一入口是 `src/features/tasks/v3/task-workspace.css`，内部按明确�
 ### 类型化弹窗入口
 
 V3 功能组件统一使用 `src/components/TypedDialog.ts` 的 SharedDialog（底层仍是 ui.jsx 的 Modal）。原生提交表单继续使用 form-layout-dialog；没有外层原生提交 form 的长内容弹窗使用显式 layout="structured"，让标题、滚动正文、末尾 dialog-actions 由共享布局处理。旧 professional-form-dialog 兼容入口保留。不得再以 Record<string,unknown> 为各弹窗私自声明一份类型。逻辑关闭时终止请求与提交能力，useRetainedDialog 保留必要视觉快照至 Radix 退出，不保留可操作业务草稿；页面或权威业务状态变化导致宿主本身卸载的路径还需专门验证。
+
+### 全局样式入口与长事务弹窗
+
+恢复入口 main.jsx、独立 V3 入口 v3-entry.jsx、隔离同步测试入口 ui-entry.tsx 统一引用 app-styles.js 的28项全局样式清单；不在业务页维护第二份清单。第三方日期选择器样式仍在原入口位置加载。工作区样式仍由 task-workspace.css 清单负责，两层不能相互重复导入。
+
+跨清单组织工作台采用单一 Modal、固定可用高度、独立滚动正文和统一操作区。目录加载、错误及就绪仅切换正文，不更换 portal。操作完成及取消均关闭逻辑会话并保留退出画面；分页选择与批量原子命令的版本校验保持不变。普通专注的启动/结束绑定宿主独立于计时状态条件分支；业务状态刷新只隐藏不可用触发器，不直接卸载正在退出的弹窗。

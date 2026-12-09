@@ -463,8 +463,20 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await orgPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await orgPage.evaluate(()=>window.fixtureError),undefined);
     await orgPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
     await orgPage.locator('.task-body').filter({hasText:'Locked fixture'}).waitFor();
-    await expandSidebarSection(orgPage,'工作台工具');await orgPage.getByRole('button',{name:'跨清单组织任务',exact:true}).click();
-    const dialog=orgPage.getByRole('dialog',{name:'跨清单组织任务'});await dialog.getByLabel('搜索组织任务').fill('Organization page');
+    await expandSidebarSection(orgPage,'工作台工具');
+    // Hold the directory read on the isolated fixture to inspect the actual
+    // loading -> ready transition without relying on a timing race.
+    await orgPage.evaluate(()=>{const app=window.fixture.app,original=app.listCatalog;let release;const gate=new Promise(resolve=>release=resolve);app.listCatalog=async(...args)=>{await gate;return original(...args)};window.fixture.releaseOrganizationCatalog=()=>{app.listCatalog=original;release()}});
+    await orgPage.getByRole('button',{name:'跨清单组织任务',exact:true}).click();
+    const dialog=orgPage.getByRole('dialog',{name:'跨清单组织任务'});
+    await dialog.getByText('正在读取清单及分组目录…',{exact:true}).waitFor();
+    const before=await dialog.evaluate(el=>{window.fixture.organizationDialogNode=el;const r=el.getBoundingClientRect();return {width:r.width,height:r.height}});
+    await orgPage.evaluate(()=>window.fixture.releaseOrganizationCatalog());
+    await dialog.getByLabel('搜索组织任务').waitFor();
+    const after=await dialog.evaluate(el=>{const r=el.getBoundingClientRect();return {same:window.fixture.organizationDialogNode===el,width:r.width,height:r.height}});
+    assert.equal(after.same,true);assert.ok(Math.abs(after.width-before.width)<1&&Math.abs(after.height-before.height)<1);
+    assert.equal(await dialog.locator(':scope>.dialog-body').count(),1);assert.equal(await dialog.locator(':scope>.dialog-actions').count(),1);
+    await dialog.getByLabel('搜索组织任务').fill('Organization page');
     await dialog.getByRole('checkbox',{name:'选择组织 Organization page 00',exact:true}).check();
     await dialog.getByRole('button',{name:'下一页',exact:true}).click();
     await dialog.getByRole('checkbox',{name:'选择组织 Organization page 54',exact:true}).check();
@@ -484,7 +496,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await orgPage.getByRole('option',{name:'Destination group',exact:true}).click();
     await dialog.getByRole('button',{name:'预览组织',exact:true}).click();
     assert.equal(await dialog.getByLabel('跨清单组织预览').locator('.record-row').count(),2);
+    await orgPage.emulateMedia({reducedMotion:'no-preference'});
+    await orgPage.addStyleTag({content:'.organization-workbench-dialog[data-state=closed]{animation-duration:450ms!important}'});
     await dialog.getByRole('button',{name:'确认组织',exact:true}).click();
+    const exitingOrg=orgPage.locator('.organization-workbench-dialog[data-state=closed]');
+    await exitingOrg.waitFor({state:'attached'});
+    assert.equal(await exitingOrg.evaluate(el=>el.inert&&window.fixture.organizationDialogNode===el),true);
+    assert.equal(await exitingOrg.getByRole('button',{name:'确认组织',exact:true,includeHidden:true}).isDisabled(),true);
+    await exitingOrg.waitFor({state:'detached'});
     await waitForState(orgPage,async()=>{const a=window.fixture.app,r=await a.find(window.fixture.lockedId);return r.listId.endsWith('000000000900')&&r.sectionId?.endsWith('000000000901')&&(await a.syncState()).pendingCount===1});
     const result=await orgPage.evaluate(async()=>{const a=window.fixture.app;const pages=await a.listTasks('40000000-0000-4000-8000-000000000900');return {rows:pages,locked:await a.find(window.fixture.lockedId)}});
     assert.deepEqual(result.rows.map(r=>r.title).sort(),['Locked fixture','Organization page 54']);assert.deepEqual(result.locked.plan,{minutes:30,segments:[],locked:true});
@@ -581,6 +600,10 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
 
     await dialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();await bindPage.getByRole('option',{name:'Cycle minutes fixture',exact:true}).click();
     await dialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();
+    const startedExit=bindPage.locator('.dialog[data-dialog-layout=structured][data-state=closed]');
+    await startedExit.waitFor({state:'attached'});
+    assert.equal(await startedExit.evaluate(e=>e.inert),true);
+    await startedExit.waitFor({state:'detached'});
     await waitForState(bindPage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return !!p.running?.cycle&&!!p.running.habitBinding});
     await panel.getByText('完整专注阶段自动贡献',{exact:false}).waitFor();
     await panel.getByRole('button',{name:'取消专注',exact:true}).click();

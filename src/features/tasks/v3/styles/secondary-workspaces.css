@@ -47,3 +47,12 @@
  .v3-shell .v3-series-instance input[type=date]{min-height:var(--control-touch-height)}
  .v3-shell .v3-series-instance>label{flex:1 1 140px}
 }
+
+
+/* The directory-loading and ready states share one portal and one size.
+   Only the body scrolls. The footer is the shared structured-dialog footer. */
+.dialog.organization-workbench-dialog{height:min(720px,82dvh,calc(100dvh - 24px))}
+.dialog.organization-workbench-dialog>.dialog-body{flex:1}
+.dialog.organization-workbench-dialog .organization-loading{display:grid;align-content:start;gap:var(--space-2);min-width:0}
+.dialog.organization-workbench-dialog .organization-loading>button{justify-self:start}
+@media(max-width:600px){.dialog.organization-workbench-dialog{height:calc(100dvh - 24px)}}

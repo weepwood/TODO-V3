@@ -9,7 +9,6 @@
 .board-column{border-color:transparent;background:var(--panel)}
 .board-column h3{border-bottom:0;margin-bottom:8px;padding-bottom:0}
 .board-task-card{border-radius:9px;box-shadow:var(--surface-shadow);position:relative}
-.board-task-card .smart-select-trigger{background:transparent;border-color:transparent}
 .board-task-card .smart-select-trigger:hover,.board-task-card .smart-select-trigger[data-state=open]{background:var(--hover);border-color:var(--line)}
 .board-task-card:focus-within{z-index:2}
 .board-column[data-drag-over=true]{border-color:var(--accent)}

@@ -15,26 +15,26 @@ export default function OrganizationWorkbench({data,blocked,onClose,onApply}){
 
 // V3 uses bounded pages and revision-fenced selected rows, rather than a
 // materialized copy of every task. Keep the original workbench's controls.
-export function PagedOrganizationWorkbench({data,blocked,onClose,loadPage,preview,apply}){
- const [query,setQuery]=useState(''),[source,setSource]=useState('all'),[selected,setSelected]=useState(new Map()),[target,setTarget]=useState(data.lists[0]?.id||''),[group,setGroup]=useState(''),[review,setReview]=useState(null),[message,setMessage]=useState(''),[applying,setApplying]=useState(false),[page,setPage]=useState(null),[pageToken,setPageToken]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
+export function PagedOrganizationWorkbench({data,ready,loadingContent,blocked,open=true,loadPage,preview,apply,render}){
+ const [query,setQuery]=useState(''),[source,setSource]=useState('all'),[selected,setSelected]=useState(new Map()),[targetId,setTarget]=useState(''),[group,setGroup]=useState(''),[review,setReview]=useState(null),[message,setMessage]=useState(''),[applying,setApplying]=useState(false),[page,setPage]=useState(null),[pageToken,setPageToken]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  useEffect(()=>{
-  let live=true;setLoading(true);setError('');setPage(null);
+  if(!open||!ready)return;let live=true;setLoading(true);setError('');setPage(null);
   loadPage(source,query,pageToken).then(p=>{if(live)setPage(p)}).catch(e=>{if(live)setError(e.message||String(e))}).finally(()=>{if(live)setLoading(false)});
   return()=>{live=false};
- },[source,query,pageToken,loadPage]);
- const locked=blocked||applying,fields={listId:target,sectionId:group||null},listNames=new Map(data.lists.map(l=>[l.id,l.name]));
+ },[source,query,pageToken,loadPage,open,ready]);
+ const target=targetId||data.lists[0]?.id||'',locked=!open||!ready||blocked||applying,fields={listId:target,sectionId:group||null},listNames=new Map(data.lists.map(l=>[l.id,l.name]));
  const changeSearch=(value,field)=>{if(field==='source')setSource(value);else setQuery(value);setPageToken(null);setPage(null);setReview(null);setMessage('')};
  const toggle=(row,checked)=>{setSelected(old=>{const next=new Map(old);if(checked&&next.size<50)next.set(row.id,row);else if(!checked)next.delete(row.id);return next});setReview(null);setMessage('')};
  let rows=[],planError='';try{if(selected.size&&target)rows=preview([...selected.values()],fields)}catch(e){planError=e.message||String(e)}
  const current=JSON.stringify({rows,fields});
- return <Modal open title="跨清单组织任务" className="professional-form-dialog" onClose={()=>{if(!applying)onClose()}} description="最多选择50项待办。跨页、切换来源或搜索时保留已选项，确认前显示归属变化，一次原子提交。">
+ return render(ready?<>
   <SearchField aria-label="搜索组织任务" value={query} disabled={locked} onValueChange={v=>changeSearch(v,'query')}/>
   <Field label="来源清单"><SmartSelect aria-label="组织来源清单" value={source} disabled={locked} onValueChange={v=>changeSearch(v,'source')}><SelectOption value="all">全部清单</SelectOption>{data.lists.map(l=><SelectOption key={l.id} value={l.id}>{l.name}</SelectOption>)}</SmartSelect></Field>
   <p className="muted small">已选 {selected.size} 项 · 当前页 {page?.rows.length??0} 项{page?.next?' · 还有后续结果':''}</p>
-  {blocked&&<p role="alert">工作空间已变化或不可编辑，请关闭后重新打开工作台。</p>}
+  {open&&blocked&&<p role="alert">工作空间已变化或不可编辑，请关闭后重新打开工作台。</p>}
   {loading&&<p role="status">正在读取任务…</p>}{error&&<p role="alert">{error}</p>}
   <div className="professional-preview" aria-label="跨清单任务选择">{(page?.rows??[]).map(t=><label className="record-row compact-checkbox" key={t.id}><CheckInput aria-label={'选择组织 '+t.title} checked={selected.has(t.id)} disabled={locked||loading||!selected.has(t.id)&&selected.size>=50} onChange={e=>toggle(t,e.target.checked)}/><span>{t.title}<small>{listNames.get(t.listId)}</small></span></label>)}{!loading&&!error&&page?.rows.length===0&&<p className="muted small">{page.next?'当前扫描页无匹配项，可继续下一页。':'没有更多匹配任务。'}</p>}</div>
-  <div className="dialog-actions"><ActionButton compact disabled={locked||loading||!pageToken} onClick={()=>{setPageToken(null);setPage(null)}}>返回第一页</ActionButton><ActionButton compact disabled={locked||loading||!page?.next} onClick={()=>{setPageToken(page.next);setPage(null)}}>下一页</ActionButton></div>
+  <div className="workspace-actions"><ActionButton compact disabled={locked||loading||!pageToken} onClick={()=>{setPageToken(null);setPage(null)}}>返回第一页</ActionButton><ActionButton compact disabled={locked||loading||!page?.next} onClick={()=>{setPageToken(page.next);setPage(null)}}>下一页</ActionButton></div>
   <details><summary>已选任务（{selected.size}）</summary><div className="professional-preview">{[...selected.values()].map(t=><label className="record-row compact-checkbox" key={t.id}><CheckInput aria-label={'取消组织 '+t.title} checked disabled={locked} onChange={()=>toggle(t,false)}/><span>{t.title}<small>{listNames.get(t.listId)}</small></span></label>)}</div></details>
   <button className="text-link" disabled={locked} onClick={()=>{setSelected(new Map());setReview(null);setMessage('')}}>清空选择</button>
   <Field label="目标清单"><SmartSelect aria-label="组织目标清单" value={target} disabled={locked} onValueChange={v=>{setTarget(v);setGroup('');setReview(null)}}>{data.lists.map(l=><SelectOption key={l.id} value={l.id}>{l.name}</SelectOption>)}</SmartSelect></Field>
@@ -42,6 +42,6 @@ export function PagedOrganizationWorkbench({data,blocked,onClose,loadPage,previe
   {planError&&<p role="alert">{planError}</p>}
   {review&&<div className="professional-preview" aria-label="跨清单组织预览"><p>{review.rows.length} 项变化，{selected.size-review.rows.length} 项不变。</p>{review.rows.map(r=><div className="record-row" key={r.id}><span>{r.title}</span><small>{r.beforeLabel} → {r.afterLabel}{r.warning&&' · '+r.warning}</small></div>)}</div>}
   {message&&<p role="status">{message}</p>}
-  <div className="dialog-actions"><ActionButton disabled={locked||!!planError||!rows.length} onClick={()=>{setReview({rows,fields,fingerprint:current});setMessage('')}}>预览组织</ActionButton><ActionButton variant="primary" disabled={locked||!!planError||!review?.rows.length||review.fingerprint!==current} onClick={async()=>{setApplying(true);try{if(!await apply([...selected.values()],review.rows,review.fields))setMessage('组织未提交，请检查错误提示。')}catch(e){setMessage(e.message||String(e))}finally{setApplying(false)}}}>确认组织</ActionButton></div>
- </Modal>
+ </>:loadingContent,<div className="dialog-actions"><ActionButton disabled={locked||!!planError||!rows.length} onClick={()=>{setReview({rows,fields,fingerprint:current});setMessage('')}}>预览组织</ActionButton><ActionButton variant="primary" disabled={locked||!!planError||!review?.rows.length||review.fingerprint!==current} onClick={async()=>{if(locked||!review?.rows.length||review.fingerprint!==current)return;setApplying(true);try{if(!await apply([...selected.values()],review.rows,review.fields))setMessage('组织未提交，请检查错误提示。')}catch(e){setMessage(e.message||String(e))}finally{setApplying(false)}}}>确认组织</ActionButton></div>
+);
 }
