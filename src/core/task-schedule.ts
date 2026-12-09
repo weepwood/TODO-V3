@@ -1,7 +1,7 @@
 import type {SchedulingFields,ScheduledTask,RecurrenceFacts} from './task-scheduling.types.ts';
 import {validRelativeReminders} from './relative-reminders.ts';
 import {COMPLEX_MONTHLY,validMonthlyRule,monthlyRuleLabel} from './monthly-recurrence.ts';
-import {dayKey,validDate,validTime} from './civil-date.ts';
+import {validDate,validTime} from './civil-date.ts';
 const keys=['date','time','anchor','reminderAt','extraReminders','relativeReminders','repeat','monthlyRule','seriesStart','interval','weekdays','repeatUntil','repeatCount','miss','reset'] as const;
 const rules=['repeat','monthlyRule','seriesStart','interval','weekdays','repeatUntil','repeatCount','miss','reset'] as const;
 export const yearlyRepeat=(t:Pick<RecurrenceFacts,'repeat'|'interval'>):boolean=>t.repeat==='monthly'&&t.interval>=12&&t.interval%12===0;
@@ -17,13 +17,7 @@ export function scheduleSnapshot(t:SchedulingFields):ScheduleSnapshot{
 }
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const validStamp=(s:unknown):s is string=>typeof s==='string'&&s.length===16&&s[10]==='T'&&validDate(s.slice(0,10))&&validTime(s.slice(11));
-export function reminderBefore(date:unknown,time:unknown,minutes:unknown):string{
- if(typeof date!=='string'||typeof time!=='string'||typeof minutes!=='number'||!validDate(date)||!validTime(time)||!Number.isInteger(minutes)||minutes<0)return '';
- const d=new Date(date+'T'+time);if(!Number.isFinite(d.getTime()))return '';
- if(dayKey(d)!==date||String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')!==time)return '';
- d.setTime(d.getTime()-minutes*60000);const key=dayKey(d);
- return validDate(key)?key+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
-}
+export {reminderBefore} from './civil-reminder.ts';
 export type ScheduleChangeResult={error:string;fields?:never}|{error?:never;fields:Partial<ScheduleSnapshot>};
 export function scheduleChanges(original:ScheduledTask,current:ScheduledTask|null|undefined,draft:ScheduleSnapshot,{locked=false,preserveDraftAnchor=false}={}):ScheduleChangeResult{
  if(!current||current.deletedAt||current.status!=='pending'||!same(scheduleSnapshot(original),scheduleSnapshot(current)))return {error:'任务安排已变化，请关闭后重新打开。'};

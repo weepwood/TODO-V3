@@ -920,10 +920,14 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByRole('button',{name:'新建分类',exact:true}).click();await page.getByRole('menuitem',{name:'新建清单',exact:true}).click();await page.getByLabel('新清单名称').fill('UI Project');await page.getByRole('button',{name:'创建清单',exact:true}).click();
     await page.getByRole('heading',{name:'UI Project',exact:true}).waitFor();
     await page.getByLabel('新任务名称').fill('Offline original');await page.getByRole('button',{name:'创建任务',exact:true}).click();
-    await page.getByLabel('任务标题').waitFor();await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
+    await page.getByLabel('任务标题').waitFor();
+    // ui-entry explicitly selects manual mode: this scenario asserts one atomic save.
+    await page.getByRole('button',{name:'自动保存：关',exact:true}).waitFor();
+    await page.getByLabel('任务标题').fill('Offline edited');await page.getByLabel('备注',{exact:true}).fill('Persistent notes');
     await page.getByRole('combobox',{name:'优先级',exact:true}).click();await page.getByRole('option',{name:'中优先级',exact:true}).click();
     await page.getByRole('button',{name:'计划日期',exact:true}).click();const startPicker=page.getByRole('dialog',{name:'计划日期选择器',exact:true});await startPicker.getByText('手动输入日期',{exact:true}).click();await startPicker.getByLabel('计划日期直接输入').fill('2026-12-06');await startPicker.getByRole('button',{name:'应用',exact:true}).click();await startPicker.getByRole('button',{name:'确定',exact:true}).click();
     await revealDetailPlan(page);if(!await page.locator('.detail-advanced-plan').evaluate(el=>el.open))await page.locator('.detail-advanced-plan > summary').click();await page.getByRole('spinbutton',{name:'任务积分',exact:true}).fill('20');await page.getByRole('spinbutton',{name:'任务积分',exact:true}).press('Enter');
+    await revealDetailSection(page,'organization');
     await page.getByRole('button',{name:'任务进度',exact:true}).click();
     await page.getByRole('button',{name:'手动 · 百分比',exact:true}).click();
     await page.getByLabel('手动任务进度',{exact:true}).fill('100');
@@ -1042,16 +1046,21 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('新任务名称').fill('Batch beta');
     await page.getByRole('button',{name:'创建任务',exact:true}).click();
     await page.getByLabel('任务标题').waitFor();
-    {const expand=page.getByRole('button',{name:'展开关联任务',exact:true});if(await expand.count())await expand.click()}
+    await revealDetailSection(page,'relations');
     await page.getByRole('button',{name:'组织关系',exact:true}).click();
     await page.getByLabel('新标签名称').fill('Important');
     await page.getByRole('button',{name:'创建标签',exact:true}).click();
     await page.getByLabel('标签 Important').click();
     await page.waitForFunction(()=>document.querySelector('input[aria-label="标签 Important"]')?.checked);
-    await page.getByLabel('新分组名称').fill('Phase 1');
-    await page.getByRole('button',{name:'创建分组',exact:true}).click();
+    await revealDetailSection(page,'organization');
+    await page.locator('[data-detail-section=organization]').getByRole('button',{name:'新建分组',exact:true}).click();
+    const groupDialog=page.getByRole('dialog',{name:'新建分组',exact:true});
+    await groupDialog.getByLabel('新分组名称').fill('Phase 1');
+    await groupDialog.getByRole('button',{name:'创建分组',exact:true}).click();
+    await groupDialog.waitFor({state:'hidden'});
     await selectV3Option(page,page,'任务分组',{label:'Phase 1'});
-    await page.waitForFunction(()=>document.querySelector('select[aria-label="任务分组"]')?.selectedOptions[0]?.textContent==='Phase 1');
+    await page.getByRole('combobox',{name:'任务分组',exact:true}).filter({hasText:'Phase 1'}).waitFor();
+    await page.waitForFunction(async()=>{const app=window.ui.app,lists=await app.listCatalog('list'),list=lists.find(l=>l.name==='UI Project');if(!list)return false;const row=(await app.listActiveTasks(list.id)).find(r=>r.title==='Batch beta');return !!row?.sectionId&&(await app.find(row.sectionId))?.name==='Phase 1'});
     await page.getByLabel('搜索关联任务').fill('Batch alpha');
     await page.getByRole('button',{name:'查找关联任务',exact:true}).click();
     await page.getByRole('button',{name:'Batch alpha · 待办',exact:true}).click();
@@ -1111,11 +1120,13 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Completion chain UI'}).press('Enter');
-    {const expand=page.getByRole('button',{name:'展开链接与附件',exact:true});if(await expand.count())await expand.click()}
-    await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
-    const ext=page.getByRole('region',{name:'高级任务属性',exact:true});
-    await ext.getByLabel('重复完成日期').fill('2026-12-06');
-    await ext.getByRole('button',{name:'完成并推进重复任务',exact:true}).click();
+    await revealDetailPlan(page);
+    await page.locator('[data-detail-section=plan]').getByRole('button',{name:'重复',exact:true}).click();
+    const repeatEditor=page.getByRole('dialog',{name:'重复设置',exact:true});
+    await repeatEditor.getByLabel('重复完成日期',{exact:true}).fill('2026-12-06');
+    await repeatEditor.getByText('下个实例：2026-12-08',{exact:true}).waitFor();
+    await repeatEditor.getByRole('button',{name:'完成并推进重复任务',exact:true}).click();
+    await repeatEditor.waitFor({state:'hidden'});
     await syncUi();
     let authoritative=(await remote.bootstrap()).rows;
     const chain=authoritative.filter(r=>r.kind==='task'&&r.title==='Completion chain UI');
@@ -1291,11 +1302,27 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     console.log('V3_TEMPLATE_PERIOD_UI_OK '+engine.name());
     await page.getByRole('button',{name:'UI Project',exact:true}).click();
     await page.locator('.task-body').filter({hasText:'Task from template UI'}).press('Enter');
-    {const expand=page.getByRole('button',{name:'展开链接与附件',exact:true});if(await expand.count())await expand.click()}
+    await revealDetailPlan(page);
+    await page.locator('[data-detail-section=plan]').getByRole('button',{name:'提醒',exact:true}).click();
+    const reminderEditor=page.getByRole('dialog',{name:'提醒设置',exact:true});
+    await reminderEditor.getByRole('button',{name:'新提醒时间',exact:true}).click();
+    const dateTime=page.getByRole('dialog',{name:'新提醒时间编辑',exact:true});
+    await dateTime.getByRole('button',{name:'新提醒时间日期',exact:true}).click();
+    const date=page.getByRole('dialog',{name:'新提醒时间日期选择器',exact:true});
+    await date.getByLabel('新提醒时间日期直接输入',{exact:true}).fill('2026-12-06');
+    await date.getByRole('button',{name:'应用',exact:true}).click();
+    await date.waitFor({state:'hidden'});
+    await dateTime.getByLabel('新提醒时间时间',{exact:true}).fill('10:30');
+    await dateTime.getByRole('button',{name:'应用提醒',exact:true}).click();
+    await dateTime.waitFor({state:'hidden'});
+    await reminderEditor.getByRole('button',{name:'添加提醒',exact:true}).click();
+    await reminderEditor.getByRole('button',{name:'停用提醒 2026-12-06 10:30',exact:true}).click();
+    await reminderEditor.getByRole('button',{name:'启用提醒 2026-12-06 10:30',exact:true}).waitFor();
+    await reminderEditor.getByRole('button',{name:'关闭',exact:true}).click();
+    await reminderEditor.waitFor({state:'hidden'});
+    await revealDetailSection(page,'resources');
     await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
-    await ext.getByLabel('新提醒时间').fill('2026-12-06T10:30');
-    await ext.getByRole('button',{name:'添加提醒',exact:true}).click();
-    await ext.getByRole('button',{name:'停用提醒 2026-12-06 10:30',exact:true}).click();
+    const ext=page.getByRole('region',{name:'高级任务属性',exact:true});
     await ext.getByLabel('新属性名称').fill('Estimate UI');
     await selectV3Option(page,ext,'新属性类型','number');
     await ext.getByRole('button',{name:'创建属性',exact:true}).click();
@@ -1577,7 +1604,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.getByLabel('工作台备注源码',{exact:true}).fill('# Shared editor');
     await page.getByRole('button',{name:'应用备注',exact:true}).click();
     await page.getByRole('button',{name:'保存任务',exact:true}).click();
-    {const expand=page.getByRole('button',{name:'展开链接与附件',exact:true});if(await expand.count())await expand.click()}
+    await revealDetailSection(page,'resources');
     await page.getByRole('button',{name:'高级任务属性',exact:true}).click();
     const attach=page.getByRole('region',{name:'附件管理',exact:true});
     const bytes=Buffer.from('Verified attachment bytes from the integrated editor');
@@ -3000,4 +3027,11 @@ async function revealSidebar(page,name){
  if(await button.count()&&await button.getAttribute('aria-expanded')==='false')await button.click();
 }
 async function revealFilter(page){const button=page.getByRole('button',{name:'筛选任务',exact:true});if(await button.getAttribute('aria-expanded')==='false')await button.click()}
-async function revealDetailPlan(page){const button=page.locator('.details').getByRole('button',{name:'展开时间、提醒与计划',exact:true});if(await button.count())await button.click()}
+async function revealDetailSection(page,id){
+ const section=page.locator('.details [data-detail-section='+id+']');
+ const button=section.locator('.detail-section-toggle');
+ await button.waitFor();
+ if(await button.getAttribute('aria-expanded')==='false')await button.click();
+ await page.waitForFunction(id=>document.querySelector('.details [data-detail-section='+id+'] .detail-section-toggle')?.getAttribute('aria-expanded')==='true',id);
+}
+async function revealDetailPlan(page){await revealDetailSection(page,'plan')}

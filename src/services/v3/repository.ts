@@ -1655,6 +1655,22 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const rows=await readLifecyclePage(t,'view-active:',201,after),page=rows.slice(0,200);
   return {status:'ok' as const,viewVersion:m.viewVersion,children:page.filter(r=>r.parentId===id),examined:page.length,next:rows.length>200?page.at(-1)!.id:null};
  });
+ // Group picker reads a bounded catalog page and the selected group, not the tag/relationship catalog.
+ const groupPage=async(t:RecordTransaction,task:TaskRow,after?:EntityId)=>{
+  const rows=await queryIndex(t,'view-kind:section:',101,after);
+  const sections=rows.slice(0,100).filter((r):r is CatalogRow&{kind:'section'}=>r.kind==='section'&&r.listId===task.listId);
+  if(task.sectionId&&!sections.some(r=>r.id===task.sectionId)){
+   const row=await get<EntityRow>(t,key('view:',task.sectionId));validateRow(row,space);
+   if(row.kind!=='section'||row.listId!==task.listId)throw Error('invalid task section');
+   sections.push(row);
+  }
+  return {sections,nextSection:rows.length>100?rows[99].id:null};
+ };
+ const taskGroupPage=(id:EntityId,after?:EntityId)=>read(async t=>{
+  uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
+  if(task.kind!=='task')throw Error('invalid task detail');
+  return {viewVersion:m.viewVersion,task,...await groupPage(t,task,after)};
+ });
  const taskOrganization=(id:EntityId,tagAfter?:EntityId,sectionAfter?:EntityId)=>read(async t=>{
   uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
   if(task.kind!=='task')throw Error('invalid task detail');
@@ -1772,20 +1788,41 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return {viewVersion:m.viewVersion,kind,day,rows:page,next:rows.length>50?page.at(-1)!.id:null,lists:lists.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),listsTruncated:lists.length>100,templateTags:templateTags.filter((r):r is CatalogRow=>r.kind==='tag'),checkins,habitWeek,focusTasks,running,deviceId:device,balance:await wallet(t)};
  });
- const taskExtensions=(id:EntityId,reminderAfter?:EntityId,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>read(async t=>{
-  uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);if(task.kind!=='task')throw Error('invalid task detail');
+ // Each detail area requests only its own bounded data; the compatibility
+ // aggregate retains the same single-transaction semantics for other callers.
+ const readExtensionTask=async(t:RecordTransaction,id:EntityId)=>{
+  uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
+  if(task.kind!=='task')throw Error('invalid task detail');
+  return {viewVersion:m.viewVersion,task};
+ };
+ const schedulePage=async(t:RecordTransaction,task:TaskRow,reminderAfter?:EntityId)=>{
   let series:SeriesRow|null=null;
   if(task.occurrence){const r=await get<EntityRow>(t,key('view:',task.occurrence.seriesId));validateRow(r,space);if(r.kind!=='series')throw Error('invalid series');series=r}
-  const reminders=await queryIndex(t,'view-child:'+id+':reminder:',51,reminderAfter);
+  const reminders=await queryIndex(t,'view-child:'+task.id+':reminder:',51,reminderAfter);
+  return {series,reminders:reminders.slice(0,50).filter((r):r is ReminderRow=>r.kind==='reminder'),nextReminder:reminders.length>50?reminders[49].id:null};
+ };
+ const resourcePage=async(t:RecordTransaction,task:TaskRow,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>{
   const fields=await queryIndex(t,'view-kind:field:',51,fieldAfter);
-  const attachments=await queryIndex(t,'view-child:'+id+':attachment:',51,attachmentAfter);
+  const attachments=await queryIndex(t,'view-child:'+task.id+':attachment:',51,attachmentAfter);
   const values:FieldValueRow[]=[];
   for(const f of fields.slice(0,50)){
    if(f.kind!=='field')throw Error('invalid field index');
    const vid=await get<EntityId>(t,'view-business:field-value:'+task.id+':'+f.id);
    if(vid!==undefined){const r=await get<EntityRow>(t,key('view:',vid));validateRow(r,space);if(r.kind!=='field-value'||r.taskId!==task.id||r.fieldId!==f.id)throw Error('invalid field value index');values.push(r)}
   }
-  return {viewVersion:m.viewVersion,task,series,reminders:reminders.slice(0,50).filter((r):r is ReminderRow=>r.kind==='reminder'),nextReminder:reminders.length>50?reminders[49].id:null,fields:fields.slice(0,50).filter((r):r is FieldRow=>r.kind==='field'&&(r.listId===task.listId||values.some(v=>v.fieldId===r.id))),nextField:fields.length>50?fields[49].id:null,values,attachments:attachments.slice(0,50).filter((r):r is AttachmentRow=>r.kind==='attachment'),nextAttachment:attachments.length>50?attachments[49].id:null};
+  return {fields:fields.slice(0,50).filter((r):r is FieldRow=>r.kind==='field'&&(r.listId===task.listId||values.some(v=>v.fieldId===r.id))),nextField:fields.length>50?fields[49].id:null,values,attachments:attachments.slice(0,50).filter((r):r is AttachmentRow=>r.kind==='attachment'),nextAttachment:attachments.length>50?attachments[49].id:null};
+ };
+ const taskSchedule=(id:EntityId,reminderAfter?:EntityId)=>read(async t=>{
+  const base=await readExtensionTask(t,id);
+  return {...base,...await schedulePage(t,base.task,reminderAfter)};
+ });
+ const taskResources=(id:EntityId,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>read(async t=>{
+  const base=await readExtensionTask(t,id);
+  return {...base,...await resourcePage(t,base.task,fieldAfter,attachmentAfter)};
+ });
+ const taskExtensions=(id:EntityId,reminderAfter?:EntityId,fieldAfter?:EntityId,attachmentAfter?:EntityId)=>read(async t=>{
+  const base=await readExtensionTask(t,id);
+  return {...base,...await schedulePage(t,base.task,reminderAfter),...await resourcePage(t,base.task,fieldAfter,attachmentAfter)};
  });
  const reorderContext=(listId:EntityId)=>read(async t=>{
   uuid(listId,'entity');const m=await meta(t),list=await get<EntityRow>(t,key('view:',listId));validateRow(list,space);if(list.kind!=='list')throw Error('invalid list');
@@ -1977,5 +2014,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

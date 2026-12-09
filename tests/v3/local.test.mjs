@@ -528,6 +528,22 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   assert.equal((await repo.modulePage('habit','2026-12-05')).checkins[0].amount,0);
  }finally{store.destroy()}
 });
+test('task group page keeps selected section across bounded mixed-list catalog pages',async()=>{
+ const store=sqliteFixture();try{
+  const repo=createV3Repository(store,scope),other={...list,id:id(9),name:'Other'};
+  const sections=Array.from({length:101},(_,i)=>({kind:'section',id:id(100+i),workspaceId:w,revision:'1',name:'Group '+i,listId:i===0||i===100?list.id:other.id}));
+  const chosen=sections[100];
+  await repo.bootstrap({...initial,rows:[list,other,{...task,sectionId:chosen.id},...sections]});
+  const first=await repo.taskGroupPage(task.id);
+  assert.deepEqual(first.sections,[sections[0],chosen]);assert.equal(first.nextSection,sections[99].id);
+  const second=await repo.taskGroupPage(task.id,first.nextSection);
+  assert.deepEqual(second.sections,[chosen]);assert.equal(second.nextSection,null);assert.equal(second.viewVersion,first.viewVersion);
+  await assert.rejects(repo.taskGroupPage(task.id,task.id),/invalid page anchor/);
+  await repo.execute(op(1),{type:'task.organize',id:task.id,baseRevision:'1',listId:list.id,sectionId:sections[0].id,parentId:null,tagIds:[],dependsOn:[],sortKey:task.sortKey},at,'application',first.viewVersion);
+  const next=await repo.taskGroupPage(task.id,first.nextSection);
+  assert.notEqual(next.viewVersion,first.viewVersion);assert.equal(next.task.sectionId,sections[0].id);assert.deepEqual(next.sections,[chosen,sections[0]]);
+ }finally{store.destroy()}
+});
 test('task extensions preserve historical field values across lists and page boundaries',async()=>{
  const store=sqliteFixture();try{
   const repo=createV3Repository(store,scope),other={...list,id:id(9),name:'Other'};
@@ -539,6 +555,11 @@ test('task extensions preserve historical field values across lists and page bou
   const first=await repo.taskExtensions(task.id);
   assert.equal(first.fields.length,0);assert.ok(first.nextField);
   assert.deepEqual(first.reminders,[reminder]);assert.deepEqual(first.attachments,[attachment]);
+  const schedule=await repo.taskSchedule(task.id),resources=await repo.taskResources(task.id);
+  assert.equal(schedule.viewVersion,first.viewVersion);assert.equal(resources.viewVersion,first.viewVersion);
+  assert.deepEqual(schedule.reminders,first.reminders);assert.deepEqual(resources.attachments,first.attachments);
+  assert.equal(Object.hasOwn(schedule,'fields'),false);assert.equal(Object.hasOwn(resources,'reminders'),false);
+  assert.deepEqual({...schedule,...resources},first);
   const next=await repo.taskExtensions(task.id,undefined,first.nextField);
   assert.deepEqual(next.fields,[fields[50]]);assert.deepEqual(next.values,[value]);
   await assert.rejects(repo.execute(op(1),{type:'field-value.edit',id:value.id,baseRevision:'1',fieldRevision:'1',value:'wrong list'},at),/field-not-active/);

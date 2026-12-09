@@ -71,6 +71,10 @@ export function TaskListProperty({list,lists,locked=false,disabled=false,onChang
  const value=l=><span className="property-list-value"><ListIcon list={l} size={15}/><span>{l?.name||'未归属'}</span></span>;
  return <EditableProperty label={label} value={value(list)} readOnly={locked} className={className}><SearchSelect aria-label={controlLabel} value={list?.id||''} disabled={disabled} onValueChange={onChange}>{lists.map(l=><SelectOption key={l.id} value={l.id} searchText={l.name}>{value(l)}</SelectOption>)}</SearchSelect></EditableProperty>;
 }
+export function TaskGroupProperty({group,groups,locked=false,disabled=false,onChange,onCreate,onRename,controlLabel='分组'}){
+ const value=g=><GroupValue group={g}/>;
+ return <EditableProperty label="分组" value={value(group)} readOnly={locked}><div className="property-inline-actions"><SearchSelect aria-label={controlLabel} value={group?.id||''} disabled={disabled} onValueChange={onChange}><SelectOption value="" searchText="未分组">{value(null)}</SelectOption>{groups.map(g=><SelectOption key={g.id} value={g.id} searchText={g.name}>{value(g)}</SelectOption>)}</SearchSelect>{onCreate&&<button type="button" className="icon-button group-inline-action" aria-label="新建分组" title="新建分组" disabled={disabled} onClick={onCreate}><Plus size={14}/></button>}{group&&onRename&&<button type="button" className="icon-button group-inline-action" aria-label="重命名当前分组" title="重命名当前分组" disabled={disabled} onClick={onRename}><Pencil size={14}/></button>}</div></EditableProperty>;
+}
 export function TaskProgressProperty({task,summary,locked=false,editable,onChange}){
  return <EditableProperty label="任务进度" value={<ProgressValue task={task} summary={summary}/>} readOnly={locked}><TaskProgressEditor task={task} summary={summary} editable={editable} onChange={onChange}/></EditableProperty>;
 }
@@ -122,7 +126,6 @@ function LegacyTaskDetail({showCustomFields=false,onCustomFieldChange,showTaskPe
  const focusDetails=<InlineFocus task={task} data={data} update={updateFocus} locked={locked} summary={focusSummary}/>;
  const taskGroup=list?.sections?.find(s=>s.id===task.sectionId);
  const status=task.deletedAt?'trash':task.status==='completed'?'completed':task.status==='skipped'?'skipped':task.stage==='doing'?'doing':'todo';
- const groupValue=g=><GroupValue group={g}/>;
  const checkDone=task.checklist.filter(c=>c.done).length,checkTotal=task.checklist.length;
  const dependentCount=data.tasks.filter(t=>!t.deletedAt&&t.dependsOn?.includes(task.id)).length;
  const relationSummary=[task.parentId?'有父任务':null,(task.dependsOn||[]).length+' 项前置',dependentCount?dependentCount+' 项后续依赖':null,blockers(data.tasks,task).length?'前置任务未完成':null].filter(Boolean).join(' · ');
@@ -158,7 +161,7 @@ function LegacyTaskDetail({showCustomFields=false,onCustomFieldChange,showTaskPe
  section("organization","组织与状态",Layers,<><PropertyGrid>
  <TaskPriorityProperty priority={task.priority} locked={locked} onChange={priority=>patch({priority})}/>
  <TaskListProperty list={list} lists={data.lists} locked={locked} onChange={value=>patch({listId:value,sectionId:null})}/>
- {property('分组',groupValue(taskGroup),<div className="property-inline-actions"><SearchSelect aria-label="分组" value={task.sectionId||''} onValueChange={value=>patch({sectionId:value||null})}><SelectOption value="" searchText="未分组">{groupValue(null)}</SelectOption>{list?.sections.map(s=><SelectOption key={s.id} value={s.id} searchText={s.name}>{groupValue(s)}</SelectOption>)}</SearchSelect>{list&&<button type="button" className="icon-button group-inline-action" aria-label="新建分组" title="新建分组" onClick={()=>onCreateGroup(list.id)}><Plus size={14}/></button>}{taskGroup&&<button type="button" className="icon-button group-inline-action" aria-label="重命名当前分组" title="重命名当前分组" onClick={()=>onRenameGroup(taskGroup,list.id)}><Pencil size={14}/></button>}</div>)}
+ <TaskGroupProperty group={taskGroup} groups={list?.sections||[]} locked={locked} onChange={value=>patch({sectionId:value||null})} onCreate={list?()=>onCreateGroup(list.id):undefined} onRename={taskGroup?()=>onRenameGroup(taskGroup,list.id):undefined}/>
  {showProgress&&<TaskProgressProperty task={task} locked={locked} onChange={onProgressChange}/>}
  <TaskStatusProperty status={status} selected={showCustomStatuses&&!locked?effectiveStatus(task,list):null} options={showCustomStatuses?statusOptions(list):[{id:'todo',stage:'todo',name:'待处理'},{id:'doing',stage:'doing',name:'进行中'}]} locked={locked} onChange={value=>showCustomStatuses?onStatusChange(value,statusSnapshot(task,list)):patch({stage:value,customStage:undefined})}/>
  </PropertyGrid>{showCustomFields&&<TaskCustomFields task={task} lists={data.lists} locked={locked} compact={compactLayout} onChange={onCustomFieldChange}/>}</>,null,orgSummary),

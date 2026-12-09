@@ -1,6 +1,7 @@
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import {useEffect,useState} from 'react';
-import type {FormEvent} from 'react';
+import type {FormEvent,ComponentType} from 'react';
+import {TaskGroupProperty} from '../TaskDetail.jsx';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {EntityId,Cursor,Command,TaskRow,CatalogRow} from '../../../core/v3/contracts.ts';
 import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
@@ -36,40 +37,59 @@ function LinkedTaskPicker({app,task,version,disabled,onPick}:{app:V3Application;
    {result.next&&<button className="secondary" disabled={disabled} onClick={()=>setToken(result.next)}>继续查找</button>}</>}
  </div>;
 }
+type Group=CatalogRow&{kind:'section'};
+type GroupPage=Awaited<ReturnType<V3Application['taskGroupPage']>>;
+const GroupProperty=TaskGroupProperty as unknown as ComponentType<{group:Group|null;groups:Group[];locked:boolean;disabled:boolean;controlLabel:string;onChange:(value:string)=>void;onCreate?:()=>void;onRename?:()=>void}>;
+export function TaskGroupEditor({app,task,version,visible,disabled,run,onCatalog}:{app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run;onCatalog:(row?:CatalogRow)=>void}){
+ const [pages,setPages]=useState<(EntityId|undefined)[]>([undefined]),[retry,setRetry]=useState(0);
+ const [result,setResult]=useState<{anchor:EntityId|undefined;retry:number;data:GroupPage}|null>(null),[error,setError]=useState('');
+ const anchor=pages.at(-1);
+ useEffect(()=>{if(!visible)return;let active=true;setError('');
+  app.taskGroupPage(task.id,anchor).then(data=>{if(active)setResult({anchor,retry,data})}).catch(e=>{if(active)setError(String(e))});
+  return()=>{active=false};
+ },[app,task.id,version,anchor,retry,visible]);
+ const displayed=result?.data??null;
+ const current=result&&result.anchor===anchor&&result.retry===retry&&displayed?.viewVersion===version?displayed:null;
+ const locked=disabled||!current||!!error;
+ const group=displayed?.sections.find(r=>r.id===displayed.task.sectionId)??null;
+ if(!visible)return null;
+ return <div className="v3-detail-group-field">
+  {displayed?<GroupProperty group={group} groups={displayed.sections} locked={task.status!=='pending'} disabled={locked} controlLabel="任务分组" onCreate={()=>{if(!locked)onCatalog()}} onRename={group?()=>{if(!locked)onCatalog(group)}:undefined} onChange={value=>{if(locked||!current)return;const target=current.sections.find(r=>r.id===value);if(value&&!target)return;void run(async()=>{const c=organizeTask(current.task,{sectionId:target?.id??null});if(c)await app.executeFromView(c,current.viewVersion)})}}/>:!error&&<p role="status" className="muted">正在读取分组…</p>}
+  {!current&&displayed&&!error&&<small className="muted" role="status">正在更新分组…</small>}
+  {error&&<p role="alert">{error} <button type="button" className="text-link" onClick={()=>{setPages([undefined]);setRetry(v=>v+1)}}>重新读取分组</button></p>}
+  {task.status==='pending'&&(pages.length>1||current?.nextSection)&&<div className="v3-actions"><small>分组目录第 {pages.length} 页</small>{pages.length>1&&<button type="button" className="text-link" disabled={locked} onClick={()=>setPages(p=>p.slice(0,-1))}>上一页分组</button>}{current?.nextSection&&<button type="button" className="text-link" disabled={locked} onClick={()=>setPages(p=>[...p,current.nextSection!])}>下一页分组</button>}</div>}
+ </div>;
+}
 export function TaskOrganizationEditor({app,task,version,disabled,run,onFilterTag}:{app:V3Application;task:TaskRow;version:Cursor;disabled:boolean;run:Run;onFilterTag:(id:EntityId)=>void}){
- const [data,setDataResult]=useState<Organization|null>(null),[error,setError]=useState(''),[tagName,setTagName]=useState(''),[sectionName,setSectionName]=useState('');
- const [tagPages,setTagPages]=useState<(EntityId|undefined)[]>([undefined]),[sectionPages,setSectionPages]=useState<(EntityId|undefined)[]>([undefined]);
+ const [data,setDataResult]=useState<Organization|null>(null),[error,setError]=useState(''),[tagName,setTagName]=useState('');
+ const [tagPages,setTagPages]=useState<(EntityId|undefined)[]>([undefined]);
  const [loading,setLoading]=useState(true);
  useEffect(()=>{
   let active=true;setError('');setLoading(true);
-  app.taskOrganization(task.id,tagPages.at(-1),sectionPages.at(-1)).then(r=>{if(active)setDataResult(r)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)});
+  app.taskOrganization(task.id,tagPages.at(-1)).then(r=>{if(active)setDataResult(r)}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)});
   return()=>{active=false};
- },[app,task.id,version,tagPages,sectionPages]);
+ },[app,task.id,version,tagPages]);
  const locked=disabled||loading||data?.viewVersion!==version;
  const submit=(patch:Partial<Pick<TaskRow,'sectionId'|'parentId'|'tagIds'|'dependsOn'>>)=>{
   if(!data||locked)return;
   void run(async()=>{const c=organizeTask(data.task,patch);if(c)await app.executeFromView(c,data.viewVersion)});
  };
- const create=(kind:'tag'|'section',name:string,clear:()=>void)=>{
+ const createTag=(name:string,clear:()=>void)=>{
   if(locked||!name.trim())return;
-  const command:Command=kind==='tag'?{type:'tag.create',id:newEntityId(),name:name.trim()}:{type:'section.create',id:newEntityId(),listId:task.listId,name:name.trim()};
+  const command:Command={type:'tag.create',id:newEntityId(),name:name.trim()};
   void run(()=>app.executeFromView(command,version),clear);
  };
- if(error)return <div role="alert">{error}<button className="secondary" onClick={()=>{setTagPages([undefined]);setSectionPages([undefined])}}>重新读取组织关系</button></div>;
+ if(error)return <div role="alert">{error}<button className="secondary" onClick={()=>setTagPages([undefined])}>重新读取组织关系</button></div>;
  if(!data)return <p className="muted">读取组织关系…</p>;
  const tags=[...new Map([...data.tags,...data.related].filter((r):r is CatalogRow&{kind:'tag'}=>r.kind==='tag').map(r=>[r.id,r])).values()];
- const sections=[...new Map([...data.sections,...data.related].filter((r):r is CatalogRow&{kind:'section'}=>r.kind==='section'&&r.listId===task.listId).map(r=>[r.id,r])).values()];
  const linked=(id:EntityId)=>data.related.find(r=>r.id===id&&r.kind==='task') as TaskRow|undefined;
  return <section className="v3-form" aria-label="组织关系">
   <h3>组织关系</h3>
-  <label>分组<V3Select aria-label="任务分组" disabled={locked} value={task.sectionId??''} onValueChange={value=>submit({sectionId:sections.find(r=>r.id===value)?.id??null})}><V3Option value="">无分组</V3Option>{sections.map(r=><V3Option key={r.id} value={r.id}>{r.name}</V3Option>)}</V3Select></label>
-  <div className="v3-actions"><small>分组目录第 {sectionPages.length} 页（含当前已关联）</small>{sectionPages.length>1&&<button className="secondary" disabled={locked} onClick={()=>setSectionPages(p=>p.slice(0,-1))}>上一页分组</button>}{data.nextSection&&<button className="secondary" disabled={locked} onClick={()=>setSectionPages(p=>[...p,data.nextSection!])}>下一页分组</button>}</div>
-  <form className="check-add" onSubmit={e=>{e.preventDefault();create('section',sectionName,()=>setSectionName(''))}}><input aria-label="新分组名称" maxLength={200} value={sectionName} onChange={e=>setSectionName(e.target.value)}/><button type="submit" className="secondary" disabled={locked||!sectionName.trim()}>创建分组</button></form>
   <h3>标签</h3>
   <div className="v3-tag-options">{tags.map(r=><label key={r.id}><input type="checkbox" aria-label={'标签 '+r.name} disabled={locked} checked={task.tagIds.includes(r.id)} onChange={e=>submit({tagIds:e.target.checked?[...task.tagIds,r.id]:task.tagIds.filter(id=>id!==r.id)})}/>{r.name}</label>)}</div>
   <div className="v3-actions"><small>标签目录第 {tagPages.length} 页（含当前已关联）</small>{tagPages.length>1&&<button className="secondary" disabled={locked} onClick={()=>setTagPages(p=>p.slice(0,-1))}>上一页标签</button>}{data.nextTag&&<button className="secondary" disabled={locked} onClick={()=>setTagPages(p=>[...p,data.nextTag!])}>下一页标签</button>}</div>
   {tags.filter(r=>task.tagIds.includes(r.id)).map(r=><button className="secondary" disabled={locked} key={r.id} onClick={()=>onFilterTag(r.id)}>查看标签 {r.name} 的待办</button>)}
-  <form className="check-add" onSubmit={e=>{e.preventDefault();create('tag',tagName,()=>setTagName(''))}}><input aria-label="新标签名称" maxLength={200} value={tagName} onChange={e=>setTagName(e.target.value)}/><button type="submit" className="secondary" disabled={locked||!tagName.trim()}>创建标签</button></form>
+  <form className="check-add" onSubmit={e=>{e.preventDefault();createTag(tagName,()=>setTagName(''))}}><input aria-label="新标签名称" maxLength={200} value={tagName} onChange={e=>setTagName(e.target.value)}/><button type="submit" className="secondary" disabled={locked||!tagName.trim()}>创建标签</button></form>
   <h3>父任务</h3>
   {task.parentId?<div className="v3-actions"><span>{linked(task.parentId)?.title??task.parentId}</span><button className="secondary" disabled={locked} onClick={()=>submit({parentId:null})}>移除父任务</button></div>:<small>无父任务</small>}
   <h3>前置任务</h3>
