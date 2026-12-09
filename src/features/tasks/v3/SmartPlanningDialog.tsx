@@ -19,9 +19,9 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
  const [hours]=useState(()=>readPlannerPreferences(preferences));
  const [saved]=useState(()=>{const fallback=defaultWeek().map(r=>({...r,start:hours.workStart,end:hours.workEnd}));try{return {week:readWeek(preferences)??fallback,error:''}}catch(e){return {week:fallback,error:String(e)}}});
  const [days,setDays]=useState<1|3|7>(1),[split,setSplit]=useState(true),[reserve,setReserve]=useState(10),[backlog,setBacklog]=useState(true),[ignore,setIgnore]=useState(false);
- const [retry,setRetry]=useState(0),[result,setResult]=useState<{key:string;model:SmartModel|null;error:string}|null>(null),[excluded,setExcluded]=useState<EntityId[]>([]),[saving,setSaving]=useState(false);
+ const [retry,setRetry]=useState(0),[result,setResult]=useState<{app:V3Application;key:string;model:SmartModel|null;error:string}|null>(null),[excluded,setExcluded]=useState<EntityId[]>([]),[saving,setSaving]=useState(false);
  const query=useMemo<SmartQuery>(()=>({date,zone,days,week:ignore?Array.from({length:7},(_,day)=>({day,enabled:true,start:hours.workStart,end:hours.workEnd})):saved.week,split,reserve,includeBacklog:backlog,listId}),[date,zone,days,saved,ignore,split,reserve,backlog,listId,hours]);
- const key=JSON.stringify([query,version,retry]),liveResult=result?.key===key?result:null;
+ const key=JSON.stringify([query,version,retry]),liveResult=result?.app===app&&result.key===key?result:null;
  const exitResult=useRef(liveResult);if(open)exitResult.current=liveResult;
  const current=open?liveResult:exitResult.current,model=current?.model;
  useEffect(()=>{
@@ -29,7 +29,7 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
   setExcluded([]);
   if(saved.error&&!ignore)return;
   const abort=new AbortController();
-  app.smartPlanning(query,version,Date.now(),abort.signal).then(model=>{if(!abort.signal.aborted)setResult({key,model,error:''})}).catch(e=>{if(!abort.signal.aborted)setResult({key,model:null,error:String(e?.message??e)})});
+  app.smartPlanning(query,version,Date.now(),abort.signal).then(model=>{if(!abort.signal.aborted)setResult({app,key,model,error:''})}).catch(e=>{if(!abort.signal.aborted)setResult({app,key,model:null,error:String(e?.message??e)})});
   return()=>abort.abort();
  },[app,key,query,version,saved.error,ignore,open]);
  const selected=model?.placements.filter(p=>!excluded.includes(p.id)).map(p=>p.id)??[];
@@ -39,7 +39,7 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
   setSaving(true);
   try{if(await run(()=>app.executeSmartPlanning(model.query,model.placements,selected,model.viewVersion)))onClose();else setRetry(n=>n+1)}finally{setSaving(false)}
  };
- return <Modal open={open} title="智能时间安排" description="按截止期限、优先级安排未定时任务，避开完整本机日程。只安排选定清单的候选，但容量包含所有清单。剩余专注按已完成会话扣减；不自动移动锁定、重复或有关联的任务。未拉取的远端变化不在此预览中。" className="professional-form-dialog" onClose={()=>{if(open&&!saving&&!busy)onClose()}} onExited={onExited} onCloseAutoFocus={undefined} onPresented={onPresented}>
+ return <Modal open={open} title="智能时间安排" description="按截止期限、优先级安排未定时任务，避开完整本机日程。只安排选定清单的候选，但容量包含所有清单。剩余专注按已完成会话扣减；不自动移动锁定、重复、等待、暂缓或有关联的任务。未拉取的远端变化不在此预览中。" className="professional-form-dialog" onClose={()=>{if(open&&!saving&&!busy)onClose()}} onExited={onExited} onCloseAutoFocus={undefined} onPresented={onPresented}>
   <fieldset disabled={!open||saving||busy} className="planning-preview-fields">
    <div className="workspace-actions">
     <Select aria-label="安排范围" value={String(days)} onValueChange={(v:string)=>setDays(Number(v) as 1|3|7)}>{[1,3,7].map(n=><Option key={n} value={String(n)}>{n} 日</Option>)}</Select>

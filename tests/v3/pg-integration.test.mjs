@@ -1888,8 +1888,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await daily.getByRole('button',{name:'工作周与多日重排',exact:true}).click();
     const weekDialog=page.getByRole('dialog',{name:'工作周与多日重排',exact:true});
     const capacity=weekDialog.getByLabel('多日容量',{exact:true});
-    await capacity.getByText('剩余 0 / 540 分钟',{exact:true}).waitFor();
-    assert.ok(await capacity.getByText('剩余 480 / 540 分钟',{exact:true}).isVisible());
+    await capacity.getByText('全日空闲 0 / 540 分钟',{exact:false}).waitFor();
+    assert.ok(await capacity.getByText('全日空闲 480 / 540 分钟',{exact:false}).isVisible());
     assert.equal(await capacity.getByText('休息日',{exact:true}).count(),2);
     await weekDialog.getByRole('button',{name:'保存工作周',exact:true}).click();
     await weekDialog.getByText('工作周已保存',{exact:true}).waitFor();

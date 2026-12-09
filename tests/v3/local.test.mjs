@@ -4055,3 +4055,45 @@ test('execution hold persists independently of dates and reminders; confirmed hi
  const cleared=await reopened.find(task.id);
  assert.equal(cleared.executionHold,undefined);assert.deepEqual(cleared.start,task.start);assert.deepEqual(cleared.deadline,task.deadline);assert.equal(cleared.durationMinutes,task.durationMinutes);
 }));
+
+test('R3 capacity separates past free time, current plans, saved focus and missed tasks safely',async()=>{const store=sqliteFixture(),repo=createV3Repository(store,scope);try{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,clock=new Date(date+'T12:00').toISOString();
+ const floating=dateTime=>({kind:'floating',dateTime});
+ const timed=(n,time,extra={})=>({...task,id:id(n),title:'R3 '+n,start:floating(date+'T'+time),durationMinutes:30,...extra});
+ const missed=timed(30001,'09:00'),worked=timed(30002,'09:30'),waiting=timed(30003,'10:00',{executionHold:{kind:'waiting',date,reason:'Reply'}}),snoozed=timed(30004,'10:30',{executionHold:{kind:'snoozed',date:'2026-12-08',reason:''}}),ongoing=timed(30005,'11:50'),future=timed(30006,'14:00'),done=timed(30007,'11:00',{status:'completed',completedAt:clock,updatedAt:clock}),carry=timed(30008,'23:30',{durationMinutes:90,plan:{minutes:90,locked:true,segments:[]}}),untimed={...task,id:id(30009),start:{kind:'date',date},durationMinutes:45};
+ const focus=(n,taskId,start,end,extra={})=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt:new Date(start).toISOString(),endedAt:new Date(end).toISOString(),status:'finished',...extra});
+ const session=focus(30010,worked.id,date+'T09:30',date+'T10:00',{clock:{pausedAt:null,pausedMs:600000,changedAt:new Date(date+'T09:50').toISOString()}});
+ const unbound=focus(30011,null,date+'T11:00',date+'T11:15');
+ const cancelled=focus(30012,missed.id,date+'T08:00',date+'T08:15',{status:'cancelled'});
+ await repo.bootstrap({...initial,rows:[list,missed,worked,waiting,snoozed,ongoing,future,done,carry,untimed,session,unbound,cancelled]});
+ const q={date,days:3,zone,week:defaultWeek()},v=await repo.catalogVersion(),model=await repo.weeklyPlanning(q,v,Date.parse(clock));
+ const first=model.budgets[0];
+ assert.equal(first.currentTimedMinutes,240);
+ assert.equal(model.budgets[1].currentTimedMinutes,60);
+ assert.equal(first.datedEstimateMinutes,45);
+ assert.equal(first.recordedFocusMinutes,35);assert.equal(first.unboundFocusMinutes,15);
+ assert.equal(first.futureFree,310);
+ assert.ok(first.budget.remaining>first.futureFree);
+ assert.deepEqual(model.proposal.map(r=>[r.id,r.reason,r.to]),[[missed.id,'missed','12:20']]);
+ assert.equal((await repo.find(missed.id)).start.dateTime,date+'T09:00');
+ await repo.executeWeeklyReflow(q,model.proposal,v,op(30001),clock);
+ assert.equal((await repo.find(missed.id)).start.dateTime,date+'T12:20');
+ for(const r of [worked,waiting,snoozed,ongoing,future,done,carry])assert.deepEqual(await repo.find(r.id),r);
+}finally{store.destroy()}});
+
+test('R3 smart planning and review respect active execution holds without blocking expired snoozes',async()=>{const store=sqliteFixture(),repo=createV3Repository(store,scope);try{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const waiting={...task,id:id(30101),start:{kind:'date',date},executionHold:{kind:'waiting',date:'2026-12-06',reason:'Reply'}};
+ const snoozed={...task,id:id(30102),start:{kind:'date',date},executionHold:{kind:'snoozed',date:'2026-12-08',reason:''}};
+ const expired={...task,id:id(30103),start:{kind:'date',date},executionHold:{kind:'snoozed',date,reason:''}};
+ const multi={...task,id:id(30104),start:{kind:'floating',dateTime:date+'T15:00'},plan:{minutes:30,segments:[{id:id(30105),dateTime:date+'T16:00',minutes:30}],locked:false}};
+ await repo.bootstrap({...initial,rows:[list,waiting,snoozed,expired,multi]});
+ const v=await repo.catalogVersion(),model=await repo.smartPlanning({date,days:1,zone,week:defaultWeek(),split:true,reserve:0,includeBacklog:true,listId:null},v,+new Date(date+'T08:00'));
+ assert.deepEqual(model.placements.map(r=>r.id),[expired.id]);
+ assert.match(model.skipped.find(r=>r.id===waiting.id).reason,/待跟进/);
+ assert.match(model.skipped.find(r=>r.id===snoozed.id).reason,/暂缓/);
+ const review=await repo.reviewModel({since:date,until:date},{since:'2026-12-06',until:'2026-12-06'},date,zone,v);
+ assert.deepEqual(review.commands.map(r=>r.id),[expired.id]);
+}finally{store.destroy()}});

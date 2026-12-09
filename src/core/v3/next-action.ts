@@ -2,6 +2,11 @@ import {dayProjector,shiftDay} from './planning.ts';
 import type {TaskRow,EntityId} from './contracts.ts';
 export type ActionFact={task:TaskRow;blockers:readonly EntityId[]};
 export type ActionCandidate=ActionFact&{score:number;reasons:string[];fits:boolean;group:'ready'|'blocked'|'backlog'|'waiting'|'followup'|'snoozed'};
+// Automatic proposals must respect active holds; waiting never expires into
+// execution, while a snooze expires on the local civil day.
+export function executionHeld(t:TaskRow,today:string){
+ return t.status==='pending'&&!!t.executionHold&&(t.executionHold.kind==='waiting'||t.executionHold.date>today);
+}
 export function executionHoldLabel(t:TaskRow,today:string){
  const h=t.executionHold;if(!h||t.status!=='pending')return null;
  return h.kind==='waiting'?(h.date<=today?'待跟进 · ':'等待至 ')+h.date:h.date<=today?'暂缓到期':'暂缓至 '+h.date;
@@ -14,7 +19,7 @@ export function nextActions(facts:readonly ActionFact[],today:string,zone:string
   const t=fact.task;if(t.status!=='pending')continue;
   const start=day(t.start),due=day(t.deadline),created=day({kind:'instant',timestamp:t.createdAt});
   const hold=t.executionHold;
-  if(hold&&(hold.kind==='waiting'||hold.date>today)){
+  if(hold&&executionHeld(t,today)){
    const group=hold.kind==='waiting'?(hold.date<=today?'followup':'waiting'):'snoozed';
    const reasons=[executionHoldLabel(t,today)!,...(hold.reason?[hold.reason]:[]),...(due!==null&&due<=today?['截止日期已到或过期']:[])];
    result.push({...fact,score:t.priority*10,fits:t.durationMinutes<=minutes,reasons,group});continue;

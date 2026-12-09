@@ -63,6 +63,13 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await smartPlan.getByRole('button',{name:'关闭',exact:true}).click();await closing.waitFor({state:'detached'});
  await weekButton.click();await week.getByRole('button',{name:'预览多日重排',exact:true}).waitFor();
  await week.locator('[aria-label="多日容量"] .record-row').first().waitFor();
+ const compare=week.getByRole('region',{name:'计划与实际',exact:true});
+ await compare.locator('.record-row').first().waitFor();
+ assert.equal(await compare.locator('.record-row').count(),7);
+ assert.match(await compare.innerText(),/不是历史计划快照/);
+ assert.match(await compare.innerText(),/已记录专注/);
+ await week.getByRole('button',{name:'重新读取容量',exact:true}).click();
+ await compare.locator('.record-row').first().waitFor();
  await verifyPreview(week);
  const timeGeometry=await week.locator('.time-control').first().evaluate(el=>{const s=getComputedStyle(el),step=el.querySelector('.time-picker-trigger'),i=getComputedStyle(step);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
  assert.ok(Math.abs(timeGeometry.inner-Math.max(0,timeGeometry.outer-timeGeometry.inset))<=.5,JSON.stringify(timeGeometry));

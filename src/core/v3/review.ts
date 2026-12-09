@@ -1,3 +1,4 @@
+import {executionHeld} from './next-action.ts';
 import {focusActiveMs} from './contracts.ts';
 import type {CalendarRow,CheckinRow,FocusRow,HabitRow,ListRow,TaskRow,TransactionMember,Cursor} from './contracts.ts';
 import type {TemporalValue} from './temporal.ts';
@@ -55,7 +56,7 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
     if(row.deadline.kind==='date')deadlines.set(row.id,doneDay<=row.deadline.date);
     else{const deadline=timedInstant(row.deadline);if(deadline===null)unresolved++;else deadlines.set(row.id,Date.parse(row.completedAt)<=deadline)}
    }
-   if(row.status==='pending'&&!row.plan?.locked&&!row.occurrence&&row.start&&(row.start.kind==='date'||row.start.kind==='floating')&&date<=today&&civilDay(tomorrow)){
+   if(row.status==='pending'&&!row.plan?.locked&&!row.plan?.segments.length&&!row.occurrence&&!executionHeld(row,today)&&row.start&&(row.start.kind==='date'||row.start.kind==='floating')&&date<=today&&civilDay(tomorrow)){
     const start=row.start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+row.start.dateTime.slice(10)};
     if(start.kind==='date'||timedInstant(start)!==null)commands.push({type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes});
    }
@@ -76,7 +77,7 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
    const report=buildReview(data,period,conflictIds),prior=buildReview(data,previous,conflictIds);
    // Quantity history has only the V3 current target, not historical target
    // versions. Make that limitation visible in live and exported reports.
-   const notes=['习惯达标日按当前 V3 目标数量重算，不补造历史目标版本。','仅统计当前 V3 可表示的计划开始时间和预计时长；独立规划时间块尚未迁移。'];
+   const notes=['习惯达标日按当前 V3 目标数量重算，不补造历史目标版本。','计划时长采用当前任务的预计时长与计划开始日期，不代表历史计划快照；时间冲突含独立补充时间块。'];
    if(unresolved)notes.push(unresolved+' 条浮动时间因夏令时或无效区间不能唯一解析，未计入时间冲突或精确截止率。');
    const r={...report,notes};
    const visual=makeVisual(data,r);
