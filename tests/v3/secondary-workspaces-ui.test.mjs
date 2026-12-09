@@ -163,6 +163,21 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await habit.locator('.habit-row').filter({hasText:'Quick habit fixture'}).waitFor();
  await p.waitForFunction(async()=>{const rows=await window.fixture.app.listCatalog('habit');return rows.some(h=>h.name==='Quick habit fixture'&&h.mode==='binary'&&h.target===1)});
  assert.equal(await quickHabit.inputValue(),'');
+ // Hold the first month request: missing data is unknown, never an empty record.
+ await p.evaluate(()=>{const app=window.fixture.app,original=app.habitMonth;let release;const gate=new Promise(resolve=>release=resolve);app.habitMonth=async(...args)=>{await gate;return original(...args)};window.fixture.releaseHabitMonth=()=>{app.habitMonth=original;release()}});
+ const quickCard=habit.locator('.habit-row').filter({hasText:'Quick habit fixture'});
+ await quickCard.getByRole('button',{name:'月度记录',exact:true}).click();
+ const monthDialog=p.getByRole('dialog',{name:'Quick habit fixture · 月度记录',exact:true}),monthGrid=monthDialog.getByLabel('月度打卡日历',{exact:true});
+ await monthGrid.locator('button[data-level="unknown"]').first().waitFor();
+ assert.equal(await monthGrid.getAttribute('aria-busy'),'true');
+ assert.equal(await monthGrid.locator('button:not(:disabled)').count(),0);
+ const unknownBounds=await monthGrid.boundingBox();
+ await p.evaluate(()=>window.fixture.releaseHabitMonth());
+ await monthGrid.locator('button[data-level="empty"]').first().waitFor();
+ const knownBounds=await monthGrid.boundingBox();
+ assert.ok(unknownBounds&&knownBounds&&Math.abs(unknownBounds.height-knownBounds.height)<1);
+ assert.equal(await monthGrid.getAttribute('aria-busy'),null);
+ await monthDialog.getByRole('button',{name:'关闭记录',exact:true}).click();await monthDialog.waitFor({state:'hidden'});
  await open('业务模块','专注');const focus=p.getByRole('region',{name:'专注',exact:true});
  await focus.locator('.focus-card .shared-segment').getByText('番茄倒计时',{exact:true}).click();
  const cardFocus=focus.locator('.focus-card'),minutes=cardFocus.getByRole('spinbutton',{name:'专注目标分钟',exact:true}),startFocus=cardFocus.getByRole('button',{name:'开始专注',exact:true});

@@ -15,11 +15,11 @@ import {FocusView,HabitsView} from '../../../views.jsx';
 import type {UiPreferences} from './ui-preferences.ts';
 import {useEffect,useState,useCallback} from 'react';
 import type {ComponentType} from 'react';
-import {Clock,Play,Pause,Square,RotateCcw,ChevronLeft,ChevronRight,Plus} from 'lucide-react';
+import {Clock,Play,Pause,Square,RotateCcw,Plus} from 'lucide-react';
 import {FocusCard,FocusHistory,HabitCard,HabitDayButton,HabitQuantityProgress,FocusDurationPresets,HabitStatusFilter,FocusModeSwitch,FocusTaskSelect,HabitQuickAdd} from '../../workspaces/LifeSurfaces.jsx';
 import {WorkspaceMetrics} from '../../workspaces/WorkspaceMetrics.jsx';
 import {HabitLifecycleActions} from '../../../components/HabitLifecycle.jsx';
-import {HabitMonthGrid} from '../../../components/HabitMonthGrid.jsx';
+import {HabitMonthGrid,HabitMonthNavigation} from '../../../components/HabitMonthGrid.jsx';
 import {useFocusClock} from '../../../components/useFocusClock.js';
 import {TemplateCreate} from '../../../components/TemplateCreate.jsx';
 import {SharedDialog} from '../../../components/TypedDialog.ts';
@@ -103,7 +103,7 @@ const SharedDay=HabitDayButton as unknown as ComponentType<Record<string,unknown
 const SharedQuantity=HabitQuantityProgress as unknown as ComponentType<Record<string,unknown>>;
 const SharedLifecycle=HabitLifecycleActions as unknown as ComponentType<Record<string,unknown>>;
 const habitLabels={active:'进行中',paused:'已暂停',archived:'已归档'} as const;
-const SharedMonth=HabitMonthGrid as unknown as ComponentType<Record<string,unknown>>;
+
 const SharedPresets=FocusDurationPresets as unknown as ComponentType<{presets:number[];value:number;onSelect:(n:number)=>void;disabled:boolean}>;
 const SharedHabitFilter=HabitStatusFilter as unknown as ComponentType<{value:string;onValueChange:(v:string)=>void;disabled:boolean}>;
 const OriginalFocus=FocusView as unknown as ComponentType<{source:Record<string,unknown>}>;
@@ -129,18 +129,25 @@ function monthShift(month:string,delta:number){
  return String(d.getFullYear()).padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0');
 }
 function HabitMonth({app,row,day,version,disabled,execute,onDay,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;disabled:boolean;execute:Execute;onDay:(date:string)=>void;navigationLocked:boolean}){
- const [open,setOpen]=useState(false),[month,setMonth]=useState(day.slice(0,7)),[result,setResult]=useState<Extract<Awaited<ReturnType<V3Application['habitMonth']>>,{status:'ok'}>|null>(null),[error,setError]=useState('');
- useEffect(()=>{if(!open)return;let active=true;setResult(null);setError('');
-  app.habitMonth(row.id,month,version).then(r=>{if(active){if(r.status==='ok')setResult(r);else setError('记录已变化，请重新打开')}}).catch(e=>{if(active)setError(String(e))});
+ type Month=Extract<Awaited<ReturnType<V3Application['habitMonth']>>,{status:'ok'}>;
+ const [open,setOpen]=useState(false),[month,setMonth]=useState(day.slice(0,7)),[result,setResult]=useState<{app:V3Application;key:string;data:Month}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0);
+ const presence=useDialogPresence(open,{requireMount:true});
+ const requestKey=JSON.stringify([row.id,row.revision,month,version,retry,presence.session]);
+ useEffect(()=>{if(!open)return;let active=true;setError('');
+  app.habitMonth(row.id,month,version).then(r=>{if(active){if(r.status==='ok')setResult({app,key:requestKey,data:r});else setError('记录已变化，请重新读取')}}).catch(e=>{if(active)setError(String(e))});
   return()=>{active=false};
- },[app,open,row.id,month,version]);
- const ready=!!result&&result.viewVersion===version&&result.month===month&&result.habit.revision===row.revision,records=ready?result.records:[],byDay=new Map(records.map(r=>[r.day,r])),today=localDay();
- return <><button type="button" className="text-link" onClick={()=>{setMonth(day.slice(0,7));setOpen(true)}}>月度记录</button>
- <SharedDialog open={open} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'}>
- <div className="quantity-month-nav"><button type="button" className="icon-button" aria-label="上一月" disabled={month<='1900-01'} onClick={()=>setMonth(m=>monthShift(m,-1))}><ChevronLeft size={18}/></button><strong>{month}</strong><button type="button" className="icon-button" aria-label="下一月" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(m=>monthShift(m,1))}><ChevronRight size={18}/></button></div>
- {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||!habitCanRecord(row,d)&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(habitRest(row,d)?' 休息日':'')+(habitStatus(row,d)==='active'?'':' '+habitLabels[habitStatus(row,d)])+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(!habitCanRecord(row,d)&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
- <p className="muted small">本月达标 {records.filter(c=>achieved(row,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 有目标快照的记录保留首次记录目标；旧记录缺少快照时按当前目标估算。</p></>}
- </SharedDialog></>;
+ },[app,open,requestKey]);
+ const displayed=result?.app===app&&result.data.habit.id===row.id&&result.data.month===month?result.data:null;
+ const ready=!!displayed&&result?.key===requestKey&&displayed.viewVersion===version&&displayed.habit.revision===row.revision&&!error;
+ const records=displayed?.records??[],byDay=new Map(records.map(r=>[r.day,r])),today=localDay(),viewRow=displayed?.habit??row;
+ const locked=!open||disabled||!ready;
+ return <><button type="button" className="text-link" disabled={disabled} onClick={()=>{setMonth(day.slice(0,7));setError('');setOpen(true)}}>月度记录</button>
+ {presence.present&&<SharedDialog key={presence.session} open={open} onExited={presence.onExited} onPresented={presence.onPresented} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'} layout="structured" className="habit-month-dialog">
+ <HabitMonthNavigation month={month} maxMonth={today.slice(0,7)} disabled={!open} onMove={(n:number)=>{setError('');setMonth(m=>monthShift(m,n))}}/>
+ <HabitMonthGrid month={month} disabled={locked} loading={open&&!ready&&!error} state={(d:string)=>{if(!displayed)return {disabled:true,label:d+' · 记录未读取',pressed:false,level:'unknown'};const c=byDay.get(d),done=achieved(viewRow,c);return {disabled:d>today||!habitCanRecord(row,d)&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(habitRest(viewRow,d)?' 休息日':'')+(habitStatus(viewRow,d)==='active'?'':' '+habitLabels[habitStatus(viewRow,d)])+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+viewRow.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':habitRest(viewRow,d)||habitStatus(viewRow,d)!=='active'?'rest':'empty'}}} onDay={(d:string)=>{if(locked||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(!habitCanRecord(row,d)&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
+ <div className="habit-month-status" aria-live="polite">{error?<p role="alert">{error} <button type="button" className="text-link" disabled={!open} onClick={()=>setRetry(n=>n+1)}>重新读取</button></p>:!ready?<p role="status">{displayed?'正在更新月度记录，暂不可编辑…':'正在读取月度记录…'}</p>:<p className="muted small">本月达标 {records.filter(c=>achieved(viewRow,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 有目标快照的记录保留首次记录目标；旧记录缺少快照时按当前目标估算。</p>}</div>
+ <div className="dialog-actions"><button type="button" className="secondary" disabled={!open} onClick={()=>setOpen(false)}>关闭记录</button></div>
+ </SharedDialog>}</>;
 }
 function HabitRecord({app,row,day,version,checkin,week,disabled,execute,onDay,onDirty,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;checkin:CheckinRow|undefined;week:CheckinRow[];disabled:boolean;execute:Execute;onDay:(date:string)=>void;onDirty:(id:string,dirty:boolean)=>void;navigationLocked:boolean}){
  const byDay=new Map(week.map(c=>[c.day,c])),days=Array.from({length:7},(_,i)=>shiftDay(day,i-6)).filter(civilDay),activeDays=days.filter(d=>habitStatus(row,d)==='active'&&!habitRest(row,d)),done=week.filter(c=>activeDays.includes(c.day)&&achieved(row,c)).length,today=localDay(),status=habitStatus(row);
@@ -223,8 +230,8 @@ export function HabitActions({row,checkin,day,disabled,execute,onDirty,quiet=fal
  const value=String(checkin?.amount??0),identity=canonical(checkin??null),stale=base.day!==day||base.identity!==identity;
  const dirty=row.mode==='quantity'&&(amount!==base.value||delta!==''||!!logDraft);useEffect(()=>{onDirty(row.id,dirty);return()=>onDirty(row.id,false)},[row.id,dirty,onDirty]);
  useEffect(()=>{
-  if(stale&&amount===base.value){setAmount(value);setBase({day,value,identity});setDelta('')}
- },[stale,amount,base,day,value,identity]);
+  if(stale&&amount===base.value&&delta===''&&!logDraft){setAmount(value);setBase({day,value,identity})}
+ },[stale,amount,base,day,value,identity,delta,logDraft]);
  const canRecord=habitCanRecord(row,day);
  const make=(n:number):Command=>checkinCommand(row,checkin,day,n);
  const submit=(value:number)=>execute(()=>make(value),()=>{setAmount(String(value));setBase({day,value:String(value),identity})});

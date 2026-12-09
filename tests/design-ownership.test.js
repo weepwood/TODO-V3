@@ -178,3 +178,23 @@ test('statistic panel visibility is semantic, retains state and has a single hid
  assert.match(read('components/settings-layout.css'),/\.settings-section\[hidden\]\{display:none!important\}/);
  assert.doesNotMatch(read('features/tasks/v3/styles/settings-workflows.css'),/\.settings-section\[hidden\]/);
 });
+
+
+test('habit calendar and agenda rows have one shared presentation owner',()=>{
+ const month=read('components/HabitMonthGrid.jsx'),agenda=read('components/CalendarAgenda.jsx');
+ assert.match(month,/export function HabitMonthNavigation/);
+ assert.match(month,/className="quantity-month-grid"/);
+ for(const file of ['components/CheckHabitMonth.jsx','components/QuantityHabit.jsx','features/tasks/v3/BusinessWorkspace.tsx']){
+  const code=read(file);
+  assert.match(code,/<HabitMonthNavigation\b/,file);
+  assert.match(code,/<HabitMonthGrid\b/,file);
+  assert.doesNotMatch(code,/className="quantity-month-(?:nav|grid)"/,file);
+ }
+ assert.match(agenda,/className="agenda-task"/);
+ for(const file of ['calendar.jsx','features/tasks/v3/PlanningAgenda.tsx']){
+  const code=read(file);
+  assert.match(code,/<CalendarAgendaHeader\b/,file);
+  assert.match(code,/<CalendarAgendaRow\b/,file);
+  assert.doesNotMatch(code,/className="agenda-(?:task|title)"/,file);
+ }
+});

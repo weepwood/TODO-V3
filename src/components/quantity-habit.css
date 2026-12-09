@@ -30,3 +30,8 @@
 .habit-days>.text-link{grid-column:1/-1;justify-self:start;width:auto!important;min-height:28px!important}
 .habit-target-history{margin-block:8px}
 .habit-target-history summary{cursor:pointer}
+
+/* Unknown dates are not zero-valued history. Keep the same grid geometry. */
+.quantity-month-grid button[data-level=unknown]{border-style:dashed;color:var(--muted);background:var(--surface-subtle)}
+.habit-month-dialog .habit-month-status{min-height:calc(var(--font-caption)*4.5);min-width:0}
+.habit-month-dialog .habit-month-status p{margin:0;overflow-wrap:anywhere}

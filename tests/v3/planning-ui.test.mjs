@@ -119,7 +119,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await month.getByRole('button',{name:'显示任务栏',exact:true}).click();
    const agenda=month.getByRole('complementary',{name:'日历任务栏',exact:true});
    await agenda.locator('.shared-segment').getByText('待安排',{exact:true}).click();
+   // A rejected initial read must surface a retry, not spin through requests.
+   await page.evaluate(()=>{const app=window.fixture.app,original=app.planningAgenda;window.fixture.agendaReadProbe={original,calls:0};app.planningAgenda=(query,...args)=>{if(query.text==='Agenda placement fixture'){window.fixture.agendaReadProbe.calls++;return Promise.resolve({status:'restart',viewVersion:'999'})}return original(query,...args)}});
    await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
+   await agenda.getByRole('alert').filter({hasText:'任务列表版本已变化'}).waitFor();
+   assert.equal(await page.evaluate(()=>window.fixture.agendaReadProbe.calls),1);
+   assert.equal(await agenda.locator('.agenda-task button:not(:disabled)').count(),0);
+   await page.evaluate(()=>window.fixture.app.planningAgenda=window.fixture.agendaReadProbe.original);
+   await agenda.getByRole('button',{name:'重新读取',exact:true}).click();
    await agenda.getByRole('button',{name:'安排 Agenda placement fixture',exact:true}).click();
    await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-06',agendaId);
    const dragId=await page.evaluate(async id=>{const app=window.fixture.app,row=await app.find(id),next=crypto.randomUUID();await app.execute({type:'task.create',id:next,listId:row.listId,title:'Agenda drag fixture',notes:'',priority:0});return next},agendaId);
