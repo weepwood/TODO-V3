@@ -32,8 +32,16 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
  const openTool=async(name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();await side.getByRole('button',{name,exact:true}).click()};
  await openTool('目标管理');const goals=p.getByRole('region',{name:'目标管理',exact:true});await goals.locator('.goal-panel-standalone').waitFor();await geometry('goals','.task-content');
- await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();await goals.getByLabel('月度完成目标',{exact:true}).fill('42');await goals.getByLabel('月度完成目标',{exact:true}).press('Enter');await goals.getByRole('button',{name:'保存目标',exact:true}).click();
+ await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();const numeric=goals.getByLabel('月度完成目标',{exact:true});
+ await numeric.fill('42');assert.equal(await numeric.inputValue(),'42');
+ await numeric.press('Enter');assert.equal(await numeric.inputValue(),'42');
+ const focusTarget=goals.getByLabel('月度专注目标',{exact:true});await focusTarget.fill('125');await focusTarget.press('Escape');assert.equal(await focusTarget.inputValue(),'0');
+ const yearly=goals.getByLabel('年度完成目标',{exact:true});await yearly.fill('365'); // Save directly while the input still owns focus.
+ await goals.getByRole('button',{name:'保存目标',exact:true}).click();
  const progress=goals.getByRole('progressbar',{name:'完成任务目标进度',exact:true});await progress.waitFor();assert.equal(await progress.getAttribute('max'),'42');
+ assert.equal(await goals.getByRole('progressbar',{name:'年度完成任务目标进度',exact:true}).getAttribute('max'),'365');
+ const stored=await p.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.endsWith(':todo-review-goal-history-v1'));return JSON.parse(localStorage.getItem(key)).at(-1).goals});
+ assert.deepEqual(stored,{completed:42,focusMinutes:0,yearCompleted:365,yearFocusMinutes:0});
  await openTool('自动化工作台');const workflow=p.getByRole('region',{name:'任务工作流自动化',exact:true});
  await workflow.getByRole('button',{name:'添加规则',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Fixture rule');
  await workflow.getByRole('button',{name:'保存规则',exact:true}).click();await workflow.getByText('规则已保存',{exact:true}).waitFor();await geometry('workflow','.task-content');
