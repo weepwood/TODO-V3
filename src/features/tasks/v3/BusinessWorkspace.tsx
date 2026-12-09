@@ -287,13 +287,15 @@ export function BusinessWorkspace({app,kind,version,busy,run,taskId,onDirty,pref
    {kind!=='habit'&&kind!=='focus'&&visibleRows.map(row=>{
     const archive=archiveCommand(row);
     const name='name' in row?row.name:'title' in row?row.title:row.kind==='focus'?'专注 '+row.startedAt:row.id;
-    return <article className={row.kind==='template'||row.kind==='series'||row.kind==='reward'?'v3-form v3-template-card':'v3-form'} key={row.id}><strong>{name}</strong>
+    const cardKind=row.kind==='template'||row.kind==='series'||row.kind==='reward';
+    const archiveAction=archive&&'archived' in row?<button className={cardKind?'text-link v3-template-archive':'secondary'} aria-label={(row.archived?'恢复':'归档')+' '+name} disabled={disabled||seriesDrafts.includes(row.id)} onClick={()=>execute(()=>archive)}>{row.archived?'恢复':'归档'}{!cardKind?' '+name:''}</button>:null;
+    return <article className={cardKind?'v3-form v3-template-card':'v3-form'} key={row.id}>{cardKind?<header className="v3-card-header"><strong className="v3-card-title">{name}</strong><div className="v3-card-actions">{archiveAction}</div></header>:<strong>{name}</strong>}
      {row.kind==='series'&&<SeriesActions row={row} day={day} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
      {row.kind==='reward'&&<><small>{row.cost} 积分</small><button className="secondary" disabled={disabled||row.archived||data.balance<row.cost} onClick={()=>execute(()=>({type:'reward.redeem',id:newEntityId(),rewardId:row.id,rewardRevision:row.revision}))}>兑换 {row.name}</button></>}
      {row.kind==='redemption'&&<><small>{row.cost} 积分 · {row.refundedAt?'已退款':'已兑换'}</small><button className="secondary" disabled={disabled||row.refundedAt!==null} onClick={()=>execute(()=>({type:'reward.refund',id:row.id,baseRevision:row.revision}))}>退回积分 {row.name}</button></>}
      {row.kind==='calendar'&&<small>{temporalLabel(row.start)} → {temporalLabel(row.end)}</small>}
      {row.kind==='template'&&<TemplateActions row={row} day={day} lists={data.lists} tags={data.templateTags} disabled={disabled} execute={execute} onDirty={reportDirty}/>}
-     {archive&&'archived' in row&&<button className={row.kind==='template'||row.kind==='series'||row.kind==='reward'?'text-link v3-template-archive':'secondary'} aria-label={(row.archived?'恢复':'归档')+' '+name} disabled={disabled||seriesDrafts.includes(row.id)} onClick={()=>execute(()=>archive)}>{row.archived?'恢复':'归档'}{!['template','series','reward'].includes(row.kind)?' '+name:''}</button>}
+     {!cardKind&&archiveAction}
     </article>
    })}
    {!loading&&!error&&(kind==='habit'?visibleHabits.length===0:visibleRows.length===0)&&kind!=='focus'&&<WorkspaceState kind="empty" title={kind==='template'?'本页暂无匹配模板':kind==='series'?'暂无重复规则':kind==='reward'?'暂无奖励':kind==='habit'?'本页暂无匹配习惯':'本页暂无记录'} hint={kind==='template'?'可从任务详情保存模板或新建。':kind==='series'?'创建规则，按周期生成任务。':kind==='reward'?'创建可用任务积分兑换的奖励。':kind==='habit'?'切换习惯状态筛选，或新建习惯。':undefined}/>}

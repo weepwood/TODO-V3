@@ -54,6 +54,8 @@ test('V3 template creation, filtering and dialog presence',async()=>{
  await modal.getByLabel('模板检查项',{exact:true}).fill('One\nTwo');
  await modal.getByRole('button',{name:'创建模板',exact:true}).click();await modal.waitFor({state:'hidden'});
  const card=panel.getByRole('article').filter({hasText:'Fixture template'});await card.waitFor();
+ const header=await card.locator('.v3-card-header').evaluate(el=>{const title=el.querySelector('.v3-card-title').getBoundingClientRect(),action=el.querySelector('.v3-template-archive').getBoundingClientRect();return {gap:action.x-title.right,center:Math.abs(title.y+title.height/2-action.y-action.height/2),height:action.height}});assert.ok(header.gap>=7.5&&header.center<1,JSON.stringify(header));if(viewport.width<860)assert.ok(header.height>=44);
+
  await panel.getByLabel('搜索本页模板',{exact:true}).fill('no match');assert.equal(await card.count(),0);
  await panel.getByLabel('搜索本页模板',{exact:true}).fill('Fixture');await card.waitFor();
  await card.getByRole('button',{name:'从模板创建 Fixture template',exact:true}).click();
