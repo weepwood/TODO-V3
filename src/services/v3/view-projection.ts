@@ -1,0 +1,68 @@
+import {canonical} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow} from '../../core/v3/contracts.ts';
+import {businessKey,walletContribution} from '../../core/v3/life-domain.ts';
+import type {RecordTransaction} from './record-store.ts';
+import {key,get,put} from './record-json.ts';
+import {searchKey,searchDocument} from './search-prefilter.ts';
+import {browseKey,browseDocument} from './browse-index.ts';
+import {planningKeys} from './planning-index.ts';
+import {statisticsRecord} from './statistics-index.ts';
+
+// Projection operations use the caller's transaction (including candidate images
+// and speculative overlays). They must not open, commit or retry transactions.
+export const listIndex=(row:EntityRow)=>row.kind==='task'?'view-list:'+row.listId+':'+row.sortKey+':'+row.id:null;
+export const childIndex=(row:EntityRow)=>row.kind==='checklist'?'view-child:'+row.taskId+':checklist:'+row.sortKey+':'+row.id:row.kind==='reminder'||row.kind==='field-value'||row.kind==='attachment'?'view-child:'+row.taskId+':'+row.kind+':'+row.id:null;
+const catalogIndex=(row:EntityRow)=>['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
+export const lifecycleIndex=(row:EntityRow)=>row.kind==='task'?(row.status==='deleted'?'view-trash:'+row.deletedAt+':'+row.id:'view-active:'+row.listId+':'+row.sortKey+':'+row.id):null;
+export const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.options?.automatic?'view-auto-series:'+r.id:null;
+export const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);
+// Inverse UTC milliseconds gives newest-first ordering with stable UUID ties.
+export const focusTimeIndex=(row:EntityRow)=>row.kind==='focus'?'view-focus:'+String(999999999999999-Date.parse(row.startedAt)).padStart(16,'0')+':'+row.id:null;
+
+export async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
+ const a=old?businessKey(old):null,b=row?businessKey(row):null;
+ if(a){const owner=await get<string>(t,prefix+a);if(owner!==old!.id)throw Error('invalid business index');if(a!==b)await t.remove(prefix+a)}
+ if(b&&a!==b){const existing=await get<string>(t,prefix+b);if(existing!==undefined&&existing!==row!.id)throw Error('duplicate business identity');await put(t,prefix+b,row!.id)}
+}
+export async function wallet(t:RecordTransaction){
+ const n=await get<number>(t,'wallet:balance');if(typeof n!=='number'||!Number.isSafeInteger(n))throw Error('invalid wallet balance');return n;
+}
+async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow|undefined){
+ const delta=(row?walletContribution(row):0)-(old?walletContribution(old):0);
+ if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
+}
+export async function writeView(t:RecordTransaction,row:EntityRow){
+ const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
+ const priorAuto=old?autoSeriesIndex(old):null,auto=autoSeriesIndex(row);
+ const priorFocus=old?focusTimeIndex(old):null,focus=focusTimeIndex(row);if(priorFocus&&priorFocus!==focus)await t.remove(priorFocus);if(focus&&priorFocus!==focus)await put(t,focus,row.id);
+ if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
+ const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
+ if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
+ await updateBusiness(t,'view-business:',old,row);await updateWallet(t,old,row);
+ if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
+ if(index&&oldIndex!==index)await put(t,index,row.id);
+ const oldSearch=old?.kind==='task'?searchKey(old):null,newSearch=row.kind==='task'?searchKey(row):null;
+ if(oldSearch&&oldSearch!==newSearch)await t.remove(oldSearch);
+ if(newSearch&&row.kind==='task'&&(oldSearch!==newSearch||old?.kind!=='task'||old.title!==row.title||old.notes!==row.notes||canonical(old.start)!==canonical(row.start)||canonical(old.tagIds)!==canonical(row.tagIds)))await put(t,newSearch,searchDocument(row));
+ const oldBrowse=old?.kind==='task'?browseKey(old):null,newBrowse=row.kind==='task'?browseKey(row):null;
+ if(oldBrowse&&oldBrowse!==newBrowse)await t.remove(oldBrowse);
+ if(newBrowse&&row.kind==='task'&&(oldBrowse!==newBrowse||old?.kind!=='task'||canonical(browseDocument(old))!==canonical(browseDocument(row))))await put(t,newBrowse,browseDocument(row));
+ const priorPlan=old?planningKeys(old):[],nextPlan=planningKeys(row);
+ for(const k of priorPlan)if(!nextPlan.includes(k))await t.remove(k);
+ for(const k of nextPlan)if(!priorPlan.includes(k))await put(t,k,row.id);
+ const priorStat=old?statisticsRecord(old):null,nextStat=statisticsRecord(row);
+ if(priorStat&&priorStat.key!==nextStat?.key)await t.remove(priorStat.key);
+ if(nextStat&&(!priorStat||priorStat.key!==nextStat.key||canonical(priorStat.value)!==canonical(nextStat.value)))await put(t,nextStat.key,nextStat.value);
+ await put(t,key('view:',row.id),row);
+}
+export async function removeView(t:RecordTransaction,id:EntityId){
+ const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
+ if(!old)return;
+ await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
+ if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);
+ const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
+ if(old.kind==='task'){const search=searchKey(old),browse=browseKey(old);if(search)await t.remove(search);if(browse)await t.remove(browse)}
+ for(const k of planningKeys(old))await t.remove(k);
+ const stat=statisticsRecord(old);if(stat)await t.remove(stat.key);
+ await t.remove(key('view:',id));
+}

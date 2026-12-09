@@ -4,6 +4,8 @@ import {counter,nextCounter,validateCommand,validateRow,canonical} from '../../s
 import {occursOn} from '../../src/core/v3/recurrence.ts';
 import {validateTemporal} from '../../src/core/v3/temporal.ts';
 import {createV3Repository} from '../../src/services/v3/repository.ts';
+import {writeView,removeView,wallet} from '../../src/services/v3/view-projection.ts';
+import {imageTransaction} from '../../src/services/v3/image-generation.ts';
 import {openV3Application} from '../../src/services/v3/application.ts';
 import {sqliteFixture} from './sqlite-fixture.mjs';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001';
@@ -14,6 +16,33 @@ const task={kind:'task',id:id(2),workspaceId:w,listId:id(1),revision:'1',section
 const initial={workspaceId:w,cursor:'0',rows:[list,task]};
 const ack=(request,cursor,entityRevision)=>({workspaceId:w,deviceId:d,generation:'1',operationId:request.operationId,status:'accepted',cursor,reason:null,entityRevision});
 const use=async fn=>{const store=sqliteFixture();try{const repo=createV3Repository(store,scope);await repo.bootstrap(initial);await fn(repo,store)}finally{store.destroy()}};
+test('shared projection maintains identical flat and candidate images and rolls back every index with its caller',async()=>{
+ const store=sqliteFixture(),namespace=canonical([w,d,'1']),candidate=id(99);
+ const readImage=async tx=>[...await tx.scan('view:'),...await tx.scan('view-'),...await tx.scan('wallet:')];
+ const inspect=()=>store.transact(namespace,'readonly',async tx=>[await readImage(tx),await readImage(imageTransaction(tx,candidate))]);
+ const writeBoth=fn=>store.transact(namespace,'readwrite',async tx=>{await fn(tx);await fn(imageTransaction(tx,candidate))});
+ try{
+  const planned={...task,points:7,start:{kind:'date',date:'2026-12-09'}};
+  await writeBoth(async tx=>{await tx.put('wallet:balance','0');await writeView(tx,list);await writeView(tx,planned)});
+  const [flat,staged]=await inspect();assert.deepEqual(staged,flat);
+  assert.ok(flat.some(([k])=>k.startsWith('view-search:')));
+  assert.ok(flat.some(([k])=>k.startsWith('view-browse:')));
+  assert.ok(flat.some(([k])=>k.startsWith('view-plan:')));
+  assert.ok(flat.some(([k])=>k.startsWith('view-stat:')));
+  const completed={...planned,status:'completed',completedAt:at,revision:'2'};
+  store.failNext();await assert.rejects(writeBoth(tx=>writeView(tx,completed)),/injected/);
+  assert.deepEqual(await inspect(),[flat,flat]);
+  await writeBoth(tx=>writeView(tx,completed));
+  await store.transact(namespace,'readonly',async tx=>{
+   assert.equal(await wallet(tx),7);assert.equal(await wallet(imageTransaction(tx,candidate)),7);
+  });
+  const [updated,updatedCandidate]=await inspect();assert.deepEqual(updatedCandidate,updated);
+  await writeBoth(tx=>removeView(tx,task.id));
+  const [removed,removedCandidate]=await inspect();assert.deepEqual(removedCandidate,removed);
+  assert.deepEqual(removed.filter(([k])=>k!=='wallet:balance').map(([k])=>k),['view:'+list.id,'view-kind:list:'+list.id]);
+  assert.deepEqual(removed.find(([k])=>k==='wallet:balance'),['wallet:balance','0']);
+ }finally{store.destroy()}
+});
 test('wire validation exact fields, null safety, unicode and bigint boundary',()=>{
  assert.equal(nextCounter(counter('9007199254740992','cursor'),'cursor'),'9007199254740993');
  assert.throws(()=>nextCounter(counter('9223372036854775807','cursor'),'cursor'));

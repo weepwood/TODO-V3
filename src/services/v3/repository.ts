@@ -1,3 +1,6 @@
+import {key,get,put} from './record-json.ts';
+import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
+import {checkImmutable} from './entity-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
 import {planningPrefix,planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
@@ -36,7 +39,7 @@ import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operation,OperationId,Receipt,WorkspaceId,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,HabitRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
-import {businessKey,requestedBusinessKey,walletContribution,focusNextStage} from '../../core/v3/life-domain.ts';
+import {businessKey,requestedBusinessKey,focusNextStage} from '../../core/v3/life-domain.ts';
 import {decide,relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
@@ -57,109 +60,6 @@ type IdentityRecord={operation:Operation;sequence:Cursor;source:'capture'};
 type History={operation:Operation;at:string;receipt:Receipt|null;outcome:'confirmed'|'conflict';reason:string|null;beforeEdit:Partial<TaskFields>|null};
 type Tail={operationId:OperationId;entityRevision:EntityRow['revision']};
 type Identity={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
-const key=(prefix:string,id:string)=>prefix+id;
-const get=async<T>(t:RecordTransaction,k:string):Promise<T|undefined>=>{const raw=await t.get(k);return raw===undefined?undefined:JSON.parse(raw) as T};
-const put=(t:RecordTransaction,k:string,value:unknown)=>t.put(k,canonical(value));
-const listIndex=(row:EntityRow)=>row.kind==='task'?'view-list:'+row.listId+':'+row.sortKey+':'+row.id:null;
-const childIndex=(row:EntityRow)=>row.kind==='checklist'?'view-child:'+row.taskId+':checklist:'+row.sortKey+':'+row.id:row.kind==='reminder'||row.kind==='field-value'||row.kind==='attachment'?'view-child:'+row.taskId+':'+row.kind+':'+row.id:null;
-const catalogIndex=(row:EntityRow)=>['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
-const lifecycleIndex=(row:EntityRow)=>row.kind==='task'?(row.status==='deleted'?'view-trash:'+row.deletedAt+':'+row.id:'view-active:'+row.listId+':'+row.sortKey+':'+row.id):null;
-const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.options?.automatic?'view-auto-series:'+r.id:null;
-const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);
-// Inverse UTC milliseconds gives newest-first ordering with stable UUID ties.
-const focusTimeIndex=(row:EntityRow)=>row.kind==='focus'?'view-focus:'+String(999999999999999-Date.parse(row.startedAt)).padStart(16,'0')+':'+row.id:null;
-
-function checkImmutable(old:EntityRow,row:EntityRow,bootstrap=false){
- if(retiredKind(row.kind)===old.kind&&old.kind!=='task'){
-  if(BigInt(row.revision)<=BigInt(old.revision)||old.kind==='attachment'&&!old.archived&&BigInt(row.revision)<BigInt(old.revision)+2n)throw Error('invalid child retirement');
-  return;
- }
- if(retiredKind(old.kind)&&(row.kind!==old.kind||canonical(old)!==canonical(row)))throw Error('retired identity changed');
- // Only a deleted ordinary task may disappear from an incremental image.
- // Bootstrap can skip the intermediate delete, but cannot regress identity
- // or turn a permanent tombstone back into an entity.
- if(row.kind==='task-tombstone'&&old.kind==='task'){
-  if(old.occurrence!==null||BigInt(row.revision)<BigInt(old.revision)+(old.status==='deleted'?1n:2n))throw Error('invalid task retirement');
-  return;
- }
- if(old.kind==='task-tombstone'&&(row.kind!==old.kind||canonical(old)!==canonical(row)))throw Error('retired identity changed');
- if(old.kind!==row.kind||businessKey(old)!==businessKey(row)&&!(old.kind==='focus'&&row.kind==='focus'&&old.status==='running'&&row.status!=='running'))throw Error('immutable business identity changed');
- if(old.kind==='task'&&row.kind==='task'){
-  const a=old.occurrence,b=row.occurrence;
-  if((a===null)!==(b===null)||a&&b&&(a.seriesId!==b.seriesId||a.day!==b.day||a.ruleRevision!==b.ruleRevision||a.mode!==b.mode||a.previousId!==b.previousId||a.completedOn!==null&&a.completedOn!==b.completedOn))throw Error('immutable occurrence changed');
- }
- if(old.kind==='field'&&row.kind==='field'&&(old.listId!==row.listId||old.fieldType!==row.fieldType||old.options.some(o=>!row.options.includes(o))))throw Error('immutable field changed');
- if(old.kind==='attachment'&&row.kind==='attachment'&&(old.taskId!==row.taskId||old.name!==row.name||old.size!==row.size||old.sha256!==row.sha256))throw Error('immutable attachment changed');
- if(old.kind==='habit'&&row.kind==='habit'){
-  if(old.mode!==row.mode||old.unit!==row.unit)throw Error('immutable habit mode');
-  if(old.targetVersions&&(old.target!==row.target||!row.targetVersions))throw Error('immutable habit target baseline');
-  if(!bootstrap&&!old.targetVersions&&row.targetVersions&&old.target!==row.target)throw Error('immutable habit target baseline');
-  for(const key of ['rhythm','planning','targetVersions'] as const){
-   const prior=old[key],next=row[key];
-   if(prior&&(!next||next.length<prior.length||prior.some((r,i)=>r.from!==next[i].from||i<prior.length-1&&canonical(r)!==canonical(next[i]))))throw Error('immutable habit schedule changed');
-  }
-  if(old.lifecycle){
-   const next=row.lifecycle,prior=old.lifecycle.changes;
-   if(!next||next.initial!==old.lifecycle.initial||next.changes.length<prior.length||prior.some((r,i)=>r.from!==next.changes[i].from||i<prior.length-1&&r.status!==next.changes[i].status))throw Error('immutable habit lifecycle changed');
-  }
- }
- if(old.kind==='checkin'&&row.kind==='checkin'&&(old.habitId!==row.habitId||old.day!==row.day||old.targetAtRecord!==row.targetAtRecord||old.targetRevision!==row.targetRevision))throw Error('immutable checkin changed');
- if(old.kind==='checkin'&&row.kind==='checkin'){
-  const prior=old.journal,next=row.journal;
-  if(prior&&(!next||prior.base!==next.base||next.entries.length<prior.entries.length||prior.entries.some((e,i)=>canonical(e)!==canonical(next.entries[i]))))throw Error('immutable habit journal');
-  if(!bootstrap&&!prior&&next&&next.base!==old.amount)throw Error('invalid habit journal baseline');
- }
- if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
- if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||canonical(old.queuePlan??null)!==canonical(row.queuePlan??null)||canonical(old.habitBinding??null)!==canonical(row.habitBinding??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
- if(old.kind==='redemption'&&row.kind==='redemption'&&(old.rewardId!==row.rewardId||old.name!==row.name||old.cost!==row.cost||old.createdAt!==row.createdAt||old.refundedAt!==null&&old.refundedAt!==row.refundedAt))throw Error('immutable redemption changed');
-}
-async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
- const a=old?businessKey(old):null,b=row?businessKey(row):null;
- if(a){const owner=await get<string>(t,prefix+a);if(owner!==old!.id)throw Error('invalid business index');if(a!==b)await t.remove(prefix+a)}
- if(b&&a!==b){const existing=await get<string>(t,prefix+b);if(existing!==undefined&&existing!==row!.id)throw Error('duplicate business identity');await put(t,prefix+b,row!.id)}
-}
-async function wallet(t:RecordTransaction){
- const n=await get<number>(t,'wallet:balance');if(typeof n!=='number'||!Number.isSafeInteger(n))throw Error('invalid wallet balance');return n;
-}
-async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow|undefined){
- const delta=(row?walletContribution(row):0)-(old?walletContribution(old):0);
- if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
-}
-async function writeView(t:RecordTransaction,row:EntityRow){
- const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
- const priorAuto=old?autoSeriesIndex(old):null,auto=autoSeriesIndex(row);
- const priorFocus=old?focusTimeIndex(old):null,focus=focusTimeIndex(row);if(priorFocus&&priorFocus!==focus)await t.remove(priorFocus);if(focus&&priorFocus!==focus)await put(t,focus,row.id);
- if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
- const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
- if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
- await updateBusiness(t,'view-business:',old,row);await updateWallet(t,old,row);
- if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
- if(index&&oldIndex!==index)await put(t,index,row.id);
- const oldSearch=old?.kind==='task'?searchKey(old):null,newSearch=row.kind==='task'?searchKey(row):null;
- if(oldSearch&&oldSearch!==newSearch)await t.remove(oldSearch);
- if(newSearch&&row.kind==='task'&&(oldSearch!==newSearch||old?.kind!=='task'||old.title!==row.title||old.notes!==row.notes||canonical(old.start)!==canonical(row.start)||canonical(old.tagIds)!==canonical(row.tagIds)))await put(t,newSearch,searchDocument(row));
- const oldBrowse=old?.kind==='task'?browseKey(old):null,newBrowse=row.kind==='task'?browseKey(row):null;
- if(oldBrowse&&oldBrowse!==newBrowse)await t.remove(oldBrowse);
- if(newBrowse&&row.kind==='task'&&(oldBrowse!==newBrowse||old?.kind!=='task'||canonical(browseDocument(old))!==canonical(browseDocument(row))))await put(t,newBrowse,browseDocument(row));
- const priorPlan=old?planningKeys(old):[],nextPlan=planningKeys(row);
- for(const k of priorPlan)if(!nextPlan.includes(k))await t.remove(k);
- for(const k of nextPlan)if(!priorPlan.includes(k))await put(t,k,row.id);
- const priorStat=old?statisticsRecord(old):null,nextStat=statisticsRecord(row);
- if(priorStat&&priorStat.key!==nextStat?.key)await t.remove(priorStat.key);
- if(nextStat&&(!priorStat||priorStat.key!==nextStat.key||canonical(priorStat.value)!==canonical(nextStat.value)))await put(t,nextStat.key,nextStat.value);
- await put(t,key('view:',row.id),row);
-}
-async function removeView(t:RecordTransaction,id:EntityId){
- const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
- if(!old)return;
- await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
- if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);
- const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
- if(old.kind==='task'){const search=searchKey(old),browse=browseKey(old);if(search)await t.remove(search);if(browse)await t.remove(browse)}
- for(const k of planningKeys(old))await t.remove(k);
- const stat=statisticsRecord(old);if(stat)await t.remove(stat.key);
- await t.remove(key('view:',id));
-}
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
  if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==format)throw Error('unsupported V3 local format; preserve existing records');
  counter(m.cursor,'cursor');counter(m.sequence,'cursor');counter(m.viewVersion,'cursor');
