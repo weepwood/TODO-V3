@@ -70,6 +70,8 @@
 .date-control>.date-trigger:is(:hover,[data-state=open]){background:var(--hover)}
 .date-control:focus-within{border-color:var(--accent)}
 .date-control[data-invalid=true]{border-color:var(--danger)}
+.date-control[data-disabled=true]{opacity:.6}
+.date-control[data-disabled=true]>.date-trigger{background:transparent}
 @media(max-width:860px),(pointer:coarse){.date-control{min-height:46px}.date-control>input{height:44px;font-size:16px}.date-control>.date-trigger{height:44px;width:44px;min-width:44px}}
 /* Authoritative number/time geometry. Consumers can set width or surface
    via contextual properties; no internal padding/height overrides needed. */

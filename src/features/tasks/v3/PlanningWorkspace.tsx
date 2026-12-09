@@ -12,6 +12,7 @@ import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Plus} from 'lucide-react';
 import {Modal} from '../../../ui.jsx';
+import {DateControl} from '../../../components/DatePicker.jsx';
 import type {ComponentType} from 'react';
 import {canonical} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -27,6 +28,7 @@ import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {planningNames} from './workspace-metadata.ts';
 const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
+const SharedDate=DateControl as unknown as ComponentType<{value:string;label:string;disabled:boolean;onChange:(date:string)=>void|string}>;
 const FIRST_BATCH:(PlanningToken|null)[]=[null];
 type Page=Extract<Awaited<ReturnType<V3Application['planningPage']>>,{status:'ok'}>;
 type EventDraft={title:string;start:string;end:string};
@@ -93,9 +95,11 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const locked=busy||pending||!!error||data?.viewVersion!==version;
  const permitEvent=()=>!editEvent||window.confirm('放弃尚未保存的事件编辑？');
  const jump=(next:string)=>{
-  if(habitDirty||busy||!next||next===anchor&&!error)return;
-  if(dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;
-  try{planningDays({...query,day:next});epoch.current++;setLoading(true);setError('');setEditEvent(null);setCreateEvent(null);setAnchor(next);setTokens(FIRST_BATCH);if(next===anchor)retryRead(v=>v+1)}catch(e){setError(String(e))}
+  if(habitDirty||busy)return '请先完成当前操作';
+  if(!next)return '请选择有效日期';
+  if(next===anchor&&!error)return;
+  if(dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return '已取消切换日期';
+  try{planningDays({...query,day:next});epoch.current++;setLoading(true);setError('');setEditEvent(null);setCreateEvent(null);setAnchor(next);setTokens(FIRST_BATCH);if(next===anchor)retryRead(v=>v+1)}catch(e){return String(e)}
  };
  const changeList=(next:EntityId|null)=>{
   if(busy||habitDirty||next===listId||dirty&&!window.confirm('放弃尚未保存的规划编辑？'))return;
@@ -116,7 +120,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
    {!['board','matrix'].includes(mode)&&<button type="button" className="primary" disabled={locked||dirty} onClick={()=>setCreateEvent({day:shown.day})}><Plus size={16}/>新建事件</button>}
   </header>
   <div className="v3-planning-toolbar">
-   {mode!=='board'&&<div className="v3-planning-date-nav"><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(-1)} aria-label="上一时间范围"><ChevronLeft size={18}/></button><input type="date" aria-label="规划日期" disabled={habitDirty||busy} value={anchor} onChange={e=>jump(e.target.value)}/><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(1)} aria-label="下一时间范围"><ChevronRight size={18}/></button><button type="button" className="secondary compact" disabled={habitDirty||busy} onClick={()=>jump(browseQuery().day)}>回到今天</button></div>}
+   {mode!=='board'&&<div className="v3-planning-date-nav"><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(-1)} aria-label="上一时间范围"><ChevronLeft size={18}/></button><SharedDate label="规划日期" disabled={habitDirty||busy} value={anchor} onChange={jump}/><button type="button" className="icon-button" disabled={habitDirty||busy} onClick={()=>move(1)} aria-label="下一时间范围"><ChevronRight size={18}/></button><button type="button" className="secondary compact" disabled={habitDirty||busy} onClick={()=>jump(browseQuery().day)}>回到今天</button></div>}
    <V3Select aria-label="规划清单" value={listId??''} disabled={busy||habitDirty} onValueChange={value=>changeList((value||null) as EntityId|null)}><V3Option value="">所有清单</V3Option>{listId&&!lists.some(l=>l.id===listId)&&<V3Option value={listId}>当前清单</V3Option>}{lists.map(l=><V3Option value={l.id} key={l.id}>{l.name}</V3Option>)}</V3Select>
    {['day','week'].includes(mode)&&<div className="v3-planning-tools"><button className="secondary compact" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button><button className="secondary compact" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button></div>}
    {data&&<div className="v3-planning-state" role="status">{error?'读取失败':changing&&pending?'正在切换 · 显示上次结果':pending?'正在更新':mode==='board'||mode==='matrix'?'':shown.timeZone+' · 清单筛选仅影响任务'}</div>}

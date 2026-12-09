@@ -221,8 +221,8 @@
 .v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
 .v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px;min-width:0}
-.v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
-.v3-shell .v3-planning-date-nav input[type=date]{border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg);min-height:var(--control-height);padding-inline:var(--space-2);color:var(--text);font-size:var(--control-font);min-width:0}
+.v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-width:0}
+.v3-shell .v3-planning-date-nav>.date-control{flex:0 1 auto}
 .v3-shell .v3-planning-state{min-height:20px;font-size:11px;color:var(--muted);line-height:20px;margin-inline-start:auto}
 .v3-shell .v3-planning-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--danger);font-size:12px}
 .v3-shell .v3-planning .calendar-productivity-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
@@ -234,8 +234,7 @@
 .v3-shell .v3-planning .board-grid .board-task-card .smart-select-trigger{font-size:var(--control-font)}
 .v3-shell .v3-planning .board-grid .board-column h3{margin-bottom:10px}
 @media(max-width:860px){
- .v3-shell .v3-planning-date-nav input[type=date]{min-height:44px}
- .v3-shell .v3-planning-date-nav>.icon-button{min-width:40px}
+ .v3-shell .v3-planning-date-nav>.icon-button{min-width:var(--control-touch-height)}
  .v3-shell .v3-planning-toolbar{gap:6px}
  .v3-shell .v3-planning .board-grid .board-column{padding:8px}
 }
@@ -554,13 +553,13 @@
    Form portals are outside the shell; scope by their explicit dialog classes. */
 .v3-shell :is(.v3-templates,.v3-smart-workspace)>.v3-life-heading{margin-bottom:0}
 .v3-shell :is(.v3-life-heading,.v3-planning-heading,.v3-analysis-heading)>:is(h1,h2){min-width:0;overflow-wrap:anywhere}
-.v3-shell :is(.v3-habit-toolbar,.v3-planning-date-nav,.v3-series-instance) input[type=date]{box-sizing:border-box;min-height:var(--control-height);font-size:var(--control-font);font-variant-numeric:tabular-nums}
+.v3-shell :is(.v3-habit-toolbar,.v3-series-instance) input[type=date]{box-sizing:border-box;min-height:var(--control-height);font-size:var(--control-font);font-variant-numeric:tabular-nums}
 :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){box-sizing:border-box;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);color:var(--text);font-size:var(--control-font);min-height:var(--control-height)}
 :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form>label{gap:var(--space-1);font-size:var(--font-body)}
 :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form{gap:var(--space-3)}
 .v3-shell :is(.v3-life-heading,.v3-planning-heading)>.primary svg{flex:none}
 @media(max-width:860px),(pointer:coarse){
- .v3-shell :is(.v3-habit-toolbar,.v3-planning-date-nav,.v3-series-instance) input[type=date]{min-height:var(--control-touch-height)}
+ .v3-shell :is(.v3-habit-toolbar,.v3-series-instance) input[type=date]{min-height:var(--control-touch-height)}
  :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){min-height:var(--control-touch-height)}
  .v3-shell .v3-series-instance>label{flex:1 1 140px}
 }

@@ -24,6 +24,19 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),0);
  await open('规划视图','每日规划');const daily=p.getByRole('region',{name:'每日规划',exact:true});
  const smartButton=daily.getByRole('button',{name:'智能时间安排',exact:true}),weekButton=daily.getByRole('button',{name:'工作周与多日重排',exact:true});
+ const date=daily.getByRole('textbox',{name:'规划日期',exact:true}),dateButton=daily.getByRole('button',{name:'规划日历选择器',exact:true});
+ await date.waitFor();const initialDay=await date.inputValue();
+ await date.fill('2026-02-30');assert.equal(await date.getAttribute('aria-invalid'),'true');await date.press('Tab');assert.equal(await date.inputValue(),initialDay);
+ await dateButton.click();
+ const picker=p.locator('.date-popover[aria-label="规划日历选择器选择器"]');await picker.waitFor();
+ const direct=picker.getByRole('textbox',{name:'规划日历选择器直接输入',exact:true});await direct.fill('2026-12-08');await picker.getByRole('button',{name:'应用',exact:true}).click();
+ await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='2026-12-08 至 2026-12-08');
+ assert.equal(await date.inputValue(),'2026-12-08');await daily.getByRole('button',{name:'下一时间范围',exact:true}).click();assert.equal(await date.inputValue(),'2026-12-09');
+ await daily.getByRole('button',{name:'回到今天',exact:true}).click();assert.equal(await date.inputValue(),initialDay);
+ const bounds=await daily.locator('.v3-planning-date-nav .date-control').evaluate(el=>({radius:parseFloat(getComputedStyle(el).borderRadius),token:parseFloat(getComputedStyle(el).getPropertyValue('--radius-control')),height:el.getBoundingClientRect().height,trigger:el.querySelector('button').getBoundingClientRect().height}));
+ assert.equal(bounds.radius,bounds.token);assert.ok(bounds.height>=(viewport.width<860?46:32));if(viewport.width<860)assert.ok(bounds.trigger>=44);
+ await geometry('planning-date');
+
  await smartButton.click();
  const smartPlan=p.getByRole('dialog',{name:'智能时间安排',exact:true}),week=p.getByRole('dialog',{name:'工作周与多日重排',exact:true});
  await smartPlan.getByRole('combobox',{name:'安排范围',exact:true}).click();await p.getByRole('option',{name:'3 日',exact:true}).click();
