@@ -5,7 +5,7 @@ import {desktopNative,mobileNative} from '../runtime.js';
 import {requireMobileNotificationPermission} from '../android/notifications.js';
 import {startV3Reminders,startV3HabitReminders} from '../../services/v3/reminder-service.ts';
 import {Modal} from '../../ui.jsx';
-import {uuid,exact,canonical} from '../../core/v3/contracts.ts';
+import {uuid,exact} from '../../core/v3/contracts.ts';
 import type {EntityId} from '../../core/v3/contracts.ts';
 import type {AccountHost} from '../../services/v3/account-host.ts';
 export function PlatformTools({host,hideTrigger=false,openSignal=0}:{host:AccountHost;hideTrigger?:boolean;openSignal?:number}){
@@ -14,8 +14,8 @@ export function PlatformTools({host,hideTrigger=false,openSignal=0}:{host:Accoun
  const [busy,setBusy]=useState(false);const running=useRef<ReturnType<typeof startV3Reminders>|null>(null),polling=useRef(false);
  useEffect(()=>{
   if(!notifications)return;
-  const service=startV3Reminders(host.app,async ({reminder,task})=>{
-   if(host.native){if(mobileNative)await requireMobileNotificationPermission(invoke);await host.native.invoke('native_v3_notify',{reminderId:reminder.id,identity:canonical([reminder.id,reminder.when])});return}
+  const service=startV3Reminders(host.app,async ({reminder,task,identity})=>{
+   if(host.native){if(mobileNative)await requireMobileNotificationPermission(invoke);await host.native.invoke('native_v3_notify',{reminderId:reminder.id,identity});return}
    if(typeof Notification==='undefined'||Notification.permission!=='granted')throw Error('浏览器通知权限已撤销');
    const reg=await navigator.serviceWorker?.getRegistration();
    if(reg?.active)await reg.showNotification('TODO',{body:task.title,tag:'todo-v3:'+reminder.id});

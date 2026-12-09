@@ -143,16 +143,27 @@ pub fn due_notification(c:&Connection,owner:&str,scope:&str,id:&str,identity:&st
  }
  let when=&r["when"];
  let expected:serde_json::Value=serde_json::from_str(identity).map_err(err)?;
- if r["kind"]!="reminder"||r["id"]!=id||r["enabled"]!=true||expected!=serde_json::json!([id,when]){return Ok(None)}
- let at=match when["kind"].as_str(){
-  Some("instant"|"zoned")=>when["timestamp"].as_str().and_then(|s|chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d|d.timestamp_millis()),
-  Some("floating")=>when["dateTime"].as_str().and_then(|s|chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%dT%H:%M").ok()).and_then(|d|match Local.from_local_datetime(&d){LocalResult::Single(d)=>Some(d.timestamp_millis()),LocalResult::Ambiguous(a,b)=>Some(a.min(b).timestamp_millis()),LocalResult::None=>None}),
-  _=>None
- };
- let Some(at)=at else{return Ok(None)};let clock=now.timestamp_millis();if at>clock||clock-at>86400000{return Ok(None)}
+ if r["kind"]!="reminder"||r["id"]!=id||r["enabled"]!=true{return Ok(None)}
  let Some(task_id)=r["taskId"].as_str().filter(|s|canonical_uuid(s)) else{return Ok(None)};
  let Some(task)=read(task_id)? else{return Ok(None)};
  if task["kind"]!="task"||task["id"]!=task_id||task["status"]!="pending"{return Ok(None)}
+ let resolve=|value:&serde_json::Value,unique:bool|->Option<i64>{match value["kind"].as_str(){
+  Some("instant"|"zoned")=>value["timestamp"].as_str().and_then(|s|chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d|d.timestamp_millis()),
+  Some("floating")=>value["dateTime"].as_str().and_then(|s|chrono::NaiveDateTime::parse_from_str(s,"%Y-%m-%dT%H:%M").ok()).and_then(|d|match Local.from_local_datetime(&d){LocalResult::Single(d)=>Some(d.timestamp_millis()),LocalResult::Ambiguous(a,b) if !unique=>Some(a.min(b).timestamp_millis()),_=>None}),
+  _=>None
+ }};
+ let at=if when["kind"]=="relative"{
+  if !when.as_object().is_some_and(|v|v.len()==3){return Ok(None)}
+  let Some(anchor)=when["anchor"].as_str().filter(|s|*s=="start"||*s=="deadline") else{return Ok(None)};
+  let Some(minutes)=when["beforeMinutes"].as_u64().filter(|n|*n<=10080) else{return Ok(None)};
+  let Some(at)=resolve(&task[anchor],true).and_then(|v|v.checked_sub(minutes as i64*60000)) else{return Ok(None)};
+  if expected!=serde_json::json!([id,when,at]){return Ok(None)}
+  Some(at)
+ }else{
+  if expected!=serde_json::json!([id,when]){return Ok(None)}
+  resolve(when,false)
+ };
+ let Some(at)=at else{return Ok(None)};let clock=now.timestamp_millis();if at>clock||clock-at>86400000{return Ok(None)}
  let Some(title)=task["title"].as_str() else{return Ok(None)};
  Ok(Some((expected.to_string(),title.to_string())))
 }
@@ -308,6 +319,23 @@ mod tests{
   assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()-Duration::hours(1)).unwrap().is_none());
   c.execute("UPDATE v3_local_records SET body=json_set(body,'$.status','completed') WHERE key=?1",[format!("view:{task}")]).unwrap();
   assert!(due_notification(&c,owner,S,reminder,&identity,now).unwrap().is_none());
+ }
+ #[test]fn native_relative_notification_revalidates_current_anchor(){
+  use chrono::{Local,Duration};
+  let c=Connection::open_in_memory().unwrap();schema(&c).unwrap();
+  let owner="10000000-0000-4000-8000-000000000001";let task="20000000-0000-4000-8000-000000000001";let reminder="20000000-0000-4000-8000-000000000002";
+  let now=Local::now();let start=now.clone()+Duration::minutes(10);
+  let when=serde_json::json!({"kind":"relative","anchor":"start","beforeMinutes":15});
+  let identity=serde_json::json!([reminder,when,start.timestamp_millis()-900000]).to_string();
+  c.execute("INSERT INTO v3_local_heads VALUES(?1,?2,1)",params![owner,S]).unwrap();
+  for (id,body) in [(task,serde_json::json!({"kind":"task","id":task,"title":"Relative","status":"pending","start":{"kind":"instant","timestamp":start.to_rfc3339()}})),(reminder,serde_json::json!({"kind":"reminder","id":reminder,"taskId":task,"enabled":true,"when":when}))]{c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("view:{id}"),body.to_string()]).unwrap();}
+  assert_eq!(due_notification(&c,owner,S,reminder,&identity,now.clone()).unwrap().unwrap().1,"Relative");
+  let later=now.clone()+Duration::minutes(30);
+  c.execute("UPDATE v3_local_records SET body=json_set(body,'$.start.timestamp',?1) WHERE key=?2",params![later.to_rfc3339(),format!("view:{task}")]).unwrap();
+  assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()).unwrap().is_none());
+  let new_identity=serde_json::json!([reminder,when,later.timestamp_millis()-900000]).to_string();
+  assert!(due_notification(&c,owner,S,reminder,&new_identity,now.clone()).unwrap().is_none());
+  assert!(due_notification(&c,owner,S,reminder,&new_identity,now+Duration::minutes(16)).unwrap().is_some());
  }
  #[test]fn native_notification_reads_active_image_not_staged_or_retired(){
   use chrono::{Local,Duration};

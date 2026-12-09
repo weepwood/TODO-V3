@@ -351,7 +351,17 @@ BEGIN
 EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_parameter_value THEN RETURN false;
 END $$;
 ALTER TABLE todo_v3.tasks ADD CHECK(coalesce(todo_v3.valid_temporal(start_value),false)), ADD CHECK(coalesce(todo_v3.valid_temporal(deadline_value),false));
-ALTER TABLE todo_v3.reminders ADD CHECK(coalesce(todo_v3.valid_temporal(when_value),false) AND when_value->>'kind' IN('floating','instant','zoned') AND jsonb_typeof(when_value)='object');
+CREATE FUNCTION todo_v3.valid_reminder_when(v jsonb) RETURNS boolean LANGUAGE plpgsql STABLE SET search_path='' AS $$
+DECLARE n numeric;
+BEGIN
+ IF v->>'kind'='relative' THEN
+  IF NOT coalesce(todo_v3.exact(v,ARRAY['kind','anchor','beforeMinutes']),false) OR jsonb_typeof(v->'anchor') IS DISTINCT FROM 'string' OR v->>'anchor' NOT IN('start','deadline') OR jsonb_typeof(v->'beforeMinutes') IS DISTINCT FROM 'number' THEN RETURN false;END IF;
+  n:=(v->>'beforeMinutes')::numeric;
+  RETURN n BETWEEN 0 AND 10080 AND trunc(n)=n;
+ END IF;
+ RETURN coalesce(todo_v3.valid_temporal(v),false) AND v->>'kind' IN('floating','instant','zoned') AND jsonb_typeof(v)='object';
+END $$;
+ALTER TABLE todo_v3.reminders ADD CONSTRAINT reminders_when_valid CHECK(coalesce(todo_v3.valid_reminder_when(when_value),false));
 CREATE FUNCTION todo_v3.iso(v timestamptz) RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path='' AS $$
  SELECT to_char(v AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 $$;
@@ -1623,7 +1633,7 @@ BEGIN
    END IF;
   END IF;
  ELSIF typ IN('reminder.create','reminder.edit') THEN
-  IF NOT todo_v3.exact(c,CASE WHEN typ='reminder.create' THEN ARRAY['type','id','taskId','when'] ELSE ARRAY['type','id','baseRevision','when','enabled'] END) OR NOT coalesce(todo_v3.valid_temporal(c->'when'),false) OR jsonb_typeof(c->'when') IS DISTINCT FROM 'object' OR (c->'when'->>'kind') NOT IN('floating','instant','zoned') THEN RAISE EXCEPTION 'invalid reminder';END IF;
+  IF NOT todo_v3.exact(c,CASE WHEN typ='reminder.create' THEN ARRAY['type','id','taskId','when'] ELSE ARRAY['type','id','baseRevision','when','enabled'] END) OR NOT coalesce(todo_v3.valid_reminder_when(c->'when'),false) THEN RAISE EXCEPTION 'invalid reminder';END IF;
   IF typ='reminder.create' THEN
    par:=(c->>'taskId')::uuid;
    IF par IS NULL OR c->>'taskId' IS DISTINCT FROM par::text THEN RAISE EXCEPTION 'invalid task identity';END IF;

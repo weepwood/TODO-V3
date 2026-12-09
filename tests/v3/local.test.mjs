@@ -4148,3 +4148,52 @@ test('R3 plan baseline rejects optimistic state and does not overwrite concurren
  const r=await repo.reviewModel({since:date,until:date},{since:'2026-12-06',until:'2026-12-06'},date,zone,v);
  assert.equal(r.baseline,null);assert.match(r.baselineBlocked,/同步待确认/);
 }));
+
+test('R3 relative reminder follows schedule, invalidates stale candidates and retains fixed reminder semantics',async()=>{
+ const {reminderIdentity,resolveReminder}=await import('../../src/core/v3/reminder-delivery.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const now=Date.parse('2026-12-09T09:00:00.000Z'),time=minutes=>({kind:'instant',timestamp:new Date(now+minutes*60000).toISOString()});
+  const row={...task,start:time(10),deadline:time(60)},when={kind:'relative',anchor:'start',beforeMinutes:15};
+  const rem={kind:'reminder',id:id(30401),workspaceId:w,revision:'1',taskId:task.id,when,enabled:true};
+  const fixed={...rem,id:id(30402),when:time(-5)},due={...rem,id:id(30403),when:{kind:'relative',anchor:'deadline',beforeMinutes:60}};
+  await repo.bootstrap({...initial,rows:[list,row,rem,fixed,due]});
+  for(const bad of [{...when,beforeMinutes:-1},{...when,beforeMinutes:1.5},{...when,anchor:'date'},{...when,beforeMinutes:10081},{...when,extra:1}]){
+   assert.throws(()=>validateCommand({type:'reminder.create',id:rem.id,taskId:row.id,when:bad}),/relative reminder/);
+  }
+  const page=await repo.reminderPage(now),identity=page.rows.find(r=>r.reminder.id===rem.id).identity;
+  assert.equal(page.rows.length,3);assert.equal(identity,reminderIdentity(rem,row));
+  await repo.markReminder(rem.id,identity);assert.equal((await repo.reminderPage(now)).rows.length,2);
+  const future={...row,revision:'2',start:time(90)};
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[future]});
+  assert.equal(await repo.reminderCandidate(rem.id,identity,now),null);
+  const shifted=await repo.reminderPage(now+75*60000);
+  const fresh=shifted.rows.find(r=>r.reminder.id===rem.id);assert.ok(fresh);assert.notEqual(fresh.identity,identity);
+  assert.equal(await repo.reminderCandidate(rem.id,identity,now+75*60000),null);
+  assert.ok(await repo.reminderCandidate(rem.id,fresh.identity,now+75*60000));
+  assert.equal(shifted.rows.find(r=>r.reminder.id===fixed.id).identity,reminderIdentity(fixed));
+  assert.equal(resolveReminder(when,{...row,start:{kind:'date',date:'2026-12-09'}}),null);
+  await repo.markReminder(rem.id,fresh.identity);store.close();store.reopen();
+  assert.equal(await createV3Repository(store,scope).reminderCandidate(rem.id,fresh.identity,now+75*60000),null);
+ }finally{store.destroy()}
+});
+
+test('R3 running focus reserves future capacity and overrun preview preserves current and locked tasks',async()=>{
+ const {defaultWeek}=await import('../../src/core/v3/weekly-planning.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const date='2026-12-07',clock=new Date(date+'T10:00').toISOString(),zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const t=(n,time,extra={})=>({...task,id:id(n),title:'Focus '+n,start:{kind:'floating',dateTime:date+'T'+time},durationMinutes:30,...extra});
+  const active=t(30501,'09:00',{stage:'doing'}),next=t(30502,'10:00'),fixed=t(30503,'10:30',{plan:{minutes:30,segments:[],locked:true}}),backlog={...task,id:id(30504),start:{kind:'date',date},durationMinutes:15};
+  const session={kind:'focus',id:id(30505),workspaceId:w,revision:'1',taskId:active.id,ownerDeviceId:d,startedAt:new Date(date+'T09:30').toISOString(),endedAt:null,status:'running',targetMinutes:25};
+  await repo.bootstrap({...initial,rows:[list,active,next,fixed,backlog,session]});
+  const q={date,days:1,zone,week:defaultWeek()},v=await repo.catalogVersion(),now=Date.parse(clock);
+  const model=await repo.weeklyPlanning(q,v,now);
+  assert.deepEqual(model.proposal.map(r=>[r.id,r.reason,r.to]),[[next.id,'focus-overrun','11:00']]);
+  const smart=await repo.smartPlanning({...q,split:false,reserve:0,includeBacklog:true,listId:null},v,now);
+  assert.ok(smart.placements.find(r=>r.id===backlog.id).parts[0].time>='11:00');
+  await repo.executeWeeklyReflow(q,model.proposal,v,op(30501),clock);
+  assert.deepEqual(await repo.find(active.id),active);assert.deepEqual(await repo.find(fixed.id),fixed);assert.deepEqual(await repo.find(session.id),session);
+  assert.equal((await repo.find(next.id)).start.dateTime,date+'T11:00');
+ }finally{store.destroy()}
+});

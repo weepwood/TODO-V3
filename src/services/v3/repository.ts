@@ -2102,21 +2102,22 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  });
  const reminderPage=(now:number,after?:string)=>read(async t=>{
   if(!Number.isFinite(now)||after!==undefined&&!after.startsWith('view-child:'))throw Error('invalid reminder scan');
-  await meta(t);const items=await t.scan('view-child:',201,after),rows:{reminder:ReminderRow;task:TaskRow}[]=[];
+  await meta(t);const items=await t.scan('view-child:',201,after),rows:{reminder:ReminderRow;task:TaskRow;identity:string}[]=[];
   for(const [k,raw] of items.slice(0,200)){
    if(!k.includes(':reminder:'))continue;
    const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
    if(r.kind!=='reminder'||childIndex(r)!==k)throw Error('invalid reminder index');
    const task=await get<EntityRow>(t,key('view:',r.taskId));validateRow(task,space);
    if(task.kind!=='task')throw Error('invalid reminder task');
-   if(dueReminder(r,task,now)&&!await get<string[]>(t,'delivered:'+r.id).then(v=>v?.includes(reminderIdentity(r))))rows.push({reminder:r,task});
+   const identity=reminderIdentity(r,task);
+   if(dueReminder(r,task,now)&&!await get<string[]>(t,'delivered:'+r.id).then(v=>v?.includes(identity)))rows.push({reminder:r,task,identity});
   }
   return {rows,next:items.length>200?items[199][0]:null};
  });
  const reminderCandidate=(id:EntityId,expected:string,now:number)=>read(async t=>{
-  uuid(id,'entity');const r=await get<EntityRow>(t,key('view:',id));if(r?.kind!=='reminder'||reminderIdentity(r)!==expected)return null;
-  const task=await get<EntityRow>(t,key('view:',r.taskId));if(task?.kind!=='task'||!dueReminder(r,task,now)||(await get<string[]>(t,'delivered:'+id))?.includes(expected))return null;
-  return {reminder:r,task};
+  uuid(id,'entity');const r=await get<EntityRow>(t,key('view:',id));if(r?.kind!=='reminder')return null;
+  const task=await get<EntityRow>(t,key('view:',r.taskId));if(task?.kind!=='task'||reminderIdentity(r,task)!==expected||!dueReminder(r,task,now)||(await get<string[]>(t,'delivered:'+id))?.includes(expected))return null;
+  return {reminder:r,task,identity:expected};
  });
  const markReminder=(id:EntityId,identity:string)=>write(async t=>{
   const history=await get<string[]>(t,'delivered:'+id)??[];

@@ -80,7 +80,16 @@ export function validListAppearance(v:unknown):v is ListAppearance{
 export type ListRow=BaseRow&{kind:'list';name:string;folderId:EntityId|null;statusConfig?:StatusConfig;color?:string;icon?:string};
 export type CatalogRow=BaseRow&({kind:'folder'|'tag';name:string;color?:string}|{kind:'section';listId:EntityId;name:string});
 export type ChecklistRow=BaseRow&{kind:'checklist';taskId:EntityId;text:string;done:boolean;sortKey:string};
-export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:TemporalValue;enabled:boolean};
+export type RelativeReminder={kind:'relative';anchor:'start'|'deadline';beforeMinutes:number};
+export type ReminderWhen=TemporalValue|RelativeReminder;
+export function validateReminderWhen(v:unknown):asserts v is ReminderWhen{
+ if(isRecord(v)&&v.kind==='relative'){
+  if(!exact(v,['kind','anchor','beforeMinutes'])||(v.anchor!=='start'&&v.anchor!=='deadline')||typeof v.beforeMinutes!=='number'||!Number.isInteger(v.beforeMinutes)||v.beforeMinutes<0||v.beforeMinutes>10080)throw Error('invalid relative reminder');
+  return;
+ }
+ validateTemporal(v);if(v.kind==='date')throw Error('reminder requires time');
+}
+export type ReminderRow=BaseRow&{kind:'reminder';taskId:EntityId;when:ReminderWhen;enabled:boolean};
 export type HabitStatus='active'|'paused'|'archived';
 export type HabitLifecycle={initial:'active'|'archived';changes:{from:string;status:HabitStatus}[]};
 export const validHabitStatus=(v:unknown):v is HabitStatus=>v==='active'||v==='paused'||v==='archived';
@@ -339,8 +348,8 @@ export type LeafCommand=
  |{type:'checklist.delete';id:EntityId;taskId:EntityId;baseRevision:Revision}
  |{type:'checklist.edit';id:EntityId;baseRevision:Revision;text:string;done:boolean;sortKey:string}
  |({type:'task.schedule';id:EntityId;baseRevision:Revision}&TaskTiming)
- |{type:'reminder.create';id:EntityId;taskId:EntityId;when:TemporalValue}
- |{type:'reminder.edit';id:EntityId;baseRevision:Revision;when:TemporalValue;enabled:boolean}
+ |{type:'reminder.create';id:EntityId;taskId:EntityId;when:ReminderWhen}
+ |{type:'reminder.edit';id:EntityId;baseRevision:Revision;when:ReminderWhen;enabled:boolean}
  |{type:'task.completeBatch';id:EntityId;baseRevision:Revision;others:BatchMember[]}
 
  |{type:'task.create';id:EntityId;listId:EntityId;title:string;notes:string;priority:Priority;parent?:{id:EntityId;revision:Revision};initial?:TaskInitial}
@@ -515,9 +524,9 @@ export function validateCommand(value:unknown):asserts value is Command{
  case 'task.schedule':
   if(!exact(c,['type','id','baseRevision','start','deadline','durationMinutes']))throw Error('invalid task schedule');counter(c.baseRevision,'revision');timing(c);return;
  case 'reminder.create':
-  if(!exact(c,['type','id','taskId','when']))throw Error('invalid reminder');uuid(c.taskId,'entity');validateTemporal(c.when);if(c.when.kind==='date')throw Error('reminder requires time');return;
+  if(!exact(c,['type','id','taskId','when']))throw Error('invalid reminder');uuid(c.taskId,'entity');validateReminderWhen(c.when);return;
  case 'reminder.edit':
-  if(!exact(c,['type','id','baseRevision','when','enabled'])||typeof c.enabled!=='boolean')throw Error('invalid reminder');counter(c.baseRevision,'revision');validateTemporal(c.when);if(c.when.kind==='date')throw Error('reminder requires time');return;
+  if(!exact(c,['type','id','baseRevision','when','enabled'])||typeof c.enabled!=='boolean')throw Error('invalid reminder');counter(c.baseRevision,'revision');validateReminderWhen(c.when);return;
  case 'task.completeBatch':{
   if(!exact(c,['type','id','baseRevision','others'])||!Array.isArray(c.others)||c.others.length<1||c.others.length>99)throw Error('invalid batch');
   counter(c.baseRevision,'revision');const seen=new Set([c.id]);for(const m of c.others){if(!exact(m,['id','baseRevision']))throw Error('invalid member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate batch member');seen.add(m.id)}return;
@@ -613,7 +622,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
  }
  if(v.kind==='reminder'){
   if(!exact(v,['kind','id','workspaceId','revision','taskId','when','enabled'])||typeof v.enabled!=='boolean')throw Error('invalid reminder row');
-  uuid(v.taskId,'entity');validateTemporal(v.when);if(v.when.kind==='date')throw Error('reminder requires time');return;
+  uuid(v.taskId,'entity');validateReminderWhen(v.when);return;
  }
  if(v.kind==='checklist'){
   if(!exact(v,['kind','id','workspaceId','revision','taskId','text','done','sortKey'])||!validText(v.text,1000,true)||typeof v.done!=='boolean'||!validRank(v.sortKey))throw Error('invalid checklist row');

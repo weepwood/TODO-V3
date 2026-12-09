@@ -16,7 +16,14 @@ function executionHoldBody(){
  };
  const column=core.split('\n').filter(line=>line.startsWith('ALTER TABLE todo_v3.tasks ADD COLUMN execution_hold '));
  if(column.length!==1)throw Error('unexpected execution hold column');
- return [definition('valid_execution_hold'),column[0],definition('task_json',true),definition('push',true)].join('\n');
+ const reminderConstraint=core.split('\n').filter(line=>line.startsWith('ALTER TABLE todo_v3.reminders ADD CONSTRAINT reminders_when_valid '));
+ if(reminderConstraint.length!==1)throw Error('unexpected reminder constraint');
+ const dropPrior=`DO $$ DECLARE names text[]; BEGIN
+ SELECT array_agg(conname::text) INTO names FROM pg_constraint WHERE conrelid='todo_v3.reminders'::regclass AND contype='c' AND position('valid_temporal(when_value)' in pg_get_constraintdef(oid))>0;
+ IF coalesce(array_length(names,1),0)<>1 THEN RAISE EXCEPTION 'unexpected prior reminder constraint';END IF;
+ EXECUTE format('ALTER TABLE todo_v3.reminders DROP CONSTRAINT %I',names[1]);
+ END $$;`;
+ return [definition('valid_execution_hold'),column[0],definition('valid_reminder_when'),dropPrior,reminderConstraint[0],definition('task_json',true),definition('push',true)].join('\n');
 }
 function body(file){
  if(file==='task-execution-hold')return executionHoldBody();

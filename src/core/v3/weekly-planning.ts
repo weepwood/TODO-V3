@@ -12,7 +12,7 @@ import {validWeek,defaultWeek,readWeek} from '../weekly-planner.js';
 export {defaultWeek,readWeek};
 export type WorkWeek={day:number;enabled:boolean;start:string;end:string}[];
 export type WeeklyQuery={date:string;days:1|3|7;zone:string;week:WorkWeek};
-export type Move={id:EntityId;revision:Revision;title:string;fromDate:string;from:string;date:string;to:string;minutes:number;reason?:'missed'};
+export type Move={id:EntityId;revision:Revision;title:string;fromDate:string;from:string;date:string;to:string;minutes:number;reason?:'missed'|'focus-overrun'};
 export type WeeklyModel={viewVersion:Cursor;query:WeeklyQuery;budgets:{date:string;enabled:boolean;budget:ReturnType<typeof elapsedWindow>;futureFree:number|null;currentTimedMinutes:number|null;datedEstimateMinutes:number;recordedFocusMinutes:number;unboundFocusMinutes:number}[];unresolved:number;examined:number;proposal:Move[];blocked:string|null};
 export type SmartQuery=WeeklyQuery&{split:boolean;reserve:number;includeBacklog:boolean;listId:EntityId|null};
 export type Placement={id:EntityId;revision:Revision;title:string;parts:{date:string;time:string;minutes:number}[]};
@@ -61,7 +61,8 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
 
  const ranges:Range[]=[],candidates:Candidate[]=[],related=new Set<EntityId>(),running=new Set<EntityId>();
  const unplanned:{id:EntityId;revision:Revision;title:string;priority:number;createdAt:string;minutes:number;earliest:string;limit:number|null;reason:string|null}[]=[];
- const focusSeconds=new Map<EntityId,number>();
+ const focusSeconds=new Map<EntityId,number>(),focusReservations:Range[]=[];
+ const focusOverruns:Range[]=[];
  let examined=0,unresolved=0,bytes=0;
  const take=(cost=0)=>{examined++;bytes+=cost;if(examined>100000||bytes>24*1024*1024)throw Error('工作周查询超出安全预算，未生成部分容量或排程')};
  const add=(id:EntityId,start:number|null,end:number|null)=>{
@@ -97,7 +98,22 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
    for(const s of r.plan?.segments??[]){take(100);const a=timed({kind:'floating',dateTime:s.dateTime});add(r.id,a,a===null?null:a+s.minutes*60000)}
   },
   calendar(r:CalendarRow){take();if(!r.archived&&r.start.kind!=='date')add(r.id,timed(r.start),timed(r.end))},
-  focus(r:FocusRow){if(r.cycle?.phase==='break')return;take();if(r.status==='running'&&r.taskId)running.add(r.taskId);if(r.status==='finished'&&r.endedAt){
+  focus(r:FocusRow){if(r.cycle?.phase==='break')return;take();if(r.status==='running'){
+   if(r.taskId)running.add(r.taskId);
+   if(!r.clock?.pausedAt){
+    const active=focusActiveMs(r,now),remaining=r.targetMinutes===undefined?0:Math.max(0,r.targetMinutes*60000-active);
+    // A rolling quarter-hour reservation for an unbounded/overrun session;
+    // do not infer when the user will actually stop. Round to stable slots
+    // so preview and confirmation can revalidate within a time window.
+    const end=Math.ceil((now+Math.max(15*60000,remaining))/900000)*900000,start=now;
+    if(start<hi&&end>lo){
+     const reservation={id:r.id,start,end};
+     focusReservations.push(reservation);
+     if(r.targetMinutes!==undefined&&active>=r.targetMinutes*60000)focusOverruns.push(reservation);
+     if(focusReservations.length+ranges.length>10000)throw Error('专注占用超出安全预算');
+    }
+   }
+  }if(r.status==='finished'&&r.endedAt){
    const ms=focusActiveMs(r);
    if(r.taskId)focusSeconds.set(r.taskId,(focusSeconds.get(r.taskId)??0)+ms/1000);
    if(!smart){const c=comparison.find(c=>c.date===day({kind:'instant',timestamp:r.startedAt}));if(c){c.focusMs+=ms;if(!r.taskId)c.unboundMs+=ms}}
@@ -107,7 +123,7 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
    const blocked=unresolved?'存在无法唯一解析的定时时间，不生成排程':boundaries.some(b=>b.enabled&&(b.lo===null||b.hi===null||b.hi<=b.lo))?'工作时段存在不明确的当地时间':pending?'请先同步所有待确认操作':null;
    const model:SmartModel={query:smart,viewVersion,examined,blocked,placements:[],skipped:[],skippedCount:0,capacity:[]};
    if(blocked)return model;
-   const occupied=ranges.map(r=>[r.start,r.end] as const),minute=60000;
+   const occupied=[...ranges,...focusReservations].map(r=>[r.start,r.end] as const),minute=60000;
    const windows=boundaries.map(b=>{
     const budget=b.enabled?elapsedWindow(occupied,b.date,b.start,b.end):null;
     const free=futureFree(budget?.free??[]);
@@ -158,18 +174,19 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
    return model;
   },
   result(viewVersion:Cursor,pending:number):WeeklyModel{
-   const all=ranges.map(r=>[r.start,r.end] as const);
+   const plannedRanges=ranges.map(r=>[r.start,r.end] as const),all=[...plannedRanges,...focusReservations.map(r=>[r.start,r.end] as const)];
    const blocked=unresolved?'存在无法唯一解析的定时时间，不生成完整容量或重排':boundaries.some(b=>b.enabled&&(b.lo===null||b.hi===null||b.hi<=b.lo))?'工作时段存在不明确的当地时间':pending?'请先同步所有待确认操作':null;
    const budgets=boundaries.map((b,i)=>{
-    const budget=b.enabled&&!unresolved?elapsedWindow(all,b.date,b.start,b.end):null,c=comparison[i];
-    return {date:b.date,enabled:b.enabled,budget,futureFree:!b.enabled?0:budget?futureFree(budget.free).reduce((n,[a,z])=>n+(z-a)/60000,0):null,currentTimedMinutes:comparisonUnresolved||c.lo===null||c.hi===null||c.hi<=c.lo?null:c.timed,datedEstimateMinutes:c.dated,recordedFocusMinutes:c.focusMs/60000,unboundFocusMinutes:c.unboundMs/60000};
+    const budget=b.enabled&&!unresolved?elapsedWindow(plannedRanges,b.date,b.start,b.end):null,c=comparison[i];
+    const effective=b.enabled&&!unresolved?elapsedWindow(all,b.date,b.start,b.end):null;
+    return {date:b.date,enabled:b.enabled,budget,futureFree:!b.enabled?0:effective?futureFree(effective.free).reduce((n,[a,z])=>n+(z-a)/60000,0):null,currentTimedMinutes:comparisonUnresolved||c.lo===null||c.hi===null||c.hi<=c.lo?null:c.timed,datedEstimateMinutes:c.dated,recordedFocusMinutes:c.focusMs/60000,unboundFocusMinutes:c.unboundMs/60000};
    });
    const result:WeeklyModel={query,viewVersion,budgets,unresolved,examined,proposal:[],blocked};
    if(blocked)return result;
    // Sweep all occupied ranges; mark actual intersecting task IDs. Adjacent
    // half-open intervals are not conflicts. Multi-block tasks remain fixed.
    const conflicts=new Set<EntityId>();
-   const sorted=ranges.slice().sort((a,b)=>a.start-b.start||a.end-b.end);let active:Range|undefined;
+   const sorted=[...ranges,...focusReservations].sort((a,b)=>a.start-b.start||a.end-b.end);let active:Range|undefined;
    for(const r of sorted){if(active&&overlap(active,r)){conflicts.add(active.id);conflicts.add(r.id)}if(!active||r.end>active.end)active=r}
    const missed=(c:Candidate)=>c.at+c.minutes*60000<=now;
    // Never infer remaining work from the absence of a focus timer. Missed
@@ -177,7 +194,7 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
    // in-progress time windows are kept fixed even if stage was not changed.
    let moving=candidates.filter(c=>!related.has(c.id)&&!running.has(c.id)&&(c.at>=now&&conflicts.has(c.id)||missed(c)&&!(focusSeconds.get(c.id)??0))).sort((a,b)=>b.priority-a.priority||a.at-b.at||a.id.localeCompare(b.id)).slice(0,30);
    while(moving.length){
-    const ids=new Set(moving.map(c=>c.id)),schedule=ranges.filter(r=>!ids.has(r.id)).map(r=>[r.start,r.end] as [number,number]);
+    const ids=new Set(moving.map(c=>c.id)),schedule=[...ranges,...focusReservations].filter(r=>!ids.has(r.id)).map(r=>[r.start,r.end] as [number,number]);
     const proposal:Move[]=[];let rejected:EntityId|undefined;
     for(const c of moving){
      let chosen:{date:string;time:string;instant:number}|null=null;
@@ -189,7 +206,7 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
      }
      if(!chosen){rejected=c.id;break}
      schedule.push([chosen.instant,chosen.instant+c.minutes*60000]);
-     if(chosen.date!==c.date||chosen.time!==c.time)proposal.push({id:c.id,revision:c.revision,title:c.title,fromDate:c.date,from:c.time,date:chosen.date,to:chosen.time,minutes:c.minutes,...(missed(c)?{reason:'missed' as const}:{})});
+     if(chosen.date!==c.date||chosen.time!==c.time)proposal.push({id:c.id,revision:c.revision,title:c.title,fromDate:c.date,from:c.time,date:chosen.date,to:chosen.time,minutes:c.minutes,...(missed(c)?{reason:'missed' as const}:focusOverruns.some(r=>r.start<c.at+c.minutes*60000&&c.at<r.end)?{reason:'focus-overrun' as const}:{})});
     }
     if(!rejected){result.proposal=proposal;return result}
     // Failed candidate becomes fixed before retrying; never place another

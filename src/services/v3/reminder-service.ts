@@ -1,4 +1,3 @@
-import {reminderIdentity} from '../../core/v3/reminder-delivery.ts';
 import type {V3Application} from './web-session.ts';
 type Candidate=Awaited<ReturnType<V3Application['reminderPage']>>['rows'][number];
 export function startV3Reminders(app:Pick<V3Application,'reminderPage'|'deliverReminder'>,send:(c:Candidate)=>Promise<void>,report:(e:string)=>void,interval=30000){
@@ -8,7 +7,7 @@ export function startV3Reminders(app:Pick<V3Application,'reminderPage'|'deliverR
   work=(async()=>{
    try{
     const page=await app.reminderPage(Date.now(),after);
-    for(const c of page.rows){if(stopped)break;await app.deliverReminder(c.reminder.id,reminderIdentity(c.reminder),send)}
+    for(const c of page.rows){if(stopped)break;await app.deliverReminder(c.reminder.id,c.identity,send)}
     after=page.next??undefined;
    }catch(e){if(!stopped)report(String(e));after=undefined}
   })().finally(()=>{if(!stopped)timer=setTimeout(tick,after?100:interval)});
