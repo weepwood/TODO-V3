@@ -19,7 +19,7 @@ import {blockProjection,blockCommand} from '../../../core/v3/plan-blocks.ts';
 import type {GestureSnapshot} from '../../../core/v3/plan-blocks.ts';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Plus,Clock,Layers,AlertCircle} from 'lucide-react';
-import {Modal} from '../../../ui.jsx';
+import {SharedDialog} from '../../../components/TypedDialog.ts';
 import {DateControl} from '../../../components/DatePicker.jsx';
 import type {ComponentType} from 'react';
 import {canonical} from '../../../core/v3/contracts.ts';
@@ -38,7 +38,7 @@ import {planningNames} from './workspace-metadata.ts';
 const OriginalPlanner=PlannerView as unknown as ComponentType<{source:Record<string,unknown>}>;
 const SharedPanes=PlannerPanes as unknown as ComponentType<Record<string,unknown>>;
 const Metrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
-const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
+
 const SharedDate=DateControl as unknown as ComponentType<{value:string;label:string;disabled:boolean;onChange:(date:string)=>void|string}>;
 const FIRST_BATCH:(PlanningToken|null)[]=[null];
 type Page=Extract<Awaited<ReturnType<V3Application['planningPage']>>,{status:'ok'}>;
@@ -47,27 +47,27 @@ function CreateEventDialog({day,busy,disabled,save,onClose,open,onExited,onPrese
  const [title,setTitle]=useState(''),[start,setStart]=useState(day),[end,setEnd]=useState(()=>shiftDay(day,1));
  const blocked=!open||disabled,valid=!!title.trim()&&!!start&&end>start;
  const close=()=>{if(open&&!busy&&(!title.trim()&&start===day&&end===shiftDay(day,1)||window.confirm('放弃尚未保存的事件？')))onClose()};
- return <SharedModal open={open} onExited={onExited} onPresented={onPresented} title="新建全天事件" className="v3-calendar-event-dialog form-layout-dialog" onClose={close}>
+ return <SharedDialog open={open} onExited={onExited} onPresented={onPresented} title="新建全天事件" className="v3-calendar-event-dialog form-layout-dialog" onClose={close}>
   <form className="v3-form" onSubmit={e=>{e.preventDefault();if(!blocked&&valid)save({title:title.trim(),start,end})}}>
    <div className="dialog-body"><label>标题<input aria-label="规划事件标题" value={title} onChange={e=>setTitle(e.target.value)} maxLength={1000} autoFocus disabled={!open||busy}/></label>
    <label>开始<input type="date" aria-label="规划事件开始" value={start} onChange={e=>setStart(e.target.value)} disabled={!open||busy}/></label>
    <label>结束（不含当天）<input type="date" aria-label="规划事件结束" value={end} onChange={e=>setEnd(e.target.value)} disabled={!open||busy}/></label>
    </div><div className="dialog-actions"><button type="button" className="secondary" disabled={!open||busy} onClick={close}>取消</button><button className="primary" disabled={blocked||!valid}>创建规划事件</button></div>
   </form>
- </SharedModal>;
+ </SharedDialog>;
 }
 function EditEventDialog({row,busy,disabled,stale,save,onClose,open,onExited,onPresented}:DialogPresentation&{row:CalendarRow;busy:boolean;disabled:boolean;stale:boolean;save:(title:string)=>void;onClose:()=>void}){
  const [title,setTitle]=useState(row.title);
  const blocked=!open||disabled||stale,valid=!!title.trim()&&title.trim()!==row.title;
  const close=()=>{if(open&&!busy&&(title===row.title||window.confirm('放弃尚未保存的事件编辑？')))onClose()};
- return <SharedModal open={open} onExited={onExited} onPresented={onPresented} title="编辑日历事件" className="v3-calendar-event-dialog form-layout-dialog" onClose={close}>
+ return <SharedDialog open={open} onExited={onExited} onPresented={onPresented} title="编辑日历事件" className="v3-calendar-event-dialog form-layout-dialog" onClose={close}>
   <form className="v3-form" onSubmit={e=>{e.preventDefault();if(!blocked&&valid)save(title.trim())}}>
    <div className="dialog-body"><label>事件标题<input aria-label="编辑事件标题" value={title} onChange={e=>setTitle(e.target.value)} maxLength={1000} disabled={!open||busy}/></label>
    <small>{temporalLabel(row.start)} → {temporalLabel(row.end)}</small>
    {open&&stale&&<p role="alert">事件已变化，请取消并重新选择；原草稿未覆盖。</p>}
    </div><div className="dialog-actions"><button type="button" className="secondary" disabled={!open||busy} onClick={()=>{if(open&&!busy)onClose()}}>取消</button><button type="submit" className="primary" disabled={blocked||!valid}>保存事件标题</button></div>
   </form>
- </SharedModal>;
+ </SharedDialog>;
 }
 export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirty,preferences}:{app:V3Application;mode:Exclude<PlanningMode,'timeline'>;version:Cursor;lists:ListRow[];busy:boolean;run:Run;onOpen:(id:EntityId)=>void;onDirty:(dirty:boolean)=>void;preferences:UiPreferences}){
  const compact=useCompactLayout(),[pane,setPane]=useState('timeline'),[plannerPrefs,setPlannerPrefs]=useState(()=>readPlannerPreferences(preferences)),[prefError,setPrefError]=useState(''),[hoursOpen,setHoursOpen]=useState(false);

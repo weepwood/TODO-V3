@@ -4,7 +4,7 @@ import type {ComponentType} from 'react';
 import {useFocusClock} from '../../../components/useFocusClock.js';
 import {AnimatedDetails} from '../../../components/AnimatedDetails.jsx';
 import {FocusQueueRows} from '../../workspaces/FocusQueueRows.jsx';
-import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
+import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Cursor,Command,EntityId,FocusRow} from '../../../core/v3/contracts.ts';
 import {focusActiveMs} from '../../../core/v3/contracts.ts';
@@ -13,7 +13,7 @@ import {readQueue,saveQueue,moveQueue,queueEligible,queueStartCommand,queueSessi
 import type {Queue} from './focus-queue.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import {readFocusCycle} from './focus-preferences.ts';
-const Details=AnimatedDetails as unknown as ComponentType<Record<string,unknown>>,Rows=FocusQueueRows as unknown as ComponentType<Record<string,unknown>>,Select=SmartSelect as unknown as ComponentType<Record<string,unknown>>,Option=SelectOption as unknown as ComponentType<Record<string,unknown>>;
+const Details=AnimatedDetails as unknown as ComponentType<Record<string,unknown>>,Rows=FocusQueueRows as unknown as ComponentType<Record<string,unknown>>,Select=V3Select,Option=V3Option;
 type Model=Awaited<ReturnType<V3Application['focusQueueModel']>>;
 const duration=(s:number)=>Math.floor(s/60)+' 分钟'+(s%60?' '+s%60+' 秒':'');
 function load(storage:UiPreferences,today:string){try{return {queue:readQueue(storage,today),error:''}}catch(e){return {queue:{date:today,items:[]} as Queue,error:String(e)}}}

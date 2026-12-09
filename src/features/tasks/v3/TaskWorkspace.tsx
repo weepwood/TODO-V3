@@ -29,7 +29,8 @@ import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {useEffect,useMemo,useRef,useState,Suspense} from 'react';
 import type {ComponentType,ButtonHTMLAttributes,ReactNode,FormEvent} from 'react';
 import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,Inbox,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,ChevronRight as BreadcrumbArrow,FileText,Layers,Flag,MoreHorizontal,Pencil,Sunrise,CalendarX,Copy,Folder,Tag,FolderInput,GripVertical,ListChecks,Link2,Paperclip,ListTree} from 'lucide-react';
-import {ActionButton,Empty,Menu,ContextMenu,InlineTitle,Modal} from '../../../ui.jsx';
+import {ActionButton,Empty,Menu,ContextMenu,InlineTitle} from '../../../ui.jsx';
+import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
 import {DetailSurface} from '../../../components/DetailSurface.jsx';
 import {DetailSection} from '../../../components/DetailSection.jsx';
@@ -182,6 +183,7 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
  const waiting=awaitView!==null&&BigInt(detail.viewVersion)<=BigInt(awaitView);
  const stale=!waiting&&taskEditFingerprint(task)!==taskEditFingerprint(base);
  const [planEdit,setPlanEdit]=useState<{task:TaskRow;version:Cursor}|null>(null);
+ const planPresence=useRetainedDialog(planEdit);
  const unsaved=dirty||!!item.trim()||extensionsDirty||notesExpanded||!!planEdit;
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
  const reset=(row:TaskRow)=>{setFailedDraft(null);setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
@@ -272,7 +274,7 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
     <OriginalDuration duration={timing.durationMinutes} locked={blocked} max={10080} onChange={durationMinutes=>setTiming(t=>({...t,durationMinutes}))}/>
    </PropertyGrid>
 
-   <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button></div>{planEdit&&<TaskPlanEditor app={app} task={planEdit.task} version={planEdit.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
+   <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button></div>{planPresence.value&&<TaskPlanEditor key={planPresence.session} open={planPresence.open} onExited={planPresence.onExited} onPresented={planPresence.onPresented} app={app} task={planPresence.value.task} version={planPresence.value.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
     <div className="editable-property"><span className="property-label">任务周期</span><div className="property-value">{!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}</div></div>
     <div className="editable-property"><span className="property-label">规划占位</span><div className="property-value">{task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段{task.plan?.locked?' · 已锁定':''}</div></div>
     <OriginalPoints points={Number(points)} locked={blocked} onChange={v=>setPoints(String(v))}/>

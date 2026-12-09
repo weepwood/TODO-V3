@@ -1,7 +1,8 @@
 import {readPlannerPreferences} from '../../../core/planner-preferences.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ReactNode,InputHTMLAttributes} from 'react';
-import {Modal,ActionButton} from '../../../ui.jsx';
+import {ActionButton} from '../../../ui.jsx';
+import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {CheckInput} from '../../../design-system/Controls.jsx';
 import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
 import {defaultWeek,readWeek} from '../../../core/v3/weekly-planning.ts';

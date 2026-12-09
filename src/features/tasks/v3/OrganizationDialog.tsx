@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useState} from 'react';
 import {PagedOrganizationWorkbench} from '../../../components/OrganizationWorkbench.jsx';
-import {Modal,ActionButton} from '../../../ui.jsx';
+import {ActionButton} from '../../../ui.jsx';
+import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {canonical} from '../../../core/v3/contracts.ts';
 import type {Cursor,EntityId,TaskRow} from '../../../core/v3/contracts.ts';
 import type {BrowseQuery} from '../../../core/v3/task-query.ts';

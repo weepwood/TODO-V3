@@ -168,6 +168,11 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await startFocus.waitFor();
  await focus.getByRole('button',{name:'周期设置',exact:true}).click();
  const cycleSettings=p.getByRole('dialog',{name:'专注周期设置',exact:true});
+ await cycleSettings.waitFor();
+ assert.equal(await cycleSettings.locator(':scope>.dialog-body').count(),1);
+ assert.equal(await cycleSettings.locator(':scope>.dialog-actions').count(),1);
+ assert.equal(await cycleSettings.evaluate(el=>getComputedStyle(el.querySelector('.dialog-body')).overflowY),'auto');
+
  await cycleSettings.getByRole('button',{name:'完成',exact:true}).click();await cycleSettings.waitFor({state:'hidden'});
 
  console.log('V3_SHARED_FOCUS_HABIT_CONTROLS_OK',engine.name(),viewport.width);

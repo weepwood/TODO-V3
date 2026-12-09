@@ -1,0 +1,83 @@
+/* Capture, selection, task shell and navigation composition. */
+/* Inline capture preview is a quiet second line of the existing input. */
+.v3-shell .v3-capture-preview{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:0 4px 10px;margin-top:-6px;min-width:0;font-size:var(--font-caption);color:var(--muted)}
+.v3-shell .v3-capture-preview-main{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.v3-shell .v3-capture-preview-title{color:var(--text);overflow-wrap:anywhere;min-width:0;max-width:100%}
+.v3-shell .v3-capture-chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.v3-shell .v3-capture-chips>span{display:inline-flex;align-items:center;gap:4px;border-radius:var(--radius-small);background:var(--active);color:var(--accent-text);padding:3px 6px;max-width:100%}
+.v3-shell .v3-capture-preview>.text-link{flex:none;white-space:nowrap}
+@media(max-width:860px),(pointer:coarse){.v3-shell .v3-capture-preview{align-items:center}.v3-shell .v3-capture-preview>.text-link{min-height:44px}}
+
+/* Selection bar stays available during page scrolling; counts include hidden
+   selections explicitly. No floating layer intercepts list row gestures. */
+.v3-shell .v3-bulk-bar[data-has-selection=true]{position:sticky;top:0;z-index:3;box-shadow:0 2px 8px color-mix(in srgb,var(--text) 5%,transparent);border-radius:var(--radius-control);gap:6px}
+.v3-shell .v3-bulk-bar[data-has-selection=true]>[role=status]{font-variant-numeric:tabular-nums;font-size:var(--font-caption);color:var(--accent-text)}
+@media(max-width:860px){.v3-shell .v3-bulk-bar[data-has-selection=true]{position:static}.v3-shell .v3-bulk-bar[data-has-selection=true]>[role=status]{flex-basis:100%;order:-1}}
+
+
+/* V3 workspace composition: restrained navigation, one content heading,
+   contextual controls, and persistent but low-emphasis status. */
+.v3-shell .sidebar .brand{padding:4px 8px 12px}
+.v3-shell .sidebar .brand small{display:none}
+.v3-shell .sidebar .section-label{padding-top:10px;padding-bottom:3px}
+.v3-shell .sidebar .nav-row{min-height:31px}
+.v3-shell .sidebar .sidebar-section-heading .icon-button{opacity:.65}
+.v3-shell .sidebar .sidebar-section-heading:hover .icon-button,.v3-shell .sidebar .sidebar-section-heading:focus-within .icon-button{opacity:1}
+.v3-shell .v3-catalog-pages:empty{display:none}
+.v3-shell .v3-host-tools:not(:has(>a)){display:contents}
+.v3-shell .task-content[data-workspace-module=tasks]{padding-top:18px}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:0;padding:0;margin:0 0 16px;min-width:0}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading .workspace-title{min-width:0}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:4px}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.v3-shell .v3-view-tool[data-active=true]{background:var(--active);color:var(--accent-text)}
+.v3-shell .task-capture-toolbar{margin-bottom:12px;gap:0}
+.v3-shell .task-capture-toolbar .quick-add{box-shadow:none;border:1px solid var(--line);background:var(--surface-subtle);border-radius:var(--radius-control)}
+.v3-shell .task-capture-toolbar .quick-add:focus-within{border-color:var(--accent);background:var(--bg)}
+.v3-shell .task-capture-toolbar .quick-add button{font-size:12px;min-width:max-content}
+.v3-shell .v3-page-hint{margin:4px 0 8px;font-size:11px}
+.v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin:12px 0 3px;padding:0 2px}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--radius-small);min-height:40px}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:6px}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--font-body)}
+.v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
+.v3-shell .v3-statusbar>span:first-child{flex:none}
+.v3-shell .v3-status-notice{margin-inline-start:auto;min-width:0;overflow-wrap:anywhere}
+.v3-shell .toolbar .v3-sync-label{font-size:11px;color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 72px;width:72px;min-width:0}
+.v3-shell .detail-content[data-inspector=true] .detail-mode-summary{display:none}
+@media(max-width:860px){
+ .v3-shell .task-content[data-workspace-module=tasks]{padding-top:10px}
+ .v3-shell .task-content[data-workspace-module=tasks]>.heading{gap:8px;margin-bottom:12px}
+ .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{gap:0;flex-wrap:nowrap}
+ .v3-shell .task-content[data-workspace-module=tasks] .task-row{min-height:44px}
+ .v3-shell .toolbar .v3-sync-label{max-width:64px}
+ .v3-shell .workspace>.v3-statusbar{padding:3px 8px}
+ .v3-shell .v3-bulk-bar:not([data-has-selection=true]){min-height:44px}
+}
+
+
+/* V2 hid semantic headings in favor of breadcrumbs. V3 has only one
+   visible content heading, including in compact mode. */
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]{position:relative;inset:auto;width:auto;height:auto;clip-path:none;overflow:visible;margin:0 0 var(--v3-heading-gap)}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .workspace-title{position:static;width:auto;height:auto;margin:0;padding:0;overflow:visible;clip-path:none;white-space:normal;flex:1}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] h1{position:static;width:auto;height:auto;margin:0;padding:0;clip-path:none;overflow:visible;white-space:normal;font-size:var(--v3-heading-size);line-height:1.25;letter-spacing:-.025em}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .view-toolbar{margin:0 0 0 auto;justify-content:flex-end;flex:none}
+.v3-shell .sidebar .sidebar-sections{gap:3px}
+.v3-shell .sidebar .sidebar-section-heading{padding:2px 4px;min-height:30px}
+.v3-shell .sidebar .sidebar-sort-section:has(>.shared-disclosure[data-open=false])>.sidebar-section-heading{padding-block:0;min-height:28px}
+.v3-shell .sidebar .sidebar-section-toggle{min-height:26px;padding-block:4px}
+.v3-shell .detail-content[data-inspector=true] .detail-section-card[data-density=title]{padding-block:6px}
+.v3-shell .v3-inspector .detail-header>span{margin-inline-end:auto}
+.v3-shell .v3-inspector .detail-header{gap:4px}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .v3-form{padding:0}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .sidebar .sidebar-section-toggle{min-height:44px}
+ .v3-shell .sidebar .sidebar-section-heading{padding-block:0}
+ .v3-shell .detail-content[data-inspector=true] .detail-section-card[data-density=title]{padding-block:8px}
+}
+@container work-area (max-width:420px){
+ .v3-shell .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true] .view-toolbar{flex-wrap:wrap;max-width:48%}
+}
+/* Creation is a primary sidebar affordance, not a hover-only action. */
+.v3-shell .sidebar .section-label.sidebar-section-heading>.icon-button[aria-label="新建分类"]{opacity:1}

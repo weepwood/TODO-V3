@@ -1,0 +1,54 @@
+/* Analytics, review and metrics. */
+/* V3 analytical workspaces: separate intent, keep controls and data stable. */
+.v3-shell .v3-analysis-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap);min-width:0}
+.v3-shell .v3-analysis-heading h1{margin:0;font-size:var(--v3-heading-size);font-weight:650;line-height:1.25;letter-spacing:-.025em}
+.v3-shell .v3-analysis-heading p{font-size:12px;color:var(--muted);margin:5px 0 0}
+.v3-shell .v3-analysis-notes{color:var(--muted);font-size:12px;min-width:0}
+.v3-shell .v3-analysis-notes summary{cursor:pointer;line-height:1.7}
+.v3-shell .v3-analysis-heading>.v3-analysis-notes{max-width:min(65%,540px);text-align:start}
+.v3-shell .v3-analysis-status{font-size:12px;color:var(--muted);margin:0 0 8px}
+.v3-shell .v3-analysis-status[role=alert]{color:var(--danger)}
+.v3-shell .v3-statistics-workspace .stats-toolbar{border:0;margin:0;padding:0;gap:8px}
+.v3-shell .v3-statistics-workspace .stats-jump{display:flex;flex-wrap:wrap;gap:4px}
+.v3-shell .v3-statistics-workspace .v3-analysis-tabs{display:flex;width:max-content;max-width:100%;--segment-surface:var(--surface-subtle);--segment-item-padding:14px;margin:var(--space-1) 0 var(--space-3)}
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>[data-analysis-section]:not([data-analysis-section=overview]),
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>.points-dashboard,
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=activity]>[data-analysis-section]:not([data-analysis-section=activity]),
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=activity]>:is(.stats-overview-metrics,.points-dashboard),
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=points]>[data-analysis-section],
+.v3-shell .v3-statistics-workspace .stats[data-analysis-panel=points]>.stats-overview-metrics{display:none!important}
+.v3-shell .v3-statistics-workspace .stats-section-title{margin:0;font-size:15px}
+.v3-shell .v3-statistics-workspace .stat-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
+/* Metric values keep their full precision, with units visually subordinate.
+   Override legacy stat-grid geometry only for the actual shared card variants. */
+.v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards{gap:var(--space-2);margin-block:0 var(--space-3)}
+.v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div{display:grid;align-content:start;gap:var(--space-1);min-width:0;padding:var(--space-3);background:var(--surface-subtle);border:1px solid transparent;border-radius:var(--radius-surface)}
+.v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{min-width:0;margin:0;font-size:var(--font-metric);font-weight:650;overflow-wrap:anywhere}
+@media(max-width:860px){.v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div{padding:var(--space-2)}.v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{font-size:20px}}
+:root[data-font=large] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{font-size:calc(var(--font-metric) + 2px)}
+:root[data-font=small] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{font-size:calc(var(--font-metric) - 2px)}
+@media(max-width:860px){:root[data-font=large] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{font-size:22px}:root[data-font=small] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{font-size:18px}}
+
+.v3-shell .v3-statistics-workspace .efficiency-overview .insight-metrics>div{background:transparent;border:0;padding:8px 4px}
+.v3-shell .v3-statistics-workspace .v3-forecast-disclosure{border:var(--surface-border);border-radius:var(--radius-surface);padding:12px 14px;margin-bottom:12px}
+.v3-shell .v3-forecast-disclosure>summary{font-weight:600;font-size:var(--font-body);cursor:pointer}
+.v3-shell .v3-forecast-disclosure>.duration-forecast{border:0;padding:14px 0 0;margin:0}
+.v3-shell .workspace-surface.task-review-dialog>.v3-analysis-heading{margin-bottom:0}
+.v3-shell .workspace-surface.task-review-dialog .report-page-tools{padding:0}
+.v3-shell .workspace-surface.task-review-dialog .snapshot-switch .smart-select-trigger{flex:0 1 340px}
+.v3-shell .workspace-surface.task-review-dialog .v3-review-notes{margin-bottom:10px}
+.v3-shell .workspace-surface.task-review-dialog .closeout-section>summary{font-weight:600;cursor:pointer;line-height:1.5}
+.v3-shell .workspace-surface.task-review-dialog .closeout-section[open]>summary{margin-bottom:8px}
+.v3-shell .workspace-surface.task-review-dialog .review-section{border:var(--surface-border);background:transparent;box-shadow:none}
+.v3-shell .workspace-surface.task-review-dialog .review-task-row{border-radius:var(--radius-small)}
+@container work-area (min-width:920px){
+ .v3-shell .v3-statistics-workspace .stats>.v3-forecast-disclosure{grid-column:1/-1;margin:0}
+ .v3-shell .v3-statistics-workspace .stats>.v3-analysis-tabs{margin:0}
+}
+@media(max-width:860px){
+ .v3-shell .v3-statistics-workspace .stats-toolbar{display:flex;flex-wrap:wrap}
+ .v3-shell .v3-statistics-workspace .stats-jump{width:auto}
+ .v3-shell .v3-statistics-workspace .v3-analysis-tabs{width:100%;margin-top:8px;--segment-item-padding:6px}
+ .v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;min-height:44px}
+ .v3-shell .workspace-surface.task-review-dialog .snapshot-switch .smart-select-trigger{flex:1 1 150px}
+}

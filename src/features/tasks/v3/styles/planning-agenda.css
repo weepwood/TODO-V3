@@ -1,0 +1,19 @@
+/* Shared agenda and timeline layout. */
+/* Shared planner/calendar frame: bounded agenda, flexible content width. */
+.v3-shell .v3-agenda-content{display:grid;gap:var(--space-2);min-width:0}
+.v3-shell .calendar-agenda .workspace-segment,.v3-shell .v3-agenda-content .workspace-segment{width:100%;min-width:0}
+.v3-shell .v3-agenda-content .workspace-segment button{flex:1;min-width:0;white-space:normal;padding-inline:4px}
+.v3-shell .v3-agenda-content .agenda-title,.v3-shell .calendar-agenda .agenda-title{min-width:0;overflow-wrap:anywhere}
+.v3-shell .v3-agenda-content .agenda-title>span:last-child,.v3-shell .calendar-agenda .agenda-title>span:last-child{min-width:0;overflow-wrap:anywhere}
+.v3-shell .v3-agenda-pages,.v3-shell .v3-timeline-tools{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.v3-shell .v3-timeline-list{display:grid;gap:4px;margin-block:var(--space-2)}
+.v3-shell .v3-timeline-list .text-link{min-width:0;overflow-wrap:anywhere;text-align:left}
+.v3-shell .planner .planner-overview{grid-template-columns:repeat(3,minmax(0,1fr))}
+.v3-shell .planner .planner-grid>.timeline{min-width:0}
+.v3-shell .planner .v3-calendar-grid.single{margin-top:var(--space-3)}
+
+/* Agenda placement uses the original compact drag handle and manual fallback. */
+.v3-shell .v3-agenda-drag{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;min-height:var(--control-height);padding:0;color:var(--muted);cursor:grab;touch-action:none}
+.v3-shell .v3-agenda-drag:active{cursor:grabbing}
+.v3-shell .v3-agenda-drag:disabled{cursor:default;opacity:.45}
+@media(pointer:coarse){.v3-shell .calendar-agenda .v3-agenda-drag{width:44px;min-height:44px}}

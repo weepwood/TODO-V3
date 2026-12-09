@@ -1,0 +1,34 @@
+/* Navigation indicators and pointer-safe actions. */
+/* Shared navigation feedback. Sidebar retains its quiet row surface; only
+   the narrow selection marker moves. Native button feedback is the fallback. */
+.v3-shell:not(.compact-mobile) .rail,
+.v3-shell:not(.compact-mobile) .sidebar{position:relative;isolation:isolate}
+.v3-shell .navigation-indicator{position:absolute;top:0;left:0;pointer-events:none;visibility:hidden}
+.v3-shell [data-navigation-ready=true]>.navigation-indicator{visibility:visible}
+.v3-shell .navigation-indicator-rail{background:var(--active);border-radius:var(--radius-control);z-index:0}
+.v3-shell .rail[data-navigation-ready=true]>button{position:relative;z-index:1}
+.v3-shell .rail[data-navigation-ready=true]>button.active{background:transparent;box-shadow:none}
+.v3-shell .navigation-indicator-sidebar{background:var(--accent);border-radius:10px;z-index:3}
+.v3-shell .sidebar[data-navigation-ready=true] .nav-row[data-view-key].active::before{opacity:0}
+@media(prefers-reduced-motion:no-preference){
+ .v3-shell [data-navigation-ready=true]>.navigation-indicator{transition:transform var(--motion-selection) var(--motion-ease),width var(--motion-selection) var(--motion-ease),height var(--motion-selection) var(--motion-ease)}
+}
+@media(forced-colors:active){
+ .v3-shell .navigation-indicator{background:Highlight;forced-color-adjust:none}
+ .v3-shell .rail[data-navigation-ready=true]>button.active{color:HighlightText}
+}
+
+/* Invisible row actions must not steal pointer input. Keep the reserved
+   trailing slot and keyboard focus path; touch layouts always show actions. */
+@media(hover:hover) and (pointer:fine){
+ .v3-shell:not(.compact-mobile) .sidebar .sidebar-row>.sidebar-row-actions{pointer-events:none}
+ .v3-shell:not(.compact-mobile) .sidebar .sidebar-row:is(:hover,:focus-within,:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:auto}
+}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .sidebar .sidebar-row>.sidebar-row-actions{pointer-events:auto}
+}
+@media(max-width:860px){
+ .v3-shell.compact-mobile .toolbar .icon-button{min-width:44px;min-height:44px}
+ .v3-shell.compact-mobile .task-content .task-row .task-body{min-height:44px}
+ .v3-shell.compact-mobile .sidebar .brand .icon-button{min-width:44px;min-height:44px}
+}

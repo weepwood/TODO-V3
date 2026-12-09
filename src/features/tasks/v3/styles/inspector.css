@@ -1,0 +1,37 @@
+/* Task inspector, schedule properties and portal reminder rows. */
+/* One save status, not a separate form submission for every property. */
+.v3-shell .v3-inspector .detail-mode-bar{flex-wrap:wrap;gap:var(--space-1)}
+.v3-shell .v3-edit-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2);flex:1;min-width:0;font-size:var(--font-caption);color:var(--muted)}
+.v3-shell .v3-edit-status-actions{display:flex;align-items:center;gap:var(--space-2);margin-inline-start:auto}
+.v3-shell .v3-edit-status .text-link{font-size:inherit;white-space:nowrap}
+
+
+/* Inspector schedule and group fields keep the shared property geometry. */
+.v3-shell .v3-detail-group-field{display:grid;gap:var(--space-1);min-width:0;margin-top:var(--space-2)}
+.v3-shell .v3-detail-group-field .v3-actions{gap:6px;align-items:center}
+.v3-shell .v3-schedule-read-error{grid-column:1/-1;overflow-wrap:anywhere;margin:0}
+.v3-reminder-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;min-width:0}
+.v3-reminder-row>.datetime-trigger{min-width:0;width:100%}
+.v3-reminder-row>.datetime-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v3-reminder-row>span{min-width:0;overflow-wrap:anywhere;font-size:var(--font-caption)}
+/* Content-first inspector. The quick controls are the original editors,
+   rendered once; no duplicate popovers or independent draft state. */
+.v3-shell .detail-content[data-inspector=true] .v3-detail-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;padding:6px 0 10px;margin-bottom:8px;border-bottom:1px solid var(--line);min-width:0}
+.v3-shell .v3-detail-quick .editable-property{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0;padding:0}
+.v3-shell .v3-detail-quick .property-label{font-size:var(--font-caption);color:var(--muted)}
+.v3-shell .v3-detail-quick .property-value{min-width:0;display:flex;align-items:center}
+.v3-shell .v3-detail-quick :is(.smart-select-trigger,.date-trigger){width:100%;min-width:0;max-width:100%;border:0;background:transparent;padding-inline:4px}
+.v3-shell .v3-detail-quick .property-readonly{overflow-wrap:anywhere;min-width:0}
+.v3-shell .v3-detail-quick .v3-quick-list{grid-column:1/-1;grid-template-columns:64px minmax(0,1fr);align-items:center}
+.v3-shell .detail-content[data-inspector=true] .detail-section-stack{gap:0}
+.v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){border:0;border-radius:0;background:transparent;box-shadow:none;padding:10px 0}
+.v3-shell .detail-content[data-inspector=true] .detail-section-card+.detail-section-card:not([data-dragging=true]){border-top:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-notes{margin-top:0}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-subhead{justify-content:flex-end;margin-bottom:0}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{border-color:transparent;background:transparent;min-height:64px}
+.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{border-color:var(--accent);background:var(--detail-input-bg)}
+.v3-shell .detail-content[data-inspector=true] .detail-folded-summary{padding-inline:0}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .detail-content[data-inspector=true] .v3-detail-quick :is(.smart-select-trigger,.date-trigger){min-height:44px}
+ .v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){padding-block:8px}
+}

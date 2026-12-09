@@ -39,3 +39,48 @@ test('workbench heading, quick capture and inspector base rules have named owner
   }
  }
 });
+
+
+test('V3 stylesheet manifest preserves a single ordered entry point and named feature owners',()=>{
+ const dir='features/tasks/v3/',entry=read(dir+'task-workspace.css');
+ const names=[...entry.matchAll(/@import "\.\/styles\/([^"]+)";/g)].map(m=>m[1]);
+ assert.deepEqual(names,['foundation.css','inspector.css','task-shell.css','life-workspaces.css','planning.css','analysis.css','settings-workflows.css','template-cards.css','navigation-motion.css','secondary-workspaces.css','workspace-controls.css','planning-agenda.css']);
+ assert.deepEqual([...names].sort(),readdirSync(new URL(dir+'styles/',src)).filter(f=>f.endsWith('.css')).sort());
+ const sheets=Object.fromEntries(names.map(name=>[name,read(dir+'styles/'+name)]));
+ const all=Object.values(sheets).join('\n');
+ for(const s of Object.values(sheets))assert.doesNotMatch(s,/@import|@keyframes ui-pop-(?:in|out)|animation:\s*ui-pop-(?:in|out)/);
+ const exclusive=[
+  ['inspector.css','.v3-reminder-row{'],
+  ['planning.css','.v3-calendar-surface{'],
+  ['planning-agenda.css','.v3-agenda-drag{'],
+  ['navigation-motion.css','.navigation-indicator{'],
+  ['secondary-workspaces.css','.v3-workspace-state{'],
+  ['life-workspaces.css','.v3-habit-toolbar{']
+ ];
+ for(const [owner,selector] of exclusive)for(const [name,css] of Object.entries(sheets))assert.equal(css.includes(selector),name===owner,name+' / '+selector);
+ assert.equal(all.split('.v3-shell .planner .planner-overview{').length-1,1);
+ assert.equal(all.split('.v3-shell .v3-planning .calendar-productivity-controls>.v3-calendar-layer-options{').length-1,1);
+ assert.match(sheets['planning.css'],/calendar-productivity-controls>\.v3-calendar-layer-options\{grid-column:1\/-1;grid-row:auto\}/);
+});
+
+test('raw form rules explicitly exclude shared compound control interiors',()=>{
+ const guard=':is(.date-control,.time-control,.number-control,.shared-search) input';
+ for(const f of ['design-system/overlays.css','features/tasks/v3/styles/foundation.css']){
+  const css=read(f);
+  assert.ok(css.includes(guard),f);
+ }
+ const v3=read('features/tasks/v3/styles/foundation.css');
+ assert.doesNotMatch(v3,/\.v3-form input:not\(\[type=checkbox\]\),/);
+ const overlay=read('design-system/overlays.css');
+ assert.match(overlay,/\[data-dialog-layout=structured\]/);
+});
+
+test('V3 feature dialogs use the typed facade and no private modal casts',()=>{
+ const dir='features/tasks/v3/',files=readdirSync(new URL(dir,src)).filter(f=>f.endsWith('.tsx'));
+ for(const file of files){
+  const source=read(dir+file);
+  assert.doesNotMatch(source,/import\s*\{[^}]*\bModal\b[^}]*\}\s*from ['"]\.\.\/\.\.\/\.\.\/ui\.jsx['"]/);
+  assert.doesNotMatch(source,/Modal as unknown as ComponentType/);
+ }
+ assert.match(read('components/TypedDialog.ts'),/SharedDialog=Modal as unknown as ComponentType<DialogProps>/);
+});

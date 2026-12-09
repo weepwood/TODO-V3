@@ -1,0 +1,131 @@
+/* Planning and FullCalendar surfaces. */
+/* Planning surfaces: one title, one date/filter toolbar, content-first grids. */
+.v3-shell .v3-planning-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap)}
+.v3-shell .v3-planning-heading h1{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
+.v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+.v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px;min-width:0}
+.v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-width:0}
+.v3-shell .v3-planning-date-nav>.date-control{flex:0 1 auto}
+.v3-shell .v3-planning-state{min-height:20px;font-size:11px;color:var(--muted);line-height:20px;margin-inline-start:auto}
+.v3-shell .v3-planning-read-error{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--danger);font-size:12px}
+.v3-shell .v3-planning .calendar-productivity-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
+.v3-shell .v3-calendar-layer-options{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:var(--space-1);border-radius:var(--radius-control);background:var(--surface-subtle)}
+.v3-shell .v3-planning .board-status-toolbar{gap:6px;align-items:center}
+.v3-shell .v3-planning .board-grid .board-column{border:var(--surface-border);border-radius:var(--radius-surface);background:var(--surface-subtle);box-shadow:none;padding:var(--space-2)}
+.v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{border-color:var(--accent);background:var(--active)}
+.v3-shell .v3-planning .board-grid .board-task-card{box-shadow:none;border-radius:var(--radius-control)}
+.v3-shell .v3-planning .board-grid .board-task-card .smart-select-trigger{font-size:var(--control-font)}
+.v3-shell .v3-planning .board-grid .board-column h3{margin-bottom:10px}
+@media(max-width:860px){
+ .v3-shell .v3-planning-date-nav>.icon-button{min-width:var(--control-touch-height)}
+ .v3-shell .v3-planning-toolbar{gap:6px}
+ .v3-shell .v3-planning .board-grid .board-column{padding:8px}
+}
+
+@media(max-width:860px){
+ .v3-shell .v3-planning-toolbar>.v3-planning-state{margin-inline-start:0;flex-basis:100%}
+ .v3-shell [data-workspace-module=board] .v3-planning-state:empty,.v3-shell [data-workspace-module=matrix] .v3-planning-state:empty{display:none}
+ .v3-shell .v3-planning .calendar-productivity-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .v3-shell .v3-planning .calendar-productivity-controls>.v3-calendar-layer-options{grid-column:1/-1;grid-row:auto}
+ .v3-shell .v3-planning .calendar-productivity-controls>.secondary,.v3-shell .v3-planning .calendar-productivity-controls>.calendar-display-settings{min-width:0;width:100%}
+}
+
+/* FullCalendar 7: semantic table + our own hook classes, not v6 or
+   generated fc-classic-* classes. Only the V3 calendar opts in.
+   Keep overflow visible so drag mirrors, resize handles and popovers
+   are not clipped by the rounded grid frame. */
+.v3-shell .v3-calendar-surface{
+ --fc-classic-border:var(--quiet-separator);
+ --fc-classic-strong-border:var(--line);
+ --fc-classic-today:color-mix(in srgb,var(--active) 55%,var(--bg));
+ --fc-classic-highlight:var(--active);
+ --fc-classic-now:var(--accent);
+ min-width:0;
+ position:relative;
+}
+/* FullCalendar paints its scroll surfaces above the table border. Draw the
+   frame once above those surfaces without clipping interaction overlays. */
+.v3-shell .v3-calendar-surface::after{
+ content:"";
+ position:absolute;
+ inset:0;
+ border:var(--control-border);
+ border-radius:var(--radius-surface);
+ pointer-events:none;
+ z-index:2;
+}
+.v3-shell .v3-calendar-surface [role=table]{
+ border:1px solid transparent;
+ border-radius:var(--radius-surface);
+ background:var(--bg);
+}
+.v3-shell .v3-calendar-surface .v3-calendar-header{
+ background:var(--surface-subtle);
+ color:var(--muted);
+ font-size:var(--font-caption);
+ font-weight:600;
+ padding-block:4px;
+}
+.v3-shell .v3-calendar-surface .v3-calendar-header:first-child{border-start-start-radius:calc(var(--radius-surface) - 1px)}
+.v3-shell .v3-calendar-surface .v3-calendar-header:last-child{border-start-end-radius:calc(var(--radius-surface) - 1px)}
+.v3-shell .v3-calendar-surface .v3-calendar-day.todo-selected-day{
+ background-color:color-mix(in srgb,var(--active) 75%,var(--bg));
+ border-radius:var(--radius-small);
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent);
+}
+.v3-shell .v3-calendar-surface .v3-calendar-header.todo-selected-day{
+ background:var(--active);
+ color:var(--accent-text);
+ box-shadow:none;
+}
+.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:first-child{border-end-start-radius:calc(var(--radius-surface) - 1px)}
+.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:last-child{border-end-end-radius:calc(var(--radius-surface) - 1px)}
+:is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event{
+ border-radius:var(--radius-small);
+ border-color:color-mix(in srgb,var(--block-color,var(--accent)) 26%,transparent);
+ padding-inline:4px;
+ min-width:0;
+}
+:is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event:hover{
+ background:color-mix(in srgb,var(--block-color,var(--accent)) 25%,var(--bg));
+}
+:is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event:focus-visible,
+.v3-shell .v3-calendar-surface .v3-calendar-more:focus-visible{
+ outline:2px solid var(--accent);
+ outline-offset:-2px;
+}
+.v3-shell .v3-calendar-surface .v3-calendar-more{
+ border-radius:var(--radius-small);
+ padding-inline:4px;
+ color:var(--muted);
+ font-size:var(--font-caption);
+}
+.v3-shell .v3-calendar-surface .v3-calendar-more:hover{background:var(--hover);color:var(--text)}
+.calendar-event-popover.v3-calendar-popover{
+ border:var(--control-border);
+ border-radius:var(--popup-radius);
+ background:var(--bg);
+ box-shadow:var(--shadow);
+}
+.v3-shell .calendar-productivity-controls>.calendar-display-trigger,
+.v3-shell .calendar-productivity-controls>button{
+ border-radius:var(--radius-control);
+}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .v3-calendar-surface .v3-calendar-header{padding-block:3px}
+ :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event{padding-inline:2px}
+ .v3-shell .calendar-productivity-controls>.calendar-display-trigger{justify-content:center;min-height:var(--control-touch-height)}
+}
+@media(forced-colors:active){
+ .v3-shell .v3-calendar-surface .todo-selected-day{outline:1px solid Highlight;outline-offset:-1px}
+}
+
+/* FullCalendar's sticky weekday row uses the scrollport's padding edge.
+   Keep the initial page spacing inside the scrolling content instead. */
+.v3-shell .task-content[data-workspace-module=calendar],
+.v3-shell.compact-mobile .task-content[data-workspace-module=calendar]{padding-block-start:0}
+.v3-shell .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:28px}
+@media(max-width:860px){
+ .v3-shell.compact-mobile .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:14px}
+}

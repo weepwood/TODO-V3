@@ -559,6 +559,26 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
     await panel.locator('.focus-card .shared-segment').getByText('连续番茄周期',{exact:true}).click();
     await panel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
     const dialog=bindPage.getByRole('dialog',{name:'绑定习惯并开始专注',exact:true});
+    // Cancellation must keep the actual dialog until exit, not remove or
+    // clone the surface. Retained controls must never submit.
+    await dialog.waitFor();
+    await bindPage.emulateMedia({reducedMotion:'no-preference'});
+    await bindPage.addStyleTag({content:'.dialog[data-dialog-layout=structured][data-state=closed]{animation-duration:450ms!important}'});
+    await dialog.getByRole('textbox',{name:'搜索绑定习惯',exact:true}).fill('Retained search');
+    const beforeCancel=(await bindPage.evaluate(()=>window.fixture.app.syncState())).pendingCount;
+    await dialog.getByRole('button',{name:'取消',exact:true}).click();
+    const exiting=bindPage.locator('.dialog[data-dialog-layout=structured][data-state=closed]');
+    await exiting.waitFor({state:'attached'});
+    assert.equal(await exiting.evaluate(e=>e.inert),true);
+    assert.equal(await exiting.locator('input[aria-label="搜索绑定习惯"]').inputValue(),'Retained search');
+    assert.equal(await exiting.locator('.dialog-actions .primary').isDisabled(),true);
+    await exiting.waitFor({state:'detached'});
+    assert.equal((await bindPage.evaluate(()=>window.fixture.app.syncState())).pendingCount,beforeCancel);
+    await panel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
+    assert.equal(await dialog.getByRole('textbox',{name:'搜索绑定习惯',exact:true}).inputValue(),'');
+    assert.equal(await dialog.locator('.dialog-body').count(),1);
+    assert.equal(await dialog.locator(':scope>.dialog-actions').count(),1);
+
     await dialog.getByRole('combobox',{name:'选择绑定习惯',exact:true}).click();await bindPage.getByRole('option',{name:'Cycle minutes fixture',exact:true}).click();
     await dialog.getByRole('button',{name:'确认绑定并开始',exact:true}).click();
     await waitForState(bindPage,async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return !!p.running?.cycle&&!!p.running.habitBinding});

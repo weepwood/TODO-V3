@@ -1,5 +1,6 @@
 import {Filter,Plus,MoreHorizontal} from 'lucide-react';
-import {Modal,Menu} from '../../../ui.jsx';
+import {Menu} from '../../../ui.jsx';
+import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';

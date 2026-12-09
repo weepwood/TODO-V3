@@ -36,3 +36,28 @@
 显式使用 form-layout-dialog 的原生表单，标题与底部操作保持可见，只有 dialog-body 滚动。字段间距 12px、标签间距 4px、操作间距 8px，移动端触控高度至少 44px，窄屏底部按钮等宽。保留原生 form 提交、业务校验和草稿保护；避免为了固定底部而拆开提交边界。页面不得重复定义通用字段和弹窗几何。
 
 结构化预览弹窗与原生表单共用标题、滚动正文及固定操作区的布局规则，不共享提交机制。智能时间安排和工作周预览通过 planning-preview-fields 管理字段组留白，保留独立的查询取消、禁用和提交逻辑。
+
+### V3 样式所有权与加载顺序（R1）
+
+V3 唯一入口是 `src/features/tasks/v3/task-workspace.css`，内部按明确级联顺序导入 `styles/`。不要在各懒加载业务组件中再次导入这些工作区样式，避免加载顺序随导航改变。共享控件边框、复合输入内部几何、浮层进退场和结构化弹窗骨架仍由 design-system 的 controls.css / overlays.css 与 ui.jsx 负责，V3 只处理业务布局和必要的上下文约束。
+
+| 文件 | 所有权 |
+|---|---|
+| foundation.css | 工作区表单、筛选、分页及基础布局 |
+| inspector.css | 详情属性与提醒浮层 |
+| task-shell.css | 快速录入、选区、任务列表与框架 |
+| life-workspaces.css | 专注与习惯 |
+| planning.css | 规划导航、日历网格与 FullCalendar 接合 |
+| analysis.css | 指标、统计、回顾 |
+| settings-workflows.css | 设置、目标、自动化 |
+| template-cards.css | 模板与业务卡片 |
+| navigation-motion.css | 导航指示器与行操作命中 |
+| secondary-workspaces.css | 次级工作台、状态反馈与重复实例 |
+| workspace-controls.css | 工作区操作对齐及菜单 portal |
+| planning-agenda.css | 待安排任务栏、时间轴列表、拖放入口 |
+
+拆分保留非重复规则的原顺序，避免用重新排序制造新的级联回归。跨领域历史规则保留在原有顺序区段，后续只有确认 computed style 等价后才进一步迁移。不要使用空白覆盖或重复选择器修正同一属性。原生输入的布局规则排除 date-control、time-control、number-control、shared-search 的内部 input，复合控件内部边框与尺寸只能由公共控件管理。
+
+### 类型化弹窗入口
+
+V3 功能组件统一使用 `src/components/TypedDialog.ts` 的 SharedDialog（底层仍是 ui.jsx 的 Modal）。原生提交表单继续使用 form-layout-dialog；没有外层原生提交 form 的长内容弹窗使用显式 layout="structured"，让标题、滚动正文、末尾 dialog-actions 由共享布局处理。旧 professional-form-dialog 兼容入口保留。不得再以 Record<string,unknown> 为各弹窗私自声明一份类型。逻辑关闭时终止请求与提交能力，useRetainedDialog 保留必要视觉快照至 Radix 退出，不保留可操作业务草稿；页面或权威业务状态变化导致宿主本身卸载的路径还需专门验证。

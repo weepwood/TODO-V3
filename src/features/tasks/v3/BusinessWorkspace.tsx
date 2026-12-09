@@ -1,3 +1,4 @@
+import {useRetainedDialog} from './useRetainedDialog.ts';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
@@ -20,9 +21,8 @@ import {HabitLifecycleActions} from '../../../components/HabitLifecycle.jsx';
 import {HabitMonthGrid} from '../../../components/HabitMonthGrid.jsx';
 import {useFocusClock} from '../../../components/useFocusClock.js';
 import {TemplateCreate} from '../../../components/TemplateCreate.jsx';
-import {Modal} from '../../../ui.jsx';
+import {SharedDialog} from '../../../components/TypedDialog.ts';
 import {DraftNumberField} from '../../../design-system/Controls.jsx';
-import {SmartSelect,SelectOption} from '../../../components/SmartSelect.jsx';
 import {shiftDay} from '../../../core/v3/planning.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
 import {groupFocusRecords} from '../../../core/workspace-visual.js';
@@ -92,10 +92,10 @@ function CreateForm({kind,data,day,disabled,execute,onClose,busy=false,open=true
   {kind==='habit'&&mode==='quantity'&&<label>单位<input aria-label="习惯单位" maxLength={32} value={unit} onChange={e=>setUnit(e.target.value)}/></label>}
   {kind==='template'&&<><TemplateContentFields tags={data.templateTags} selected={templateTags} onTags={setTemplateTags} text={templateChecks} onText={setTemplateChecks} disabled={disabled}/><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><label>分钟<input aria-label="模板时长" type="number" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label><label>积分<input aria-label="模板积分" type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label></>}
  </Form>;
- return onClose?<SharedModal open={open} onExited={onExited} onPresented={onPresented} title={kind==='template'?'新建任务模板':kind==='series'?'新建重复规则':kind==='reward'?'新建奖励':'新建习惯'} onClose={close} className={'form-layout-dialog '+(kind==='template'||kind==='series'||kind==='reward'?'v3-template-create-dialog':'v3-habit-create-dialog')}>{form}</SharedModal>:form;
+ return onClose?<SharedDialog open={open} onExited={onExited} onPresented={onPresented} title={kind==='template'?'新建任务模板':kind==='series'?'新建重复规则':kind==='reward'?'新建奖励':'新建习惯'} onClose={close} className={'form-layout-dialog '+(kind==='template'||kind==='series'||kind==='reward'?'v3-template-create-dialog':'v3-habit-create-dialog')}>{form}</SharedDialog>:form;
 }
 type Execute=(fn:()=>Command,done?:()=>void)=>void;
-const SharedSelect=SmartSelect as unknown as ComponentType<Record<string,unknown>>,SharedOption=SelectOption as unknown as ComponentType<Record<string,unknown>>;
+const SharedSelect=V3Select,SharedOption=V3Option;
 const SharedHabit=HabitCard as unknown as ComponentType<Record<string,unknown>>;
 const SharedDay=HabitDayButton as unknown as ComponentType<Record<string,unknown>>;
 const SharedQuantity=HabitQuantityProgress as unknown as ComponentType<Record<string,unknown>>;
@@ -120,7 +120,7 @@ function HabitCapture({disabled,execute,onDirty}:{disabled:boolean;execute:Execu
 const SharedFocus=FocusCard as unknown as ComponentType<Record<string,unknown>>;
 const SharedHistory=FocusHistory as unknown as ComponentType<Record<string,unknown>>;
 const SharedMetrics=WorkspaceMetrics as unknown as ComponentType<Record<string,unknown>>;
-const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
+
 const checkinCommand=(row:HabitRow,checkin:CheckinRow|undefined,day:string,amount:number):Command=>checkin?{type:'habit.correct',id:checkin.id,baseRevision:checkin.revision,amount}:{type:'habit.checkin',id:newEntityId(),habitId:row.id,day,amount,habitRevision:row.revision};
 const recordTarget=(row:HabitRow,c:CheckinRow|undefined,day=c?.day??localDay())=>habitRecordTarget(row,day,c);
 const achieved=(row:HabitRow,c:CheckinRow|undefined)=>(c?.amount??0)>=recordTarget(row,c);
@@ -136,11 +136,11 @@ function HabitMonth({app,row,day,version,disabled,execute,onDay,navigationLocked
  },[app,open,row.id,month,version]);
  const ready=!!result&&result.viewVersion===version&&result.month===month&&result.habit.revision===row.revision,records=ready?result.records:[],byDay=new Map(records.map(r=>[r.day,r])),today=localDay();
  return <><button type="button" className="text-link" onClick={()=>{setMonth(day.slice(0,7));setOpen(true)}}>月度记录</button>
- <SharedModal open={open} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'}>
+ <SharedDialog open={open} onClose={()=>setOpen(false)} title={row.name+' · 月度记录'}>
  <div className="quantity-month-nav"><button type="button" className="icon-button" aria-label="上一月" disabled={month<='1900-01'} onClick={()=>setMonth(m=>monthShift(m,-1))}><ChevronLeft size={18}/></button><strong>{month}</strong><button type="button" className="icon-button" aria-label="下一月" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(m=>monthShift(m,1))}><ChevronRight size={18}/></button></div>
  {error?<p role="alert">{error}</p>:!ready?<p role="status">正在读取月度记录…</p>:<><SharedMonth month={month} state={(d:string)=>{const c=byDay.get(d),done=achieved(row,c);return {disabled:disabled||d>today||!habitCanRecord(row,d)&&!c||row.mode==='quantity'&&navigationLocked&&d!==day,label:d+(habitRest(row,d)?' 休息日':'')+(habitStatus(row,d)==='active'?'':' '+habitLabels[habitStatus(row,d)])+(row.mode==='binary'?(done?' 已打卡':' 未打卡'):' '+(c?.amount??0)+' '+row.unit),pressed:row.mode==='binary'?done:day===d,level:done?'done':(c?.amount??0)>0?'partial':'empty'}}} onDay={(d:string)=>{if(disabled||!ready||d>today||row.mode==='quantity'&&navigationLocked&&d!==day)return;const c=byDay.get(d);if(!habitCanRecord(row,d)&&!c)return;if(row.mode==='binary')execute(()=>checkinCommand(row,c,d,achieved(row,c)?0:1));else{onDay(d);setOpen(false)}}}/>
  <p className="muted small">本月达标 {records.filter(c=>achieved(row,c)).length} 天。{row.mode==='quantity'?'点击日期，返回对应日期的数量编辑。':'点击日期补记或取消。'} 有目标快照的记录保留首次记录目标；旧记录缺少快照时按当前目标估算。</p></>}
- </SharedModal></>;
+ </SharedDialog></>;
 }
 function HabitRecord({app,row,day,version,checkin,week,disabled,execute,onDay,onDirty,navigationLocked}:{app:V3Application;row:HabitRow;day:string;version:Cursor;checkin:CheckinRow|undefined;week:CheckinRow[];disabled:boolean;execute:Execute;onDay:(date:string)=>void;onDirty:(id:string,dirty:boolean)=>void;navigationLocked:boolean}){
  const byDay=new Map(week.map(c=>[c.day,c])),days=Array.from({length:7},(_,i)=>shiftDay(day,i-6)).filter(civilDay),activeDays=days.filter(d=>habitStatus(row,d)==='active'&&!habitRest(row,d)),done=week.filter(c=>activeDays.includes(c.day)&&achieved(row,c)).length,today=localDay(),status=habitStatus(row);
@@ -205,7 +205,7 @@ function TemplateActions({row,day,lists,tags,disabled,execute,onDirty}:{row:Temp
  {base&&<Form label="保存模板周期" disabled={disabled||stale||!valid} submit={()=>{if(!base||stale||!valid)return;execute(()=>({type:'template.edit',id:base.id,baseRevision:base.revision,name:draft.name.trim(),listId:draft.listId,title:draft.title.trim(),notes:draft.notes,priority:draft.priority,durationMinutes:draft.durationMinutes,points:draft.points,archived:base.archived,periodDays:periodInputValue(length),content:emptyContent(contentFrom(editTags,editChecks))?null:contentFrom(editTags,editChecks)}),()=>setBase(null))}}>
  {stale&&<p role="alert">模板已变化，请取消后重新编辑。</p>}<label>模板名称<input aria-label="编辑模板名称" maxLength={200} value={draft.name} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,name:e.target.value}))}/></label>
  <label>任务标题<input aria-label="编辑模板任务标题" maxLength={1000} value={draft.title} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,title:e.target.value}))}/></label>
- <label>目标清单<SharedSelect aria-label="编辑模板目标清单" disabled={disabled||stale} value={draft.listId} onValueChange={(v:EntityId)=>setDraft(d=>({...d,listId:v}))}>{listOptions.map(l=><SharedOption key={l.id} value={l.id}>{l.name}</SharedOption>)}</SharedSelect></label>
+ <label>目标清单<SharedSelect aria-label="编辑模板目标清单" disabled={disabled||stale} value={draft.listId} onValueChange={v=>{const selected=listOptions.find(l=>l.id===v);if(selected)setDraft(d=>({...d,listId:selected.id}))}}>{listOptions.map(l=><SharedOption key={l.id} value={l.id}>{l.name}</SharedOption>)}</SharedSelect></label>
  <label>备注<textarea aria-label="编辑模板备注" maxLength={100000} value={draft.notes} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,notes:e.target.value}))}/></label>
  <label>优先级<SharedSelect aria-label="编辑模板优先级" value={String(draft.priority)} disabled={disabled||stale} onValueChange={(v:string)=>setDraft(d=>({...d,priority:priorityFromInput(v)}))}>{[0,1,2,3].map(n=><SharedOption key={n} value={String(n)}>{['无','低','中','高'][n]}</SharedOption>)}</SharedSelect></label>
  <label>预计时长（分钟）<input aria-label="编辑模板预计时长" type="number" min={1} max={10080} value={Number.isNaN(draft.durationMinutes)?'':draft.durationMinutes} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,durationMinutes:e.target.valueAsNumber}))}/></label>
@@ -216,6 +216,7 @@ function TemplateActions({row,day,lists,tags,disabled,execute,onDirty}:{row:Temp
 export function HabitActions({row,checkin,day,disabled,execute,onDirty,quiet=false}:{row:HabitRow;checkin:CheckinRow|undefined;day:string;disabled:boolean;execute:Execute;onDirty:(id:string,dirty:boolean)=>void;quiet?:boolean}){
  const [amount,setAmount]=useState(String(checkin?.amount??0)),[delta,setDelta]=useState('');
  const [logDraft,setLogDraft]=useState<{revision:CheckinRow['revision'];identity:string;value:string;entry:CheckinRow['revision']}|null>(null);
+ const logPresence=useRetainedDialog(logDraft),shownLog=logPresence.value;
  const manual=checkin?.journal?habitManualEntries(checkin.journal):new Map<string,number>();
 
  const [base,setBase]=useState(()=>({day,value:String(checkin?.amount??0),identity:canonical(checkin??null)}));
@@ -241,11 +242,11 @@ export function HabitActions({row,checkin,day,disabled,execute,onDirty,quiet=fal
    return <div key={e.revision} className="record-row"><span><strong>{e.kind==='manual'?'手动记录':e.kind==='focus'?'专注贡献':e.kind==='adjust'?'单笔更正':'总量修正'}</strong><small>版本 {e.revision} · {e.delta>0?'+':''}{e.delta} {row.unit}{e.kind==='adjust'?' · 原记录 '+e.source:e.kind==='focus'?' · 专注 '+e.source:''}</small>{current!==undefined&&<small>当前单笔数量：{current} {row.unit}{current===0?'（已删除）':''}</small>}</span>{e.kind==='manual'&&<><button type="button" className="text-link" disabled={!available} onClick={()=>setLogDraft({revision:checkin.revision,identity,entry:e.revision,value:String(current)})}>修改单笔</button><button type="button" className="text-link" disabled={!available} onClick={()=>{if(window.confirm('删除此笔记录？将保留更正历史并更新每日总量。'))adjust(0)}}>删除单笔</button></>}</div>
   })}
   </details>}
-  {logDraft&&checkin&&<SharedModal open title={row.name+' · 修改单笔记录'} onClose={()=>setLogDraft(null)}>
-   <p>更正会保留原始流水并原子更新当日总量。</p>{logDraft.identity!==identity&&<p role="alert">记录已变化，请取消后重新打开。</p>}
-   <label>新数量<input aria-label="单笔新数量" type="number" min={1} max={1000000000} value={logDraft.value} onChange={e=>setLogDraft({...logDraft,value:e.target.value})}/></label>
-   <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setLogDraft(null)}>取消</button><button type="button" className="primary" disabled={disabled||logDraft.identity!==identity||!/^\d+$/.test(logDraft.value)||Number(logDraft.value)<1||Number(logDraft.value)>1000000000} onClick={()=>execute(()=>({type:'habit.logAdjust',id:checkin.id,baseRevision:logDraft.revision,entryRevision:logDraft.entry,amount:Number(logDraft.value)}),()=>setLogDraft(null))}>保存单笔</button></div>
-  </SharedModal>}
+  {shownLog&&checkin&&<SharedDialog key={logPresence.session} open={logPresence.open} onExited={logPresence.onExited} onPresented={logPresence.onPresented} layout="structured" title={row.name+' · 修改单笔记录'} onClose={()=>setLogDraft(null)}>
+   <p>更正会保留原始流水并原子更新当日总量。</p>{shownLog.identity!==identity&&<p role="alert">记录已变化，请取消后重新打开。</p>}
+   <label>新数量<input aria-label="单笔新数量" type="number" min={1} max={1000000000} disabled={!logPresence.open} value={shownLog.value} onChange={e=>setLogDraft({...shownLog,value:e.target.value})}/></label>
+   <div className="dialog-actions"><button type="button" className="secondary" onClick={()=>setLogDraft(null)}>取消</button><button type="button" className="primary" disabled={!logPresence.open||disabled||shownLog.identity!==identity||!/^\d+$/.test(shownLog.value)||Number(shownLog.value)<1||Number(shownLog.value)>1000000000} onClick={()=>{if(!logDraft)return;execute(()=>({type:'habit.logAdjust',id:checkin.id,baseRevision:shownLog.revision,entryRevision:shownLog.entry,amount:Number(shownLog.value)}),()=>setLogDraft(null))}}>保存单笔</button></div>
+  </SharedDialog>}
   {quiet?<details className="v3-habit-correction"><summary>更正当日总量{amount!==base.value?' · 有草稿':''}</summary>{correction}</details>:correction}
 
  </>}</>;
@@ -276,7 +277,7 @@ function FocusControls({app,version,onDirty,data,taskId:initialTaskId,disabled,e
  const toolbar=<div className="view-toolbar focus-settings workspace-actions"><span className="muted">连续周期 · {config.rounds} 轮 × {config.focusMinutes} 分钟</span><button type="button" className="secondary compact" disabled={settingsOpen} onClick={()=>{setSettingsDefault(config.focusMinutes);setSettingsOpen(true)}}>周期设置</button></div>;
  const [settingsDefault,setSettingsDefault]=useState(config.focusMinutes);
  const closeSettings=()=>{setSettingsOpen(false);if(!running&&minutes===String(settingsDefault))setMinutes(String(readFocusCycle(preferences).focusMinutes))};
- const dialog=settings.present&&<SharedModal open={settingsOpen} title="专注周期设置" onClose={closeSettings} onExited={settings.onExited} onPresented={settings.onPresented} className="form-layout-dialog"><FocusCyclePreferences storage={preferences}/><div className="dialog-actions"><button type="button" className="primary" onClick={closeSettings}>完成</button></div></SharedModal>;
+ const dialog=settings.present&&<SharedDialog open={settingsOpen} title="专注周期设置" onClose={closeSettings} onExited={settings.onExited} onPresented={settings.onPresented} layout="structured"><FocusCyclePreferences storage={preferences}/><div className="dialog-actions"><button type="button" className="primary" onClick={closeSettings}>完成</button></div></SharedDialog>;
  return <OriginalFocus source={{heading,notice,toolbar,card:card.props,queue:<FocusQueueWorkspace app={app} storage={preferences} version={version} today={data.day} running={running} device={data.deviceId} disabled={disabled} execute={execute} onDirty={onDirty}/>,history:<><FocusSessionHistory app={app} version={version} today={data.day} storage={preferences} disabled={disabled||!!running} execute={execute} onDirty={onDirty}/><FocusRecords data={data}/></>,footer,settings:dialog}}/>;
 }
 function FocusRecords({data}:{data:Page}){
