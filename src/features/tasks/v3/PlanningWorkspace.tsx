@@ -23,6 +23,7 @@ import {newEntityId,temporalLabel} from './task-intents.ts';
 import {browseQuery} from './TaskOrganization.tsx';
 import type {Run} from './TaskOrganization.tsx';
 
+import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
 import {planningNames} from './workspace-metadata.ts';
 const SharedModal=Modal as unknown as ComponentType<Record<string,unknown>>;
@@ -64,6 +65,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  const [editEvent,setEditEvent]=useState<CalendarRow|null>(null),[createEvent,setCreateEvent]=useState<{day:string}|null>(null);
  const createView=useRetainedDialog(createEvent),editView=useRetainedDialog(editEvent);
  const [weekly,setWeekly]=useState(false),[smartPlan,setSmartPlan]=useState(false),[habitDirty,setHabitDirty]=useState(false);
+ const weeklyPresence=useDialogPresence(weekly,{requireMount:true}),smartPresence=useDialogPresence(smartPlan,{requireMount:true});
  const weeklyLoad=useMemo(()=>(q:WeeklyQuery,v:string,now:number,signal:AbortSignal)=>app.weeklyPlanning(q,v as Cursor,now,signal),[app]);
  const dirty=habitDirty||weekly||smartPlan||!!editEvent||!!createEvent;
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty,onDirty]);
@@ -119,8 +121,8 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
    {['day','week'].includes(mode)&&<div className="v3-planning-tools"><button className="secondary compact" disabled={locked||dirty} onClick={()=>setWeekly(true)}>工作周与多日重排</button><button className="secondary compact" disabled={locked||dirty} onClick={()=>setSmartPlan(true)}>智能时间安排</button></div>}
    {data&&<div className="v3-planning-state" role="status">{error?'读取失败':changing&&pending?'正在切换 · 显示上次结果':pending?'正在更新':mode==='board'||mode==='matrix'?'':shown.timeZone+' · 清单筛选仅影响任务'}</div>}
   </div>
-  {smartPlan&&<SmartPlanningDialog app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
-  {weekly&&<WeeklyPlanner storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
+  {smartPresence.present&&<SmartPlanningDialog key={smartPresence.session} open={smartPlan} onExited={smartPresence.onExited} onPresented={smartPresence.onPresented} app={app} preferences={preferences} date={anchor} zone={timeZone} listId={listId} version={version} busy={busy||loading} run={run} onClose={()=>setSmartPlan(false)}/>}
+  {weeklyPresence.present&&<WeeklyPlanner key={weeklyPresence.session} open={weekly} onExited={weeklyPresence.onExited} onPresented={weeklyPresence.onPresented} storage={preferences} data={undefined} date={anchor} update={undefined} onClose={()=>setWeekly(false)} v3={{version:busy?undefined:version,busy,zone:timeZone,load:weeklyLoad,apply:(q:WeeklyQuery,moves:Move[],v:string)=>run(()=>app.executeWeeklyReflow(q,moves,v as Cursor))}}/>}
   {error&&<p role="alert" className="v3-planning-read-error">{error}{data?' · 保留上次读取结果，暂不可编辑':''}<button className="secondary compact" onClick={()=>{epoch.current++;setError('');setLoading(true);setTokens(FIRST_BATCH);retryRead(v=>v+1)}}>重新读取</button></p>}
   {!data&&!error&&<p role="status">正在读取规划…</p>}
 

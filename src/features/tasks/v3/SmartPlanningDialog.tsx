@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ReactNode,InputHTMLAttributes} from 'react';
 import {Modal,ActionButton} from '../../../ui.jsx';
 import {CheckInput} from '../../../design-system/Controls.jsx';
@@ -9,31 +9,35 @@ import type {Cursor,EntityId} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {Run} from './TaskOrganization.tsx';
+import type {DialogPresentation} from './useRetainedDialog.ts';
 const Option=SelectOption as ComponentType<{value:string;children:ReactNode}>;
 const Select=SmartSelect as ComponentType<{value:string;onValueChange:(v:string)=>void;children:ReactNode;disabled?:boolean;'aria-label'?:string}>;
 const Checkbox=CheckInput as ComponentType<InputHTMLAttributes<HTMLInputElement>>;
-export function SmartPlanningDialog({app,preferences,date,zone,listId,version,busy,run,onClose}:{app:V3Application;preferences:UiPreferences;date:string;zone:string;listId:EntityId|null;version:Cursor;busy:boolean;run:Run;onClose:()=>void}){
+export function SmartPlanningDialog({app,preferences,date,zone,listId,version,busy,run,onClose,open,onExited,onPresented}:DialogPresentation&{app:V3Application;preferences:UiPreferences;date:string;zone:string;listId:EntityId|null;version:Cursor;busy:boolean;run:Run;onClose:()=>void}){
  const [saved]=useState(()=>{try{return {week:readWeek(preferences)??defaultWeek(),error:''}}catch(e){return {week:defaultWeek(),error:String(e)}}});
  const [days,setDays]=useState<1|3|7>(1),[split,setSplit]=useState(true),[reserve,setReserve]=useState(10),[backlog,setBacklog]=useState(true),[ignore,setIgnore]=useState(false);
  const [retry,setRetry]=useState(0),[result,setResult]=useState<{key:string;model:SmartModel|null;error:string}|null>(null),[excluded,setExcluded]=useState<EntityId[]>([]),[saving,setSaving]=useState(false);
  const query=useMemo<SmartQuery>(()=>({date,zone,days,week:ignore?Array.from({length:7},(_,day)=>({day,enabled:true,start:'09:00',end:'18:00'})):saved.week,split,reserve,includeBacklog:backlog,listId}),[date,zone,days,saved,ignore,split,reserve,backlog,listId]);
- const key=JSON.stringify([query,version,retry]),current=result?.key===key?result:null,model=current?.model;
+ const key=JSON.stringify([query,version,retry]),liveResult=result?.key===key?result:null;
+ const exitResult=useRef(liveResult);if(open)exitResult.current=liveResult;
+ const current=open?liveResult:exitResult.current,model=current?.model;
  useEffect(()=>{
+  if(!open)return;
   setExcluded([]);
   if(saved.error&&!ignore)return;
   const abort=new AbortController();
   app.smartPlanning(query,version,Date.now(),abort.signal).then(model=>{if(!abort.signal.aborted)setResult({key,model,error:''})}).catch(e=>{if(!abort.signal.aborted)setResult({key,model:null,error:String(e?.message??e)})});
   return()=>abort.abort();
- },[app,key,query,version,saved.error,ignore]);
+ },[app,key,query,version,saved.error,ignore,open]);
  const selected=model?.placements.filter(p=>!excluded.includes(p.id)).map(p=>p.id)??[];
- const disabled=busy||saving||!model||!!model.blocked;
+ const disabled=!open||busy||saving||!model||!!model.blocked;
  const apply=async()=>{
   if(disabled||!model||!selected.length)return;
   setSaving(true);
   try{if(await run(()=>app.executeSmartPlanning(model.query,model.placements,selected,model.viewVersion)))onClose();else setRetry(n=>n+1)}finally{setSaving(false)}
  };
- return <Modal open title="智能时间安排" description="按截止期限、优先级安排未定时任务，避开完整本机日程。只安排选定清单的候选，但容量包含所有清单。剩余专注按已完成会话扣减；不自动移动锁定、重复或有关联的任务。未拉取的远端变化不在此预览中。" className="professional-form-dialog" onClose={()=>{if(!saving)onClose()}} onExited={undefined} onCloseAutoFocus={undefined} onPresented={undefined}>
-  <fieldset disabled={saving} style={{border:0,margin:0,padding:0,minWidth:0}}>
+ return <Modal open={open} title="智能时间安排" description="按截止期限、优先级安排未定时任务，避开完整本机日程。只安排选定清单的候选，但容量包含所有清单。剩余专注按已完成会话扣减；不自动移动锁定、重复或有关联的任务。未拉取的远端变化不在此预览中。" className="professional-form-dialog" onClose={()=>{if(open&&!saving&&!busy)onClose()}} onExited={onExited} onCloseAutoFocus={undefined} onPresented={onPresented}>
+  <fieldset disabled={!open||saving||busy} style={{border:0,margin:0,padding:0,minWidth:0}}>
    <div className="workspace-actions">
     <Select aria-label="安排范围" value={String(days)} onValueChange={(v:string)=>setDays(Number(v) as 1|3|7)}>{[1,3,7].map(n=><Option key={n} value={String(n)}>{n} 日</Option>)}</Select>
     <Select aria-label="规划预留余量" value={String(reserve)} onValueChange={(v:string)=>setReserve(Number(v))}>{[0,10,20,30,40,50].map(n=><Option key={n} value={String(n)}>预留 {n}% 空闲时间</Option>)}</Select>
@@ -51,6 +55,6 @@ export function SmartPlanningDialog({app,preferences,date,zone,listId,version,bu
    {!!model?.skippedCount&&<p className="muted small">未安排 {model.skippedCount} 项{model.skippedCount>50?'（显示前50项）':''}。</p>}
    {model?.skipped.map(r=><div key={r.id} className="record-row"><span>{r.title}</span><small>{r.reason}</small></div>)}
   </fieldset>
-  <div className="dialog-actions"><ActionButton disabled={saving||busy} onClick={()=>setRetry(n=>n+1)} icon={undefined}>重新预览</ActionButton><ActionButton variant="primary" disabled={disabled||!selected.length} onClick={()=>void apply()} icon={undefined}>应用安排</ActionButton></div>
+  <div className="dialog-actions"><ActionButton disabled={!open||saving||busy} onClick={()=>setRetry(n=>n+1)} icon={undefined}>重新预览</ActionButton><ActionButton variant="primary" disabled={disabled||!selected.length} onClick={()=>void apply()} icon={undefined}>应用安排</ActionButton></div>
  </Modal>;
 }
