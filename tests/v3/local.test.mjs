@@ -16,6 +16,18 @@ const task={kind:'task',id:id(2),workspaceId:w,listId:id(1),revision:'1',section
 const initial={workspaceId:w,cursor:'0',rows:[list,task]};
 const ack=(request,cursor,entityRevision)=>({workspaceId:w,deviceId:d,generation:'1',operationId:request.operationId,status:'accepted',cursor,reason:null,entityRevision});
 const use=async fn=>{const store=sqliteFixture();try{const repo=createV3Repository(store,scope);await repo.bootstrap(initial);await fn(repo,store)}finally{store.destroy()}};
+test('form integer validation and command conversion share strict bounds and syntax',async()=>{
+ const {integerFeedback,formInteger}=await import('../../src/core/v3/form-validation.ts');
+ for(const [value,min,max] of [['1',1,99999],['99999',1,99999],['-99999',-99999,99999],['0',-99999,99999],['0001',1,3660]]){
+  assert.equal(integerFeedback(value,min,max),'');assert.equal(formInteger(value,min,max),Number(value));
+ }
+ for(const value of ['', ' ', '1.0','1e3','+1','NaN','Infinity','9007199254740993','0','100000','-1']){
+  const error=integerFeedback(value,1,99999);assert.ok(error,value);assert.throws(()=>formInteger(value,1,99999),e=>e.message===error);
+ }
+ assert.equal(integerFeedback('',1,3660,true),'');
+ assert.ok(integerFeedback('3661',1,3660,true));
+ assert.ok(integerFeedback(' ',1,3660,true));
+});
 test('shared projection maintains identical flat and candidate images and rolls back every index with its caller',async()=>{
  const store=sqliteFixture(),namespace=canonical([w,d,'1']),candidate=id(99);
  const readImage=async tx=>[...await tx.scan('view:'),...await tx.scan('view-'),...await tx.scan('wallet:')];

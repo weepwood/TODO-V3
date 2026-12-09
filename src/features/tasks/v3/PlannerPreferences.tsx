@@ -1,4 +1,4 @@
-import {SharedTimeControl as Time} from '../../../components/TypedControls.ts';
+import {SharedTimeControl as Time,SharedFeedbackField as Feedback} from '../../../components/TypedControls.ts';
 import {useState} from 'react';
 import {SharedDialog} from '../../../components/TypedDialog.ts';
 import {readPlannerPreferences,writePlannerPreferences,validWorkHours,readWorkHours,saveWorkHours,deleteWorkHours} from '../../../core/planner-preferences.js';
@@ -21,8 +21,7 @@ export function PlannerHoursDialog({open,onExited,onPresented,storage,value,day,
  return <SharedDialog open={open} onExited={onExited} onPresented={onPresented} title="工作时段与模板" className="professional-form-dialog" onClose={close}>
   <fieldset disabled={!open} className="planning-preview-fields">
    <p className="muted small">用于时间轴显示范围及智能安排的单日备选时段。已保存工作周优先；不会修改现有任务或事件。</p>
-   <div className="workspace-actions"><label>工作开始<Time label="工作开始时间" value={hours.start} required disabled={!open} onChange={v=>setHours(h=>({...h,start:v}))}/></label><label>工作结束<Time label="工作结束时间" value={hours.end} required disabled={!open} onChange={v=>setHours(h=>({...h,end:v}))}/></label></div>
-   {!valid&&<p role="alert">工作结束时间须晚于开始时间。</p>}
+   <div className="planner-hours-fields"><Feedback layout="stable" label="工作开始" required><Time label="工作开始时间" value={hours.start} required disabled={!open} onChange={v=>setHours(h=>({...h,start:v}))}/></Feedback><Feedback layout="stable" label="工作结束" required error={!valid?'须晚于开始时间':undefined}><Time label="工作结束时间" value={hours.end} required disabled={!open} onChange={v=>setHours(h=>({...h,end:v}))}/></Feedback></div>
    <button type="button" className="secondary compact" onClick={useWeek}>使用当日工作周时段</button>
    <h3>工作时段模板</h3>
    <div className="workspace-actions"><input aria-label="时段模板名称" maxLength={40} placeholder="模板名称" value={name} onChange={e=>setName(e.target.value)}/><button type="button" className="secondary" disabled={!valid||!name.trim()} onClick={()=>{try{setPresets(saveWorkHours(storage,name,hours.start,hours.end));setName('');setMessage('模板已保存')}catch(e){setMessage(String(e))}}}>保存当前时段为模板</button></div>

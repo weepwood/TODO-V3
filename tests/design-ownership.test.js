@@ -130,3 +130,17 @@ test('raw form rules do not style file, range, or hidden inputs as text fields',
   assert.match(read(f),/\[type=hidden\],\[type=range\],\[type=file\]/,f);
  }
 });
+
+
+test('stable field feedback has a persistent in-flow header and accessible description',()=>{
+ const component=read('design-system/FieldFeedback.jsx'),css=read('design-system/controls.css');
+ assert.match(component,/layout==='stable'/);
+ assert.match(component,/className="field-stable-head"/);
+ assert.match(component,/className="field-stable-message" aria-live=/);
+ assert.match(component,/htmlFor=\{controlId\}/);
+ assert.match(component,/'aria-describedby'/);
+ assert.match(css,/\.field-stable-head\{[^}]*min-height:calc\(var\(--font-caption\)\*3\)/);
+ assert.doesNotMatch(css,/\.field-stable(?:-head|-message)?\{[^}]*position:absolute/);
+ assert.doesNotMatch(css,/\.field-stable-message[^{}]*\{[^}]*text-overflow:ellipsis/);
+ assert.match(read('features/tasks/v3/BusinessWorkspace.tsx'),/numericError\|\|!name.trim\(\)/);
+});

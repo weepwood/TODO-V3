@@ -81,6 +81,21 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const hours=p.getByRole('dialog',{name:'工作时段与模板',exact:true});
  await hours.getByRole('textbox',{name:'工作开始时间',exact:true}).fill('08:30');
  await hours.getByRole('textbox',{name:'工作结束时间',exact:true}).fill('17:30');
+ // The error uses the reserved header slot instead of moving the controls.
+ const hoursField=hours.locator('.field-stable').filter({has:hours.locator('input[aria-label="工作结束时间"]')});
+ const endTime=hours.getByRole('textbox',{name:'工作结束时间',exact:true});
+ const fieldGeometry=el=>{const r=el.getBoundingClientRect(),input=el.querySelector('input').getBoundingClientRect();return {height:r.height,inputTop:input.top-r.top}};
+ const endBefore=await hoursField.evaluate(fieldGeometry);
+ await endTime.fill('07:30');
+ assert.equal(await endTime.getAttribute('aria-invalid'),'true');
+ const endDescription=await endTime.getAttribute('aria-describedby');
+ assert.ok(endDescription);
+ assert.equal(await hoursField.locator('.field-stable-message .field-feedback').getAttribute('id'),endDescription);
+ assert.equal(await hours.getByRole('button',{name:'保存工作时段',exact:true}).isDisabled(),true);
+ const endAfter=await hoursField.evaluate(fieldGeometry);
+ assert.ok(Math.abs(endBefore.height-endAfter.height)<1&&Math.abs(endBefore.inputTop-endAfter.inputTop)<1);
+ await endTime.fill('17:30');assert.equal(await endTime.getAttribute('aria-invalid'),null);
+
  await hours.getByRole('textbox',{name:'时段模板名称',exact:true}).fill('Fixture hours');
  await hours.getByRole('button',{name:'保存当前时段为模板',exact:true}).click();
  await hours.getByRole('button',{name:'应用 Fixture hours',exact:true}).waitFor();
@@ -192,7 +207,19 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const rule=series.getByRole('article').filter({hasText:'Fixture repeat'});await rule.waitFor();await geometry('series');await rule.getByRole('button',{name:'生成实例 Fixture repeat',exact:true}).click();
  await p.waitForFunction(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');return JSON.stringify(await app.listTasks(list.id)).includes('Fixture repeat')});
  await rule.getByRole('button',{name:'编辑规则 Fixture repeat',exact:true}).click();await rule.getByLabel('编辑规则标题').fill('Changed repeat');await rule.getByRole('button',{name:'保存重复规则',exact:true}).click();await series.getByRole('button',{name:'编辑规则 Changed repeat',exact:true}).waitFor();
- await open('业务模块','奖励');const reward=p.getByRole('region',{name:'奖励',exact:true});await reward.getByRole('button',{name:'新建奖励',exact:true}).click();const rewardForm=p.getByRole('dialog',{name:'新建奖励',exact:true});await rewardForm.getByLabel('业务名称').fill('Fixture reward');await rewardForm.getByLabel('业务数量').fill('10');await rewardForm.getByRole('button',{name:'创建奖励',exact:true}).click();await rewardForm.waitFor({state:'hidden'});await reward.getByRole('button',{name:'兑换 Fixture reward',exact:true}).waitFor();await geometry('reward');
+ await open('业务模块','奖励');const reward=p.getByRole('region',{name:'奖励',exact:true});await reward.getByRole('button',{name:'新建奖励',exact:true}).click();const rewardForm=p.getByRole('dialog',{name:'新建奖励',exact:true});await rewardForm.getByLabel('业务名称').fill('Fixture reward');const rewardAmount=rewardForm.getByLabel('业务数量');
+ const rewardField=rewardForm.locator('.field-stable').filter({has:rewardAmount});
+ const rewardBefore=await rewardField.evaluate(fieldGeometry);
+ const beforeInvalidReward=await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount);
+ await rewardAmount.fill('100000');
+ assert.equal(await rewardAmount.getAttribute('aria-invalid'),'true');
+ assert.equal(await rewardForm.getByRole('button',{name:'创建奖励',exact:true}).isDisabled(),true);
+ assert.equal(await rewardField.locator('.field-stable-message .field-feedback').innerText(),'请输入 1 至 99999 的整数');
+ const rewardAfter=await rewardField.evaluate(fieldGeometry);
+ assert.ok(Math.abs(rewardBefore.height-rewardAfter.height)<1&&Math.abs(rewardBefore.inputTop-rewardAfter.inputTop)<1);
+ assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),beforeInvalidReward);
+ await rewardAmount.fill('10');assert.equal(await rewardAmount.getAttribute('aria-invalid'),null);
+ await rewardForm.getByRole('button',{name:'创建奖励',exact:true}).click();await rewardForm.waitFor({state:'hidden'});await reward.getByRole('button',{name:'兑换 Fixture reward',exact:true}).waitFor();await geometry('reward');
  await open('历史记录','回收站');await p.getByRole('heading',{name:'回收站为空',exact:true}).waitFor();await geometry('trash');
  // Use a synthetic existing task, never production data, to exercise the
  // unchanged delete/restore contract and the new populated-state hint.

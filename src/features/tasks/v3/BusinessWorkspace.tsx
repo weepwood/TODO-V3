@@ -1,4 +1,5 @@
-import {SharedDateControl as HabitDate,SharedDraftNumber as SharedNumber} from '../../../components/TypedControls.ts';
+import {integerFeedback,formInteger as int} from '../../../core/v3/form-validation.ts';
+import {SharedDateControl as HabitDate,SharedDraftNumber as SharedNumber,SharedFeedbackField as Feedback} from '../../../components/TypedControls.ts';
 import {useRetainedDialog} from './useRetainedDialog.ts';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';
@@ -29,7 +30,7 @@ import type {ReactNode} from 'react';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,ListRow,Priority,FocusRow,HabitStatus,TemplateRow,TemplateContent,CatalogRow,TemplateInstance} from '../../../core/v3/contracts.ts';
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
-import {canonical,validPeriodDays,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord,habitRest,habitRhythmAt,habitRecordTarget,habitManualEntries,HABIT_JOURNAL_LIMIT} from '../../../core/v3/contracts.ts';
+import {canonical,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord,habitRest,habitRhythmAt,habitRecordTarget,habitManualEntries,HABIT_JOURNAL_LIMIT} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
 import {RecurrenceControls,changeFrequency,frequencyNames} from './RecurrenceControls.tsx';
 import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
@@ -40,10 +41,6 @@ import {moduleNames,localDay,type ModuleKind} from './workspace-metadata.ts';
 type BusinessKind=Exclude<ModuleKind,'stats'>;
 type Page=Awaited<ReturnType<V3Application['modulePage']>>;
 
-const int=(v:string,min:number,max:number)=>{
- if(!/^-?[0-9]+$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)<min||Number(v)>max)throw Error('请输入 '+min+' 至 '+max+' 的整数');
- return Number(v);
-};
 function Form({children,submit,disabled,label,className="",onCancel,cancelDisabled=false}:{children:ReactNode;submit:()=>void;disabled:boolean;label:string;className?:string;onCancel?:()=>void;cancelDisabled?:boolean}){
  const action=<button className="primary" disabled={disabled} type="submit">{label}</button>;
  return <form className={"v3-form "+className} onSubmit={e=>{e.preventDefault();if(!disabled)submit()}}>{onCancel?<><div className="dialog-body">{children}</div><div className="dialog-actions"><button type="button" className="secondary" disabled={cancelDisabled} onClick={onCancel}>取消</button>{action}</div></>:<>{children}{action}</>}</form>;
@@ -51,9 +48,9 @@ function Form({children,submit,disabled,label,className="",onCancel,cancelDisabl
 function ListPicker({lists,value,set}:{lists:ListRow[];value:string;set:(v:string)=>void}){
  return <label>目标清单<V3Select aria-label="业务目标清单" value={value} onValueChange={value=>set(value)}><V3Option value="">请选择</V3Option>{lists.map(l=><V3Option key={l.id} value={l.id}>{l.name}</V3Option>)}</V3Select></label>;
 }
-const periodInputValid=(v:string)=>v===''||/^\d+$/.test(v)&&validPeriodDays(Number(v));
+const periodInputValid=(v:string)=>!integerFeedback(v,1,3660,true);
 const periodInputValue=(v:string)=>v===''?null:int(v,1,3660);
-function PeriodLength({value,onChange,disabled,label='执行周期天数'}:{value:string;onChange:(v:string)=>void;disabled:boolean;label?:string}){return <><label>{label}（可空）<input type="number" min={1} max={3660} step={1} aria-label={label} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}/></label><small>以实例日期或指定基准日为起点，含首尾日期；留空表示无执行周期。</small></>}
+function PeriodLength({value,onChange,disabled,label='执行周期天数'}:{value:string;onChange:(v:string)=>void;disabled:boolean;label?:string}){return <><Feedback layout="stable" label={label+'（可空）'} error={integerFeedback(value,1,3660,true)}><input type="number" min={1} max={3660} step={1} aria-label={label} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}/></Feedback><small>以实例日期或指定基准日为起点，含首尾日期；留空表示无执行周期。</small></>}
 const OriginalTemplateCreate=TemplateCreate as unknown as ComponentType<Record<string,unknown>>;
 const contentFrom=(tags:EntityId[],text:string):TemplateContent=>({tagIds:tags,checklist:text.split('\n').map(v=>v.trim()).filter(Boolean)});
 const emptyContent=(c:TemplateContent)=>!c.tagIds.length&&!c.checklist.length;
@@ -79,17 +76,23 @@ function CreateForm({kind,data,day,disabled,execute,onClose,busy=false,open=true
  },()=>{if(onClose){onClose();return}setName('');setTitle('');setNotes('');setPeriodDays('');setTemplateTags([]);setTemplateChecks('')});
  const dirty=kind==='series'?!!(name||listId||notes||priority||frequency!=='daily'||interval!=='1'||start!==day||end||periodDays||canonical(options)!==canonical(defaultRecurrenceOptions(Intl.DateTimeFormat().resolvedOptions().timeZone))):kind==='reward'?!!(name||amount!=='1'):kind==='template'?!!(name||title||listId||notes||priority||periodDays||templateTags.length||templateChecks||minutes!=='30'||points!=='0'):!!(name.trim()||mode!=='binary'||amount!=='1'||unit);
  const close=()=>{if(!busy&&(!dirty||window.confirm('放弃未保存的'+(kind==='template'?'模板':kind==='series'?'重复规则':kind==='reward'?'奖励':'习惯')+'？')))onClose?.()};
- const form=<Form onCancel={onClose?close:undefined} cancelDisabled={busy||!open} label={'创建'+moduleNames[kind]} disabled={disabled||!name.trim()||needsList&&(!listId||!periodInputValid(periodDays))||kind==='template'&&!title.trim()||kind==='calendar'&&!end||kind==='series'&&!validRule({frequency,interval:Number(interval),startsOn:start,endsOn:end||null,options})} submit={submit}>
-  <label>名称<input aria-label="业务名称" maxLength={kind==='reward'?100:200} value={name} onChange={e=>setName(e.target.value)}/></label>
+ const amountError=kind==='reward'?integerFeedback(amount,1,99999):kind==='habit'&&mode==='quantity'?integerFeedback(amount,1,1000000000):'';
+ const minutesError=kind==='template'?integerFeedback(minutes,1,10080):'',pointsError=kind==='template'?integerFeedback(points,-99999,99999):'';
+ const intervalError=kind==='series'?integerFeedback(interval,1,365):'';
+ const unitError=kind==='habit'&&mode==='quantity'&&!unit.trim()?'请输入计量单位':'';
+ const nameError=name&&!name.trim()?'名称不能为空':'';
+ const numericError=!!(amountError||minutesError||pointsError||intervalError||unitError);
+ const form=<Form onCancel={onClose?close:undefined} cancelDisabled={busy||!open} label={'创建'+moduleNames[kind]} disabled={disabled||numericError||!name.trim()||needsList&&(!listId||!periodInputValid(periodDays))||kind==='template'&&!title.trim()||kind==='calendar'&&!end||kind==='series'&&!validRule({frequency,interval:Number(interval),startsOn:start,endsOn:end||null,options})} submit={submit}>
+  <Feedback layout="stable" label="名称" required error={nameError}><input aria-label="业务名称" maxLength={kind==='reward'?100:200} value={name} disabled={disabled} onChange={e=>setName(e.target.value)}/></Feedback>
   {needsList&&<><ListPicker lists={data.lists} value={listId} set={setListId}/>{data.listsTruncated&&<small>创建表单暂显示前 100 个清单。</small>}<label>备注<textarea aria-label="业务备注" value={notes} onChange={e=>setNotes(e.target.value)}/></label><label>优先级<V3Select aria-label="业务优先级" value={priority} onValueChange={value=>setPriority(priorityFromInput(value))}>{[0,1,2,3].map(n=><V3Option key={n} value={n}>{n}</V3Option>)}</V3Select></label></>}
-  {kind==='series'&&<><label>频率<V3Select aria-label="重复频率" value={frequency} onValueChange={value=>{const f=value as FixedFrequency;setFrequency(f);setOptions(o=>changeFrequency(o,f))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).map(f=><V3Option value={f} key={f}>{frequencyNames[f]}</V3Option>)}</V3Select></label><label>间隔<input aria-label="重复间隔" type="number" min="1" max="365" value={interval} onChange={e=>setIntervalValue(e.target.value)}/></label></>}
+  {kind==='series'&&<><label>频率<V3Select aria-label="重复频率" value={frequency} onValueChange={value=>{const f=value as FixedFrequency;setFrequency(f);setOptions(o=>changeFrequency(o,f))}}>{(Object.keys(frequencyNames) as FixedFrequency[]).map(f=><V3Option value={f} key={f}>{frequencyNames[f]}</V3Option>)}</V3Select></label><Feedback layout="stable" label="间隔" required error={intervalError}><input aria-label="重复间隔" type="number" min="1" max="365" value={interval} disabled={disabled} onChange={e=>setIntervalValue(e.target.value)}/></Feedback></>}
   {(kind==='series'||kind==='calendar')&&<><label>开始日期<input aria-label="业务开始日期" type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>{kind==='calendar'?'结束日期（不含当天）':'结束日期（可空）'}<input aria-label="业务结束日期" type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></>}
   {needsList&&<PeriodLength value={periodDays} onChange={setPeriodDays} disabled={disabled}/>}
   {kind==='series'&&<RecurrenceControls frequency={frequency} value={options} onChange={setOptions} disabled={disabled}/>}
   {kind==='habit'&&<label>模式<V3Select aria-label="习惯模式" value={mode} onValueChange={value=>setMode(value as 'binary'|'quantity')}><V3Option value="binary">打卡</V3Option><V3Option value="quantity">数量</V3Option></V3Select></label>}
-  {(kind==='reward'||kind==='habit'&&mode==='quantity')&&<label>{kind==='reward'?'积分成本':'目标数量'}<input aria-label="业务数量" type="number" min="1" value={amount} onChange={e=>setAmount(e.target.value)}/></label>}
-  {kind==='habit'&&mode==='quantity'&&<label>单位<input aria-label="习惯单位" maxLength={32} value={unit} onChange={e=>setUnit(e.target.value)}/></label>}
-  {kind==='template'&&<><TemplateContentFields tags={data.templateTags} selected={templateTags} onTags={setTemplateTags} text={templateChecks} onText={setTemplateChecks} disabled={disabled}/><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><label>分钟<input aria-label="模板时长" type="number" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label><label>积分<input aria-label="模板积分" type="number" value={points} onChange={e=>setPoints(e.target.value)}/></label></>}
+  {(kind==='reward'||kind==='habit'&&mode==='quantity')&&<Feedback layout="stable" label={kind==='reward'?'积分成本':'目标数量'} required error={amountError}><input aria-label="业务数量" type="number" min="1" max={kind==='reward'?99999:1000000000} value={amount} disabled={disabled} onChange={e=>setAmount(e.target.value)}/></Feedback>}
+  {kind==='habit'&&mode==='quantity'&&<Feedback layout="stable" label="单位" required error={unitError}><input aria-label="习惯单位" maxLength={32} value={unit} disabled={disabled} onChange={e=>setUnit(e.target.value)}/></Feedback>}
+  {kind==='template'&&<><TemplateContentFields tags={data.templateTags} selected={templateTags} onTags={setTemplateTags} text={templateChecks} onText={setTemplateChecks} disabled={disabled}/><label>任务标题<input aria-label="模板任务标题" value={title} onChange={e=>setTitle(e.target.value)}/></label><Feedback layout="stable" label="分钟" required error={minutesError}><input aria-label="模板时长" type="number" min={1} max={10080} value={minutes} disabled={disabled} onChange={e=>setMinutes(e.target.value)}/></Feedback><Feedback layout="stable" label="积分" required error={pointsError}><input aria-label="模板积分" type="number" min={-99999} max={99999} value={points} disabled={disabled} onChange={e=>setPoints(e.target.value)}/></Feedback></>}
  </Form>;
  return onClose?<SharedDialog open={open} onExited={onExited} onPresented={onPresented} title={kind==='template'?'新建任务模板':kind==='series'?'新建重复规则':kind==='reward'?'新建奖励':'新建习惯'} onClose={close} className={'form-layout-dialog '+(kind==='template'||kind==='series'||kind==='reward'?'v3-template-create-dialog':'v3-habit-create-dialog')}>{form}</SharedDialog>:form;
 }

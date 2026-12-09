@@ -73,3 +73,7 @@ V3 功能组件统一使用 `src/components/TypedDialog.ts` 的 SharedDialog（�
 V3 日期、日期时间、时间、数字草稿、搜索、单选分段、操作按钮和复选框统一通过 TypedControls.ts 声明类型，仍调用原控件。选项选择继续使用 TypedSelect.ts，不另建运行时组件。TimeControl 的 disabled 同时约束输入、触发器、内联及 portal 选择动作；禁用时关闭选择层且不提交旧草稿。SearchField 的 disabled 同时约束文本和清除按钮。
 
 选择器 trigger 的文字/箭头/表面属于 controls.css，选项、滚动区、选中与高亮属于 overlays.css；页面只负责上下文宽度、布局和必要的密度变体。原生按钮直接 SVG 归共享控件中心线约束（Glisse 材质变体不纳入此规则）。原生表单默认几何排除复合控件内部输入以及 hidden/range/file 等非文本输入；不得用更高优先级的页面通用规则覆盖这些控件内部。
+
+### 稳定型表单反馈
+
+有即时验证的创建表单与设置表单可采用 SharedFeedbackField / FeedbackField 的 layout="stable"。标签和反馈位于控件上方同一行网格，反馈靠右；头部始终预留两行提示高度，普通短提示变化不改变输入控件位置。禁止绝对定位覆盖输入框或以省略号隐藏错误；较窄视口、放大字体、超长译文允许自然换行并增加高度。原有横向 Field 和全局/业务错误保留其语义。原生字段及共享控件通过 label/id、aria-describedby、aria-invalid/required 关联，稳定提示区域使用 polite live region，避免重复 assertive 宣告。整数即时校验和提交转换共享同一严格语法及上下限。

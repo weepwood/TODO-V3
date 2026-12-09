@@ -1,3 +1,4 @@
+import {FeedbackField} from '../design-system/FieldFeedback.jsx';
 import type {ButtonHTMLAttributes,ComponentType,InputHTMLAttributes,ReactNode,Ref,SVGProps} from 'react';
 import {ActionButton} from '../ui.jsx';
 import {CheckInput,DraftNumberField,SearchField,Segmented} from '../design-system/Controls.jsx';
@@ -14,3 +15,4 @@ export const SharedSearch=SearchField as unknown as ComponentType<Omit<InputHTML
 export const SharedSegment=Segmented as unknown as ComponentType<{label:string;className?:string;continuous?:boolean;value:string;options:{value:string;label:ReactNode;disabled?:boolean}[];onValueChange:(value:string)=>void}>;
 export const SharedAction=ActionButton as unknown as ComponentType<ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'secondary'|'danger'|'ghost'|'outline-action';compact?:boolean;icon?:ComponentType<SVGProps<SVGSVGElement>&{size?:number|string}>}>;
 export const SharedCheck=CheckInput as unknown as ComponentType<InputHTMLAttributes<HTMLInputElement>>;
+export const SharedFeedbackField=FeedbackField as unknown as ComponentType<{label:ReactNode;children:ReactNode;error?:string;help?:string;success?:string;required?:boolean;announce?:boolean;layout?:'default'|'stable'}>;

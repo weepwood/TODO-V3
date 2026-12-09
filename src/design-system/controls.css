@@ -36,6 +36,7 @@
 .shared-search{display:flex;align-items:center;gap:var(--space-2);width:100%;min-width:0;min-height:var(--control-height);padding:0 8px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--panel);color:var(--muted)}
 .shared-search>input{flex:1;width:0;min-width:0;background:transparent;border:0;padding:0;min-height:0;line-height:1.4;box-shadow:none;color:var(--text)}
 .shared-search:focus-within{border-color:var(--accent)}
+.shared-search[data-invalid=true]{border-color:var(--danger)}
 .shared-search[data-disabled=true],.time-control[data-disabled=true]{opacity:.6}
 .shared-search[data-disabled=true]>.search-clear,.time-control[data-disabled=true]>.time-picker-trigger{cursor:default}
 .shared-search .search-clear{flex:none;width:26px;height:26px}
@@ -119,6 +120,15 @@
 .command-palette .shared-search{min-height:44px}
 html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent)}
 .field-control{display:grid;gap:5px;min-width:0}
+/* Stable stacked fields: the feedback region exists before validation.
+   No absolute positioning, truncation or nested label around picker buttons. */
+.field-stable{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--space-1);min-width:0}
+.field-stable-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);align-items:start;gap:var(--space-2);min-height:calc(var(--font-caption)*3);min-width:0}
+.field-stable-head>label{min-width:0;color:var(--text);font-size:var(--font-body);line-height:1.5;overflow-wrap:anywhere}
+.field-stable-message{min-width:0;align-self:start;justify-self:stretch}
+.field-stable-message>.field-feedback{justify-content:flex-end;text-align:end;margin:0;line-height:1.5}
+.field-stable-message>.field-feedback>span{min-width:0}
+.field-stable .field-control>:is(input:not([type=checkbox]):not([type=radio]),textarea,.number-control,.date-control,.time-control,.shared-search){width:100%;min-width:0;box-sizing:border-box}
 .field-with-feedback>span{align-self:start;padding-block:6px}
 .field-feedback{display:flex;gap:5px;align-items:flex-start;color:var(--muted);font-size:var(--font-caption);line-height:1.5;overflow-wrap:anywhere;min-width:0}
 .field-feedback>svg{margin-top:2px;flex:none}
