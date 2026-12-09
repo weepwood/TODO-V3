@@ -36,6 +36,28 @@
 .shared-segment>button{min-height:var(--control-height);font-size:var(--control-font)}
 .shared-segment>button.chosen{color:var(--accent-text);background:var(--active)}
 .shared-segment>button{border-radius:var(--radius-control)}
+/* A padded track owns both selected-button and moving-indicator geometry.
+   Non-track groups and the library-backed glass control keep their own layout. */
+.shared-segment.segment-track:not(.todo-glass-segment){--segment-inset:3px;--segment-inner-radius:max(0px,calc(var(--radius-control) - var(--segment-inset)));display:inline-flex;align-items:center;gap:var(--segment-inset);padding:var(--segment-inset);border-radius:var(--radius-control);background:var(--segment-surface,var(--panel))}
+.shared-segment.segment-track:not(.todo-glass-segment)>button{border-radius:var(--segment-inner-radius);color:var(--muted);padding:6px var(--segment-item-padding,12px)}
+.shared-segment.segment-track:not(.todo-glass-segment)>button.chosen{color:var(--accent-text);font-weight:600}
+@media(max-width:860px),(pointer:coarse){.shared-segment.segment-track:not(.todo-glass-segment)>button{min-height:var(--control-touch-height)}}
+/* Opt-in single-selection surfaces. The existing button background remains
+   the fallback until the real button bounds have been measured. */
+.continuous-segment{position:relative;isolation:isolate}
+.continuous-segment>.continuous-segment-indicator{position:absolute;top:0;left:0;pointer-events:none;background:var(--active);border-radius:var(--segment-inner-radius,var(--radius-control));z-index:0;visibility:hidden}
+.continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{visibility:visible}
+.continuous-segment>button{position:relative;z-index:1}
+.continuous-segment[data-selection-ready=true]>button.chosen{background:transparent;box-shadow:none}
+@media(prefers-reduced-motion:no-preference){
+ .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{transition:transform var(--motion-selection) var(--motion-ease),width var(--motion-selection) var(--motion-ease),height var(--motion-selection) var(--motion-ease)}
+}
+@media(forced-colors:active){
+ .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{background:Highlight;forced-color-adjust:none}
+ .continuous-segment[data-selection-ready=true]>button.chosen{color:HighlightText}
+}
+
+
 /* Same visible track and thumb on mouse and touch; only the hit area changes. */
 .shared-switch{position:relative;box-sizing:border-box;width:var(--switch-width);height:var(--switch-height);min-width:var(--switch-width);min-height:var(--switch-height);border:0;border-radius:999px;flex:none;padding:0;background:transparent!important;display:inline-flex;align-items:center;justify-content:flex-start;isolation:isolate;cursor:pointer}
 .shared-switch::before{content:"";position:absolute;inset-inline:0;top:50%;height:var(--switch-height);transform:translateY(-50%);border-radius:999px;background:var(--switch-off);z-index:-1}
@@ -160,7 +182,7 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 
 @media(prefers-reduced-motion:no-preference){
  :is(.number-step,.time-picker-trigger,.shared-segment>button):not(:disabled){transition:background-color var(--motion-fast),color var(--motion-fast),scale var(--motion-fast)}
- :is(.number-step,.time-picker-trigger,.shared-segment>button):not(:disabled):active{scale:.96}
+ :is(.number-step,.time-picker-trigger,.shared-segment:not(.continuous-segment)>button):not(:disabled):active{scale:.96}
 }
 @media(hover:hover) and (pointer:fine){
  .shared-search:not([data-invalid=true]):hover,.number-control:not([data-invalid=true]):hover,.time-control:not([data-invalid=true]):hover{border-color:color-mix(in srgb,var(--line) 75%,var(--muted))}

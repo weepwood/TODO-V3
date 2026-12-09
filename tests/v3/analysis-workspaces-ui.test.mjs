@@ -26,6 +26,9 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     const indicator=tabs.locator('.continuous-segment-indicator');
     const aligned=()=>p.waitForFunction(()=>{const el=document.querySelector('.v3-analysis-tabs'),i=el?.querySelector('.continuous-segment-indicator'),b=el?.querySelector('button[aria-pressed=true]');if(!i||!b)return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1});
     await aligned();assert.equal(await indicator.evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+    const checkTrack=async locator=>{const g=await locator.evaluate(el=>{const s=getComputedStyle(el),button=el.querySelector('button[aria-pressed=true]'),lens=el.querySelector('.continuous-segment-indicator'),b=getComputedStyle(button),i=getComputedStyle(lens);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),button:parseFloat(b.borderTopLeftRadius),lens:parseFloat(i.borderTopLeftRadius),height:button.getBoundingClientRect().height,selectedBackground:b.backgroundColor}});assert.ok(Math.abs(g.button-Math.max(0,g.outer-g.inset))<.5&&Math.abs(g.lens-g.button)<.5,JSON.stringify(g));assert.equal(g.selectedBackground,'rgba(0, 0, 0, 0)');if(viewport.width<860)assert.ok(g.height>=44);};
+    await checkTrack(tabs);
+
     await p.emulateMedia({reducedMotion:'no-preference'});
     const initial=await indicator.boundingBox();
     await p.evaluate(()=>{const el=document.querySelector('.v3-analysis-tabs');window.segmentProbe={node:el.querySelector('.continuous-segment-indicator')};el.querySelectorAll('button')[2].click()});
@@ -60,6 +63,9 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node),true);
     await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
     const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');
+    await checkTrack(review.getByRole('group',{name:'回顾周期',exact:true}));
+    await checkTrack(review.getByRole('group',{name:'报告展示模式',exact:true}));
+
     await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-review-'+viewport.width+'.png'});
     assert.equal(await review.locator('.closeout-section').evaluate(e=>e.open),false);
     await review.locator('.closeout-section summary').click();await review.getByRole('button',{name:'选择全部可安排任务',exact:true}).waitFor();await review.locator('.closeout-section summary').click();

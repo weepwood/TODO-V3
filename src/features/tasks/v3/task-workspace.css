@@ -362,9 +362,7 @@
 .v3-shell .v3-analysis-status[role=alert]{color:var(--danger)}
 .v3-shell .v3-statistics-workspace .stats-toolbar{border:0;margin:0;padding:0;gap:8px}
 .v3-shell .v3-statistics-workspace .stats-jump{display:flex;flex-wrap:wrap;gap:4px}
-.v3-shell .v3-statistics-workspace .v3-analysis-tabs{display:flex;width:max-content;max-width:100%;gap:3px;background:var(--surface-subtle);padding:3px;border-radius:var(--radius-control);margin:4px 0 12px}
-.v3-shell .v3-analysis-tabs>button{padding:6px 14px;min-height:var(--control-height);color:var(--muted);border-radius:var(--radius-small)}
-.v3-shell .v3-analysis-tabs>button.chosen{background:var(--active);color:var(--accent-text);font-weight:600}
+.v3-shell .v3-statistics-workspace .v3-analysis-tabs{display:flex;width:max-content;max-width:100%;--segment-surface:var(--surface-subtle);--segment-item-padding:14px;margin:var(--space-1) 0 var(--space-3)}
 .v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>[data-analysis-section]:not([data-analysis-section=overview]),
 .v3-shell .v3-statistics-workspace .stats[data-analysis-panel=overview]>.points-dashboard,
 .v3-shell .v3-statistics-workspace .stats[data-analysis-panel=activity]>[data-analysis-section]:not([data-analysis-section=activity]),
@@ -395,7 +393,7 @@
  .v3-shell .v3-statistics-workspace .stats-toolbar{display:flex;flex-wrap:wrap}
  .v3-shell .v3-statistics-workspace .stats-jump{width:auto}
  .v3-shell .v3-statistics-workspace .v3-analysis-tabs{width:100%;margin-top:8px}
- .v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;padding:6px;min-height:44px}
+ .v3-shell .v3-analysis-tabs{--segment-item-padding:6px}.v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;min-height:44px}
  .v3-shell .workspace-surface.task-review-dialog .snapshot-switch .smart-select-trigger{flex:1 1 150px}
 }
 
@@ -460,21 +458,6 @@
 .v3-template-create-dialog .v3-form :is(input:not([type=checkbox]),textarea){width:100%;min-width:0;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
 .v3-template-create-dialog .v3-form fieldset{border:var(--surface-border);border-radius:var(--radius-control);display:flex;flex-wrap:wrap;gap:8px;padding:10px}
 .v3-template-create-dialog .v3-form fieldset>label{display:flex;align-items:center;gap:4px}
-
-/* Opt-in single-selection surfaces. The existing button background remains
-   the fallback until the real button bounds have been measured. */
-.v3-shell .continuous-segment{position:relative;isolation:isolate}
-.v3-shell .continuous-segment>.continuous-segment-indicator{position:absolute;top:0;left:0;pointer-events:none;background:var(--active);border-radius:var(--radius-small);z-index:0;visibility:hidden}
-.v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{visibility:visible}
-.v3-shell .continuous-segment>button{position:relative;z-index:1}
-.v3-shell .continuous-segment[data-selection-ready=true]>button.chosen{background:transparent;box-shadow:none}
-@media(prefers-reduced-motion:no-preference){
- .v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{transition:transform var(--motion-selection) var(--motion-ease),width var(--motion-selection) var(--motion-ease),height var(--motion-selection) var(--motion-ease)}
-}
-@media(forced-colors:active){
- .v3-shell .continuous-segment[data-selection-ready=true]>.continuous-segment-indicator{background:Highlight;forced-color-adjust:none}
- .v3-shell .continuous-segment[data-selection-ready=true]>button.chosen{color:HighlightText}
-}
 
 /* Shared navigation feedback. Sidebar retains its quiet row surface; only
    the narrow selection marker moves. Native button feedback is the fallback. */
