@@ -55,7 +55,7 @@
 [data-workspace-module=board] .board-task-card,[data-workspace-module=matrix] .board-task-card{background:var(--bg);border:var(--surface-border)}
 
 [data-workspace-module=planner] .planner-hours,[data-workspace-module=planner] .work-budget,[data-workspace-module=planner] .unscheduled{background:var(--surface-subtle);border:var(--surface-border);border-radius:var(--surface-radius)}
-[data-workspace-module=focus] .focus-card{background:var(--surface-subtle);border:var(--surface-border)}
+[data-workspace-module=focus] .focus-card{background:var(--focus-surface);border:var(--surface-border)}
 [data-workspace-module=focus] .focus-history-day{border:var(--surface-border);border-radius:var(--surface-radius);background:var(--bg)}
 [data-workspace-module=habits] .habit-row{background:var(--surface-subtle);border:var(--surface-border)}
 [data-workspace-module=habits] .habit-days button{border-radius:var(--radius-control)}

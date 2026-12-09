@@ -24,6 +24,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run check:contracts
+      - run: npm run check:ui-css
       - name: Build isolated Pages demo
         id: demo
         run: |
@@ -31,6 +32,11 @@ jobs:
           test -f "$dir/index.html"
           test -f "$dir/fixture.js"
           test -f "$dir/fixture.css"
+          test -f "$dir/components.html"
+          test -f "$dir/gallery.js"
+          test -f "$dir/gallery.css"
+          test ! -e "$dir/comparison.html"
+          test ! -e "$dir/comparison-frame.html"
           test ! -e "$dir/sw.js"
           echo "path=$dir" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v4

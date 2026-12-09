@@ -1,20 +1,20 @@
 /* Settings, goals and workflow editor. */
 /* Preferences are a category workspace, not one long settings document. */
 .v3-settings-dialog .settings-layout[data-category-mode=true] .settings-section{margin:0;padding:0;border:0;min-height:0}
-.v3-settings-dialog .settings-section-heading{margin-bottom:20px}
-.v3-settings-dialog .settings-section-body>:is(.settings-group,.appearance-settings,.shortcut-settings){background:transparent;box-shadow:none;border:0;padding:0 0 18px;border-bottom:var(--surface-border);border-radius:0}
+.v3-settings-dialog .settings-section-heading{margin-bottom:var(--settings-heading-gap)}
+.v3-settings-dialog .settings-section-body>:is(.settings-group,.appearance-settings,.shortcut-settings){background:transparent;box-shadow:none;border:0;padding:0 0 var(--settings-group-gap);border-bottom:var(--settings-group-divider);border-radius:0}
 .v3-settings-dialog .settings-section-body>:last-child{border-bottom:0;padding-bottom:0}
-.v3-settings-dialog .settings-navigation{gap:3px;padding:12px;background:var(--surface-subtle)}
+.v3-settings-dialog .settings-navigation{gap:var(--settings-nav-gap);padding:var(--settings-nav-padding);background:var(--surface-subtle)}
 .v3-settings-dialog .settings-section-body .settings-group{min-width:0}
 .v3-settings-dialog .settings-section-body .theme-options button{border-radius:var(--radius-control)}
 .v3-shell .goal-workspace .goal-panel-standalone{border:0;background:transparent;padding:0;box-shadow:none}
 .v3-shell .goal-workspace .goal-panel-standalone>.insight-goals{gap:12px}
-.v3-shell .goal-workspace .goal-panel-standalone>.insight-goals>div{background:var(--surface-subtle);border-radius:var(--radius-surface);padding:16px}
+.v3-shell .goal-workspace .goal-panel-standalone>.insight-goals>div{background:var(--analytics-metric-surface);border-radius:var(--radius-surface);padding:16px}
 .v3-shell .goal-workspace .goal-panel-standalone>h3{margin:18px 0 10px;font-size:15px}
 .v3-shell .goal-workspace .review-section{background:transparent;border:var(--surface-border);box-shadow:none}
 .v3-shell .goal-workspace .goal-version-summary{margin-top:12px}
 .v3-shell .goal-workspace .goal-history{margin-block:12px}
-.v3-shell .workflow-dialog .workflow-overview>div{background:var(--surface-subtle);border-color:transparent;border-radius:var(--radius-surface)}
+.v3-shell .workflow-dialog .workflow-overview>div{background:var(--analytics-metric-surface);border-color:transparent;border-radius:var(--radius-surface)}
 .v3-shell .workflow-dialog .studio-tabs{margin:12px 0;background:var(--surface-subtle);gap:3px;padding:3px}
 .v3-shell .workflow-dialog .studio-tabs>button{min-width:0;border-radius:var(--radius-small);box-shadow:none;white-space:normal}
 .v3-shell .workflow-dialog .studio-tabs>button.chosen{background:var(--active);color:var(--accent-text)}

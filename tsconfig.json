@@ -16,5 +16,6 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src/**/*", "server/**/*.ts", "tests/types/**/*.ts"]
+  "include": ["src/**/*", "server/**/*.ts", "tests/types/**/*.ts"],
+  "exclude": ["src/design-system/comparison", "node_modules"]
 }

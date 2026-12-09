@@ -1,6 +1,6 @@
 /* Shared agenda and timeline layout. */
 /* Shared planner/calendar frame: bounded agenda, flexible content width. */
-.v3-shell .v3-agenda-content{display:grid;gap:var(--space-2);min-width:0}
+.v3-shell .v3-agenda-content{display:grid;gap:var(--agenda-row-gap);min-width:0}
 .v3-shell .calendar-agenda .workspace-segment,.v3-shell .v3-agenda-content .workspace-segment{width:100%;min-width:0}
 .v3-shell .v3-agenda-content .workspace-segment button{flex:1;min-width:0;white-space:normal;padding-inline:4px}
 .v3-shell .v3-agenda-content .agenda-title,.v3-shell .calendar-agenda .agenda-title{min-width:0;overflow-wrap:anywhere}

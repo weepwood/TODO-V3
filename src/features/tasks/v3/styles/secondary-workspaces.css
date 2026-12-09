@@ -8,17 +8,17 @@
 .v3-shell .v3-smart-name{padding:0;justify-self:start;min-height:0;white-space:normal}
 .v3-shell .v3-smart-name:hover{color:var(--accent)}
 .v3-shell .v3-smart-card-main small{color:var(--muted);font-size:var(--font-caption);line-height:1.5}
-.v3-shell .v3-workspace-state{display:flex;align-items:center;gap:var(--space-2);min-width:0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);color:var(--muted);background:var(--surface-subtle)}
+.v3-shell .v3-workspace-state{display:flex;align-items:center;gap:var(--space-2);min-width:0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);color:var(--muted);background:var(--workspace-state-surface)}
 .v3-shell .v3-workspace-state>svg{flex:none}
 .v3-shell .v3-workspace-state>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .v3-shell .v3-workspace-state h3{margin:0;font-size:var(--font-body);font-weight:550;color:var(--text)}
 .v3-shell .v3-workspace-state p{margin:4px 0 0;font-size:12px}
 .v3-shell .v3-workspace-state[data-kind=error]{color:var(--danger)}
-.v3-shell .v3-workspace-state[data-kind=empty]{flex-direction:column;justify-content:center;text-align:center;min-height:170px;background:transparent;padding:24px 12px}
+.v3-shell .v3-workspace-state[data-kind=empty]{flex-direction:column;justify-content:center;text-align:center;min-height:var(--workspace-empty-height);background:transparent;padding:var(--workspace-empty-padding)}
 .v3-shell .v3-workspace-state[data-kind=empty]>div{flex:none}
 .v3-shell .v3-workspace-state[data-kind=empty] h3{font-size:var(--font-heading)}
 .v3-shell .v3-trash-hint{font-size:12px;color:var(--muted);margin:0 0 10px}
-.v3-shell .v3-activity-workspace .aw-card{box-shadow:none;border:var(--surface-border);border-radius:var(--radius-surface)}
+.v3-shell .v3-activity-workspace .aw-card{box-shadow:none;border:var(--analytics-card-border);border-radius:var(--radius-surface)}
 .v3-shell .v3-activity-workspace .aw-metrics>div{background:var(--surface-subtle);border-color:transparent}
 @media(max-width:860px){
  .v3-shell .v3-smart-card{gap:var(--card-gap)}

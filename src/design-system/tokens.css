@@ -103,3 +103,247 @@
 :root[data-theme=dark][data-accent=rose]{--accent:#dc86aa;--accent-text:#f5b9d0;--active:#583447}
 :root[data-theme=dark][data-accent=slate]{--accent:#9bb2c6;--accent-text:#c1d2e3;--active:#344653}
 @media(prefers-color-scheme:dark){:root[data-theme=system][data-accent=teal]{--accent:#5bc4c0;--accent-text:#9cddd8;--active:#254a48}:root[data-theme=system][data-accent=violet]{--accent:#ac8fe5;--accent-text:#d2bbfb;--active:#41345c}:root[data-theme=system][data-accent=rose]{--accent:#dc86aa;--accent-text:#f5b9d0;--active:#583447}:root[data-theme=system][data-accent=slate]{--accent:#9bb2c6;--accent-text:#c1d2e3;--active:#344653}}
+
+
+/* TODO Studio: optional classic visual profile. Token ownership stays here.
+   The legacy profile and native/glass palettes remain unchanged. */
+:root{
+ --control-padding-x:11px;
+ --control-gap:6px;
+ --control-weight:400;
+ --input-surface:var(--panel);
+ --input-border:transparent;
+ --input-hover-border:var(--line);
+ --focus-halo:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent);
+ --menu-shadow:var(--shadow);
+ --nav-row-height:33px;
+ --nav-row-radius:7px;
+ --nav-row-font:13px;
+ --nav-row-gap:9px;
+ --nav-row-inset:14px;
+ --task-row-gap:7px;
+ --task-row-end:5px;
+ --task-meta-gap:6px;
+ --task-meta-max:58%;
+ --task-separator:color-mix(in srgb,var(--line) 48%,transparent);
+ --task-title-font:13px;
+ --task-title-weight:500;
+ --detail-title-size:20px;
+ --detail-title-gap:18px;
+ --detail-stack-gap:10px;
+ --detail-card-padding:12px;
+ --detail-heading-gap:8px;
+ --inspector-section-gap:0px;
+ --inspector-section-padding:10px;
+ --inspector-divider:color-mix(in srgb,var(--line) 72%,transparent);
+ --task-list-radius:var(--radius-small);
+ --task-list-meta-gap:6px;
+ --task-list-title-size:var(--font-body);
+ --sidebar-row-min:31px;
+ --detail-card-surface:var(--surface-subtle);
+ --detail-card-border:var(--surface-border);
+ --settings-nav-padding:12px;
+ --settings-nav-gap:3px;
+ --settings-nav-item-padding:8px 12px 8px 16px;
+ --settings-heading-gap:20px;
+ --settings-group-gap:18px;
+ --settings-group-divider:var(--surface-border);
+ --settings-field-gap:var(--space-3);
+ --settings-field-surface:var(--bg);
+ --settings-field-border:var(--line);
+ --settings-option-height:48px;
+ --analytics-card-border:var(--surface-border);
+ --analytics-metric-surface:var(--surface-subtle);
+ --analytics-metric-border:1px solid transparent;
+ --analytics-metric-weight:650;
+ --analytics-toolbar-gap:8px;
+ --analytics-disclosure-padding:12px 14px;
+ --focus-surface:var(--surface-subtle);
+ --habit-card-border:var(--surface-border);
+ --habit-name-size:15px;
+ --habit-day-height:40px;
+ --habit-day-gap:4px;
+ --habit-divider:var(--line);
+ --workspace-state-surface:var(--surface-subtle);
+ --workspace-empty-height:170px;
+ --workspace-empty-padding:24px 12px;
+ --planning-toolbar-gap:8px 12px;
+ --planning-toolbar-bottom:8px;
+ --planning-column-padding:var(--space-2);
+ --planning-column-surface:var(--surface-subtle);
+ --planning-column-border:var(--surface-border);
+ --planning-card-padding:var(--space-2);
+ --planning-card-gap:var(--space-2);
+ --planning-card-border:var(--surface-border);
+ --planning-card-meta-gap:5px 10px;
+ --planning-lane-heading-gap:10px;
+ --calendar-frame-radius:var(--radius-surface);
+ --calendar-header-surface:var(--surface-subtle);
+ --calendar-today-tint:55%;
+ --calendar-selection-tint:75%;
+ --calendar-event-radius:var(--radius-small);
+ --calendar-event-border-tint:26%;
+ --calendar-event-hover-tint:25%;
+ --calendar-event-padding:4px;
+ --calendar-popover-shadow:var(--shadow);
+ --timeline-block-radius:var(--radius-small);
+ --timeline-block-tint:18%;
+ --timeline-block-hover-tint:25%;
+ --agenda-row-gap:var(--space-2);
+ --toolbar-gap:8px;
+ --toolbar-icon-size:36px;
+ --toolbar-add-height:34px;
+ --toolbar-add-font:12px;
+ --popup-inset:var(--space-1);
+ --popup-item-gap:10px;
+ --popup-item-padding-y:7px;
+ --popup-item-padding-x:10px;
+ --popup-item-height:var(--control-height);
+ --popup-item-font:13px;
+ --dialog-title-size:var(--font-page-title);
+ --dialog-title-weight:650;
+ --dialog-section-gap:var(--space-3);
+ --dialog-footer-inset:0px;
+ --property-gap:5px;
+ --property-padding:5px;
+ --property-popover-shadow:var(--shadow);
+ --property-popover-padding:12px;
+}
+:root[data-visual-profile=studio]{
+ --radius-control:6px;
+ --radius-surface:10px;
+ --radius-small:4px;
+ --radius-large:12px;
+ --popup-radius:8px;
+ --control-height:32px;
+ --control-padding-x:10px;
+ --control-gap:6px;
+ --control-font:13px;
+ --numeric-font:13px;
+ --control-weight:500;
+ --input-surface:var(--bg);
+ --input-border:var(--line);
+ --input-hover-border:color-mix(in srgb,var(--line) 70%,var(--muted));
+ --focus-halo:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent);
+ --menu-shadow:0 4px 14px #18203314,0 1px 3px #1820330a;
+ --nav-row-height:32px;
+ --nav-row-radius:var(--radius-control);
+ --nav-row-font:13px;
+ --nav-row-gap:8px;
+ --nav-row-inset:12px;
+ --task-row-gap:8px;
+ --task-row-end:8px;
+ --task-meta-gap:8px;
+ --task-meta-max:52%;
+ --task-separator:color-mix(in srgb,var(--line) 32%,transparent);
+ --task-title-weight:500;
+ --detail-title-size:18px;
+ --detail-title-gap:16px;
+ --detail-stack-gap:12px;
+ --detail-card-padding:12px;
+ --detail-heading-gap:8px;
+ --inspector-section-gap:6px;
+ --inspector-section-padding:10px;
+ --inspector-divider:var(--quiet-separator);
+ --task-list-radius:var(--radius-control);
+ --task-list-meta-gap:var(--task-meta-gap);
+ --task-list-title-size:var(--task-title-font);
+ --sidebar-row-min:var(--nav-row-height);
+ --detail-card-surface:var(--bg);
+ --detail-card-border:1px solid var(--quiet-separator);
+ --settings-nav-padding:12px;
+ --settings-nav-gap:4px;
+ --settings-nav-item-padding:6px 10px 6px 14px;
+ --settings-heading-gap:16px;
+ --settings-group-gap:16px;
+ --settings-group-divider:1px solid var(--quiet-separator);
+ --settings-field-gap:var(--space-3);
+ --settings-field-surface:var(--bg);
+ --settings-field-border:var(--line);
+ --settings-option-height:44px;
+ --analytics-card-border:var(--control-border);
+ --analytics-metric-surface:var(--panel);
+ --analytics-metric-border:1px solid var(--quiet-separator);
+ --analytics-metric-weight:600;
+ --analytics-toolbar-gap:6px;
+ --analytics-disclosure-padding:12px 16px;
+ --focus-surface:var(--bg);
+ --habit-card-border:1px solid var(--quiet-separator);
+ --habit-name-size:14px;
+ --habit-day-height:36px;
+ --habit-day-gap:6px;
+ --habit-divider:var(--quiet-separator);
+ --workspace-state-surface:var(--panel);
+ --workspace-empty-height:170px;
+ --workspace-empty-padding:24px 16px;
+ --planning-toolbar-gap:6px 10px;
+ --planning-toolbar-bottom:12px;
+ --planning-column-padding:var(--space-2);
+ --planning-column-surface:var(--panel);
+ --planning-column-border:1px solid var(--quiet-separator);
+ --planning-card-padding:var(--space-2);
+ --planning-card-gap:6px;
+ --planning-card-border:var(--control-border);
+ --planning-card-meta-gap:4px 8px;
+ --planning-lane-heading-gap:8px;
+ --calendar-frame-radius:var(--radius-surface);
+ --calendar-header-surface:var(--panel);
+ --calendar-today-tint:40%;
+ --calendar-selection-tint:65%;
+ --calendar-event-radius:var(--radius-small);
+ --calendar-event-border-tint:34%;
+ --calendar-event-hover-tint:22%;
+ --calendar-event-padding:6px;
+ --calendar-popover-shadow:var(--menu-shadow);
+ --timeline-block-radius:var(--radius-small);
+ --timeline-block-tint:15%;
+ --timeline-block-hover-tint:22%;
+ --agenda-row-gap:var(--space-1);
+ --toolbar-gap:6px;
+ --toolbar-icon-size:var(--control-height);
+ --toolbar-add-height:var(--control-height);
+ --toolbar-add-font:var(--control-font);
+ --popup-item-gap:8px;
+ --popup-item-padding-y:5px;
+ --popup-item-padding-x:8px;
+ --popup-item-height:var(--control-height);
+ --popup-item-font:var(--control-font);
+ --dialog-title-size:16px;
+ --dialog-title-weight:600;
+ --dialog-section-gap:var(--space-4);
+ --dialog-footer-inset:var(--dialog-padding);
+ --property-gap:var(--space-2);
+ --property-padding:4px;
+ --property-popover-shadow:var(--menu-shadow);
+ --property-popover-padding:var(--space-3);
+ --switch-width:36px;
+ --switch-height:22px;
+ --switch-thumb:18px;
+ --switch-travel:14px;
+ --motion-fast:140ms;
+ --motion-popup:180ms;
+ --motion-selection:180ms;
+ --motion-exit:140ms;
+}
+:root[data-visual-profile=studio][data-density=compact],:root[data-visual-profile=studio] .component-gallery[data-preview-density=compact]{--control-height:28px}
+:root[data-visual-profile=studio][data-density=regular],:root[data-visual-profile=studio] .component-gallery[data-preview-density=regular]{--control-height:32px}
+:root[data-visual-profile=studio][data-density=relaxed],:root[data-visual-profile=studio] .component-gallery[data-preview-density=relaxed]{--control-height:36px}
+:root[data-visual-profile=studio][data-font=small],:root[data-visual-profile=studio] .component-gallery[data-preview-font=small]{--control-font:12px;--numeric-font:12px}
+:root[data-visual-profile=studio][data-font=normal],:root[data-visual-profile=studio] .component-gallery[data-preview-font=normal]{--control-font:13px;--numeric-font:13px}
+:root[data-visual-profile=studio][data-font=large],:root[data-visual-profile=studio] .component-gallery[data-preview-font=large]{--control-font:14px;--numeric-font:14px}
+:root[data-visual-profile=studio]:is([data-theme=light],:not([data-theme])){
+ --panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d;
+}
+:root[data-visual-profile=studio][data-theme=dark]{
+ --panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;
+}
+@media(prefers-color-scheme:light){:root[data-visual-profile=studio][data-theme=system]{--panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d}}
+@media(prefers-color-scheme:dark){:root[data-visual-profile=studio][data-theme=system]{--panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004}}
+
+/* Workspace density is independent of control density: preserve the list's measured row geometry. */
+:root[data-density=compact]{--nav-row-height:29px}
+:root[data-density=relaxed]{--nav-row-height:38px}
+:root[data-font=small]{--nav-row-font:12px;--task-title-font:12px}
+:root[data-font=large]{--nav-row-font:15px;--task-title-font:15px}
+:root[data-visual-profile=studio][data-density=compact]{--nav-row-height:28px}
+:root[data-visual-profile=studio][data-density=relaxed]{--nav-row-height:36px}

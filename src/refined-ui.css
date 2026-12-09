@@ -1,15 +1,14 @@
 /* V1.2 refinement. Workbench task-first composition; no data or engine changes. */
 :root{--ui-control:36px;--ui-space:12px;--ui-surface:var(--bg)}
-:is(.v2,.v3-shell) .toolbar{padding-inline:16px;gap:8px}
-:is(.v2,.v3-shell) .toolbar .icon-button{width:36px;height:36px}
-:is(.v2,.v3-shell) .toolbar-add{min-height:34px}
+:is(.v2,.v3-shell) .toolbar{padding-inline:16px;gap:var(--toolbar-gap)}
+:is(.v2,.v3-shell) .toolbar .icon-button{width:var(--toolbar-icon-size);height:var(--toolbar-icon-size);flex:none}
+:is(.v2,.v3-shell) .toolbar-add{min-height:var(--toolbar-add-height);font-size:var(--toolbar-add-font)}
 :is(.v2,.v3-shell) .sidebar .brand{padding-bottom:20px}
 :is(.v2,.v3-shell) .sidebar .section-label{font-size:11px;letter-spacing:0}
 :is(.v2,.v3-shell) .sidebar .nav-row{padding-inline:9px}
 
 :is(.v2,.v3-shell) .task-group{margin-bottom:22px}
 :is(.v2,.v3-shell) .task-row:not(.selected):not(.checked){border-radius:5px}
-:is(.v2,.v3-shell) .task-body span{font-weight:500}
 :is(.v2,.v3-shell) .task-more{flex:none}
 :is(.v2,.v3-shell) .detail-title textarea{font-weight:600;line-height:1.5}
 :is(.v2,.v3-shell) .detail-content .field>span{white-space:normal;overflow-wrap:anywhere}
@@ -20,7 +19,7 @@
 
 
 .number-field{font-variant-numeric:tabular-nums;text-align:start;appearance:textfield;-moz-appearance:textfield}
-.number-field::-webkit-inner-spin-button,.number-field::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.number-field::-webkit-inner-spin-button,.number-field::-webkit-outer-spin-button{-webkit-appearance:none}
 input[type=checkbox]{appearance:none;-webkit-appearance:none;display:inline-grid;place-content:center;width:16px;height:16px;border:1px solid var(--muted);border-radius:4px;background:var(--bg);vertical-align:middle;flex:none;cursor:pointer}
 input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
 input[type=checkbox]:checked::after{content:"";width:7px;height:4px;border:solid white;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
@@ -50,7 +49,7 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
 .points-chart-grid .stat-card{min-width:0}
 .points-chart-grid .points-trend{min-height:135px}
 .points-chart-grid .points-curve{min-height:150px}
-.points-wallet .wallet-grid>div:first-child{background:var(--active);border-color:transparent}
+.points-wallet .wallet-grid>div:first-child{border-color:transparent}
 .points-wallet .reward-row{padding-block:12px}
 .points-wallet .reward-row>.primary{min-width:56px;justify-content:center}
 @media(prefers-reduced-motion:no-preference){
@@ -99,3 +98,6 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
 }
 @media(prefers-reduced-motion:reduce){:is(.v2,.v3-shell) .task-check,.toast,.mobile-nav-indicator,.dialog.mobile-capture-sheet{animation:none!important;transition:none!important}}
 @media(forced-colors:active){input[type=checkbox]:checked{background:Highlight;border-color:Highlight}input[type=checkbox]:checked::after{border-color:HighlightText}}
+
+/* Pointer targets must not shrink with desktop density. */
+@media(pointer:coarse){:root[data-visual-profile=studio] :is(.v2,.v3-shell) .toolbar .icon-button{min-width:44px;min-height:44px}}

@@ -92,7 +92,7 @@
  .module-content .focus-card-setup{grid-column:2;align-self:center}
  .module-content .focus-card .focus-options{grid-template-columns:minmax(0,1fr)}
 }
-.habits-view .habit-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 36px;gap:var(--space-3);align-items:center}
+.habits-view .habit-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 36px;gap:var(--space-3)}
 .habits-view .habit-info{min-width:0}
 .habits-view .habit-info h3{font-size:var(--font-heading);font-weight:var(--surface-heading-weight);line-height:1.45;overflow-wrap:anywhere;margin-bottom:var(--space-1)}
 .habits-view .habit-info>small{font-size:var(--font-caption);color:var(--muted)}

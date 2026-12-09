@@ -2,7 +2,7 @@
 .overlay{position:fixed;inset:0;background:#0f172a60;z-index:50}
 .dialog{position:fixed;z-index:51;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--bg);width:min(var(--dialog-width),calc(100vw - 30px));max-height:min(85dvh,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;border:var(--control-border);border-radius:var(--dialog-radius);padding:var(--dialog-padding);box-shadow:var(--shadow)}
 .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-4)}
-.dialog-head h2{font-size:var(--font-page-title);font-weight:650;line-height:1.35;min-width:0;overflow-wrap:anywhere;margin:0}
+.dialog-head h2{font-size:var(--dialog-title-size);font-weight:var(--dialog-title-weight);line-height:1.35;min-width:0;overflow-wrap:anywhere;margin:0}
 .dialog-head>.icon-button{flex:none}
 .dialog p{line-height:1.6;font-size:var(--font-body)}
 .dialog h3{font-size:var(--font-heading);margin-bottom:var(--space-2)}
@@ -10,7 +10,7 @@
 .dialog-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-4)}
 .dialog-actions>button{max-width:100%}
 .dropdown{z-index:var(--popup-z-menu);min-width:145px;max-width:calc(100vw - 24px);max-height:var(--radix-dropdown-menu-content-available-height,var(--radix-context-menu-content-available-height,80dvh));overflow:auto;overscroll-behavior:contain;transform-origin:var(--radix-dropdown-menu-content-transform-origin,var(--radix-context-menu-content-transform-origin,top))}
-.dropdown-item{font-size:var(--font-body);padding:7px 10px;outline:none;cursor:default;display:block}
+.dropdown-item{font-size:var(--font-body);padding:var(--popup-item-padding-y) var(--popup-item-padding-x);outline:none;cursor:default;display:block}
 /* Menus are portalled outside the application shell. Give every icon action
    a real layout rather than relying on an inline SVG text baseline. */
 .dropdown-item.menu-action{display:flex;align-items:center;gap:9px;box-sizing:border-box;line-height:1.35}
@@ -22,14 +22,14 @@
 /* Select popup geometry belongs to the shared overlay owner. */
 .smart-select-content{z-index:var(--popup-z-control);width:max-content;max-width:min(420px,calc(100vw - 24px));min-width:min(max(160px,var(--radix-select-trigger-width)),calc(100vw - 24px));max-height:min(340px,var(--radix-select-content-available-height));overflow:hidden;transform-origin:var(--radix-select-content-transform-origin)}
 .smart-select-viewport{padding:0;max-height:inherit;overflow:auto}
-.smart-select-option{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:13px;line-height:1.45;outline:none;cursor:default;user-select:none;overflow-wrap:anywhere}
+.smart-select-option{position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--popup-item-gap);padding:var(--popup-item-padding-y) var(--popup-item-padding-x);font-size:var(--popup-item-font);line-height:1.45;outline:none;cursor:default;user-select:none;overflow-wrap:anywhere}
 .smart-select-option[data-highlighted]:not([data-disabled]){background:var(--hover)}
 .smart-select-option[data-disabled]{opacity:.45}
 .smart-select-check{display:grid;place-items:center;flex:none;color:var(--accent-text)}
 .smart-select-scroll{display:flex;justify-content:center;align-items:center;height:25px;color:var(--muted);background:var(--bg)}
 .smart-select-content .smart-select-viewport{padding:0}
-.dropdown,.smart-select-content{--popup-inset:var(--space-1);--popup-item-radius:max(0px,calc(var(--popup-radius) - var(--popup-inset) - 1px));padding:var(--popup-inset)}
-.smart-select-option,.dropdown-item{min-height:var(--control-height);border-radius:var(--popup-item-radius);margin:0}
+.dropdown,.smart-select-content{--popup-item-radius:max(0px,calc(var(--popup-radius) - var(--popup-inset) - 1px));padding:var(--popup-inset)}
+.smart-select-option,.dropdown-item{min-height:var(--popup-item-height);border-radius:var(--popup-item-radius);margin:0}
 .smart-select-option:last-child,.dropdown-item:last-child{margin-bottom:0}
 .smart-select-option[data-state=checked]{background:var(--active);color:var(--accent-text);font-weight:550}
 .smart-select-option[data-state=checked][data-highlighted]{background:var(--active);outline:1px solid var(--accent);outline-offset:-1px}
@@ -43,15 +43,15 @@
 
 /* Fixed header/actions, independently scrolling body. Structured previews
    and native forms share the layout contract, not the submit mechanism. */
-.dialog:is(.structured-dialog,.form-layout-dialog){display:flex;flex-direction:column;overflow:hidden;gap:var(--space-3)}
+.dialog:is(.structured-dialog,.form-layout-dialog){display:flex;flex-direction:column;overflow:hidden;gap:var(--dialog-section-gap)}
 .dialog.structured-dialog{width:min(640px,calc(100vw - 24px));max-height:min(82dvh,calc(100dvh - 24px))}
 .dialog:is(.structured-dialog,.form-layout-dialog)>:is(.dialog-head,.dialog-description){flex:none;margin:0}
-.dialog.form-layout-dialog>form{display:flex;flex-direction:column;gap:var(--space-3);min-height:0;min-width:0;margin:0;padding:0;border:0}
+.dialog.form-layout-dialog>form{display:flex;flex-direction:column;gap:var(--dialog-section-gap);min-height:0;min-width:0;margin:0;padding:0;border:0}
 :is(.structured-dialog,.form-layout-dialog>form)>.dialog-body{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:2px;scrollbar-gutter:stable;display:grid;align-content:start;gap:var(--space-3)}
 .structured-dialog>.dialog-body>.field{margin:0}
-:is(.structured-dialog,.form-layout-dialog>form)>.dialog-actions{flex:none;margin:0;padding-top:var(--space-2);border-top:var(--surface-border)}
+:is(.structured-dialog,.form-layout-dialog>form)>.dialog-actions{flex:none;margin:0 calc(-1 * var(--dialog-footer-inset));padding:var(--space-2) var(--dialog-footer-inset) 0;border-top:var(--surface-border)}
 @media(max-width:600px){
- .dialog:is(.structured-dialog,.form-layout-dialog){max-height:calc(100dvh - 24px);padding:var(--space-3)}
+ .dialog:is(.structured-dialog,.form-layout-dialog){--dialog-padding:var(--space-3);max-height:calc(100dvh - 24px);padding:var(--dialog-padding)}
  :is(.structured-dialog,.form-layout-dialog>form)>.dialog-body{scrollbar-gutter:auto}
  :is(.structured-dialog,.form-layout-dialog>form)>.dialog-actions>button{flex:1;min-width:0;white-space:normal}
 }
@@ -90,3 +90,12 @@
  .dialog:not([data-sheet=true]):not(.settings-dialog)[data-state=closed]{animation:overlay-fade-out 100ms ease-in both}
  .overlay[data-state=closed]{animation:overlay-fade-out 100ms ease-in both}
 }
+
+/* Studio menu geometry: keep selected and keyboard-highlight states distinct. */
+:root[data-visual-profile=studio] .dropdown-item{font-size:var(--popup-item-font)}
+:root[data-visual-profile=studio] .dropdown-item.menu-action{gap:var(--popup-item-gap)}
+:root[data-visual-profile=studio] .smart-select-option[data-state=checked][data-highlighted]{outline:0;background:var(--active)}
+:root[data-visual-profile=studio][data-input-modality=keyboard] :is(.smart-select-option,.dropdown-item)[data-highlighted]:not([data-disabled]){outline:1px solid var(--accent);outline-offset:-1px}
+:root[data-visual-profile=studio] .dropdown-item.danger:not([data-disabled]){color:var(--danger)}
+@media(forced-colors:active){:root[data-visual-profile=studio] :is(.smart-select-option,.dropdown-item)[data-highlighted]:not([data-disabled]){outline:1px solid Highlight;outline-offset:-1px}}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .dropdown-item{font-size:14px}}

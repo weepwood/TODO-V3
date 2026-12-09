@@ -45,7 +45,7 @@
 
 /* Preserve block geometry, clarify time ruler and explicit conflict states. */
 .planner .time-labels{font-size:var(--font-caption)}
-.planner .time-block{border-radius:var(--radius-small)}
+.planner .time-block{border-radius:var(--timeline-block-radius)}
 .planner .time-block strong{font-weight:600;line-height:1.3}
 .planner .time-block small{font-variant-numeric:tabular-nums}
 .planner .time-block.conflict:not(:focus-visible),.planner .time-block[data-preview-conflict=true]:not(:focus-visible){outline:1px dashed var(--warning);outline-offset:-2px}

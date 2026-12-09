@@ -21,7 +21,7 @@ import {GlisseContext,useGlisseRuntime} from '../../design-system/glisse-runtime
 import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from '../../components/useCompactLayout.js';
 import {Modal} from '../../ui.jsx';
-import {accountUiPreferences} from './ui-preferences.ts';
+import {accountUiPreferences,accountAppearancePreferences} from './ui-preferences.ts';
 import {V3TaskWorkspace} from '../../features/tasks/v3/TaskWorkspace.tsx';
 
 // Explicit build opt-in only. No automatic fallback to V2 or conversion of
@@ -33,7 +33,7 @@ function ordered<T>(fn:()=>Promise<T>):Promise<T>{
  const result=transition.then(fn);transition=result.catch(()=>{});return result;
 }
 export default function AuthenticatedHost({owner}:{owner:string}){
- const appearancePort=useMemo(()=>({getItem:(key:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');return window.localStorage.getItem('todo-account:'+owner+':'+key)},setItem:(key:string,value:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');window.localStorage.setItem('todo-account:'+owner+':'+key,value)}}),[owner]);
+ const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage),[owner]);
  const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [settingsOpen,setSettingsOpen]=useState(false),[settingsRequested,setSettingsRequested]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
  const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[owner]);

@@ -59,7 +59,8 @@ const offline=async()=>{throw Error('fixture has no network transport')};
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={preferences} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
 `;
-test('V3 original calendar, matrix and timeline use the real IndexedDB application',async()=>{
+const studioSmoke=process.env.TODO_STUDIO_PLANNING_SMOKE==='1';
+test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 original calendar, matrix and timeline use the real IndexedDB application',async()=>{
  const bundle=await build({stdin:{contents:fixture,loader:'tsx',resolveDir:root},bundle:true,write:false,outdir:'planning-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
  const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
@@ -70,6 +71,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    const page=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});page.setDefaultTimeout(10000);
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError),undefined);
+   if(studioSmoke)await page.evaluate(()=>{document.documentElement.dataset.visualProfile='studio';document.documentElement.dataset.material='classic'});
    const taskId=await page.evaluate(()=>window.fixture.taskId);
    await expandSidebarSection(page,'工作台工具');await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click();
    const activity=page.getByRole('region',{name:'活动分析',exact:true});
@@ -152,6 +154,7 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    assert.equal(await matrix.getByRole('combobox',{name:'象限 Locked fixture',exact:true}).isDisabled(),true);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+2);
    console.log('V3_PLANNING_POINTER_MATRIX_OK '+engine.name());
+   if(studioSmoke)continue;
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'项目时间线',exact:true}).click();
    const timeline=page.getByRole('region',{name:'项目时间线',exact:true});
    await timeline.getByRole('textbox',{name:'时间线开始日期'}).fill('2026-12-06');

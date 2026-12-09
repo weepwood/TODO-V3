@@ -11,7 +11,7 @@
 :is(.v2,.v3-shell) .sidebar nav,:is(.v2,.v3-shell) .sidebar .nested{display:flex;flex-direction:column;gap:var(--nav-gap)}
 :is(.v2,.v3-shell) .sidebar .section-label{padding-top:14px;padding-bottom:3px}
 :is(.v2,.v3-shell) .sidebar .nav-row[data-view-key],:is(.v2,.v3-shell) .task-row,:is(.v2,.v3-shell):not(.compact-mobile) .rail>button,.settings-navigation button{position:relative}
-:is(.v2,.v3-shell) .sidebar .nav-row[data-view-key]{padding-inline-start:14px}
+:is(.v2,.v3-shell) .sidebar .nav-row[data-view-key]{padding-inline-start:var(--nav-row-inset)}
 :is(.v2,.v3-shell) .sidebar .nav-row[data-view-key]::before,:is(.v2,.v3-shell) .task-row::before,.settings-navigation button::before{
  content:"";position:absolute;pointer-events:none;inset-inline-start:4px;top:50%;transform:translateY(-50%);
  width:var(--marker-width);height:var(--marker-idle);border-radius:10px;background:var(--muted);opacity:.28;
@@ -22,7 +22,7 @@
 :is(.v2,.v3-shell) .sidebar .nav-row[data-view-key]:hover::before,:is(.v2,.v3-shell) .task-row:hover::before{background:var(--accent);opacity:.8}
 :is(.v2,.v3-shell) .sidebar .nav-row[data-view-key].active,:is(.v2,.v3-shell) .task-row.selected{box-shadow:none}
 :is(.v2,.v3-shell) .task-row,:is(.v2,.v3-shell) .task-row:not(.selected):not(.checked){border-radius:var(--radius-control);border-bottom:0;margin-bottom:var(--row-gap);padding-inline-start:13px}
-:is(.v2,.v3-shell) .task-row{min-height:var(--task-row-height);padding-block:var(--task-row-padding);padding-inline-end:5px;gap:7px}
+:is(.v2,.v3-shell) .task-row{min-height:var(--task-row-height);padding-block:var(--task-row-padding);padding-inline-end:var(--task-row-end);gap:var(--task-row-gap)}
 :is(.v2,.v3-shell) .task-row:not(.selected):not(.checked){background:transparent}
 :is(.v2,.v3-shell) .task-row:not(.selected):not(.checked):hover{background:var(--hover)}
 :is(.v2,.v3-shell) .task-row.selected{background:var(--active)}
@@ -44,8 +44,8 @@
  border:0;border-radius:var(--inspector-radius);background:var(--bg);padding:14px 14px 12px;margin:0;
 }
 :is(.v2,.v3-shell) .detail-content .detail-group:first-child{padding-top:14px}
-:is(.v2,.v3-shell) .detail-content .detail-title{margin-bottom:18px;align-items:flex-start}
-:is(.v2,.v3-shell) .detail-content .detail-title textarea{font-size:20px;line-height:1.4}
+:is(.v2,.v3-shell) .detail-content .detail-title{margin-bottom:var(--detail-title-gap);align-items:flex-start}
+:is(.v2,.v3-shell) .detail-content .detail-title textarea{font-size:var(--detail-title-size);line-height:1.4}
 :is(.v2,.v3-shell) .detail-content .detail-group .field{margin:0;min-height:36px;grid-template-columns:minmax(75px,1fr) minmax(0,1.65fr);gap:8px}
 :is(.v2,.v3-shell) .detail-content .detail-group .field>span{color:var(--muted);font-size:12px;font-weight:500;line-height:1.45}
 :is(.v2,.v3-shell) .detail-content .detail-group .field>:last-child{max-width:100%;width:100%}
@@ -208,9 +208,9 @@
 
 /* Subtle row separators and a single compact trailing metadata cluster.
    Do not reserve empty date/list columns or change virtual row heights. */
-:is(.v2,.v3-shell) .task-row::after{content:"";position:absolute;inset-inline:34px 8px;bottom:0;height:1px;background:color-mix(in srgb,var(--line) 48%,transparent);pointer-events:none}
+:is(.v2,.v3-shell) .task-row::after{content:"";position:absolute;inset-inline:34px 8px;bottom:0;height:1px;background:var(--task-separator);pointer-events:none}
 :is(.v2,.v3-shell) .task-row:is(.selected,.checked,:hover,[data-dragging=true])::after{opacity:0}
-:is(.v2,.v3-shell) .task-row .task-row-meta{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:0 1 auto;min-width:0;max-width:58%;white-space:nowrap}
+:is(.v2,.v3-shell) .task-row .task-row-meta{display:flex;align-items:center;justify-content:flex-end;gap:var(--task-meta-gap);flex:0 1 auto;min-width:0;max-width:var(--task-meta-max);white-space:nowrap}
 :is(.v2,.v3-shell) .task-row-meta>.row-tags{flex-wrap:nowrap;min-width:0;overflow:hidden}
 :is(.v2,.v3-shell) .task-row-meta>.row-tags .tag-chip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 :is(.v2,.v3-shell) .task-row-meta>.task-date{flex:none;text-align:right}
@@ -290,3 +290,9 @@ button.custom-field-value{padding:6px 8px;border:var(--control-border);border-ra
 :is(.v2,.v3-shell) .bulk-selection-scope small{color:var(--muted);overflow-wrap:anywhere}
 :is(.v2,.v3-shell) .sidebar-row-icon{display:inline-grid;place-items:center;flex:0 0 var(--nav-icon-slot);width:var(--nav-icon-slot);height:var(--nav-icon-slot);line-height:1}
 :is(.v2,.v3-shell) .sidebar-row-icon>svg{display:block;flex:none;width:var(--icon-control);height:var(--icon-control)}
+
+/* Studio row surface: preserve drag/selection markers and layout while avoiding double edges. */
+:root[data-visual-profile=studio] :is(.v2,.v3-shell) .task-row:is(.selected,.checked,:hover)::after{background:transparent}
+:root[data-visual-profile=studio] :is(.v2,.v3-shell) .task-row .task-row-meta>svg{display:block;flex:none}
+:root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]:not(:hover):not(:focus-within):not(:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:none}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]>.sidebar-row-actions{pointer-events:auto}}

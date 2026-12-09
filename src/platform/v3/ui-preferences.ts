@@ -12,3 +12,11 @@ export function accountUiPreferences(owner:string,storage:Storage):UiPreferences
  };
  return {getItem:key=>storage.getItem(path(key)),setItem:(key,value)=>storage.setItem(path(key),value),removeItem:key=>storage.removeItem(path(key))};
 }
+
+// Same account-scoped appearance port for the authenticated host and isolated
+// synthetic fixtures; it cannot access domain or general preference keys.
+export function accountAppearancePreferences(owner:string,storage:Storage){
+ uuid(owner,'account');
+ const path=(key:string)=>{if(key!=='todo-appearance-v1')throw Error('invalid appearance preference');return 'todo-account:'+owner+':'+key};
+ return {getItem:(key:string)=>storage.getItem(path(key)),setItem:(key:string,value:string)=>storage.setItem(path(key),value)};
+}

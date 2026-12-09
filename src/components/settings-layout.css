@@ -4,7 +4,7 @@
 .settings-dialog>.dialog-head h2{font-size:var(--font-page-title);font-weight:650}
 .settings-layout{display:grid;grid-template-columns:192px minmax(0,1fr);flex:1;min-height:0;min-width:0;overflow:hidden}
 .settings-navigation{display:flex;flex-direction:column;gap:var(--space-1);min-height:0;overflow-y:auto;padding:var(--space-3);background:var(--panel);border-right:1px solid var(--line);overscroll-behavior:contain}
-.settings-navigation button{display:flex;align-items:center;gap:var(--space-2);flex:none;text-align:left;min-height:var(--control-height);padding:8px 12px 8px 16px;border-radius:var(--radius-control);font-size:var(--font-body);color:var(--muted);white-space:nowrap}
+.settings-navigation button{display:flex;align-items:center;gap:var(--space-2);flex:none;text-align:left;min-height:var(--control-height);padding:var(--settings-nav-item-padding);border-radius:var(--radius-control);font-size:var(--font-body);color:var(--muted);white-space:nowrap}
 .settings-navigation button svg{flex:none}
 .settings-navigation button.active{background:var(--active);color:var(--accent-text);font-weight:600}
 .settings-sections{min-height:0;min-width:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:16px 24px 24px;outline-offset:-2px}
@@ -21,10 +21,10 @@
 .settings-section-body h3{font-size:var(--font-heading);font-weight:650;line-height:1.4}
 .settings-section-body h4{font-size:var(--font-body);font-weight:600;line-height:1.4}
 .settings-section-body :is(p,.muted){line-height:1.55;overflow-wrap:anywhere}
-.settings-section-body :is(.appearance-settings,.list-defaults) .field{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,1.35fr);align-items:center;gap:var(--space-3);margin:0;min-width:0}
+.settings-section-body :is(.appearance-settings,.list-defaults) .field{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,1.35fr);align-items:center;gap:var(--settings-field-gap);margin:0;min-width:0}
 .settings-section-body :is(.appearance-settings,.list-defaults) .field>span{font-size:var(--font-body);min-width:0;white-space:normal}
 .settings-section-body :is(.appearance-settings,.list-defaults) .field>:last-child{width:100%;min-width:0}
-.settings-section-body :is(.appearance-settings,.list-defaults) :is(.number-control,.time-control,.smart-select-trigger){background:var(--bg);border-color:var(--line)}
+.settings-section-body :is(.appearance-settings,.list-defaults) :is(.number-control,.time-control,.smart-select-trigger){background:var(--settings-field-surface);border-color:var(--settings-field-border)}
 .settings-section-body :is(.appearance-focus-setting,.task-preference-row){background:transparent;border:0;border-radius:0;padding:var(--space-2) 0;gap:var(--space-3);min-width:0}
 .settings-section-body :is(.appearance-focus-setting,.task-preference-row) strong{font-size:var(--font-body);font-weight:600}
 .settings-section-body .task-preference-row .smart-select-trigger{max-width:100%;background:var(--bg)}
@@ -33,7 +33,7 @@
 .settings-section-body :is(.button-grid,.settings-action-grid){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
 .settings-section-body :is(.button-grid,.settings-action-grid)>button{display:flex;justify-content:center;align-items:center;gap:var(--space-2);white-space:normal;min-width:0}
 .settings-section-body .theme-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0}
-.settings-section-body .theme-options button{min-width:0;min-height:48px;background:var(--bg);border:var(--control-border);border-radius:var(--radius-control);font-size:var(--font-body)}
+.settings-section-body .theme-options button{min-width:0;min-height:var(--settings-option-height);background:var(--bg);border:var(--control-border);border-radius:var(--radius-control);font-size:var(--font-body)}
 .settings-section-body .theme-options button.chosen{background:var(--active);border-color:var(--accent);color:var(--accent-text)}
 .settings-section-body .accent-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--space-2)}
 .settings-section-body .accent-options button{background:var(--bg);min-width:0;border-radius:var(--radius-control)}

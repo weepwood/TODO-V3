@@ -10,6 +10,7 @@ test('managed V3 demo serves only build artifacts and version metadata',async()=
   const dir=await realpath(base);await mkdir(join(dir,'chunks'));
   await writeFile(join(dir,'index.html'),'demo');
   await writeFile(join(dir,'fixture.js'),'export {}');
+  await writeFile(join(dir,'components.html'),'gallery');await writeFile(join(dir,'gallery.js'),'export {}');await writeFile(join(dir,'gallery.css'),'');
   await writeFile(join(dir,'chunks','test.js'),'chunk');
   await writeFile(join(dir,'private.txt'),'private');
   await symlink('/etc/hosts',join(dir,'chunks','escape.js'));
@@ -17,6 +18,8 @@ test('managed V3 demo serves only build artifacts and version metadata',async()=
   const get=(url,method='GET',host='127.0.0.1:4198')=>createDemoResponse(dir,meta,{url,method,headers:{host}});
   const index=await get('/?settings');assert.equal(index.status,200);assert.equal(index.body.toString(),'demo');assert.equal(index.headers['cache-control'],'no-store');
   assert.equal((await get('/fixture.js','HEAD')).body,'');
+  assert.equal((await get('/components.html')).body.toString(),'gallery');
+  assert.equal((await get('/gallery.js')).status,200);assert.equal((await get('/gallery.css')).status,200);
   assert.equal((await get('/chunks/test.js')).status,200);
   assert.deepEqual(JSON.parse((await get('/_todo_v3_demo.json')).body),meta);
   for(const url of ['/private.txt','/chunks/escape.js','/chunks/%2e%2e%2fprivate.txt','/missing.js'])assert.equal((await get(url)).status,404);

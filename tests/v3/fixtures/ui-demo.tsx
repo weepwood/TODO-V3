@@ -8,7 +8,7 @@ import {V3WorkspaceSettings} from '../../../src/platform/v3/WorkspaceSettingsShe
 import type {V3Application} from '../../../src/services/v3/web-session.ts';
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
-import {accountUiPreferences} from '../../../src/platform/v3/ui-preferences.ts';
+import {accountUiPreferences,accountAppearancePreferences} from '../../../src/platform/v3/ui-preferences.ts';
 import {V3TaskWorkspace} from '../../../src/features/tasks/v3/TaskWorkspace.tsx';
 import {counter,uuid} from '../../../src/core/v3/contracts.ts';
 import type {EntityRow,TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
@@ -54,7 +54,8 @@ const checklist=['检查任务记录','验证索引一致性','记录测试结�
 const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
 function SettingsFixture({app}:{app:V3Application}){
  const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
- const appearance=useAppearance(preferences),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
+ const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage),[]);
+ const appearance=useAppearance(appearancePort),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
  const compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches);
  useEffect(()=>{const media=matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);

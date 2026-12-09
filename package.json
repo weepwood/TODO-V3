@@ -27,7 +27,11 @@
     "predesktop:dev": "node scripts/require-v3-native-isolation.mjs",
     "predesktop:build": "node scripts/require-v3-native-isolation.mjs",
     "preandroid:dev": "node scripts/require-v3-native-isolation.mjs",
-    "pretauri": "node scripts/require-v3-native-isolation.mjs"
+    "pretauri": "node scripts/require-v3-native-isolation.mjs",
+    "ui:compare": "src/design-system/comparison/node_modules/.bin/tailwindcss -i src/design-system/comparison/shadcn/theme.css -o src/design-system/comparison/shadcn/generated.css --minify && vite --config comparison.vite.config.js",
+    "ui:compare:install": "npm ci --prefix src/design-system/comparison",
+    "check:ui-css": "node scripts/audit-ui-css.mjs --check",
+    "test:ui-studio": "node scripts/test-ui-studio.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -20,7 +20,7 @@
 .v3-shell .sidebar .brand{padding:4px 8px 12px}
 .v3-shell .sidebar .brand small{display:none}
 .v3-shell .sidebar .section-label{padding-top:10px;padding-bottom:3px}
-.v3-shell .sidebar .nav-row{min-height:31px}
+.v3-shell .sidebar .nav-row{min-height:var(--sidebar-row-min)}
 .v3-shell .sidebar .sidebar-section-heading .icon-button{opacity:.65}
 .v3-shell .sidebar .sidebar-section-heading:hover .icon-button,.v3-shell .sidebar .sidebar-section-heading:focus-within .icon-button{opacity:1}
 .v3-shell .v3-catalog-pages:empty{display:none}
@@ -38,9 +38,9 @@
 .v3-shell .task-capture-toolbar .quick-add button{font-size:12px;min-width:max-content}
 .v3-shell .v3-page-hint{margin:4px 0 8px;font-size:11px}
 .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin:12px 0 3px;padding:0 2px}
-.v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--radius-small)}
-.v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:6px}
-.v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--font-body)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--task-list-radius)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:var(--task-list-meta-gap)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--task-list-title-size)}
 .v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
 .v3-shell .v3-statusbar>span:first-child{flex:none}
 .v3-shell .v3-status-notice{margin-inline-start:auto;min-width:0;overflow-wrap:anywhere}
@@ -80,3 +80,5 @@
 }
 /* Creation is a primary sidebar affordance, not a hover-only action. */
 .v3-shell .sidebar .section-label.sidebar-section-heading>.icon-button[aria-label="新建分类"]{opacity:1}
+
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell.compact-mobile .sidebar .nav-row{min-height:46px}}

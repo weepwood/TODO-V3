@@ -1,4 +1,5 @@
 // Shared global styles. Keep this order stable across all application and fixture entries.
+// Ownership and exceptions: docs/ui-css-ownership.md. Run npm run check:ui-css after changes.
 import './design-system/tokens.css';
 import './styles.css';
 import './design-system/overlays.css';

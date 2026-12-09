@@ -23,9 +23,9 @@
 .v3-shell .v3-detail-quick :is(.smart-select-trigger,.date-trigger){width:100%;min-width:0;max-width:100%;border:0;background:transparent;padding-inline:4px}
 .v3-shell .v3-detail-quick .property-readonly{overflow-wrap:anywhere;min-width:0}
 .v3-shell .v3-detail-quick .v3-quick-list{grid-column:1/-1;grid-template-columns:64px minmax(0,1fr);align-items:center}
-.v3-shell .detail-content[data-inspector=true] .detail-section-stack{gap:0}
-.v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){border:0;border-radius:0;background:transparent;box-shadow:none;padding:10px 0}
-.v3-shell .detail-content[data-inspector=true] .detail-section-card+.detail-section-card:not([data-dragging=true]){border-top:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
+.v3-shell .detail-content[data-inspector=true] .detail-section-stack{gap:var(--inspector-section-gap)}
+.v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){border:0;border-radius:0;background:transparent;box-shadow:none;padding:var(--inspector-section-padding) 0}
+.v3-shell .detail-content[data-inspector=true] .detail-section-card+.detail-section-card:not([data-dragging=true]){border-top:1px solid var(--inspector-divider)}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-notes{margin-top:0}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-subhead{justify-content:flex-end;margin-bottom:0}
 .v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{border-color:transparent;background:transparent;min-height:64px}

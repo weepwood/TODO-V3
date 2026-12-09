@@ -4,7 +4,7 @@
 .v3-shell .v3-planning-heading h1{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
 .v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
 .v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px;min-width:0}
+.v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--planning-toolbar-gap);margin:0 0 var(--planning-toolbar-bottom);min-width:0}
 .v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-width:0}
 .v3-shell .v3-planning-date-nav>.date-control{flex:0 1 auto}
 .v3-shell .v3-planning-state{min-height:20px;font-size:11px;color:var(--muted);line-height:20px;margin-inline-start:auto}
@@ -12,11 +12,11 @@
 .v3-shell .v3-planning .calendar-productivity-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
 .v3-shell .v3-calendar-layer-options{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:var(--space-1);border-radius:var(--radius-control);background:var(--surface-subtle)}
 .v3-shell .v3-planning .board-status-toolbar{gap:6px;align-items:center}
-.v3-shell .v3-planning .board-grid .board-column{border:var(--surface-border);border-radius:var(--radius-surface);background:var(--surface-subtle);box-shadow:none;padding:var(--space-2)}
+.v3-shell .v3-planning .board-grid .board-column{border:var(--planning-column-border);border-radius:var(--radius-surface);background:var(--planning-column-surface);box-shadow:none;padding:var(--planning-column-padding)}
 .v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{border-color:var(--accent);background:var(--active)}
-.v3-shell .v3-planning .board-grid .board-task-card{box-shadow:none;border-radius:var(--radius-control)}
+.v3-shell .v3-planning .board-grid .board-task-card{box-shadow:none;border-radius:var(--radius-control);border:var(--planning-card-border);padding:var(--planning-card-padding);margin-bottom:var(--planning-card-gap)}
 .v3-shell .v3-planning .board-grid .board-task-card .smart-select-trigger{font-size:var(--control-font)}
-.v3-shell .v3-planning .board-grid .board-column h3{margin-bottom:10px}
+.v3-shell .v3-planning .board-grid .board-column h3{margin-bottom:var(--planning-lane-heading-gap)}
 @media(max-width:860px){
  .v3-shell .v3-planning-date-nav>.icon-button{min-width:var(--control-touch-height)}
  .v3-shell .v3-planning-toolbar{gap:6px}
@@ -38,7 +38,7 @@
 .v3-shell .v3-calendar-surface{
  --fc-classic-border:var(--quiet-separator);
  --fc-classic-strong-border:var(--line);
- --fc-classic-today:color-mix(in srgb,var(--active) 55%,var(--bg));
+ --fc-classic-today:color-mix(in srgb,var(--active) var(--calendar-today-tint),var(--bg));
  --fc-classic-highlight:var(--active);
  --fc-classic-now:var(--accent);
  min-width:0;
@@ -51,26 +51,26 @@
  position:absolute;
  inset:0;
  border:var(--control-border);
- border-radius:var(--radius-surface);
+ border-radius:var(--calendar-frame-radius);
  pointer-events:none;
  z-index:2;
 }
 .v3-shell .v3-calendar-surface [role=table]{
  border:1px solid transparent;
- border-radius:var(--radius-surface);
+ border-radius:var(--calendar-frame-radius);
  background:var(--bg);
 }
 .v3-shell .v3-calendar-surface .v3-calendar-header{
- background:var(--surface-subtle);
+ background:var(--calendar-header-surface);
  color:var(--muted);
  font-size:var(--font-caption);
  font-weight:600;
  padding-block:4px;
 }
-.v3-shell .v3-calendar-surface .v3-calendar-header:first-child{border-start-start-radius:calc(var(--radius-surface) - 1px)}
-.v3-shell .v3-calendar-surface .v3-calendar-header:last-child{border-start-end-radius:calc(var(--radius-surface) - 1px)}
+.v3-shell .v3-calendar-surface .v3-calendar-header:first-child{border-start-start-radius:calc(var(--calendar-frame-radius) - 1px)}
+.v3-shell .v3-calendar-surface .v3-calendar-header:last-child{border-start-end-radius:calc(var(--calendar-frame-radius) - 1px)}
 .v3-shell .v3-calendar-surface .v3-calendar-day.todo-selected-day{
- background-color:color-mix(in srgb,var(--active) 75%,var(--bg));
+ background-color:color-mix(in srgb,var(--active) var(--calendar-selection-tint),var(--bg));
  border-radius:var(--radius-small);
  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent);
 }
@@ -79,16 +79,16 @@
  color:var(--accent-text);
  box-shadow:none;
 }
-.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:first-child{border-end-start-radius:calc(var(--radius-surface) - 1px)}
-.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:last-child{border-end-end-radius:calc(var(--radius-surface) - 1px)}
+.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:first-child{border-end-start-radius:calc(var(--calendar-frame-radius) - 1px)}
+.v3-shell .v3-calendar-surface [role=rowgroup]:last-child>[role=row]:last-child>.v3-calendar-day:last-child{border-end-end-radius:calc(var(--calendar-frame-radius) - 1px)}
 :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event{
- border-radius:var(--radius-small);
- border-color:color-mix(in srgb,var(--block-color,var(--accent)) 26%,transparent);
- padding-inline:4px;
+ border-radius:var(--calendar-event-radius);
+ border-color:color-mix(in srgb,var(--block-color,var(--accent)) var(--calendar-event-border-tint),transparent);
+ padding-inline:var(--calendar-event-padding);
  min-width:0;
 }
 :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event:hover{
- background:color-mix(in srgb,var(--block-color,var(--accent)) 25%,var(--bg));
+ background:color-mix(in srgb,var(--block-color,var(--accent)) var(--calendar-event-hover-tint),var(--bg));
 }
 :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event:focus-visible,
 .v3-shell .v3-calendar-surface .v3-calendar-more:focus-visible{
@@ -106,7 +106,7 @@
  border:var(--control-border);
  border-radius:var(--popup-radius);
  background:var(--bg);
- box-shadow:var(--shadow);
+ box-shadow:var(--calendar-popover-shadow);
 }
 .v3-shell .calendar-productivity-controls>.calendar-display-trigger,
 .v3-shell .calendar-productivity-controls>button{
@@ -132,3 +132,9 @@
 
 .planner-hours-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);width:100%;min-width:0}
 @media(max-width:480px){.planner-hours-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* Studio: visual drop feedback uses the existing drop target, not a second layer. */
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{outline:1px solid var(--accent);outline-offset:-1px}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-task-card .view-task>span:last-child{font-size:var(--font-body);line-height:1.45}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-card-meta svg{display:block;flex:none}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .v3-planning .board-task-card .view-task{min-height:44px}}

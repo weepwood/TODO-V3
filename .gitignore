@@ -28,3 +28,6 @@ dist/
 
 # Generated claim-level audit ledger; regenerate from the immutable audit baseline.
 /research/agent-context-eval/audit/claims.csv
+
+# Local comparison generated stylesheet
+/src/design-system/comparison/shadcn/generated.css

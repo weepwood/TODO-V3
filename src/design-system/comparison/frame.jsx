@@ -1,0 +1,11 @@
+import React,{lazy,Suspense} from 'react';
+import {createRoot} from 'react-dom/client';
+import './sample.css';
+const params=new URLSearchParams(location.search),dark=params.get('theme')==='dark';
+const modules={original:()=>import('./OriginalSample.jsx'),radix:()=>import('./RadixSample.jsx'),shadcn:()=>import('./ShadcnSample.jsx'),mantine:()=>import('./MantineSample.jsx')};
+const kind=Object.hasOwn(modules,params.get('library'))?params.get('library'):'original';
+document.documentElement.dataset.theme=dark?'dark':'light';
+document.documentElement.classList.toggle('dark',dark);
+document.documentElement.style.colorScheme=dark?'dark':'light';
+const Sample=lazy(modules[kind]);
+createRoot(document.getElementById('root')).render(<Suspense fallback={<p role="status">正在加载组件…</p>}><Sample dark={dark}/></Suspense>);

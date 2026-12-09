@@ -42,7 +42,7 @@
  :is(.v2,.v3-shell) .task-content{padding:28px var(--shell-content-gap)}
  :is(.v2,.v3-shell) .sidebar .brand{padding-top:9px}
  :is(.v2,.v3-shell) .sidebar .section-label{padding-top:18px}
- :is(.v2,.v3-shell) .sidebar .nav-row{gap:9px}
+ :is(.v2,.v3-shell) .sidebar .nav-row{gap:var(--nav-row-gap)}
  :is(.v2,.v3-shell) .rail .brand-icon{box-shadow:0 2px 5px color-mix(in srgb,var(--accent) 25%,transparent)}
 
 }

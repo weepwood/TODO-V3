@@ -16,6 +16,7 @@ export function WorkspaceSettingsContent({initialSection,app,appearance,theme,on
  return <Layout categoryMode initialSection={initialSection}>
  <Section id="account" title="账号与同步"><Group title="当前工作空间">{account}<p className="muted small">当前外观和快捷键仅保存在此账号的本机空间，不同步到其他设备。</p></Group></Section>
  <Section id="appearance" title="外观与布局"><Theme theme={theme} onChange={onTheme}/><AppearanceSettings appearance={appearance}/></Section>
+ <Section id="components" title="组件展厅"><Group title="独立组件展示"><p className="muted small">查看真实公共控件、主题令牌、交互与任务组件。示例不修改工作空间数据。</p><a className="text-link" href="./components.html" target="_blank" rel="noopener noreferrer">打开组件展厅 ↗</a></Group></Section>
  <Section id="shortcuts" title="快捷键"><Shortcuts bindings={shortcuts} onChange={onShortcuts} enabled={SHORTCUTS.map(x=>x[0]).filter(id=>id!=='undo'&&id!=='redo')}/><p className="muted small">通用撤销与重做暂未迁移；保留默认系统组合，不提供无效操作。</p></Section>
  <Section id="tasks" title="任务默认属性"><Group title="新建任务"><CaptureDefaultsPanel app={app} storage={preferences}/></Group></Section>
  <Section id="focus" title="专注设置"><Group title="计时周期"><FocusCyclePreferences storage={preferences}/></Group></Section>

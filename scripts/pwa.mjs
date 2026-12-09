@@ -22,8 +22,11 @@ self.addEventListener('fetch',event=>{
  if(req.method!=='GET'||u.origin!==self.location.origin||!u.href.startsWith(self.registration.scope))return;
  if(CHILD_SCOPES.some(path=>u.href.startsWith(new URL(path,self.registration.scope).href)))return;
  if(req.mode==='navigate'){
-  // Never cache navigation URLs or auth callbacks; only serve the built static shell when offline.
-  event.respondWith(fetch(req).catch(()=>caches.open(CACHE).then(c=>c.match(new URL('./index.html',self.registration.scope).href,{ignoreVary:true})).then(r=>r||Response.error())));return;
+  // Never cache arbitrary navigation URLs or auth callbacks. The isolated
+  // component gallery is a known static entry, not an authenticated shell.
+  const galleryURL=new URL('./components.html',self.registration.scope).href;
+  const fallback=u.href===galleryURL&&FILES.includes('./components.html')?galleryURL:new URL('./index.html',self.registration.scope).href;
+  event.respondWith(fetch(req).catch(()=>caches.open(CACHE).then(c=>c.match(fallback,{ignoreVary:true})).then(r=>r||Response.error())));return;
  }
  if(u.search||!FILES.some(path=>new URL(path,self.registration.scope).href===u.href))return;
  event.respondWith(caches.open(CACHE).then(async c=>await c.match(u.href,{ignoreVary:true})||fetch(req)));

@@ -14,7 +14,7 @@ export async function createDemoResponse(dir,metadata,req){
  if(pathname==='/_todo_v3_demo.json')return result(dir?200:503,JSON.stringify(metadata),'application/json; charset=utf-8');
  if(!dir)return result(503,'正在构建本地演示');
  const relative=pathname==='/'?'index.html':pathname.slice(1);
- if(!/^(?:index\.html|fixture\.(?:js|css)|chunks\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(relative))return result(404);
+ if(!/^(?:(?:index|components)\.html|(?:fixture|gallery)\.(?:js|css)|chunks\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png))$/.test(relative))return result(404);
  try{
   const path=await realpath(resolve(dir,relative));
   if(!path.startsWith(dir+sep)||!(await stat(path)).isFile())return result(404);

@@ -11,7 +11,7 @@
 .extra-reminder .datetime-trigger{flex:1}
 :is(.v2,.v3-shell) .detail-content .field .number-control{width:100%}
 :is(.v2,.v3-shell) .sidebar .nav-row.active{font-weight:600}
-:is(.v2,.v3-shell) .sidebar .nav-row{border-radius:7px}
+:is(.v2,.v3-shell) .sidebar .nav-row{border-radius:var(--nav-row-radius)}
 :is(.v2,.v3-shell) .task-content .heading{border-bottom-color:var(--line)}
 :is(.v2,.v3-shell) .task-group .list-caption{font-weight:600;letter-spacing:.01em}
 :is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
