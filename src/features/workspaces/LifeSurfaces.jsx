@@ -2,6 +2,7 @@ import React from 'react';
 import {Check,Plus,Clock} from 'lucide-react';
 import {AnimatedDetails} from '../../components/AnimatedDetails.jsx';
 import {Empty} from '../../ui.jsx';
+import {SmartSelect,SelectOption} from '../../components/SmartSelect.jsx';
 export const focusTimeText=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':');
 export function FocusCard({running,progress,seconds,status,mode,options,controls}){
  return <div className="focus-card" data-running={running||undefined}>{mode}<div className="timer-ring" style={{'--progress':progress}}><div><strong>{focusTimeText(seconds)}</strong><small>{status}</small></div></div><div className="focus-card-setup">{options}<div className="focus-controls">{controls}</div></div></div>;
@@ -18,4 +19,13 @@ export function HabitDayButton({label,checked,disabled,onClick,today=true,date})
 }
 export function HabitQuantityProgress({name,total,target,unit}){
  return <div className="quantity-habit-summary"><span>{total} / {target} {unit}</span><progress aria-label={name+' 当日目标'} max={target} value={Math.min(total,target)}/></div>;
+}
+
+// Controlled visual primitives; the caller retains timer and habit commands.
+export function FocusDurationPresets({presets,value,onSelect,disabled=false,customOpen,onToggleCustom}){
+ return <div className="focus-duration-presets" role="group" aria-label="常用计时时长">{presets.map(n=><button type="button" className="secondary compact" key={n} disabled={disabled} aria-pressed={value===n} onClick={()=>onSelect(n)}>{n} 分钟</button>)}{onToggleCustom&&<button type="button" className="secondary compact" disabled={disabled} aria-expanded={customOpen} onClick={onToggleCustom}>自定义{!presets.includes(value)&&<small> · {value} 分</small>}</button>}</div>;
+}
+const habitStatuses=[['active','进行中'],['paused','已暂停'],['archived','已归档'],['all','全部习惯']];
+export function HabitStatusFilter({value,onValueChange,disabled=false}){
+ return <SmartSelect aria-label="习惯状态筛选" value={value} disabled={disabled} onValueChange={onValueChange}>{habitStatuses.map(([key,label])=><SelectOption value={key} key={key}>{label}</SelectOption>)}</SmartSelect>;
 }

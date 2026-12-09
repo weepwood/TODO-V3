@@ -28,4 +28,6 @@
 
 - 2026-12-09 UI 收敛：日历图层选项抽取共享 CalendarLayerOptions，旧版表现与 V3 均复用；图层偏好定义、校验和保存抽取独立纯模块 calendar-layer-preferences.js，V3 接入账号隔离白名单。保留 V3 有界查询和执行命令；仅支持当前四个 V3 图层，不标记原页面完整迁移。新增持久化/失败回退/非法值单测及真实浏览器离开日历再返回的状态恢复断言。541/541 常规测试、Chromium/WebKit 完整规划 UI 专项、TS、架构检查和生产构建通过；未重新运行全量数据、PG、Rust、原生和真实云服务验收。
 
+- 2026-12-09 专注/习惯 UI 收敛：LifeSurfaces 抽取共用时长预设与习惯状态筛选，原版历史打卡按钮复用 HabitDayButton；V3 倒计时新增 15/25/45 分钟快捷项，复用 DraftNumberField 并保留 1–1440 分钟原命令校验，忙碌状态禁用配置，暂停时不显示运行状态。修复习惯状态筛选无匹配记录的空状态。541/541 常规测试、TS、架构检查、生产构建通过；Chromium/WebKit 各 1440/390 视口次级工作台回归通过，覆盖真实本地计时开始/暂停/取消、非法时长、习惯空状态及无横向溢出。未完成原版页面根迁移；每日规划仍待推进，未跑旧版独立 E2E、全量数据/PG/原生/云端验收。
+
 历史状态与详细证据：docs/v3-architecture-audit-20261207.md、docs/v3-ui-parity.json、docs/release-v1.2.0-alpha.4.md。此前 ACTIVE.md 的历史内容仍保存在 Git（4a49a16:docs/ACTIVE.md）。
