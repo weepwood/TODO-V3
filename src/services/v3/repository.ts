@@ -1413,6 +1413,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   });
  }
  const taskPage=(query:TaskPageQuery,limit=100,token:TaskPageToken|null=null)=>read(t=>readTaskPage(t,query,limit,token));
+ const focusTaskPicker=(query:import('../../core/v3/task-query.ts').BrowseQuery,selectedId:EntityId|null,token:TaskPageToken|null=null)=>read(async t=>{
+  if(query.kind!=='browse'||query.view!=='all'||query.priority!==null||query.listId!==null||query.tagId!==null)throw Error('invalid focus task query');
+  const page=await readTaskPage(t,query,50,token);
+  if(page.status!=='ok')return page;
+  let selected:TaskRow|null=null;
+  if(selectedId){uuid(selectedId,'entity');const row=await get<EntityRow>(t,key('view:',selectedId));if(row!==undefined){validateRow(row,space);if(row.kind==='task'&&row.status==='pending')selected=row}}
+  return {...page,selected};
+ });
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
  // requested list, not the entire workspace or the legacy snapshot.
@@ -2014,5 +2022,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,focusTaskPicker,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -3,6 +3,8 @@ import {Check,Plus,Clock} from 'lucide-react';
 import {AnimatedDetails} from '../../components/AnimatedDetails.jsx';
 import {Empty} from '../../ui.jsx';
 import {SmartSelect,SelectOption} from '../../components/SmartSelect.jsx';
+import {SearchSelect} from '../../components/SearchSelect.jsx';
+import {Segmented} from '../../design-system/Controls.jsx';
 export const focusTimeText=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':');
 export function FocusCard({running,progress,seconds,status,mode,options,controls}){
  return <div className="focus-card" data-running={running||undefined}>{mode}<div className="timer-ring" style={{'--progress':progress}}><div><strong>{focusTimeText(seconds)}</strong><small>{status}</small></div></div><div className="focus-card-setup">{options}<div className="focus-controls">{controls}</div></div></div>;
@@ -28,4 +30,15 @@ export function FocusDurationPresets({presets,value,onSelect,disabled=false,cust
 const habitStatuses=[['active','进行中'],['paused','已暂停'],['archived','已归档'],['all','全部习惯']];
 export function HabitStatusFilter({value,onValueChange,disabled=false}){
  return <SmartSelect aria-label="习惯状态筛选" value={value} disabled={disabled} onValueChange={onValueChange}>{habitStatuses.map(([key,label])=><SelectOption value={key} key={key}>{label}</SelectOption>)}</SmartSelect>;
+}
+
+export function FocusModeSwitch({value,options,onChange,disabled=false,label='专注计时模式'}){
+ return <Segmented continuous className="segmented" label={label} value={value} options={options.map(o=>({...o,disabled:disabled||o.disabled}))} onValueChange={onChange}/>;
+}
+export function FocusTaskSelect({value,options,onChange,disabled=false,onSearchChange,footer}){
+ return <SearchSelect aria-label="绑定任务" value={value||''} disabled={disabled} onValueChange={onChange} onSearchChange={onSearchChange} searchLimit={200} footer={footer}><SelectOption value="">不绑定任务</SelectOption>{options.map(t=><SelectOption key={t.id} value={t.id} disabled={t.disabled} searchText={t.title}>{t.title}</SelectOption>)}</SearchSelect>;
+}
+
+export function HabitQuickAdd({name,onName,onSubmit,disabled=false,submitDisabled=false,children,after}){
+ return <form className="quick-add" onSubmit={e=>{e.preventDefault();if(!disabled&&!submitDisabled)onSubmit()}}><Plus size={18}/><input aria-label="习惯名称" placeholder="添加每日习惯" value={name} maxLength={200} disabled={disabled} onChange={e=>onName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229))e.preventDefault()}}/>{children}<button type="submit" disabled={disabled||submitDisabled}>添加</button>{after}</form>;
 }

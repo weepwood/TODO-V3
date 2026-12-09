@@ -1347,8 +1347,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     assert.equal(await ext.getByLabel('属性 Estimate UI',{exact:true}).inputValue(),'4.5');
     // Existing task-bound focus should use selected task, not last viewed list.
     const focusPanel=await selectModule('专注');
-    await focusPanel.getByRole('combobox',{name:'专注计时模式',exact:true}).click();
-    await page.getByRole('option',{name:'番茄倒计时',exact:true}).click();
+    await focusPanel.locator('.focus-card .shared-segment').getByText('番茄倒计时',{exact:true}).click();
     await focusPanel.getByLabel('专注目标分钟',{exact:true}).fill('15');
     await focusPanel.getByRole('button',{name:'开始任务专注',exact:true}).click();
     await focusPanel.getByRole('button',{name:'暂停专注',exact:true}).click();

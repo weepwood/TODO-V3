@@ -111,8 +111,14 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await habit.getByRole('heading',{name:'本页暂无匹配习惯',exact:true}).waitFor();assert.equal(await habit.locator('.habit-row').count(),0);
  await habitFilter.click();await p.getByRole('option',{name:'进行中',exact:true}).click();
  await habit.locator('.habit-row').first().waitFor();assert.equal(await habit.getByRole('heading',{name:'本页暂无匹配习惯',exact:true}).count(),0);await geometry('habit');
+ // Original quick-add: a real binary habit, not a local-only UI card.
+ const quickHabit=habit.getByRole('textbox',{name:'习惯名称',exact:true});
+ await quickHabit.fill('Quick habit fixture');await quickHabit.press('Enter');
+ await habit.locator('.habit-row').filter({hasText:'Quick habit fixture'}).waitFor();
+ await p.waitForFunction(async()=>{const rows=await window.fixture.app.listCatalog('habit');return rows.some(h=>h.name==='Quick habit fixture'&&h.mode==='binary'&&h.target===1)});
+ assert.equal(await quickHabit.inputValue(),'');
  await open('业务模块','专注');const focus=p.getByRole('region',{name:'专注',exact:true});
- await focus.getByRole('combobox',{name:'专注计时模式',exact:true}).click();await p.getByRole('option',{name:'番茄倒计时',exact:true}).click();
+ await focus.locator('.focus-card .shared-segment').getByText('番茄倒计时',{exact:true}).click();
  const cardFocus=focus.locator('.focus-card'),minutes=cardFocus.getByRole('spinbutton',{name:'专注目标分钟',exact:true}),startFocus=cardFocus.getByRole('button',{name:'开始专注',exact:true});
  await minutes.waitFor();assert.equal(await minutes.inputValue(),'25');
  const numberGeometry=await minutes.evaluate(input=>{const el=input.closest('.number-control'),s=getComputedStyle(el),step=el.querySelector('.number-step'),i=getComputedStyle(step);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
@@ -126,7 +132,23 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await startFocus.click();await cardFocus.getByRole('button',{name:'暂停专注',exact:true}).waitFor();
  const running=await p.evaluate(async day=>(await window.fixture.app.modulePage('focus',day)).running,initialDay);assert.equal(running.targetMinutes,35);
  await cardFocus.getByRole('button',{name:'暂停专注',exact:true}).click();await cardFocus.getByRole('button',{name:'恢复专注',exact:true}).waitFor();assert.equal(await cardFocus.getAttribute('data-running'),null);
- await cardFocus.getByRole('button',{name:'取消专注',exact:true}).click();await cardFocus.getByRole('combobox',{name:'专注计时模式',exact:true}).waitFor();
+ await cardFocus.getByRole('button',{name:'取消专注',exact:true}).click();await startFocus.waitFor();
+ // Search a real pending task from the focus page, independently of the selected list.
+ const binding=cardFocus.getByRole('combobox',{name:'绑定任务',exact:true});
+ await binding.click();
+ await p.getByRole('searchbox',{name:'搜索绑定任务',exact:true}).fill('制定本周计划');
+ await p.getByRole('option',{name:'制定本周计划',exact:true}).click();
+ await cardFocus.getByRole('button',{name:'开始任务专注',exact:true}).click();
+ await cardFocus.getByRole('button',{name:'暂停专注',exact:true}).waitFor();
+ assert.equal(await p.evaluate(async day=>{const app=window.fixture.app,r=(await app.modulePage('focus',day)).running;return (await app.find(r.taskId)).title},initialDay),'制定本周计划');
+ await cardFocus.getByRole('button',{name:'取消专注',exact:true}).click();
+ await cardFocus.getByRole('button',{name:'开始任务专注',exact:true}).waitFor();
+ await binding.click();await p.getByRole('option',{name:'不绑定任务',exact:true}).click();
+ await startFocus.waitFor();
+ await focus.getByRole('button',{name:'周期设置',exact:true}).click();
+ const cycleSettings=p.getByRole('dialog',{name:'专注周期设置',exact:true});
+ await cycleSettings.getByRole('button',{name:'完成',exact:true}).click();await cycleSettings.waitFor({state:'hidden'});
+
  console.log('V3_SHARED_FOCUS_HABIT_CONTROLS_OK',engine.name(),viewport.width);
  await open('业务模块','重复规则');const series=p.getByRole('region',{name:'重复规则',exact:true});await series.getByRole('heading',{name:'暂无重复规则',exact:true}).waitFor();await series.getByRole('button',{name:'新建重复规则',exact:true}).click();
  const form=p.getByRole('dialog',{name:'新建重复规则',exact:true});await form.getByLabel('业务名称').fill('Fixture repeat');await form.getByRole('combobox',{name:'业务目标清单',exact:true}).click();await p.getByRole('option',{name:'工作项目',exact:true}).click();

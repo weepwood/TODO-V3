@@ -528,6 +528,24 @@ test('module reads resolve exact-day habit and active focus outside first catalo
   assert.equal((await repo.modulePage('habit','2026-12-05')).checkins[0].amount,0);
  }finally{store.destroy()}
 });
+test('focus task picker fences pending candidates, pagination and selected-task lookup',async()=>{
+ const store=sqliteFixture();try{
+  const repo=createV3Repository(store,scope);
+  const pending=Array.from({length:52},(_,i)=>({...task,id:id(800+i),title:'Pending '+i,sortKey:(BigInt(i+1)*1000000n).toString(16).padStart(16,'0')}));
+  const chosen=pending[51],complete={...task,id:id(899),title:'Completed',status:'completed',completedAt:at};
+  await repo.bootstrap({...initial,rows:[list,...pending,complete]});
+  const query={kind:'browse',view:'all',day:'2026-12-09',timeZone:'Asia/Tokyo',text:'',priority:null,listId:null,tagId:null};
+  const first=await repo.focusTaskPicker(query,chosen.id);
+  assert.equal(first.status,'ok');assert.equal(first.rows.length,50);assert.ok(first.next);assert.equal(first.selected.id,chosen.id);
+  assert.ok(first.rows.every(r=>r.status==='pending'));
+  const second=await repo.focusTaskPicker(query,chosen.id,first.next);assert.equal(second.rows.length,2);assert.equal(second.next,null);
+  const searched=await repo.focusTaskPicker({...query,text:'Pending 51'},null);assert.deepEqual(searched.rows.map(r=>r.id),[chosen.id]);
+  assert.equal((await repo.focusTaskPicker(query,complete.id)).selected,null);
+  await repo.execute(op(1),{type:'task.complete',id:chosen.id,baseRevision:'1'},at,'application',first.viewVersion);
+  assert.equal((await repo.focusTaskPicker(query,chosen.id,first.next)).status,'restart');
+  assert.equal((await repo.focusTaskPicker(query,chosen.id)).selected,null);
+ }finally{store.destroy()}
+});
 test('task group page keeps selected section across bounded mixed-list catalog pages',async()=>{
  const store=sqliteFixture();try{
   const repo=createV3Repository(store,scope),other={...list,id:id(9),name:'Other'};
