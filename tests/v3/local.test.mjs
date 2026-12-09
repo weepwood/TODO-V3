@@ -4097,3 +4097,54 @@ test('R3 smart planning and review respect active execution holds without blocki
  const review=await repo.reviewModel({since:date,until:date},{since:'2026-12-06',until:'2026-12-06'},date,zone,v);
  assert.deepEqual(review.commands.map(r=>r.id),[expired.id]);
 }finally{store.destroy()}});
+
+test('R3 immutable daily baseline is version fenced, atomic and compares only observed completion and post-capture focus',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,stamp=time=>new Date(date+'T'+time).toISOString(),capture=stamp('09:00'),doneAt=stamp('11:00');
+  const planned={...task,start:{kind:'floating',dateTime:date+'T10:00'},durationMinutes:60,plan:{minutes:45,segments:[{id:id(30210),dateTime:date+'T14:00',minutes:15}],locked:false}};
+  const missing={...task,id:id(30201),start:{kind:'date',date},durationMinutes:30},unfinished={...task,id:id(30202),start:{kind:'date',date},durationMinutes:20};
+  const doneBefore={...task,id:id(30203),start:{kind:'date',date},status:'completed',completedAt:stamp('08:00'),updatedAt:stamp('08:00')};
+  const future={...task,id:id(30204),start:{kind:'date',date:'2026-12-08'}};
+  await repo.bootstrap({...initial,rows:[list,planned,missing,unfinished,doneBefore,future]});
+  const v=await repo.catalogVersion();
+  await assert.rejects(repo.freezePlanBaseline('2026-12-06',zone,v,capture),/当天计划/);
+  store.failNext();await assert.rejects(repo.freezePlanBaseline(date,zone,v,capture),/injected/);
+  assert.equal(await repo.catalogVersion(),v);
+  const period={since:date,until:date},prior={since:'2026-12-06',until:'2026-12-06'};
+  assert.equal((await repo.reviewModel(period,prior,date,zone,v)).baseline,null);
+  const base=await repo.freezePlanBaseline(date,zone,v,capture);
+  assert.deepEqual(base.tasks.map(r=>r.id),[planned.id,missing.id,unfinished.id]);
+  assert.equal(base.viewVersion,v);assert.equal(base.cursor,'0');
+  const peer=createV3Repository(store,scope),next=await peer.catalogVersion();
+  await assert.rejects(peer.freezePlanBaseline(date,zone,v,capture),/view-changed/);
+  await assert.rejects(peer.freezePlanBaseline(date,zone,next,capture),/不可覆盖/);
+  const done={...planned,revision:'2',status:'completed',completedAt:doneAt,updatedAt:doneAt,start:{kind:'date',date:'2026-12-08'},durationMinutes:120};
+  const removed={...missing,revision:'2',status:'deleted',deletedAt:doneAt,updatedAt:doneAt};
+  const focus=(n,start,end,extra={})=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId:planned.id,ownerDeviceId:d,startedAt:stamp(start),endedAt:stamp(end),status:'finished',...extra});
+  const session=focus(30211,'09:30','10:00',{clock:{pausedAt:null,pausedMs:600000,changedAt:stamp('09:50')}});
+  const before=focus(30212,'08:30','09:10'),after=focus(30213,'11:00','11:30'),cancelled=focus(30214,'10:00','10:20',{status:'cancelled'});
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[done,removed,session,before,after,cancelled]});
+  store.close();store.reopen();
+  const reopened=createV3Repository(store,scope),version=await reopened.catalogVersion();
+  const result=await reopened.reviewModel(period,prior,'2026-12-08',zone,version),b=result.baseline;
+  assert.deepEqual(b.baseline,base);assert.equal(b.planned,3);assert.equal(b.plannedMinutes,110);
+  assert.equal(b.completed,1);assert.equal(b.changed,1);assert.equal(b.missing,1);
+  assert.equal(b.matched,1);assert.equal(b.estimated,60);assert.equal(b.recorded,20);assert.equal(b.bias,-40);
+  assert.equal(b.rows.find(r=>r.original.id===unfinished.id).focusMinutes,null);
+  assert.equal(b.rows.find(r=>r.original.id===planned.id).current.durationMinutes,120);
+  assert.match(result.r.notes.join(' '),/计划基线冻结于/);
+  const past=await reopened.reviewModel(prior,{since:'2026-12-05',until:'2026-12-05'},date,zone,version);
+  assert.equal(past.baseline,null);assert.match(past.baselineBlocked,/不能补录/);
+  assert.equal((await reopened.status()).pending.length,0);
+ }finally{store.destroy()}
+});
+
+test('R3 plan baseline rejects optimistic state and does not overwrite concurrent freeze',()=>use(async(repo,store)=>{
+ const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,at=new Date(date+'T09:00').toISOString();
+ await repo.execute(op(30300),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'pending'}},at);
+ const v=await repo.catalogVersion();
+ await assert.rejects(repo.freezePlanBaseline(date,zone,v,at),/同步待确认/);
+ const r=await repo.reviewModel({since:date,until:date},{since:'2026-12-06',until:'2026-12-06'},date,zone,v);
+ assert.equal(r.baseline,null);assert.match(r.baselineBlocked,/同步待确认/);
+}));

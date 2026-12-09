@@ -59,6 +59,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   executeWeeklyReflow:run(async(query:WeeklyQuery,moves:Move[],version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.executeWeeklyReflow(query,moves,version,operationId,clock());notify();return result;
   }),
+  freezePlanBaseline:run(async(date:string,zone:string,version:Cursor)=>{const result=await repository.freezePlanBaseline(date,zone,version,clock());notify();return result}),
   saveWorkflow:run(async(rules:WorkflowRule[],version:Cursor)=>{await repository.saveWorkflow(rules,version);notify()}),
   executeWorkflow:run(async(rules:WorkflowRule[],day:string,timeZone:string,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.executeWorkflow(rules,day,timeZone,version,operationId,clock());notify();return result;

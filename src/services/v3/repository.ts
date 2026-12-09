@@ -29,6 +29,8 @@ import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
 import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
+import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison} from '../../core/v3/plan-baseline.ts';
+import type {PlanBaseline} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
@@ -99,7 +101,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -1039,13 +1041,44 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   await checkReportVersion(expectedVersion);
   return aggregate.result();
  }
+ // Immutable daily local baseline; not part of the synced entity image.
+ // A complete, version-fenced scan is committed with its cursor and a quota
+ // counter in one transaction. A peer tab cannot replace a saved baseline.
+ const baselineKey=(date:string)=>'plan-baseline:'+date;
+ async function freezePlanBaseline(date:string,zone:string,expectedVersion:Cursor,at:string){
+  counter(expectedVersion,'cursor');const aggregate=planBaselineAccumulator(date,zone,at);
+  for await(const row of reportRows('view-active:',expectedVersion)){
+   if(row.kind!=='task')throw Error('invalid baseline task index');aggregate.task(row);
+  }
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+   if(m.pendingCount!==0)throw Error('请先同步待确认操作，再冻结计划');
+   if(await t.get(baselineKey(date))!==undefined)throw Error('当天计划基线已冻结，不可覆盖');
+   const storedCount=await get<number>(t,'plan-baseline-count');
+   if(storedCount===undefined&&(await t.scan('plan-baseline:',1)).length)throw Error('计划基线计数缺失，原记录保留');
+   const count=storedCount??0;
+   if(!Number.isSafeInteger(count)||count<0||count>BASELINE_LIMIT)throw Error('计划基线计数异常，原记录保留');
+   if(count===BASELINE_LIMIT)throw Error('已达到366份计划基线上限，原记录保留');
+   const value=aggregate.result(m.cursor,m.viewVersion);
+   await put(t,baselineKey(date),value);await put(t,'plan-baseline-count',count+1);
+   m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value;
+  });
+ }
  async function reviewModel(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string,expectedVersion:Cursor){
   counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
+  const base=await read(async t=>{
+   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+   if(period.since!==period.until)return {value:null,blocked:'仅每日回顾支持计划基线',pendingCount:m.pendingCount};
+   const value=await get<PlanBaseline>(t,baselineKey(period.since));
+   if(value!==undefined){validateBaseline(value);if(value.date!==period.since)throw Error('计划基线身份不一致');if(value.zone!==timeZone)return {value:null,blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,blocked:null,pendingCount:m.pendingCount}}
+   return {value:null,blocked:period.since!==today?'不能补录过去日期的计划基线':m.pendingCount?'请先同步待确认操作':null,pendingCount:m.pendingCount};
+  });
+  const comparison=base.value?baselineComparison(base.value):null;
   const streams=['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:','view-kind:calendar:'];
   for(const prefix of streams)for await(const row of reportRows(prefix,expectedVersion)){
    switch(row.kind){
-    case 'task':aggregate.task(row);break;
-    case 'focus':aggregate.focus(row);break;
+    case 'task':aggregate.task(row);comparison?.task(row);break;
+    case 'focus':aggregate.focus(row);comparison?.focus(row);break;
     case 'list':aggregate.list(row);break;
     case 'habit':aggregate.habit(row);break;
     case 'checkin':aggregate.checkin(row);break;
@@ -1054,7 +1087,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
   }
   await checkReportVersion(expectedVersion);
-  return aggregate.result(expectedVersion);
+  const result=aggregate.result(expectedVersion),baseline=comparison?.result()??null;
+  if(baseline){
+   const {capturedAt,cursor}=baseline.baseline;
+   result.r.notes.push('计划基线冻结于 '+capturedAt+'（游标 '+cursor+'，仅本机）：原计划 '+baseline.planned+' 项 / '+baseline.plannedMinutes+' 分钟；当前本机状态显示当天完成 '+baseline.completed+' 项，计划属性已变更 '+baseline.changed+' 项，当前缺失 '+baseline.missing+' 项。');
+   if(base.pendingCount)result.r.notes.push('当前对照包含本机 '+base.pendingCount+' 项待同步操作，可能因冲突而变化；冻结基线不受影响。');
+   result.r.notes.push('冻结后有绑定专注且当天完成的样本 '+baseline.matched+' 项；原估计 '+baseline.estimated+' 分钟，已记录专注 '+Math.round(baseline.recorded*10)/10+' 分钟。未记录或冻结前的投入不计入偏差，不代表全部工时。');
+  }
+  return {...result,baseline,baselineBlocked:base.blocked,baselinePendingCount:base.pendingCount};
  }
  const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:(await t.scan('conflict:',1)).length!==0}});
  async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){
@@ -2133,5 +2173,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
 }

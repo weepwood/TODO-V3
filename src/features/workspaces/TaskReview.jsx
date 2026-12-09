@@ -19,7 +19,34 @@ import {shiftDay,dayKey} from '../../core/domain.js';
 import {signedPoints} from '../../core/points.ts';
 import {useVersionedQuery} from './useGoalProgress.js';
 
-export function TaskReview({storage,open,onClose,data,today,select,schedule,closeout,blocked,page=false,initialDate,onEditingChange,reviewSource=/** @type {((query:{period:import("../../core/v3/review.ts").ReviewRange,previous:import("../../core/v3/review.ts").ReviewRange,today:string},version:string)=>Promise<import("../../core/v3/review.ts").ReviewModel>)|undefined} */(undefined),progressSource=/** @type {((dates:string[],version:string)=>Promise<import("../../core/v3/goal-progress.ts").GoalProgressMap>)|undefined} */(undefined),progressVersion=/** @type {string|undefined} */(undefined),onApplyCommands=/** @type {((commands:import("../../core/v3/review.ts").ReviewModel["commands"],version:import("../../core/v3/contracts.ts").Cursor)=>Promise<boolean>)|undefined} */(undefined)}){
+function PlanBaselineSection({model,ready,blocked,today,anchor,onFreeze}){
+ const baseline=model?.baseline;
+ const number=n=>Math.round(n*10)/10;
+ const exportBaseline=()=>{
+  if(!ready||!baseline)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(baseline.baseline,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='TODO-计划基线-'+baseline.baseline.date+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
+ return <details className="review-section"><summary>每日计划基线{baseline?' · 已冻结':''}</summary>
+  <p className="muted small">冻结当时尚未完成且主计划日期为当天的任务及原估计，不补录过去，也不覆盖已有基线。补充时间块随任务保存，不单独计为任务。基线仅保存在当前本机设备工作区。</p>
+  {!ready?<p role="status" className="muted small">正在读取当前版本的计划基线…</p>:baseline?<><p className="muted small">冻结于 {new Date(baseline.baseline.capturedAt).toLocaleString('zh-CN',{hour12:false})} · 数据游标 {baseline.baseline.cursor} · 视图版本 {baseline.baseline.viewVersion}</p>
+   {!!model.baselinePendingCount&&<p className="muted small" role="status">当前对照包含 {model.baselinePendingCount} 项待同步操作，可能变化；基线保持不变。</p>}
+   <div className="review-rows">
+    <div className="record-row"><span>原计划</span><small>{baseline.planned} 项 · {baseline.plannedMinutes} 分钟</small></div>
+    <div className="record-row"><span>当前记录的当天完成</span><small>{baseline.completed} / {baseline.planned} 项</small></div>
+    <div className="record-row"><span>计划属性与冻结时不同</span><small>{baseline.changed} 项 · 当前缺失 {baseline.missing} 项</small></div>
+    <div className="record-row"><span>有专注记录的当天完成样本</span><small>{baseline.matched} 项 · 原估计 {baseline.estimated} 分钟 · 冻结后专注 {number(baseline.recorded)} 分钟</small></div>
+    <div className="record-row"><span>记录投入减原估计</span><small>{baseline.bias===null?'暂无样本':(baseline.bias>0?'+':'')+number(baseline.bias)+' 分钟'}</small></div>
+   </div>
+   <p className="muted small">仅计冻结后开始、当天完成前结束的有效绑定专注；缺少记录不等于零投入。原估计可能包含冻结前的工作，不代表完整耗时误差。</p>
+   <div className="review-rows">{baseline.rows.slice(0,20).map(row=><div className="review-task-row" key={row.original.id}><div className="review-task-link"><strong>{row.original.title}</strong><small>原估计 {row.original.durationMinutes} 分钟 · r{row.original.revision}{row.current?' → r'+row.current.revision:''} · {row.outcome==='completed'?'当天完成':row.outcome==='missing'?'当前缺失':'未证实当天完成'}{row.changed?' · 计划已变更':''}{row.focusMinutes!==null?' · 专注 '+number(row.focusMinutes)+' 分钟':''}</small></div></div>)}</div>
+   {baseline.rows.length>20&&<p className="muted small">显示前20项，导出包含全部原计划字段。</p>}
+   <button type="button" className="secondary compact" onClick={exportBaseline}>导出计划基线 JSON</button>
+  </>:<><p className="muted small">{model?.baselineBlocked||'当天尚未冻结计划。'}</p>{anchor===today&&<button type="button" className="secondary compact" disabled={blocked||!!model?.baselineBlocked} onClick={()=>{if(window.confirm('冻结当前待办计划？每个日期只能冻结一次，保存后不可覆盖。'))void onFreeze(anchor,model.viewVersion)}}>冻结当天计划</button>}</>}
+ </details>;
+}
+
+export function TaskReview({storage,open,onClose,data,today,select,schedule,closeout,blocked,page=false,initialDate,onEditingChange,reviewSource=/** @type {((query:{period:import("../../core/v3/review.ts").ReviewRange,previous:import("../../core/v3/review.ts").ReviewRange,today:string},version:string)=>Promise<import("../../core/v3/review.ts").ReviewModel>)|undefined} */(undefined),progressSource=/** @type {((dates:string[],version:string)=>Promise<import("../../core/v3/goal-progress.ts").GoalProgressMap>)|undefined} */(undefined),progressVersion=/** @type {string|undefined} */(undefined),onFreezePlan=/** @type {((date:string,version:import("../../core/v3/contracts.ts").Cursor)=>Promise<boolean>)|undefined} */(undefined),onApplyCommands=/** @type {((commands:import("../../core/v3/review.ts").ReviewModel["commands"],version:import("../../core/v3/contracts.ts").Cursor)=>Promise<boolean>)|undefined} */(undefined)}){
  const [mode,setMode]=useState('day'),[anchor,setAnchor]=useState(initialDate||today),[chosen,setChosen]=useState([]),[snapshotId,setSnapshotId]=useState(''),[snapshotMessage,setSnapshotMessage]=useState(''),[rawReport,setRawReport]=useState(false),[compareId,setCompareId]=useState('');
  const [saved,setSaved]=useState(()=>{try{return {rows:readSnapshots(storage),error:''}}catch(e){return {rows:[],error:e.message}}});
  const [reading,setReading]=useState(false);
@@ -64,6 +91,7 @@ export function TaskReview({storage,open,onClose,data,today,select,schedule,clos
   <p className="muted small">{period.since}{period.until!==period.since?' 至 '+period.until:''}{mode==='week'?' · 周一至周日，当周截至今天':''}</p>
   {reviewSource&&!ready&&<p role={remote.error?'alert':'status'}>{remote.error?'读取回顾失败：'+remote.error:'正在读取当前版本的回顾…'}{remote.error&&<button className="secondary compact" onClick={remote.retry}>重试</button>}</p>}
   {r&&visual&&<div className="review-scroll">{reviewSource&&r.notes?.length?<details className="v3-analysis-notes v3-review-notes"><summary>数据说明</summary>{r.notes.map(note=><p key={note} className="muted small">{note}</p>)}</details>:r.notes?.map(note=><p key={note} className="muted small">{note}</p>)}{page&&reading?<article className="report-reading markdown-preview"><MarkdownPreview value={reviewMarkdown(r)}/><ReviewInsights insights={visual.insights}/></article>:<><WorkspaceMetrics className="stat-grid review-metrics" label="回顾指标" items={[{label:'已完成',value:r.completed.length,unit:'项',icon:CheckCircle2},{label:'当前计划',value:r.plannedMinutes,unit:'分钟',icon:CalendarDays},{label:'实际专注',value:r.focusMinutes,unit:'分钟',icon:Clock},{label:'习惯打卡',value:r.habitCount,unit:'次',icon:Flame},{label:'净任务积分',value:signedPoints(r.points)},{label:'当前待办冲突',value:r.conflictCount,unit:'项',icon:AlertCircle,tone:r.conflictCount?'warning':undefined}]}/>
+   {reviewSource&&onFreezePlan&&mode==='day'&&<PlanBaselineSection model={model} ready={ready} blocked={actionBlocked} today={today} anchor={anchor} onFreeze={onFreezePlan}/>}
    {closing&&<Closeout className="review-section closeout-section">{reviewSource?<summary>每日收尾 · {eligible.length} 项可重新安排</summary>:<h3>每日收尾 · {eligible.length} 项可重新安排</h3>}<p className="muted small">选择今天及更早的普通待办，统一安排明天；重复任务、无日期及历史任务不参与。独立提醒不移动。</p>{reviewSource&&<p className="muted small">每次最多原子安排20项，绝对时间、重复任务及无法唯一解析的本地时间不会自动移动。</p>}{eligible.length>0&&<><button className="text-link" onClick={()=>setChosen(selected.length===eligible.length?[]:eligible.map(t=>t.id))}>{selected.length===eligible.length?'取消收尾全选':'选择全部可安排任务'}</button><div className="closeout-rows">{eligible.slice(0,100).map(t=><label key={t.id} className="closeout-row"><CheckInput checked={chosen.includes(t.id)} onChange={e=>setChosen(old=>e.target.checked?[...new Set([...old,t.id])]:old.filter(id=>id!==t.id))}/><span>{t.title}</span><small>{t.date}</small></label>)}</div>{eligible.length>100&&<p className="muted small">显示前100项；全选包含全部可安排任务。</p>}<button className="secondary compact" disabled={actionBlocked||!selected.length||!!reviewSource&&selected.length>20} onClick={()=>{if(confirm('将 '+selected.length+' 项任务安排到明天？独立提醒不移动。')){if(reviewSource)void applyCommands(selected).then(ok=>{if(ok)setChosen([])});else{closeout(selected,today);setChosen([])}}}}>安排所选 {selected.length} 项到明天</button></>}</Closeout>}
  <section className="review-section"><h3>已完成 · {r.completed.length}</h3>{rows(r.completed)}</section>
   <section className="review-section"><h3>当前未完成的区间计划 · {r.outstanding.length}</h3>{rows(r.outstanding,true)}</section>
