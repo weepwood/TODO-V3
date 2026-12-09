@@ -30,3 +30,8 @@ export function CalendarLayerLegend({items}){
  if(!items.length)return null;
  return <div className="calendar-layer-legend" role="group" aria-label="日历图层图例">{items.map(item=><span key={item.key} data-legend-layer={item.key}><i aria-hidden="true" data-follows-list={item.followsList||undefined} style={{'--legend-color':item.color}}/>{item.label}{item.followsList&&<small>（清单色）</small>}</span>)}</div>;
 }
+
+// Shared controlled presentation. Callers own the query and persistence.
+export function CalendarLayerOptions({available,layers,onChange,className='',label='日历图层选项'}){
+ return <div className={className} role="group" aria-label={label}>{available.map(([key,name])=><label className="custom-field-choice" key={key}><CheckInput checked={!!layers[key]} onChange={e=>onChange(key,e.target.checked)}/>{name}</label>)}</div>;
+}

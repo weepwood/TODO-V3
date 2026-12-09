@@ -197,8 +197,14 @@ test('V3 original calendar, matrix and timeline use the real IndexedDB applicati
    await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
    const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
-   await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
-   await monthAgain.getByRole('button',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
+   await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
+   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('todo-v3-ui:30000000-0000-4000-8000-000000000001:todo-calendar-layers-v1')).period),false);
+   await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
+   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+   await monthAgain.getByLabel('规划日期').fill('2026-12-06');
+   await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();
+   assert.equal(await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).isChecked(),false);
+   await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
    console.log('V3_TIMELINE_PERIOD_POINTER_AND_CALENDAR_OK '+engine.name());
    await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
    await page.locator('.task-body').filter({hasText:'Future fixture'}).click();

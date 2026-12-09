@@ -1,13 +1,6 @@
 import {dayKey,validDate} from './domain.js';
-export const CALENDAR_LAYERS_KEY='todo-calendar-layers-v1';
-export const CALENDAR_LAYERS=[
- ['task','任务安排',true],['period','任务周期',true],['deadline','截止日期',true],['external','外部日程',true],['forecast','重复预测',false],['completed','完成记录',false],['habit','习惯达标',false],['focus','专注记录',false]
-];
+export {CALENDAR_LAYERS_KEY,CALENDAR_LAYERS,normalizeCalendarLayers,readCalendarLayers} from './calendar-layer-preferences.js';
 export const MAX_HISTORY_EVENTS=5000;
-export function normalizeCalendarLayers(raw){
- return Object.fromEntries(CALENDAR_LAYERS.map(([k,,defaultValue])=>[k,typeof raw?.[k]==='boolean'?raw[k]:defaultValue]));
-}
-export function readCalendarLayers(storage){try{return normalizeCalendarLayers(JSON.parse(storage.getItem(CALENDAR_LAYERS_KEY)||'{}'))}catch{return normalizeCalendarLayers(null)}}
 export function calendarLayerKind(event){
  const p=event.extendedProps||{};
  return ['completed','habit','focus'].includes(p.historyKind)?p.historyKind:p.forecast?'forecast':p.deadlineFor?'deadline':p.periodFor?'period':p.task?'task':'external';

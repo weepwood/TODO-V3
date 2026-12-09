@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialState,newTask} from '../src/core/domain.js';
 import {normalizeCalendarLayers,readCalendarLayers,calendarLayerKind,calendarHistoryEvents} from '../src/core/calendar-layers.js';
+import {CALENDAR_LAYERS_KEY,saveCalendarLayers} from '../src/core/calendar-layer-preferences.js';
 import {calendarEventMatches,calendarDensity} from '../src/core/calendar-projection.js';
 const bounds={start:'2028-02-01',end:'2028-03-01'},at=new Date(2028,1,29,12).toISOString();
 function seed(){
@@ -37,4 +38,16 @@ test('清单标签筛选只含关联任务，单层选择与容量提示不丢�
  assert.deepEqual(limited.truncated,['focus']);assert.equal(limited.events.length,3);
  assert.equal(calendarHistoryEvents(data,bounds,layers,{filter:{kind:'habit'}}).events.length,1);
  assert.equal(calendarHistoryEvents(data,null,layers).events.length,0);
+});
+
+test('图层选择持久化、失败保留原配置且拒绝无效开关',()=>{
+ const values=new Map(),storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+ const original=normalizeCalendarLayers({forecast:true});
+ const next=saveCalendarLayers(storage,original,'period',false);
+ assert.equal(next.period,false);assert.equal(next.forecast,true);assert.equal(original.period,true);
+ assert.deepEqual(readCalendarLayers(storage),next);
+ assert.equal(saveCalendarLayers(storage,next,'unknown',true),null);
+ assert.equal(saveCalendarLayers(storage,next,'period','true'),null);
+ assert.equal(saveCalendarLayers({...storage,setItem(){throw Error('quota')}},next,'period',true),null);
+ assert.deepEqual(JSON.parse(values.get(CALENDAR_LAYERS_KEY)),next);
 });

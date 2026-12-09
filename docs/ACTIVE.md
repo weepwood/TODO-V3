@@ -26,4 +26,6 @@
 - 本轮已通过 TypeScript、领域契约、UI parity 静态检查（仍为 0/15 完整、15 partial）、540/540 常规测试、200/200 V3 本地与容量测试、生产构建。Chromium/WebKit 真实 IndexedDB 快照与提交分片跨重载恢复及原子发布专项通过（1/1）；未复跑完整 PostgreSQL、Rust、原生、全量 UI 或真实云服务。现有 Node 弃用及大分块警告仍在。
 - 下一轮优先 UI 迁移差距审计：四个未复用原根组件（专注、习惯、每日规划、日历）及仅共享外框的任务详情；并审查原有表现组件的输入/输出端口，避免扩建平行 V3 渲染树。仓库拆分继续聚焦索引维护和查询职责，而非增加兼容层。
 
+- 2026-12-09 UI 收敛：日历图层选项抽取共享 CalendarLayerOptions，旧版表现与 V3 均复用；图层偏好定义、校验和保存抽取独立纯模块 calendar-layer-preferences.js，V3 接入账号隔离白名单。保留 V3 有界查询和执行命令；仅支持当前四个 V3 图层，不标记原页面完整迁移。新增持久化/失败回退/非法值单测及真实浏览器离开日历再返回的状态恢复断言。541/541 常规测试、Chromium/WebKit 完整规划 UI 专项、TS、架构检查和生产构建通过；未重新运行全量数据、PG、Rust、原生和真实云服务验收。
+
 历史状态与详细证据：docs/v3-architecture-audit-20261207.md、docs/v3-ui-parity.json、docs/release-v1.2.0-alpha.4.md。此前 ACTIVE.md 的历史内容仍保存在 Git（4a49a16:docs/ACTIVE.md）。
