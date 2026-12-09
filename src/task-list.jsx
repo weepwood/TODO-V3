@@ -1,7 +1,7 @@
 import {useScrollMemory} from './components/useScrollMemory.js';
 import React,{useEffect,useRef} from 'react';
 import {useVirtualizer} from '@tanstack/react-virtual';
-import {DndContext,closestCenter,useDroppable} from '@dnd-kit/core';
+import {DndContext,closestCenter,pointerWithin,useDroppable} from '@dnd-kit/core';
 import {SortableContext,verticalListSortingStrategy} from '@dnd-kit/sortable';
 import {ChevronRight,ChevronDown,Plus} from 'lucide-react';
 export function SectionGroup({id,children,enabled}){const {setNodeRef,isOver}=useDroppable({id:'section-drop:'+id,disabled:!enabled});return <section ref={setNodeRef} className={'task-group '+(isOver?'drop-active':'')}>{children}</section>}
@@ -13,6 +13,14 @@ export function WorkspaceHeading({title,headingRef,today,query='',summary,isTask
 export function TaskCaptureBar({draft,onDraft,onSubmit,inputRef,compact,disabled,inputDisabled=false,maxLength,onKeyDown,placeholder,submitLabel='添加',menu,onCompositionStart,onCompositionEnd,describedBy}){
  return <div className="task-capture-toolbar"><form className="quick-add" onSubmit={onSubmit}><Plus size={20}/><input ref={inputRef} disabled={inputDisabled} maxLength={maxLength} value={draft} onChange={e=>onDraft(e.target.value)} onKeyDown={onKeyDown} onCompositionStart={onCompositionStart} onCompositionEnd={onCompositionEnd} aria-describedby={describedBy} placeholder={placeholder??(compact?"添加任务…":"添加任务，例如：阅读 明天 09:00 !2")} aria-label="新任务名称"/><button type="submit" disabled={disabled}>{submitLabel}</button></form>{menu}</div>
 }
-export function TaskListGroups({sensors,ids,buckets,renderTask,collapsedBucket,toggleBucket,groupEnabled,groupMenu,query,large,virtualProps,onDragStart,onDragCancel,onDragEnd}){
- return <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragCancel={onDragCancel} onDragEnd={onDragEnd}><SortableContext items={ids} strategy={verticalListSortingStrategy}>{buckets.map(b=><SectionGroup id={b.id} enabled={groupEnabled(b)} key={b.id}><div className={"list-caption"+(b.completed?" completed-list-caption":"")}><button type="button" className="group-collapse" aria-label={(collapsedBucket(b)?'展开分组 ':'折叠分组 ')+b.name} aria-expanded={!collapsedBucket(b)} onClick={()=>toggleBucket(b)} disabled={!!query}>{collapsedBucket(b)?<ChevronRight size={14}/>:<ChevronDown size={14}/>}<span>{b.name}</span><small>{b.items.length}</small></button>{b.section&&groupMenu?.(b)}</div>{!collapsedBucket(b)&&(large&&b.items.length>150?<VirtualTaskList key={virtualProps.key} items={b.items} render={renderTask} scrollStorage={virtualProps.scrollStorage} scrollScope={virtualProps.scrollScope+JSON.stringify(b.id)} focusRequest={virtualProps.focusRequest} rowHeight={virtualProps.rowHeight}/>:b.items.map(renderTask))}</SectionGroup>)}</SortableContext></DndContext>
+// A group container and its child row overlap geometrically. Pointer drops
+// onto a row must resolve that row rather than accidentally append to the
+// enclosing group. Keyboard sensors retain the existing center strategy.
+function sectionPointerCollision(args){
+ if(!args.pointerCoordinates)return closestCenter(args);
+ const inside=pointerWithin(args),rows=inside.filter(c=>!String(c.id).startsWith('section-drop:'));
+ return rows.length?rows:inside.length?inside:closestCenter(args);
+}
+export function TaskListGroups({sensors,ids,buckets,renderTask,collapsedBucket,toggleBucket,groupEnabled,groupMenu,query,large,virtualProps,onDragStart,onDragCancel,onDragEnd,preferRowDrop=false}){
+ return <DndContext sensors={sensors} collisionDetection={preferRowDrop?sectionPointerCollision:closestCenter} onDragStart={onDragStart} onDragCancel={onDragCancel} onDragEnd={onDragEnd}><SortableContext items={ids} strategy={verticalListSortingStrategy}>{buckets.map(b=><SectionGroup id={b.id} enabled={groupEnabled(b)} key={b.id}><div className={"list-caption"+(b.completed?" completed-list-caption":"")}><button type="button" className="group-collapse" aria-label={(collapsedBucket(b)?'展开分组 ':'折叠分组 ')+b.name} aria-expanded={!collapsedBucket(b)} onClick={()=>toggleBucket(b)} disabled={!!query}>{collapsedBucket(b)?<ChevronRight size={14}/>:<ChevronDown size={14}/>}<span>{b.name}</span><small>{b.items.length}</small></button>{b.section&&groupMenu?.(b)}</div>{!collapsedBucket(b)&&(large&&b.items.length>150?<VirtualTaskList key={virtualProps.key} items={b.items} render={renderTask} scrollStorage={virtualProps.scrollStorage} scrollScope={virtualProps.scrollScope+JSON.stringify(b.id)} focusRequest={virtualProps.focusRequest} rowHeight={virtualProps.rowHeight}/>:b.items.map(renderTask))}</SectionGroup>)}</SortableContext></DndContext>
 }

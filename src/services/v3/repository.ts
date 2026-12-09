@@ -1,3 +1,6 @@
+import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
+import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
+import {durationSamples,frozenDurationSamples,durationForecast} from '../../core/duration-forecast.js';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
@@ -1000,6 +1003,22 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
  }
  async function checkReportVersion(version:Cursor){await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed')})}
+ async function projectForecast(query:ProjectForecastQuery,version:Cursor,now:number,signal?:AbortSignal){
+  const q=structuredClone(query);validateProjectForecast(q);counter(version,'cursor');
+  const name=await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',q.listId));validateRow(r,space);if(r.kind!=='list')throw Error('目标清单不可用');return r.name});
+  const aggregate=projectForecastAccumulator(q,now);
+  for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const r of reportRows(prefix,version)){
+   signal?.throwIfAborted();if(r.kind==='task')aggregate.task(r);else if(r.kind==='calendar')aggregate.calendar(r);else if(r.kind==='focus')aggregate.focus(r);else throw Error('invalid forecast fact');
+  }
+  // Only frozen pre-work estimate evidence is used for optional calibration.
+  let calibration={count:0,factor:null as number|null};
+  if(q.historical){const stats=await statisticsWorkspace(q.date,q.zone,version,signal),samples=frozenDurationSamples(stats.data,durationSamples(stats.data,q.date)).filter((s:{completedAt:number})=>s.completedAt<=now),f=durationForecast(samples,10000);calibration={count:Math.min(500,samples.length),factor:f&&f.median>0?f.median/10000:null}}
+  const pendingCount=await read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');return m.pendingCount});
+  signal?.throwIfAborted();const result=aggregate.result(version,pendingCount,calibration);
+  const labels:Record<string,string>={[q.listId]:name};
+  for(const p of result.projects){signal?.throwIfAborted();if(Object.hasOwn(labels,p.listId))continue;labels[p.listId]=await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',p.listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid forecast list');return r.name})}
+  await checkReportVersion(version);signal?.throwIfAborted();return {...result,labels};
+ }
  async function weeklyPlanning(query:WeeklyQuery,expectedVersion:Cursor,now:number,signal?:AbortSignal){
   counter(expectedVersion,'cursor');const aggregate=weeklyAccumulator(structuredClone(query),now);
   for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const row of reportRows(prefix,expectedVersion)){
@@ -2326,5 +2345,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -1,3 +1,4 @@
+import {ProjectForecastPanel} from './ProjectForecastPanel.tsx';
 import {useEffect,useMemo,useState} from 'react';
 import type {ComponentType} from 'react';
 import ProjectTimeline from '../../../components/ProjectTimeline.jsx';
@@ -23,5 +24,6 @@ export function TimelineWorkspace({app,version,today,zone,lists,busy,onOpen,pref
  const data=useMemo(()=>timelinePresentation(current?.tasks??[],current?.related??[],[...new Map([...lists,...(current?.lists??[])].map(l=>[l.id,l])).values()],current?.sections??[],current?.progress??{},zone,version),[current,lists,zone,version]);
  return <section aria-label="项目时间线" className="v3-planning"><h1>项目时间线</h1>{error&&<p role="alert">{error}<button type="button" className="secondary" onClick={()=>retry(n=>n+1)}>重新读取</button></p>}
  <OriginalTimeline data={data} today={today} select={onOpen} showPeriods={true} onPeriodChange={(id:EntityId,period:ExecutionPeriod,expected:TimelinePeriodSnapshot)=>run(async()=>{const row=current?.tasks.find(r=>r.id===id);if(!row)throw Error('任务不在当前读取范围内');const c=timelinePeriodCommand(row,version,zone,expected,period);if(c)await app.executeFromView(c,version)})} showProgress storage={preferences} compact={compact} blocked={busy||loading||!current} source={{scope,onScopeChange:(id:string)=>setScope((id||null) as EntityId|null),loading:loading||busy,complete,relationsReady:complete&&current?.scopeId===null&&!!current?.dependenciesComplete,dependenciesComplete:!!current?.dependenciesComplete,progressComplete:!!current?.progressComplete,catalogMore:!!current?.catalogMore}}/>
+ <ProjectForecastPanel app={app} version={version} scope={scope} today={today} zone={zone} preferences={preferences} disabled={busy||loading||!current} onOpen={onOpen}/>
  </section>;
 }

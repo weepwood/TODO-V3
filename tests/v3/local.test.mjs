@@ -4344,3 +4344,43 @@ test('R4 initial dependencies reject self, missing and deleted tasks and roll ba
   assert.equal((await repo.listTasks(list.id)).length,0);
  }finally{store.destroy()}
 });
+
+test('R4 project forecast respects shared fixed capacity, cross-list overlap union and dependency ordering',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const date='2028-02-28',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,now=Date.parse(date+'T09:00:00'),other={...list,id:id(31001),name:'Other'},third={...list,id:id(31002),name:'Third'};
+  const a={...task,title:'Prepare',start:{kind:'date',date}},b={...task,id:id(31003),title:'Review',dependsOn:[a.id]},competing={...task,id:id(31004),listId:other.id,title:'Urgent',priority:3,deadline:{kind:'date',date}};
+  const fixed1={...task,id:id(31005),listId:other.id,title:'Fixed 1',start:{kind:'floating',dateTime:date+'T09:00'},durationMinutes:20},fixed2={...fixed1,id:id(31006),listId:third.id,title:'Fixed 2',start:{kind:'floating',dateTime:date+'T09:10'}};
+  const sameList={...fixed1,id:id(31007),start:{kind:'floating',dateTime:date+'T09:15'},durationMinutes:10};
+  await repo.bootstrap({...initial,rows:[list,other,third,a,b,competing,fixed1,fixed2,sameList]});
+  const query={listId:list.id,date,zone,days:14,week:Array.from({length:7},(_,day)=>({day,enabled:true,start:'09:00',end:'10:00'})),reserve:0,historical:false};
+  const v=await repo.catalogVersion(),m=await repo.projectForecast(query,v,now);
+  assert.equal(m.days[0].usable,30);assert.equal(m.days[0].crossProjectMinutes,15);assert.equal(m.days[1].crossProjectMinutes,0);
+  assert.deepEqual(m.days[0].conflictListIds,[other.id,third.id]);assert.deepEqual(m.conflictTasks.map(r=>r.id),[fixed1.id,fixed2.id,sameList.id]);
+  assert.equal(m.solo.finish,Date.parse('2028-02-29T09:30:00'));assert.equal(m.shared.finish,Date.parse('2028-02-29T10:00:00'));
+  assert.equal(m.solo.finished,2);assert.equal(m.shared.finished,2);assert.equal(m.shared.external,4);
+  assert.equal(m.shared.rows.find(r=>r.id===b.id).end,m.shared.finish);
+  assert.equal(m.shared.usage[0].used,30);assert.equal(m.shared.usage[1].used,60);
+  assert.equal(m.projects.find(r=>r.listId===other.id).unknown,2);assert.equal(m.labels[third.id],'Third');
+  const reserved=await repo.projectForecast({...query,reserve:50,historical:true},v,now);
+  assert.equal(reserved.calibration.factor,null);assert.equal(reserved.calibration.applied,1);assert.equal(reserved.days[0].available,15);
+  assert.equal((await repo.syncState()).pendingCount,0);assert.equal(await repo.catalogVersion(),v);
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...a,revision:'2',executionHold:{kind:'waiting',date,reason:'External'}}]});
+  await assert.rejects(repo.projectForecast(query,v,now),/view-changed/);
+  const held=await repo.projectForecast(query,await repo.catalogVersion(),now);
+  assert.equal(held.solo.finish,null);assert.equal(held.shared.finished,0);assert.match(held.shared.rows.find(r=>r.id===b.id).reason,/前置任务/);
+ }finally{store.destroy()}
+});
+
+test('R4 project forecast includes external prerequisites, reserves running focus, and avoids uncertain completion',async()=>{
+ const {projectForecastAccumulator}=await import('../../src/core/v3/project-forecast.ts');
+ const date='2028-02-28',now=Date.parse(date+'T09:00:00'),query={listId:list.id,date,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,days:14,week:Array.from({length:7},(_,day)=>({day,enabled:true,start:'09:00',end:'10:00'})),reserve:0,historical:true};
+ const external={...task,id:id(31021),listId:id(31022),title:'External'},dependent={...task,dependsOn:[external.id],deadline:{kind:'date',date}},aggregate=projectForecastAccumulator(query,now);
+ aggregate.task(dependent);aggregate.task(external);
+ aggregate.focus({kind:'focus',id:id(31023),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:new Date(now-60000).toISOString(),endedAt:null,status:'running',targetMinutes:16});
+ const m=aggregate.result('0',0,{count:12,factor:1.5});
+ assert.equal(m.days[0].available,45);assert.equal(m.solo.external,1);assert.equal(m.solo.rows[0].minutes,45);assert.equal(m.solo.finish,Date.parse('2028-02-29T09:45:00'));assert.equal(m.solo.late,1);
+ const overlap=projectForecastAccumulator(query,now);overlap.task(task);
+ for(const i of [0,5])overlap.focus({kind:'focus',id:id(31030+i),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:new Date(now-(30-i)*60000).toISOString(),endedAt:new Date(now-(10-i)*60000).toISOString(),status:'finished'});
+ const unknown=overlap.result('0',0,{count:0,factor:null});assert.equal(unknown.solo.finish,null);assert.match(unknown.solo.rows[0].reason,/重叠/);
+});

@@ -29,15 +29,16 @@ export function validateWeeklyQuery(q:unknown):asserts q is WeeklyQuery{
  if(!exact(q,['date','days','zone','week'])||!civilDay(q.date)||q.days!==1&&q.days!==3&&q.days!==7||q.zone!==Intl.DateTimeFormat().resolvedOptions().timeZone||!civilDay(shiftDay(q.date,q.days-1)))throw Error('invalid weekly planning query');
  validateWeek(q.week);
 }
-function timed(v:TemporalValue):number|null{
+export function timed(v:TemporalValue):number|null{
  if(v.kind==='date')return null;
  return v.kind==='floating'?uniqueWallInstant(v.dateTime.slice(0,10),v.dateTime.slice(11)):Date.parse(v.timestamp);
 }
-function deadline(v:TemporalValue|null):number|null{
+export function deadline(v:TemporalValue|null):number|null{
  if(!v)return Infinity;
  if(v.kind==='date'){const next=shiftDay(v.date,1);return uniqueWallInstant(next,'00:00')}
  return timed(v);
 }
+export function focusReservationEnd(r:FocusRow,now:number){const remaining=r.targetMinutes===undefined?0:Math.max(0,r.targetMinutes*60000-focusActiveMs(r,now));return Math.ceil((now+Math.max(15*60000,remaining))/900000)*900000}
 type Range={id:EntityId;start:number;end:number};
 type Candidate={id:EntityId;revision:Revision;title:string;date:string;time:string;minutes:number;priority:number;limit:number;at:number};
 const overlap=(a:Range,b:Range)=>a.start<b.end&&b.start<a.end;
@@ -101,11 +102,11 @@ export function weeklyAccumulator(query:WeeklyQuery,now:number,smart?:SmartQuery
   focus(r:FocusRow){if(r.cycle?.phase==='break')return;take();if(r.status==='running'){
    if(r.taskId)running.add(r.taskId);
    if(!r.clock?.pausedAt){
-    const active=focusActiveMs(r,now),remaining=r.targetMinutes===undefined?0:Math.max(0,r.targetMinutes*60000-active);
+    const active=focusActiveMs(r,now);
     // A rolling quarter-hour reservation for an unbounded/overrun session;
     // do not infer when the user will actually stop. Round to stable slots
     // so preview and confirmation can revalidate within a time window.
-    const end=Math.ceil((now+Math.max(15*60000,remaining))/900000)*900000,start=now;
+    const end=focusReservationEnd(r,now),start=now;
     if(start<hi&&end>lo){
      const reservation={id:r.id,start,end};
      focusReservations.push(reservation);
