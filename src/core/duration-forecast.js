@@ -23,6 +23,13 @@ export function durationSamples(data,today,list='all'){
   return t.actual>0&&Number.isFinite(t.actual)?[{...t,firstFocus:intervals[0][0]}]:[];
  }).sort((a,b)=>a.completedAt-b.completedAt||a.id.localeCompare(b.id));
 }
+export function frozenDurationSamples(data,samples){
+ const byTaskDay=new Map((data.frozenEstimates??[]).map(b=>[b.id+':'+b.date,b]));
+ return samples.flatMap(s=>{
+  const b=byTaskDay.get(s.id+':'+s.date),at=b?Date.parse(b.capturedAt):NaN;
+  return b&&Number.isFinite(at)&&at<=s.firstFocus&&Number.isFinite(b.estimate)&&b.estimate>0?[{...s,estimate:b.estimate}]:[];
+ });
+}
 export function durationForecast(samples,estimate){
  if(!Number.isFinite(estimate)||estimate<=0)return null;
  const ratios=samples.slice(-500).map(s=>s.actual/s.estimate).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);

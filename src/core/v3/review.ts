@@ -88,4 +88,4 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
   }
  };
 }
-export type ReviewModel=ReturnType<ReturnType<typeof reviewAccumulator>['result']>&{baseline:import('./plan-baseline.ts').BaselineComparison|null;baselineBlocked:string|null;baselinePendingCount:number};
+export type ReviewModel=ReturnType<ReturnType<typeof reviewAccumulator>['result']>&{baseline:import('./plan-baseline.ts').BaselineComparison|null;baselinePeriod:import('./plan-baseline.ts').PeriodBaselineComparison|null;baselineBlocked:string|null;baselinePendingCount:number};

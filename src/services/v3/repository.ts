@@ -1,3 +1,4 @@
+import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
 import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
 import {key,get,put} from './record-json.ts';
@@ -29,8 +30,8 @@ import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
 import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
-import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison} from '../../core/v3/plan-baseline.ts';
-import type {PlanBaseline} from '../../core/v3/plan-baseline.ts';
+import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
+import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
@@ -1068,17 +1069,26 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
   const base=await read(async t=>{
    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   if(period.since!==period.until)return {value:null,blocked:'仅每日回顾支持计划基线',pendingCount:m.pendingCount};
+   if(period.since!==period.until){
+    const values:PlanBaseline[]=[],otherZoneDates:string[]=[];
+    for(let date=period.since;date<=period.until;date=baselineShiftDay(date,1)){
+     const value=await get<PlanBaseline>(t,baselineKey(date));if(value===undefined)continue;
+     validateBaseline(value);if(value.date!==date)throw Error('计划基线身份不一致');
+     if(value.zone===timeZone)values.push(value);else otherZoneDates.push(date);
+    }
+    return {value:null,values,otherZoneDates,blocked:null,pendingCount:m.pendingCount};
+   }
    const value=await get<PlanBaseline>(t,baselineKey(period.since));
-   if(value!==undefined){validateBaseline(value);if(value.date!==period.since)throw Error('计划基线身份不一致');if(value.zone!==timeZone)return {value:null,blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,blocked:null,pendingCount:m.pendingCount}}
-   return {value:null,blocked:period.since!==today?'不能补录过去日期的计划基线':m.pendingCount?'请先同步待确认操作':null,pendingCount:m.pendingCount};
+   if(value!==undefined){validateBaseline(value);if(value.date!==period.since)throw Error('计划基线身份不一致');if(value.zone!==timeZone)return {value:null,values:[],otherZoneDates:[period.since],blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,values:[value],otherZoneDates:[],blocked:null,pendingCount:m.pendingCount}}
+   return {value:null,values:[],otherZoneDates:[],blocked:period.since!==today?'不能补录过去日期的计划基线':m.pendingCount?'请先同步待确认操作':null,pendingCount:m.pendingCount};
   });
   const comparison=base.value?baselineComparison(base.value):null;
+  const periodComparison=periodBaselineComparison(period.since,period.until,base.values,base.otherZoneDates);
   const streams=['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:','view-kind:calendar:'];
   for(const prefix of streams)for await(const row of reportRows(prefix,expectedVersion)){
    switch(row.kind){
-    case 'task':aggregate.task(row);comparison?.task(row);break;
-    case 'focus':aggregate.focus(row);comparison?.focus(row);break;
+    case 'task':aggregate.task(row);comparison?.task(row);periodComparison?.task(row);break;
+    case 'focus':aggregate.focus(row);comparison?.focus(row);periodComparison?.focus(row);break;
     case 'list':aggregate.list(row);break;
     case 'habit':aggregate.habit(row);break;
     case 'checkin':aggregate.checkin(row);break;
@@ -1094,7 +1104,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(base.pendingCount)result.r.notes.push('当前对照包含本机 '+base.pendingCount+' 项待同步操作，可能因冲突而变化；冻结基线不受影响。');
    result.r.notes.push('冻结后有绑定专注且当天完成的样本 '+baseline.matched+' 项；原估计 '+baseline.estimated+' 分钟，已记录专注 '+Math.round(baseline.recorded*10)/10+' 分钟。未记录或冻结前的投入不计入偏差，不代表全部工时。');
   }
-  return {...result,baseline,baselineBlocked:base.blocked,baselinePendingCount:base.pendingCount};
+  const baselinePeriod=periodComparison.result();
+  if(period.since!==period.until){
+   const b=baselinePeriod;
+   result.r.notes.push('本机计划基线覆盖 '+b.frozen+'/'+b.dates.length+' 天（其他时区及未冻结日期不计入）；原计划 '+b.planned+' 任务日 / '+b.plannedMinutes+' 分钟，当日完成 '+b.completed+' 任务日，计划属性变更 '+b.changed+'，当前缺失 '+b.missing+'。重复安排的任务按任务日计数。');
+   result.r.notes.push('有效绑定专注样本 '+b.matched+' 项，原估计 '+b.estimated+' 分钟，冻结后记录投入 '+Math.round(b.recorded*10)/10+' 分钟；重叠会话、未知投入不计。');
+   if(base.pendingCount)result.r.notes.push('当前对照包含 '+base.pendingCount+' 项待同步操作，可能变化；冻结记录不变。');
+  }
+  return {...result,baseline,baselinePeriod,baselineBlocked:base.blocked,baselinePendingCount:base.pendingCount};
  }
  const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:(await t.scan('conflict:',1)).length!==0}});
  async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){
@@ -1276,8 +1293,24 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    signal?.throwIfAborted();
    switch(row.kind){case 'task':aggregate.task(row);break;case 'focus':aggregate.focus(row);break;case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
   }
+  // Read only bounded daily local records, project the minimal estimate
+  // facts and discard full baseline bodies. The same view fence covers both
+  // the statistics index and these local observations.
+  const frozenEstimates:FrozenEstimate[]=[];
+  const hasBaselines=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return (await t.scan('plan-baseline:',1)).length>0});
+  for(let i=0;hasBaselines&&i<180;i+=7){
+   signal?.throwIfAborted();
+   await read(async t=>{
+    if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+    for(let j=i;j<Math.min(i+7,180);j++){
+     const date=baselineShiftDay(today,-j),b=await get<PlanBaseline>(t,baselineKey(date));if(b===undefined)continue;
+     validateBaseline(b);if(b.date!==date)throw Error('计划基线身份不一致');if(b.zone!==timeZone)continue;
+     for(const task of b.tasks)frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
+    }
+   });
+  }
   signal?.throwIfAborted();
-  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();return aggregate.result(expectedVersion,await wallet(t))});
+  return read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();const result=aggregate.result(expectedVersion,await wallet(t));return {...result,data:{...result.data,frozenEstimates,forecastPendingCount:m.pendingCount}}});
  }
  // Complete ranked palette search with bounded memory (top 60 only).
  // Cancellation is checked between reads and within each page. No partial

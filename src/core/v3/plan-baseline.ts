@@ -2,7 +2,7 @@ import {canonical,counter,exact,focusActiveMs,instant,uuid,validText,validateTas
 import type {Cursor,EntityId,FocusRow,Revision,TaskPlan,TaskRow,TaskTiming} from './contracts.ts';
 import {nullableTemporal} from './temporal.ts';
 import {civilDay} from './recurrence.ts';
-import {dayProjector} from './planning.ts';
+import {dayProjector,shiftDay} from './planning.ts';
 import {jsonBytes} from './sync-budget.ts';
 
 // The daily baseline is a local, explicit observation, not an event log.
@@ -47,7 +47,7 @@ export function planBaselineAccumulator(date:string,zone:string,at:string){
 const timing=(t:BaselineTask)=>canonical([t.start,t.deadline,t.durationMinutes,t.plan]);
 export function baselineComparison(baseline:PlanBaseline){
  validateBaseline(baseline);
- const day=dayProjector(baseline.zone),ids=new Set(baseline.tasks.map(t=>t.id)),current=new Map<EntityId,{task:BaselineTask;completedAt:string|null;status:'pending'|'completed'}>(),actual=new Map<EntityId,number>();
+ const day=dayProjector(baseline.zone),ids=new Set(baseline.tasks.map(t=>t.id)),current=new Map<EntityId,{task:BaselineTask;completedAt:string|null;status:'pending'|'completed'}>(),actual=new Map<EntityId,{start:string;end:string;ms:number}[]>();
  return {
   task(row:TaskRow){
    if(!ids.has(row.id)||row.status==='deleted')return;
@@ -59,12 +59,15 @@ export function baselineComparison(baseline:PlanBaseline){
    // and ending before its observed completion. Unknown effort stays unknown.
    const t=current.get(row.taskId);
    if(!t||t.status!=='completed'||!t.completedAt||t.completedAt<baseline.capturedAt||day({kind:'instant',timestamp:t.completedAt})!==baseline.date||row.startedAt<baseline.capturedAt||day({kind:'instant',timestamp:row.startedAt})!==baseline.date||row.endedAt>t.completedAt)return;
-   actual.set(row.taskId,(actual.get(row.taskId)??0)+focusActiveMs(row));
+   const ms=focusActiveMs(row);if(ms<=0)return;
+   const intervals=actual.get(row.taskId)??[];intervals.push({start:row.startedAt,end:row.endedAt,ms});actual.set(row.taskId,intervals);
   },
   result(){
    const rows=baseline.tasks.map(original=>{
     const now=current.get(original.id),done=!!now&&now.status==='completed'&&!!now.completedAt&&now.completedAt>=baseline.capturedAt&&day({kind:'instant',timestamp:now.completedAt})===baseline.date;
-    const ms=done?actual.get(original.id):undefined;
+    const intervals=done?actual.get(original.id):undefined;
+    let ms:number|undefined;
+    if(intervals?.length){intervals.sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));if(intervals.every((r,i)=>i===0||r.start>=intervals[i-1].end))ms=intervals.reduce((n,r)=>n+r.ms,0)}
     return {original,current:now?.task??null,outcome:!now?'missing' as const:done?'completed' as const:'not-completed' as const,changed:now?timing(original)!==timing(now.task):null,focusMinutes:ms===undefined?null:ms/60000};
    });
    const matched=rows.filter(r=>r.focusMinutes!==null),estimated=matched.reduce((n,r)=>n+r.original.durationMinutes,0),recorded=matched.reduce((n,r)=>n+r.focusMinutes!,0);
@@ -73,3 +76,31 @@ export function baselineComparison(baseline:PlanBaseline){
  };
 }
 export type BaselineComparison=ReturnType<ReturnType<typeof baselineComparison>['result']>;
+
+
+// Each frozen task/day is a commitment, not necessarily a unique task.
+// A carried-over task may appear on several dates, but a completion belongs
+// to its recorded completion date only.
+export function periodBaselineComparison(since:string,until:string,baselines:readonly PlanBaseline[],otherZoneDates:readonly string[]){
+ const byDate=new Map(baselines.map(b=>[b.date,baselineComparison(b)])),byTask=new Map<EntityId,ReturnType<typeof baselineComparison>[]>();
+ for(const b of baselines)for(const t of b.tasks){const group=byTask.get(t.id)??[];group.push(byDate.get(b.date)!);byTask.set(t.id,group)}
+ return {
+  task(row:TaskRow){for(const c of byTask.get(row.id)??[])c.task(row)},
+  focus(row:FocusRow){if(row.taskId)for(const c of byTask.get(row.taskId)??[])c.focus(row)},
+  result(){
+   const daily=baselines.map(b=>byDate.get(b.date)!.result());
+   const dates:{date:string;state:'frozen'|'missing'|'other-zone';planned:number|null;plannedMinutes:number|null;completed:number|null;changed:number|null;missing:number|null;matched:number|null;estimated:number|null;recorded:number|null}[]=[];
+   const lookup=new Map(daily.map(b=>[b.baseline.date,b]));
+   const sum=(k:'planned'|'plannedMinutes'|'completed'|'changed'|'missing'|'matched'|'estimated'|'recorded')=>daily.reduce((n,d)=>n+d[k],0);
+   for(let date=since;date<=until;date=shiftDay(date,1)){
+    if(dates.length>=31)throw Error('invalid baseline range');
+    const b=lookup.get(date);
+    dates.push({date,state:b?'frozen':otherZoneDates.includes(date)?'other-zone':'missing',planned:b?.planned??null,plannedMinutes:b?.plannedMinutes??null,completed:b?.completed??null,changed:b?.changed??null,missing:b?.missing??null,matched:b?.matched??null,estimated:b?.estimated??null,recorded:b?.recorded??null});
+    if(date===until)break;
+   }
+   return {dates,frozen:daily.length,planned:sum('planned'),plannedMinutes:sum('plannedMinutes'),completed:sum('completed'),changed:sum('changed'),missing:sum('missing'),matched:sum('matched'),estimated:sum('estimated'),recorded:sum('recorded'),bias:sum('matched')?sum('recorded')-sum('estimated'):null};
+  }
+ };
+}
+export type PeriodBaselineComparison=ReturnType<ReturnType<typeof periodBaselineComparison>['result']>;
+export type FrozenEstimate={id:string;date:string;capturedAt:string;estimate:number};

@@ -65,6 +65,26 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
     const exported=JSON.parse(await readFile(await download.path(),'utf8'));
     assert.equal(exported.tasks.find(t=>t.id===target).durationMinutes,30);
     assert.ok(exported.cursor!==undefined&&exported.viewVersion!==undefined);
+    for(const mode of ['每周','每月']){
+     await review.getByRole('button',{name:mode,exact:true}).click();
+     const period=review.locator('details').filter({has:p.locator('summary').filter({hasText:'历史计划基线汇总'})});
+     await period.locator('summary').filter({hasText:/1\/\d+ 天/}).waitFor();
+     if(!await period.evaluate(el=>el.open))await period.locator('summary').click();
+     await period.getByText(/原计划/).first().waitFor();
+     assert.ok((await period.locator('.record-row').count())>=6);
+     await period.getByText(/当前对照包含 1 项待同步操作/).waitFor();
+     const layout=await p.evaluate(()=>{const c=document.querySelector('.task-content');return {width:innerWidth,doc:document.documentElement.scrollWidth,client:c.clientWidth,scroll:c.scrollWidth}});
+     assert.ok(layout.doc<=layout.width+1&&layout.scroll<=layout.client+1,JSON.stringify(layout));
+     const [md]=await Promise.all([p.waitForEvent('download'),review.getByRole('button',{name:'导出 Markdown',exact:true}).click()]);
+     const report=await readFile(await md.path(),'utf8');assert.match(report,/本机计划基线覆盖 1\/\d+ 天/);
+    }
+    if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+    await p.locator('.sidebar').getByRole('button',{name:'统计',exact:true}).click();
+    const stats=p.getByRole('region',{name:'统计',exact:true});
+    await stats.locator('.v3-forecast-disclosure summary').click();
+    await stats.getByRole('heading',{name:'冻结估时参考',exact:true}).waitFor();
+    await stats.getByText('冻结样本 0 项',{exact:true}).waitFor();
+    await stats.getByText('冻结样本不足10项，不提供冻结估时预测。',{exact:true}).waitFor();
     await p.evaluate(()=>window.fixture.close());
     console.log('V3_PLAN_BASELINE_OK',engine.name(),viewport.width);
    }finally{await p.close()}

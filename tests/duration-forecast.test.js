@@ -34,3 +34,16 @@ test('真实结束时刻与有效时长分离，暂停跨越任务完成时间�
  assert.equal(durationSamples({...data,forecastSessions:[paused,{...paused,startedAt:today+'T09:30:00',endedAt:today+'T09:40:00'}]},today).length,0);
  for(const malformed of [{...paused,endedAt:null},{...paused,endedAt:'bad'},{...paused,seconds:3601}])assert.equal(durationSamples({...data,forecastSessions:[malformed]},today).length,0);
 });
+
+test('冻结估时样本只采用完成当日且不晚于首个专注的基线，拒绝晚冻结及其他日期',async()=>{
+ const {frozenDurationSamples}=await import('../src/core/duration-forecast.js');
+ const samples=Array.from({length:12},(_,i)=>({id:'t'+i,date:shiftDay(today,i-11),firstFocus:Date.parse(shiftDay(today,i-11)+'T10:00:00'),estimate:90,actual:60}));
+ const frozenEstimates=samples.map(s=>({id:s.id,date:s.date,capturedAt:s.date+'T08:00:00',estimate:30}));
+ const selected=frozenDurationSamples({frozenEstimates},samples);
+ assert.equal(selected.length,12);assert.equal(durationForecast(selected,20).median,40);assert.equal(durationDiagnostics(selected).evaluated,2);
+ assert.equal(samples[0].estimate,90);
+ const b=frozenEstimates.slice();b[0]={...b[0],capturedAt:b[0].date+'T11:00:00'};b[1]={...b[1],date:'2026-01-01'};
+ assert.equal(frozenDurationSamples({frozenEstimates:b},samples).length,10);
+ assert.equal(durationForecast(frozenDurationSamples({frozenEstimates:b.slice(0,11)},samples),20),null);
+ assert.deepEqual(frozenDurationSamples({},samples),[]);
+});

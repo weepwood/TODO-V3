@@ -4197,3 +4197,36 @@ test('R3 running focus reserves future capacity and overrun preview preserves cu
   assert.equal((await repo.find(next.id)).start.dateTime,date+'T11:00');
  }finally{store.destroy()}
 });
+
+test('R3 period baseline counts task-days with coverage and frozen estimates never use revised durations',async()=>{
+ const {frozenDurationSamples,durationSamples}=await import('../../src/core/duration-forecast.js');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,first='2026-12-07',second='2026-12-08',third='2026-12-09',stamp=(date,time)=>new Date(date+'T'+time).toISOString();
+  const original={...task,start:{kind:'date',date:first},durationMinutes:30};
+  await repo.bootstrap({...initial,rows:[list,original]});
+  await repo.freezePlanBaseline(first,zone,await repo.catalogVersion(),stamp(first,'08:00'));
+  const moved={...original,revision:'2',start:{kind:'date',date:second},durationMinutes:60};
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[moved]});
+  await repo.freezePlanBaseline(second,zone,await repo.catalogVersion(),stamp(second,'08:00'));
+  const done={...moved,revision:'3',durationMinutes:100,status:'completed',completedAt:stamp(second,'12:00'),updatedAt:stamp(second,'12:00')};
+  const session={kind:'focus',id:id(30601),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:stamp(second,'09:00'),endedAt:stamp(second,'10:30'),status:'finished'};
+  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[done,session]});
+  const version=await repo.catalogVersion(),period={since:first,until:third},previous={since:'2026-12-04',until:'2026-12-06'};
+  const review=await repo.reviewModel(period,previous,third,zone,version),b=review.baselinePeriod;
+  assert.equal(b.frozen,2);assert.equal(b.planned,2);assert.equal(b.plannedMinutes,90);assert.equal(b.completed,1);assert.equal(b.changed,2);
+  assert.equal(b.matched,1);assert.equal(b.estimated,60);assert.equal(b.recorded,90);assert.equal(b.bias,30);
+  assert.deepEqual(b.dates.map(r=>[r.state,r.planned,r.completed]),[['frozen',1,0],['frozen',1,1],['missing',null,null]]);
+  assert.match(review.r.notes.join(' '),/覆盖 2\/3 天/);
+  const stats=await repo.statisticsWorkspace(third,zone,version),samples=durationSamples(stats.data,third);
+  assert.equal(samples[0].estimate,100);
+  const historical=frozenDurationSamples(stats.data,samples);
+  assert.equal(historical.length,1);assert.equal(historical[0].estimate,60);assert.equal(historical[0].actual,90);
+  // A saved overlapping session makes the measurement ambiguous in both models.
+  await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...session,id:id(30602),startedAt:stamp(second,'09:30'),endedAt:stamp(second,'10:00')}]});
+  const latest=await repo.catalogVersion(),r=await repo.reviewModel(period,previous,third,zone,latest);
+  assert.equal(r.baselinePeriod.matched,0);assert.equal(r.baselinePeriod.bias,null);
+  const s=await repo.statisticsWorkspace(third,zone,latest);
+  assert.equal(frozenDurationSamples(s.data,durationSamples(s.data,third)).length,0);
+ }finally{store.destroy()}
+});
