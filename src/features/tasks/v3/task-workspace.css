@@ -456,18 +456,12 @@
 .v3-shell .v3-template-summary small{color:var(--muted)}
 .v3-shell .v3-template-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-1)}
 .v3-shell .v3-template-card>button{justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
-.v3-template-create-dialog .v3-form{gap:10px}
 @media(max-width:860px){
  .v3-shell .v3-template-card{padding:var(--space-3)}
  .v3-shell .v3-card-actions>.v3-template-archive{min-height:var(--control-touch-height)}
  .v3-shell .v3-template-toolbar>input{flex:1;min-width:110px;width:auto;min-height:44px}
  .v3-shell .v3-template-actions>button{min-height:44px}
 }
-.v3-template-create-dialog .v3-form{display:grid;align-content:start;gap:12px}
-.v3-template-create-dialog .v3-form>label{display:grid;gap:5px;font-size:var(--font-body)}
-.v3-template-create-dialog .v3-form :is(input:not([type=checkbox]),textarea){width:100%;min-width:0;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
-.v3-template-create-dialog .v3-form fieldset{border:var(--surface-border);border-radius:var(--radius-control);display:flex;flex-wrap:wrap;gap:8px;padding:10px}
-.v3-template-create-dialog .v3-form fieldset>label{display:flex;align-items:center;gap:4px}
 
 /* Shared navigation feedback. Sidebar retains its quiet row surface; only
    the narrow selection marker moves. Native button feedback is the fallback. */
@@ -512,9 +506,6 @@
 .v3-shell .v3-smart-name{padding:0;justify-self:start;min-height:0;white-space:normal}
 .v3-shell .v3-smart-name:hover{color:var(--accent)}
 .v3-shell .v3-smart-card-main small{color:var(--muted);font-size:var(--font-caption);line-height:1.5}
-.v3-smart-editor .v3-form{display:grid;gap:12px}
-.v3-smart-editor .v3-form>label{display:grid;gap:5px}
-.v3-smart-editor .v3-form input{min-width:0;width:100%;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);padding:8px;min-height:var(--control-height)}
 .v3-shell .v3-workspace-state{display:flex;align-items:center;gap:var(--space-2);min-width:0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);color:var(--muted);background:var(--surface-subtle)}
 .v3-shell .v3-workspace-state>svg{flex:none}
 .v3-shell .v3-workspace-state>div{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -549,13 +540,9 @@
 .v3-shell :is(.v3-templates,.v3-smart-workspace)>.v3-life-heading{margin-bottom:0}
 .v3-shell :is(.v3-life-heading,.v3-planning-heading,.v3-analysis-heading)>:is(h1,h2){min-width:0;overflow-wrap:anywhere}
 .v3-shell :is(.v3-habit-toolbar,.v3-series-instance) input[type=date]{box-sizing:border-box;min-height:var(--control-height);font-size:var(--control-font);font-variant-numeric:tabular-nums}
-:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){box-sizing:border-box;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);color:var(--text);font-size:var(--control-font);min-height:var(--control-height)}
-:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form>label{gap:var(--space-1);font-size:var(--font-body)}
-:is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form{gap:var(--space-3)}
 .v3-shell :is(.v3-life-heading,.v3-planning-heading)>.primary svg{flex:none}
 @media(max-width:860px),(pointer:coarse){
  .v3-shell :is(.v3-habit-toolbar,.v3-series-instance) input[type=date]{min-height:var(--control-touch-height)}
- :is(.v3-smart-editor,.v3-template-create-dialog,.v3-habit-create-dialog) .v3-form :is(input:not([type=checkbox]):not([type=radio]),textarea){min-height:var(--control-touch-height)}
  .v3-shell .v3-series-instance>label{flex:1 1 140px}
 }
 
