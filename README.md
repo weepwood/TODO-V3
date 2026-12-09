@@ -5,6 +5,7 @@
 ## 本地开发
 
 - `npm run dev`：默认 V3 Web 入口，127.0.0.1:4198。
+- `npm run demo:serve`：固定端口 4198 的隔离合成数据演示（与 dev 互斥），每次启动构建当前工作区，终端 Ctrl+C 停止并清理本次构建，重启即更新；`npm run demo:status` 查看版本、提交、dirty 与构建时间。禁止使用其他端口堆积旧演示，不会自动停止占用端口的其他服务。
 - `npm run build`：默认 V3 Web 构建；未配置独立云端时仅显示安全配置提示，不连接 V2。
 - `VITE_TODO_V3_HOST=0 npm run build`：仅用于历史 V2 界面回归。
 - `node scripts/build-v3-fresh-schema.mjs > /tmp/todo-v3-fresh-review.sql`：生成独立新库初始 schema（仅审查，不自动执行）；旧升级链仅作历史回归。

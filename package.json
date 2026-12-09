@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "demo:serve": "node scripts/serve-v3-local-demo.mjs",
+    "demo:status": "node scripts/serve-v3-local-demo.mjs --status",
     "test": "node scripts/test-unit.mjs",
     "test:e2e": "playwright test",
     "desktop:dev": "tauri dev",

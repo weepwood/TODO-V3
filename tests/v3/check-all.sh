@@ -14,4 +14,4 @@ deno check --cached-only --no-lock supabase/functions/todo-v3-sync/index.ts
 npm run build
 (cd src-tauri && cargo +stable test --offline --locked --lib)
 
-node --test tests/v3/pages-recovery.test.mjs
+node --test tests/v3/demo-server.test.mjs tests/v3/pages-recovery.test.mjs

@@ -53,3 +53,9 @@
 - 2026-12-09 历史 CSS 第一批职责重构：工作台标题基础几何归 shell-design.css，快速录入归 selection-detail.css，详情面板/字段/分组归 detail-sections.css；移除重复定义及两个不可能匹配的重复 :root 后代选择器，新增基础规则所有权测试。Chromium/WebKit × 1440/1024/768/390 × 三种浅色材质 × 常规/聚焦/详情状态，19,008 项计算样式对照一致。542/542 常规测试、详情/导航/主题专项、隔离本地及 Pages 构建专项通过。保留通用焦点阴影兼容规则，实际任务录入仍采用既有上下文样式。原版完整等价性仍未完成；未运行真实云端/原生验收。
 
 历史状态与详细证据：docs/v3-architecture-audit-20261207.md、docs/v3-ui-parity.json、docs/release-v1.2.0-alpha.4.md。此前 ACTIVE.md 的历史内容仍保存在 Git（4a49a16:docs/ACTIVE.md）。
+
+## R1 工程收敛专项 · 第一批（2026-12-09）
+
+- 开发演示基线：核实并停止 37 个仅绑定 loopback、入口含合成 fixture 和网络限制的历史 Python 演示服务。保留历史目录与浏览器数据。新增 `npm run demo:serve` 和 `npm run demo:status`，固定 4198，与 dev 互斥；实时构建、提交/dirty/构建时间标识、禁止缓存、仅允许构建产物及版本端点、端口冲突拒绝、正常退出清理本次构建。新增独立响应边界测试并纳入综合验收。实际 Chromium/WebKit 页面加载、状态端点、重复启动拒绝与停止验证均通过。
+- 综合验收基线：重新执行 `sh tests/v3/check-all.sh`，TS、领域契约、UI parity（0/15 完整）、常规测试、本地/规模 200/200、双浏览器 UI 专项通过；临时 PostgreSQL 三项专项通过，五设备综合在任务详情默认折叠的进度控件定位处失败，整套脚本退出 1。已识别旧测试与渐进披露行为的差异，测试修复单独验证，不将失败视为已通过。正式云、原生运行与 V2 均未涉及。
+- 下一步：完整综合回归达到可信基线后，先收敛任务详情，再迁移 FocusView、HabitsView、PlannerView、Calendar 页面根。继续遵守原 V2 UI 与 V3 数据隔离，不增加平行渲染实现。
