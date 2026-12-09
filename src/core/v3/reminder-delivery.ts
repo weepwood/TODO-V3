@@ -39,3 +39,13 @@ export function dueHabitReminder(h:HabitRow,checkin:CheckinRow|null,now:number){
  const at=uniqueWallInstant(day,h.reminderTime);
  return at!==null&&at<=now?{habit:h,day,identity:canonical([h.id,'habit',day])}:null;
 }
+
+// One notification on the local follow-up day; overdue holds remain visible
+// in the Today action queue, not repeated daily as notifications.
+export function dueFollowup(task:TaskRow,now:number){
+ const day=localDate(new Date(now)),hold=task.executionHold;
+ if(task.status!=='pending'||hold?.kind!=='waiting'||hold.date!==day)return null;
+ const at=uniqueWallInstant(day,'09:00');
+ return at!==null&&at<=now?{task,day,identity:canonical([task.id,'followup',day])}:null;
+}
+export type DeliveryRecord={kind:'task'|'habit'|'followup';id:string;title:string;identity:string;submittedAt:string};

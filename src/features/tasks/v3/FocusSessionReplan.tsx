@@ -10,22 +10,23 @@ import {newEntityId} from './task-intents.ts';
 
 type Model=Awaited<ReturnType<V3Application['focusRecoveryModel']>>;
 export function FocusSessionReplan({app,version,sessionId,today,storage,disabled,execute,onClose,onDirty,open,onExited,onPresented}:DialogPresentation&{app:V3Application;version:Cursor;sessionId:EntityId;today:string;storage:UiPreferences;disabled:boolean;execute:(fn:()=>Command,done?:()=>void)=>void;onClose:()=>void;onDirty:(id:string,dirty:boolean)=>void}){
- const [model,setModel]=useState<Model|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[split,setSplit]=useState(true),[retry,setRetry]=useState(0);
+ const [model,setModel]=useState<Model|null>(null),[order,setOrder]=useState<EntityId[]>([]),[excluded,setExcluded]=useState<EntityId[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[split,setSplit]=useState(true),[retry,setRetry]=useState(0);
  useEffect(()=>{onDirty('focus-session-replan',open);return()=>onDirty('focus-session-replan',false)},[open,onDirty]);
- useEffect(()=>{if(!open)return;const abort=new AbortController();setLoading(true);setError('');app.focusRecoveryModel(sessionId,today,Intl.DateTimeFormat().resolvedOptions().timeZone,version,abort.signal).then(r=>{if(!abort.signal.aborted)setModel(r)}).catch(e=>{if(!abort.signal.aborted)setError(String(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)});return()=>abort.abort()},[app,sessionId,today,version,retry,open]);
+ useEffect(()=>{if(!open)return;const abort=new AbortController();setLoading(true);setError('');app.focusRecoveryModel(sessionId,today,Intl.DateTimeFormat().resolvedOptions().timeZone,version,abort.signal).then(r=>{if(!abort.signal.aborted){setModel(r);setOrder(r.rows.map(row=>row.id));setExcluded([])}}).catch(e=>{if(!abort.signal.aborted)setError(String(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)});return()=>abort.abort()},[app,sessionId,today,version,retry,open]);
  const current=!!model&&model.viewVersion===version&&model.sessionId===sessionId&&!loading&&!error;
- const facts=current?recoveryQueueFacts(model.rows):[],config=readFocusCycle(storage),rounds=facts.length===1?1:queueSessionRounds(facts,config,split);
+ const allFacts=current?recoveryQueueFacts(model.rows):[],facts=order.flatMap(id=>allFacts.filter(r=>r.id===id&&!excluded.includes(id))),config=readFocusCycle(storage),rounds=facts.length===1?1:queueSessionRounds(facts,config,split);
  const plan=facts.length>1&&rounds<=20?queueSessionPlan(facts,config,split):null;
  const minutes=plan?plan.members.reduce((n,m)=>n+m.minutes,0):facts.length===1?Math.min(config.focusMinutes,Math.floor(facts[0].remaining/60)):0;
+ const move=(id:EntityId,delta:-1|1)=>setOrder(old=>{const i=old.indexOf(id),j=i+delta;if(i<0||j<0||j>=old.length)return old;const next=[...old];next.splice(j,0,next.splice(i,1)[0]);return next});
  const ready=open&&current&&!disabled&&facts.length>0&&rounds<=20;
  return <SharedDialog open={open} onExited={onExited} onPresented={onPresented} layout="structured" title="重新规划未完成专注" onClose={onClose}>
  <p>重新读取原会话未完成预算、此后已保存的专注及当前任务状态。保留旧会话和习惯流水，新计时不修改原记录。</p>
  {loading&&<p role="status">正在检查最新任务与预算…</p>}{error&&<p role="alert">{error}<button type="button" className="text-link" onClick={()=>setRetry(n=>n+1)}>重新读取</button></p>}
  {current&&<><p className="muted small">原会话{model.previouslyBound?'已绑定习惯；新会话不自动继承绑定，请按需重新绑定。':'未绑定习惯。新会话也不自动绑定。'} 本次不修改今日队列。</p>
- {model.rows.map(r=><div key={r.id} className="record-row"><span><strong>{r.title}</strong><small>{r.revision!==r.originalRevision?'任务版本已变化 · ':''}原计划剩余 {Math.floor(r.originalRemaining/60)} 分钟{r.subsequentMs?' · 此后已专注 '+Math.floor(r.subsequentMs/60000)+' 分钟':''}</small></span><small>{r.reason??('可重新规划 '+Math.floor(r.remaining/60)+' 分钟')}</small></div>)}
+ {order.flatMap(id=>model.rows.filter(r=>r.id===id)).map((r,i)=><div key={r.id} className="record-row"><span><strong>{r.title}</strong><small>{r.revision!==r.originalRevision?'任务版本已变化 · ':''}原计划剩余 {Math.floor(r.originalRemaining/60)} 分钟{r.subsequentMs?' · 此后已专注 '+Math.floor(r.subsequentMs/60000)+' 分钟':''}</small></span><small>{r.reason??('可重新规划 '+Math.floor(r.remaining/60)+' 分钟')}</small>{!r.reason&&r.remaining>=60&&<div className="workspace-actions"><label><input type="checkbox" aria-label={'纳入 '+r.title} checked={!excluded.includes(r.id)} disabled={!current||disabled} onChange={e=>setExcluded(old=>e.target.checked?old.filter(id=>id!==r.id):[...old,r.id])}/> 纳入新计划</label><button type="button" className="secondary compact" aria-label={'上移 '+r.title} disabled={!current||disabled||i===0} onClick={()=>move(r.id,-1)}>↑</button><button type="button" className="secondary compact" aria-label={'下移 '+r.title} disabled={!current||disabled||i===order.length-1} onClick={()=>move(r.id,1)}>↓</button></div>}</div>)}
  {facts.length>1&&<label><input type="checkbox" checked={split} disabled={!open} onChange={e=>setSplit(e.target.checked)}/> 按剩余预算拆分多轮</label>}
  {rounds>20?<p role="alert">计划超过20轮，请取消多轮拆分或调整专注设置。</p>:<p>新计划：{facts.length} 项任务 · {rounds} 轮 · {minutes} 分钟{facts.length===1?'（单次专注）':''}</p>}
- {facts.length===0&&<p>没有可重新规划的任务。请处理待同步修改或未完成依赖后重新读取。</p>}</>}
+ {facts.length===0&&<p>没有选中的可重新规划任务。请检查等待状态、待同步修改或未完成依赖。</p>}</>}
  <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>取消</button><button type="button" className="primary" disabled={!ready} onClick={()=>{if(ready)execute(()=>recoveryStartCommand(facts,config,newEntityId(),new Date().toISOString(),split),onClose)}}>确认启动新计划</button></div>
  </SharedDialog>;
 }

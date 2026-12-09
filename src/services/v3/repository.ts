@@ -1,3 +1,5 @@
+import {executionHeld} from '../../core/v3/next-action.ts';
+import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
 import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
@@ -35,7 +37,7 @@ import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
-import {dueReminder,reminderIdentity,dueHabitReminder} from '../../core/v3/reminder-delivery.ts';
+import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
 import {planningMatcher,validatePlanningQuery} from '../../core/v3/planning.ts';
 import type {PlanningQuery} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
@@ -1175,8 +1177,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     validateRow(row,space);let blocked=false;
     const confirmedRow=async(r:EntityRow)=>canonical(await get<EntityRow>(t,key('confirmed:',r.id))??null)===canonical(r)&&await t.get(key('tail:',r.id))===undefined&&await t.get(key('batch-lock:',r.id))===undefined;
     let confirmed=await confirmedRow(row);
+    const held=row.status==='pending'&&executionHeld(row,today);
     for(const dep of row.dependsOn){const r=await get<EntityRow>(t,key('view:',dep));if(r?.kind!=='task'||r.status!=='completed'){blocked=true;break}if(!await confirmedRow(r))confirmed=false}
-    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked,revision:row.revision,confirmed});
+    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked,held,revision:row.revision,confirmed});
 
    }
    const runningId=await get<EntityId>(t,'view-business:focus:running');let switchReady=false;
@@ -1190,7 +1193,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const count=()=>{if(++examined>100000)throw Error('专注队列超过安全读取上限，请缩小工作空间；未生成不完整预算')};
   for await(const r of reportRows('view-active:',expectedVersion)){
    signal?.throwIfAborted();count();if(r.kind!=='task')throw Error('invalid focus task index');
-   if(r.status!=='pending'||wanted.has(r.id))continue;
+   if(r.status!=='pending'||wanted.has(r.id)||executionHeld(r,today))continue;
    const date=day(r.start);if(date&&date<=today){backlogCount++;if(backlog.length<100)backlog.push(r.id)}
    if(!r.title.normalize('NFC').toLocaleLowerCase().includes(needle))continue;
    matched++;if(choices.length<100)choices.push({id:r.id,title:r.title,day:date});
@@ -2130,8 +2133,41 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   uuid(id,'entity');const h=await get<EntityRow>(t,key('view:',id));if(h?.kind!=='habit')return null;
   validateRow(h,space);const candidate=await habitReminderCandidateIn(t,h,now);return candidate?.identity===identity?candidate:null;
  });
- const markHabitReminder=(id:EntityId,day:string)=>write(async t=>{
-  uuid(id,'entity');if(!civilDay(day))throw Error('invalid habit delivery day');const prior=await get<string>(t,'delivered-habit:'+id);if(!prior||day>prior)await put(t,'delivered-habit:'+id,day);
+ // The history is a bounded local diagnostic log, independent of durable
+ // deduplication fences. No notification receipt or read status is inferred.
+ const deliveryLog=async(t:RecordTransaction,record?:DeliveryRecord)=>{
+  const rows=await get<DeliveryRecord[]>(t,'notification-history')??[];
+  if(!Array.isArray(rows)||rows.length>200||rows.some(r=>!exact(r,['kind','id','title','identity','submittedAt'])||!['task','habit','followup'].includes(String(r.kind))||typeof r.title!=='string'||typeof r.identity!=='string'||!instant(r.submittedAt)))throw Error('提醒记录损坏，保留原记录');
+  if(record&&!rows.some(r=>r.identity===record.identity))await put(t,'notification-history',[record,...rows].slice(0,200));
+  return rows;
+ };
+ const notificationHistory=()=>read(async t=>{await meta(t);return deliveryLog(t)});
+ const followupCandidateIn=async(t:RecordTransaction,task:TaskRow,now:number)=>{
+  const candidate=dueFollowup(task,now);if(!candidate)return null;
+  const prior=await get<string>(t,'delivered-followup:'+task.id);
+  if(prior!==undefined&&!civilDay(prior))throw Error('invalid followup delivery day');
+  return prior&&prior>=candidate.day?null:candidate;
+ };
+ const followupPage=(now:number,after?:string)=>read(async t=>{
+  if(!Number.isFinite(now)||after!==undefined&&!after.startsWith('view-active:'))throw Error('invalid followup scan');
+  await meta(t);const keys=await t.scan('view-active:',201,after),rows:NonNullable<ReturnType<typeof dueFollowup>>[]=[];
+  for(const [k,raw] of keys.slice(0,200)){
+   const id=uuid(JSON.parse(raw),'entity'),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
+   if(task.kind!=='task'||lifecycleIndex(task)!==k)throw Error('invalid followup task index');
+   const candidate=await followupCandidateIn(t,task,now);if(candidate)rows.push(candidate);
+  }
+  return {rows,next:keys.length>200?keys[199][0]:null};
+ });
+ const followupCandidate=(id:EntityId,identity:string,now:number)=>read(async t=>{
+  uuid(id,'entity');const task=await get<EntityRow>(t,key('view:',id));if(task?.kind!=='task')return null;
+  validateRow(task,space);const candidate=await followupCandidateIn(t,task,now);return candidate?.identity===identity?candidate:null;
+ });
+ const markFollowup=(id:EntityId,day:string,record:DeliveryRecord)=>write(async t=>{
+  uuid(id,'entity');if(!civilDay(day))throw Error('invalid followup day');const prior=await get<string>(t,'delivered-followup:'+id);
+  if(!prior||day>prior){await put(t,'delivered-followup:'+id,day);await deliveryLog(t,record)}
+ });
+ const markHabitReminder=(id:EntityId,day:string,record?:DeliveryRecord)=>write(async t=>{
+  uuid(id,'entity');if(!civilDay(day))throw Error('invalid habit delivery day');const prior=await get<string>(t,'delivered-habit:'+id);if(!prior||day>prior){await put(t,'delivered-habit:'+id,day);if(record)await deliveryLog(t,record)}
  });
  const reminderPage=(now:number,after?:string)=>read(async t=>{
   if(!Number.isFinite(now)||after!==undefined&&!after.startsWith('view-child:'))throw Error('invalid reminder scan');
@@ -2152,9 +2188,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const task=await get<EntityRow>(t,key('view:',r.taskId));if(task?.kind!=='task'||reminderIdentity(r,task)!==expected||!dueReminder(r,task,now)||(await get<string[]>(t,'delivered:'+id))?.includes(expected))return null;
   return {reminder:r,task,identity:expected};
  });
- const markReminder=(id:EntityId,identity:string)=>write(async t=>{
+ const markReminder=(id:EntityId,identity:string,record?:DeliveryRecord)=>write(async t=>{
   const history=await get<string[]>(t,'delivered:'+id)??[];
-  if(!history.includes(identity))await put(t,'delivered:'+id,[...history,identity]);
+  if(!history.includes(identity)){await put(t,'delivered:'+id,[...history,identity]);if(record)await deliveryLog(t,record)}
  });
  const captureStatus=(operationId:OperationId)=>read(async t=>{
   uuid(operationId,'operation');await meta(t);
@@ -2207,5 +2243,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

@@ -24,13 +24,13 @@ export function focusSessionSummary(root:FocusRow,records:FocusRow[]){
  return {id:root.id,startedAt:root.startedAt,endedAt:last.endedAt,status,goalMs,focusMs,breakMs,completed:[...goals.values()].filter(t=>t.completedRounds===t.rounds).length,taskCount:goals.size,completedRounds,roundCount:cycle.rounds,phases,tasks:[...goals.values()].map(t=>({...t,focusMs:perTask.get(t.id)??0}))};
 }
 
-type RecoveryFact={id:EntityId;title:string;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;revision:FocusRow['revision']|null;confirmed:boolean;subsequentMs?:number};
+type RecoveryFact={id:EntityId;title:string;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;held?:boolean;revision:FocusRow['revision']|null;confirmed:boolean;subsequentMs?:number};
 export function focusRecoveryFacts(summary:ReturnType<typeof focusSessionSummary>,current:RecoveryFact[]){
  if(summary.status==='running'||summary.status==='goal-reached')throw Error('会话仍在运行或已达计划目标');
  return summary.tasks.map(t=>{
   const r=current.find(x=>x.id===t.id);if(!r)throw Error('invalid recovery task result');
   const originalRemaining=Math.max(0,Math.floor((t.goalMs-t.focusMs)/1000)),remaining=Math.max(0,Math.min(Math.floor((t.goalMs-t.focusMs-(r.subsequentMs??0))/1000),r.budget-r.actual));
-  const reason=t.completedRounds===t.rounds?'原计划已达标':r.status!=='pending'?'任务已结束或不可读取':r.blocked?'依赖未完成':!r.confirmed?'任务尚未确认':remaining<60?'剩余不足1分钟':null;
+  const reason=t.completedRounds===t.rounds?'原计划已达标':r.status!=='pending'?'任务已结束或不可读取':r.held?'等待或暂缓中':r.blocked?'依赖未完成':!r.confirmed?'任务尚未确认':remaining<60?'剩余不足1分钟':null;
   return {...r,originalRevision:t.revision,originalRemaining,remaining,reason};
  });
 }

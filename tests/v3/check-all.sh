@@ -8,7 +8,7 @@ npm run check:contracts
 node scripts/check-v3-ui-parity.mjs
 npm test
 node --import=tsx --test tests/v3/local.test.mjs tests/v3/scale.test.mjs
-node --test tests/v3/planning-ui.test.mjs tests/v3/snapshot-stage-browser.test.mjs tests/v3/detail-interaction-ui.test.mjs tests/v3/multitab-ui.test.mjs tests/v3/analysis-workspaces-ui.test.mjs tests/v3/preferences-goals-workflow-ui.test.mjs tests/v3/template-presence-ui.test.mjs tests/v3/navigation-continuity-ui.test.mjs tests/v3/touch-interaction-ui.test.mjs tests/v3/secondary-workspaces-ui.test.mjs tests/v3/visual-consistency-ui.test.mjs tests/v3/entry-loading-ui.test.mjs tests/v3/demo-build-ui.test.mjs tests/v3/usability-continuity-ui.test.mjs tests/v3/next-action-ui.test.mjs tests/v3/plan-baseline-ui.test.mjs tests/v3/relative-reminder-ui.test.mjs
+node --test tests/v3/planning-ui.test.mjs tests/v3/snapshot-stage-browser.test.mjs tests/v3/detail-interaction-ui.test.mjs tests/v3/multitab-ui.test.mjs tests/v3/analysis-workspaces-ui.test.mjs tests/v3/preferences-goals-workflow-ui.test.mjs tests/v3/template-presence-ui.test.mjs tests/v3/navigation-continuity-ui.test.mjs tests/v3/touch-interaction-ui.test.mjs tests/v3/secondary-workspaces-ui.test.mjs tests/v3/visual-consistency-ui.test.mjs tests/v3/entry-loading-ui.test.mjs tests/v3/demo-build-ui.test.mjs tests/v3/usability-continuity-ui.test.mjs tests/v3/next-action-ui.test.mjs tests/v3/plan-baseline-ui.test.mjs tests/v3/relative-reminder-ui.test.mjs tests/v3/running-recovery-ui.test.mjs
 sh tests/v3/check-postgres.sh
 deno check --cached-only --no-lock supabase/functions/todo-v3-sync/index.ts
 npm run build

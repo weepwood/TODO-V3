@@ -982,6 +982,7 @@ test('reminders are due only for active tasks, deduplicated after successful del
   const identity=reminderIdentity(r);
   let sends=0;
   await assert.rejects(app.deliverReminder(r.id,identity,async()=>{throw Error('injected notification failure')}),/injected/);
+  assert.deepEqual(await app.notificationHistory(),[]);
   let release,started;const entered=new Promise(resolve=>started=resolve);
   const first=app.deliverReminder(r.id,identity,async()=>{sends++;started();await new Promise(resolve=>release=resolve)});
   await entered;
@@ -990,6 +991,7 @@ test('reminders are due only for active tasks, deduplicated after successful del
   await app.dispose();store.close();store.reopen();
   app=await openV3Application(store,scope,transport);
   assert.equal(await app.deliverReminder(r.id,identity,async()=>{sends++}),false);
+  assert.deepEqual((await app.notificationHistory()).map(r=>[r.kind,r.identity]),[['task',identity]]);
   await app.execute({type:'reminder.edit',id:r.id,baseRevision:'1',when:{kind:'instant',timestamp:new Date(now-1000).toISOString()},enabled:true});
   assert.equal((await app.reminderPage(now)).rows.length,1);
   await app.execute({type:'task.complete',id:task.id,baseRevision:'1'});
@@ -2628,6 +2630,7 @@ test('habit reminder is daily, respects lifecycle rhythm and saved target, retri
   await app.execute({type:'habit.reminder',id:h.id,baseRevision:'1',time:'00:01'});
   await app.dispose();store.close();store.reopen();app=await openV3Application(store,scope,transport);
   assert.equal(await app.deliverHabitReminder(h.id,identity,async()=>{sends++}),false);assert.equal(sends,1);
+  assert.deepEqual((await app.notificationHistory()).map(r=>[r.kind,r.identity]),[['habit',identity]]);
   await app.execute({type:'habit.reminder',id:h.id,baseRevision:'2',time:null});
   assert.equal((await app.find(h.id)).reminderTime,undefined);
  }finally{await app?.dispose();store.destroy()}
@@ -4228,5 +4231,27 @@ test('R3 period baseline counts task-days with coverage and frozen estimates nev
   assert.equal(r.baselinePeriod.matched,0);assert.equal(r.baselinePeriod.bias,null);
   const s=await repo.statisticsWorkspace(third,zone,latest);
   assert.equal(frozenDurationSamples(s.data,durationSamples(s.data,third)).length,0);
+ }finally{store.destroy()}
+});
+
+test('R3 followup delivery is same-day, scoped, deduplicated with an atomic local history',async()=>{
+ const {dueFollowup}=await import('../../src/core/v3/reminder-delivery.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const date='2026-12-09',now=Date.parse(date+'T09:00:00'),waiting={...task,executionHold:{kind:'waiting',date,reason:'Reply'}};
+  const snoozed={...waiting,id:id(30701),executionHold:{kind:'snoozed',date,reason:''}},past={...waiting,id:id(30702),executionHold:{kind:'waiting',date:'2026-12-08',reason:'Reply'}};
+  await repo.bootstrap({...initial,rows:[list,waiting,snoozed,past]});
+  assert.equal(dueFollowup(waiting,now-1),null);assert.equal(dueFollowup(waiting,now+86400000),null);
+  const page=await repo.followupPage(now);assert.equal(page.rows.length,1);
+  const c=page.rows[0];assert.equal(c.task.id,task.id);
+  const record={kind:'followup',id:task.id,title:task.title,identity:c.identity,submittedAt:new Date(now).toISOString()};
+  store.failNext();await assert.rejects(repo.markFollowup(task.id,date,record),/injected/);
+  assert.equal((await repo.notificationHistory()).length,0);assert.ok(await repo.followupCandidate(task.id,c.identity,now));
+  await repo.markFollowup(task.id,date,record);
+  assert.equal(await repo.followupCandidate(task.id,c.identity,now),null);
+  store.close();store.reopen();const reopened=createV3Repository(store,scope);
+  assert.deepEqual(await reopened.notificationHistory(),[record]);assert.equal((await reopened.followupPage(now)).rows.length,0);
+  const queue=await reopened.focusQueueModel([task.id,snoozed.id],date,Intl.DateTimeFormat().resolvedOptions().timeZone,'',await reopened.catalogVersion());
+  assert.equal(queue.rows[0].held,true);assert.equal(queue.rows[1].held,false);
  }finally{store.destroy()}
 });

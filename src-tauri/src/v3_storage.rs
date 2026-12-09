@@ -104,6 +104,19 @@ pub fn due_notification(c:&Connection,owner:&str,scope:&str,id:&str,identity:&st
   raw.map(|s|serde_json::from_str(&s).map_err(err)).transpose()
  };
  let Some(r)=read(id)? else{return Ok(None)};
+ // Follow-up notifications are derived from the current pending task,
+ // never from the caller's supplied title or outdated hold.
+ if r["kind"]=="task"{
+  let day=now.format("%Y-%m-%d").to_string();
+  let expected:serde_json::Value=serde_json::from_str(identity).map_err(err)?;
+  if r["id"]!=id||r["status"]!="pending"||r["executionHold"]["kind"]!="waiting"||r["executionHold"]["date"]!=day||expected!=serde_json::json!([id,"followup",day]){return Ok(None)}
+  let Some(at)=chrono::NaiveDateTime::parse_from_str(&format!("{day}T09:00"),"%Y-%m-%dT%H:%M").ok().and_then(|d|match Local.from_local_datetime(&d){LocalResult::Single(d)=>Some(d.timestamp_millis()),_=>None}) else{return Ok(None)};
+  if at>now.timestamp_millis(){return Ok(None)}
+  let delivered:Option<String>=c.query_row("SELECT body FROM v3_local_records WHERE owner=?1 AND scope=?2 AND key=?3",params![owner,scope,format!("delivered-followup:{id}")],|row|row.get(0)).optional().map_err(err)?;
+  if let Some(raw)=delivered{let prior:String=serde_json::from_str(&raw).map_err(err)?;if prior>=day{return Ok(None)}}
+  let Some(title)=r["title"].as_str() else{return Ok(None)};
+  return Ok(Some((expected.to_string(),format!("待跟进：{title}"))))
+ }
  // Habit notifications use a daily identity rather than a mutable time.
  // The native boundary re-reads actual saved state in the active scope.
  if r["kind"]=="habit"{
@@ -319,6 +332,21 @@ mod tests{
   assert!(due_notification(&c,owner,S,reminder,&identity,now.clone()-Duration::hours(1)).unwrap().is_none());
   c.execute("UPDATE v3_local_records SET body=json_set(body,'$.status','completed') WHERE key=?1",[format!("view:{task}")]).unwrap();
   assert!(due_notification(&c,owner,S,reminder,&identity,now).unwrap().is_none());
+ }
+ #[test]fn native_followup_notification_checks_current_day_hold_and_dedup(){
+  use chrono::{Local,TimeZone,Duration};
+  let c=Connection::open_in_memory().unwrap();schema(&c).unwrap();
+  let owner="10000000-0000-4000-8000-000000000001";let task="20000000-0000-4000-8000-000000000001";
+  let now=Local.with_ymd_and_hms(2026,12,9,10,0,0).single().unwrap();let day="2026-12-09";
+  let identity=serde_json::json!([task,"followup",day]).to_string();
+  let body=serde_json::json!({"kind":"task","id":task,"title":"Reply","status":"pending","executionHold":{"kind":"waiting","date":day,"reason":"External"}});
+  c.execute("INSERT INTO v3_local_heads VALUES(?1,?2,1)",params![owner,S]).unwrap();
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("view:{task}"),body.to_string()]).unwrap();
+  assert!(due_notification(&c,owner,S,task,&identity,now.clone()-Duration::hours(2)).unwrap().is_none());
+  assert!(due_notification(&c,owner,S,task,&identity,now.clone()+Duration::days(1)).unwrap().is_none());
+  assert_eq!(due_notification(&c,owner,S,task,&identity,now.clone()).unwrap().unwrap().1,"待跟进：Reply");
+  c.execute("INSERT INTO v3_local_records VALUES(?1,?2,?3,?4)",params![owner,S,format!("delivered-followup:{task}"),serde_json::json!(day).to_string()]).unwrap();
+  assert!(due_notification(&c,owner,S,task,&identity,now).unwrap().is_none());
  }
  #[test]fn native_relative_notification_revalidates_current_anchor(){
   use chrono::{Local,Duration};

@@ -17,8 +17,8 @@ export function moveQueue(q:Queue,id:EntityId,delta:-1|1):Queue{
  const i=q.items.findIndex(x=>x.id===id),to=i+delta;if(i<0||to<0||to>=q.items.length)return q;
  const items=[...q.items];items.splice(to,0,items.splice(i,1)[0]);return {...q,items};
 }
-type QueueFact={id:EntityId;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;skipped:boolean;revision?:Revision|null;confirmed?:boolean};
-export function queueEligible(r:QueueFact){return r.status==='pending'&&!r.blocked&&!r.skipped&&r.budget-r.actual>=60}
+type QueueFact={id:EntityId;status:'pending'|'completed'|'deleted'|'missing';budget:number;actual:number;blocked:boolean;held?:boolean;skipped:boolean;revision?:Revision|null;confirmed?:boolean};
+export function queueEligible(r:QueueFact){return r.status==='pending'&&!r.blocked&&!r.held&&!r.skipped&&r.budget-r.actual>=60}
 export function queueStartCommand(r:QueueFact,running:FocusRow|null,device:string,minutes:number,id:EntityId,at:string):Command{
  if(!queueEligible(r)||!Number.isInteger(minutes)||minutes<1||minutes>180)throw Error('队列任务不可执行');
  const start={type:'focus.start' as const,id,taskId:r.id,startedAt:at,targetMinutes:Math.min(minutes,Math.floor((r.budget-r.actual)/60)),...(r.revision?{taskRevision:r.revision}:{})};
