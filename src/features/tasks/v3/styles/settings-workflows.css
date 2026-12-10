@@ -36,3 +36,8 @@
 }
 .v3-shell .workspace-surface.goal-workspace{max-width:1120px}
 .v3-shell .workflow-dialog .workflow-rule-editor input{width:100%;min-width:0}
+
+/* R6-08: a single, actionable empty state above actual metrics. */
+.v3-shell .goal-workspace .goal-empty-state{padding:var(--space-3);border:var(--surface-border);border-radius:var(--radius-surface)}
+.v3-shell .goal-workspace .goal-empty-intro p{margin:6px 0 12px;line-height:1.6}
+.v3-shell .goal-workspace .goal-empty-state .goal-version-summary:empty{display:none}

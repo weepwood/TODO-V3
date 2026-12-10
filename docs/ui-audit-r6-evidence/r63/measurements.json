@@ -1,0 +1,242 @@
+[
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "light",
+    "geometry": {
+      "metrics": 387.6875,
+      "action": 663.453125,
+      "conflict": 1223.453125,
+      "doc": 390
+    },
+    "goalGeo": {
+      "intro": 287.6875,
+      "metrics": 483.0625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 390
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "dark",
+    "geometry": {
+      "metrics": 387.6875,
+      "action": 663.453125,
+      "conflict": 1223.453125,
+      "doc": 390
+    },
+    "goalGeo": {
+      "intro": 287.6875,
+      "metrics": 483.0625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 390
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "chromium",
+    "width": 1440,
+    "theme": "light",
+    "geometry": {
+      "metrics": 331.4375,
+      "action": 549.28125,
+      "conflict": 1097.28125,
+      "doc": 1440
+    },
+    "goalGeo": {
+      "intro": 208.4375,
+      "metrics": 376.625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 1440
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "chromium",
+    "width": 1440,
+    "theme": "dark",
+    "geometry": {
+      "metrics": 331.4375,
+      "action": 549.28125,
+      "conflict": 1097.28125,
+      "doc": 1440
+    },
+    "goalGeo": {
+      "intro": 208.4375,
+      "metrics": 376.625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 1440
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "theme": "light",
+    "geometry": {
+      "metrics": 389.6875,
+      "action": 665.359375,
+      "conflict": 1183.359375,
+      "doc": 390
+    },
+    "goalGeo": {
+      "intro": 285.6875,
+      "metrics": 475.0625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 390
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "theme": "dark",
+    "geometry": {
+      "metrics": 389.6875,
+      "action": 665.359375,
+      "conflict": 1183.359375,
+      "doc": 390
+    },
+    "goalGeo": {
+      "intro": 285.6875,
+      "metrics": 475.0625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 390
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "webkit",
+    "width": 1440,
+    "theme": "light",
+    "geometry": {
+      "metrics": 331.4375,
+      "action": 549.21875,
+      "conflict": 1055.21875,
+      "doc": 1440
+    },
+    "goalGeo": {
+      "intro": 208.4375,
+      "metrics": 370.625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 1440
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  },
+  {
+    "engine": "webkit",
+    "width": 1440,
+    "theme": "dark",
+    "geometry": {
+      "metrics": 331.4375,
+      "action": 549.21875,
+      "conflict": 1055.21875,
+      "doc": 1440
+    },
+    "goalGeo": {
+      "intro": 208.4375,
+      "metrics": 370.625,
+      "actuals": [
+        "3",
+        "200",
+        "3",
+        "200"
+      ],
+      "doc": 1440
+    },
+    "healthy": 6,
+    "degraded": 5,
+    "error": 0,
+    "recovered": 6,
+    "goals": [
+      42,
+      365
+    ]
+  }
+]

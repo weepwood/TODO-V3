@@ -183,7 +183,9 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
     const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');
     await metricGeometry(review.locator('.review-metrics'));
-    await review.getByText(/仅计完成前已结束的绑定专注/).waitFor();
+    const biasRule=review.getByText('偏差计算口径',{exact:true}),biasText=review.getByText(/仅计完成前已结束的绑定专注/);
+    await biasRule.waitFor();assert.equal(await biasText.isVisible(),false);
+    await biasRule.click();await biasText.waitFor();await biasRule.click();await biasText.waitFor({state:'hidden'});
     await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
     await review.getByText(/精确完成时刻前已结束的绑定专注/).waitFor();
     await review.getByText(/仅纳入最近90天内已知活动计划日/).waitFor();

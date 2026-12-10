@@ -107,7 +107,7 @@ function ReviewPageSection({source,version,period,previous,today,kind,label,tota
  };
  return <section className="review-section" data-p4-page={kind} aria-label={label}>
  <h3>{label}{total!==undefined&&total!==null?' · '+total:''}</h3>
- {action&&<p className="muted small">每页读取最多50项候选，仅展示可安全重新安排的普通待办；每次最多原子安排20项，选择仅限本页。</p>}
+ {action&&<details className="v3-analysis-notes"><summary>安排规则</summary><p className="muted small">每页读取最多50项候选，仅展示可安全重新安排的普通待办；每次最多原子安排20项，选择仅限本页。</p></details>}
  {expired?<p role="status">回顾明细已变化，当前游标失效，请重新加载首页。</p>:result?.error?<p role="alert">读取失败：{result.error}</p>:!value?<p role="status">{sectionMessage(model,label)}</p>:<>
  <div className="review-rows">{value.rows.map(r=>action?<div className="review-task-row" key={r.id}><CheckInput checked={chosen.includes(r.id)} disabled={blocked||!chosen.includes(r.id)&&selected.length>=20} onChange={e=>setChosen(old=>e.target.checked?[...new Set([...old,r.id])]:old.filter(id=>id!==r.id))}/><button className="review-task-link" onClick={()=>select(r.id)}><strong>{value.actionLabels?.[r.id]||'未命名任务'}</strong><small>安排至 {r.start.date??r.start.dateTime}</small></button><button className="secondary compact" disabled={blocked} onClick={()=>void apply([r])}>安排明天</button></div>:kind==='focus'?<div className="record-row" key={r.id}><span>{r.availableTask?<button className="text-link" onClick={()=>select(r.taskId)}>{r.title}</button>:r.title}</span><small>{Math.round(r.seconds/60)} 分钟</small></div>:<div className="review-task-row" key={r.id}><button className="review-task-link" onClick={()=>select(r.id)}><strong>{r.title||'未命名任务'}</strong><small>{r.date||'未安排'} · {r.duration} 分钟</small></button></div>)}</div>
  {!value.rows.length&&<p className="muted small">{value.next?'本批没有匹配记录，可继续下一页。':'暂无更多记录。'}</p>}
@@ -125,27 +125,29 @@ function BoundedReview({source,version,period,previous,today,storage,select,bloc
  const compare=prior?{metrics:{...prior,...(habits?{habitCount:habits.previousHabitCount}:{}),...(conflicts?{conflicts:conflicts.previousConflictCount}:{})}}:null;
  const pageProps={source,version,period,previous,today,select,blocked,onApplyCommands},closing=period.since===today&&period.until===today;
  return <div className="review-scroll" data-p4-review="true">
- <p className="muted small">当前状态的分区回顾；计划并非历史快照。未就绪或超预算的指标不视为零。</p>
  {result?.error?<p role="alert">读取回顾失败：{result.error}</p>:null}
  {cards.length>0&&<WorkspaceMetrics className="stat-grid review-metrics" label="回顾指标" items={cards}/>}
  {!m&&<p role="status">{sectionMessage(model?.metrics,'回顾摘要')}</p>}
  {!habits&&<p role="status">{sectionMessage(model?.habits,'习惯记录')}</p>}
  {!conflicts&&<p role="status" data-p4-conflicts="unavailable">{sectionMessage(model?.conflicts,'冲突区间')}</p>}
- {conflicts&&<details className="review-section"><summary>当前待办冲突 · {conflicts.conflictCount} 项</summary><p className="muted small">含跨日期及独立补充时间块；仅展示当前区间内待办。{conflicts.unresolvedIntervals?'另有 '+conflicts.unresolvedIntervals+' 个时间段无法唯一解析。':''}</p>{conflicts.current.slice(0,100).map(id=><button className="text-link" key={id} onClick={()=>select(id)}>查看冲突任务 {id.slice(-6)}</button>)}{conflicts.current.length>100&&<p className="muted small">此处仅展示前100项冲突引用，总数仍为完整结果。</p>}</details>}
- {result&&<button className="secondary compact" disabled={blocked} onClick={retry}>重新读取回顾摘要</button>}
+ {!deviation&&<p role="status">{sectionMessage(model?.deviation,'估时偏差')}</p>}
+ {!long&&<p role="status">{sectionMessage(model?.longTrend,'月度与年度进展')}</p>}
+ {result&&(!m||!habits||!conflicts||!deviation||!long)&&<button className="secondary compact" disabled={blocked} onClick={retry}>重新读取回顾摘要</button>}
+ <details className="v3-analysis-notes v3-review-notes"><summary>数据口径与读取限制</summary><p>当前状态的分区回顾；计划并非历史快照。未就绪或超预算的指标不视为零。各分区独立读取与恢复。</p><p>冻结基线、习惯关联、清单时间分布、完整 Markdown、打印和快照仍需要原完整报告。超过原安全预算时不会生成不完整报告。</p></details>
  {closing&&<ReviewPageSection {...pageProps} kind="action" label="每日收尾 · 行动预览"/>}
+ {conflicts&&<details className="review-section"><summary>当前待办冲突 · {conflicts.conflictCount} 项</summary><p className="muted small">含跨日期及独立补充时间块；仅展示当前区间内待办。{conflicts.unresolvedIntervals?'另有 '+conflicts.unresolvedIntervals+' 个时间段无法唯一解析。':''}</p>{conflicts.current.slice(0,100).map(id=><button className="text-link" key={id} onClick={()=>select(id)}>查看冲突任务 {id.slice(-6)}</button>)}{conflicts.current.length>100&&<p className="muted small">此处仅展示前100项冲突引用，总数仍为完整结果。</p>}</details>}
  <ReviewPageSection {...pageProps} kind="completed" label="已完成" total={m?.completed}/>
  <ReviewPageSection {...pageProps} kind="outstanding" label="当前未完成的区间计划" total={m?.outstanding}/>
  <ReviewPageSection {...pageProps} kind="overdue" label="当前早于区间的积压" total={m?.overdue}/>
  <details className="review-section"><summary>当前计划及专注明细</summary><ReviewPageSection {...pageProps} kind="planned" label="当前计划" total={m?.efficiency.planned}/><ReviewPageSection {...pageProps} kind="focus" label="专注记录"/></details>
  <section className="review-section review-insights"><h3>完成效率与计划偏差</h3>
  {m&&<WorkspaceMetrics label="完成效率" items={[{label:'当前计划完成率',value:m.efficiency.completionRate===null?'—':m.efficiency.completionRate+'%'},{label:'按时完成率',value:m.efficiency.onTimeRate===null?'—':m.efficiency.onTimeRate+'%'},{label:'截止达成率',value:m.deadlineTotal?Math.round(m.deadlineMet/m.deadlineTotal*1000)/10+'%':'—'}]}/>}
- {deviation?<><WorkspaceMetrics label="计划偏差" items={[{label:'时长总偏差',value:deviation.matched?deviation.bias+' 分钟':'—'},{label:'典型绝对偏差',value:deviation.medianError===null?'—':deviation.medianError+' 分钟'}]}/><p className="muted small">{deviation.matched} 项绑定专注样本 · 预计 {deviation.estimated} 分钟 · 实际 {deviation.actual} 分钟。仅计完成前已结束的绑定专注；重叠记录仍累计。</p></>:<p role="status">{sectionMessage(model?.deviation,'估时偏差')}</p>}
- {long?<GoalPanel insights={long.goalProgress} storage={storage} live reportDate={period.until} today={today} onEditingChange={onEditingChange} progressSource={progressSource} progressVersion={version} progressReady={!!version&&!blocked}/>:<p role="status">{sectionMessage(model?.longTrend,'月度与年度进展')}</p>}
+ {deviation?<><WorkspaceMetrics label="计划偏差" items={[{label:'时长总偏差',value:deviation.matched?deviation.bias+' 分钟':'—'},{label:'典型绝对偏差',value:deviation.medianError===null?'—':deviation.medianError+' 分钟'}]}/><p className="muted small">{deviation.matched} 项绑定专注样本 · 预计 {deviation.estimated} 分钟 · 实际 {deviation.actual} 分钟。</p><details className="v3-analysis-notes"><summary>偏差计算口径</summary><p>仅计完成前已结束的绑定专注；重叠记录仍累计。</p></details></>:null}
+ {long?<GoalPanel insights={long.goalProgress} storage={storage} live reportDate={period.until} today={today} onEditingChange={onEditingChange} progressSource={progressSource} progressVersion={version} progressReady={!!version&&!blocked}/>:null}
  </section>
  {visual&&<ReviewVisual visual={visual} comparison={compare} label={comparisonLabel}/>}
  {habits&&<section className="review-section"><h3>习惯记录</h3>{habits.habits.length?habits.habits.map(h=><div className="record-row" key={h.id}><span>{h.name}</span><small>{h.count} 次</small></div>):<p className="muted small">暂无习惯</p>}</section>}
- <section className="review-section"><h3>完整报告与历史证据</h3><p className="muted small">冻结基线、习惯关联、清单时间分布、完整 Markdown、打印和快照仍需要原完整报告。超过原安全预算时不会生成不完整报告。</p><button className="secondary compact" disabled={blocked} onClick={onFullReport}>读取完整报告</button></section>
+ <section className="review-section"><h3>完整报告与历史证据</h3><button className="secondary compact" disabled={blocked} onClick={onFullReport}>读取完整报告</button>{result&&m&&habits&&conflicts&&deviation&&long&&<button className="secondary compact" disabled={blocked} onClick={retry}>重新读取回顾摘要</button>}</section>
  </div>;
 }
 
