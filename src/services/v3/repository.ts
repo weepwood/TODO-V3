@@ -1075,7 +1075,19 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return result;
  };
  const catalogVersion=()=>read(async t=>(await meta(t)).viewVersion);
- const indexMaintenanceStatus=()=>read(async t=>{await meta(t);const flags=[];for(const k of [searchReady,browseReady,planningReady,statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(await t.get(k)==='1');const version=(await meta(t)).viewVersion;flags.push(await listAggregateReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version,localZone(),partitionState))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await evidenceReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await reviewPartitionsReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));return flags});
+ // A single read-only image snapshot: reuse its validated version and fence
+ // for all guarded families rather than repeatedly reading metadata.
+ const indexMaintenanceStatus=()=>readRaw(async raw=>{
+  const t=imageTransaction(raw,await activeImage(raw)),version=(await meta(t)).viewVersion,valid=await t.get(derivedVersion)===JSON.stringify(version),zone=localZone(),flags:boolean[]=[];
+  for(const k of [searchReady,browseReady,planningReady])flags.push(await t.get(k)==='1');
+  for(const k of [statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(valid&&await t.get(k)==='1');
+  flags.push(valid&&await listAggregateReady(t,version));
+  flags.push(valid&&(await currentAggregateState(t,version,zone))?.phase==='ready');
+  flags.push(valid&&(await currentAggregateState(t,version,zone,partitionState))?.phase==='ready');
+  flags.push(valid&&await evidenceReady(t,version,zone));
+  flags.push(valid&&await reviewPartitionsReady(t,version,zone));
+  return flags;
+ });
  const listCatalog=(kind:'list'|'folder'|'tag'|'section'|'habit'|'focus'|'series'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',limit=100,afterId?:EntityId)=>read(t=>{
   if(!['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(kind))throw Error('invalid catalog kind');
   return queryIndex(t,'view-kind:'+kind+':',limit,afterId);

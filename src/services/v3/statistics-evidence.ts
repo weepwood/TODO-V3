@@ -102,25 +102,36 @@ export async function maintainStatisticsEvidence(t:RecordTransaction,version:Cur
   }
   const done=page.length<=batch;await put(t,evidenceState,{...s,phase:done?'ready':'fill',after:done?null:page[batch-1][0]});return false;
  }
- const pending=await t.scan(queuePrefix,1);if(!pending.length)return true;
- const [q,raw]=pending[0],id=uuid(q.slice(queuePrefix.length),'entity'),prefix=ownerPrefix(id),work=JSON.parse(raw) as Work;
- if(work.after!==null&&(typeof work.after!=='string'||!work.after.startsWith(prefix))||!Number.isFinite(work.actual)||work.actual<0||typeof work.overlap!=='boolean'||work.first!==null&&!Number.isFinite(work.first)||work.end!==null&&!Number.isFinite(work.end))throw Error('invalid P3 queue');
- const body=await t.get('view:'+id),r=body===undefined?undefined:validate(JSON.parse(body),'view:'+id),task=r?.kind==='task'?r:undefined,scope=activeScope(task),page=await t.scan(prefix,batch+1,work.after??undefined);
- for(const [k,value] of page.slice(0,batch)){
-  const record=parseOwned(k,value,id),f=record.fact;
-  if(record.scope!==scope){
-   if(record.scope!==null)await t.remove(fKey(f,s.zone,record.scope));
-   if(scope!==null)await put(t,fKey(f,s.zone,scope),f.id);
-   await put(t,k,{...record,scope});
+ // Share the adaptive budget across queue headers and owned focus rows.
+ // A partial owner keeps its original checkpoint and ends this transaction.
+ // Time is a soft boundary between owners, not an interruption of IDB I/O.
+ const started=performance.now();
+ let remaining=batch,owners=0;
+ while(remaining>=2&&owners<32){
+  if(owners>0&&performance.now()-started>=20)break;
+  const pending=await t.scan(queuePrefix,1);if(!pending.length)return true;
+  remaining--;owners++;
+  const [q,raw]=pending[0],id=uuid(q.slice(queuePrefix.length),'entity'),prefix=ownerPrefix(id),work=JSON.parse(raw) as Work;
+  if(work.after!==null&&(typeof work.after!=='string'||!work.after.startsWith(prefix))||!Number.isFinite(work.actual)||work.actual<0||typeof work.overlap!=='boolean'||work.first!==null&&!Number.isFinite(work.first)||work.end!==null&&!Number.isFinite(work.end))throw Error('invalid P3 queue');
+  const body=await t.get('view:'+id),r=body===undefined?undefined:validate(JSON.parse(body),'view:'+id),task=r?.kind==='task'?r:undefined,scope=activeScope(task),limit=remaining,page=await t.scan(prefix,limit+1,work.after??undefined);
+  for(const [k,value] of page.slice(0,limit)){
+   const record=parseOwned(k,value,id),f=record.fact;
+   if(record.scope!==scope){
+    if(record.scope!==null)await t.remove(fKey(f,s.zone,record.scope));
+    if(scope!==null)await put(t,fKey(f,s.zone,scope),f.id);
+    await put(t,k,{...record,scope});
+   }
+   if(!eligible(task)||work.overlap)continue;
+   const start=Date.parse(f.startedAt),end=Date.parse(f.endedAt),active=Math.round(f.seconds*1000);
+   if(end<=start||active<=0||active>end-start||end>Date.parse(task.completedAt))continue;
+   if(work.end!==null&&start<work.end){work.overlap=true;continue}
+   work.first??=start;work.end=end;work.actual+=active/60000;
   }
-  if(!eligible(task)||work.overlap)continue;
-  const start=Date.parse(f.startedAt),end=Date.parse(f.endedAt),active=Math.round(f.seconds*1000);
-  if(end<=start||active<=0||active>end-start||end>Date.parse(task.completedAt))continue;
-  if(work.end!==null&&start<work.end){work.overlap=true;continue}
-  work.first??=start;work.end=end;work.actual+=active/60000;
+  if(page.length>limit){work.after=page[limit-1][0];await put(t,q,work)}
+  else{await publish(t,id,task,work,s.zone);await t.remove(q)}
+  remaining-=Math.min(page.length,limit);
+  if(page.length>limit)break;
  }
- if(page.length>batch){work.after=page[batch-1][0];await put(t,q,work)}
- else{await publish(t,id,task,work,s.zone);await t.remove(q)}
  return false;
 }
 

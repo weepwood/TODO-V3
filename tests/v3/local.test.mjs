@@ -4837,6 +4837,49 @@ test('adaptive index batches shrink immediately, grow slowly and respect bounds'
  for(const x of [0,15,201,NaN,16.5])assert.throws(()=>checkedIndexBatch(x),/invalid/);
 });
 
+test('R5.9 maintenance pacing debounces incomplete leased rounds and resets on ready',async()=>{
+ const {indexMaintenancePacing}=await import('../../src/services/v3/index-maintenance.ts');
+ const p=indexMaintenancePacing();
+ assert.equal(p.delay(),40);
+ p.before(false);p.after(false);assert.equal(p.delay(),40);
+ p.before(false);assert.equal(p.delay(),16);p.after(false);assert.equal(p.delay(),16);
+ p.after(true);assert.equal(p.delay(),40);
+ for(let i=0;i<4;i++){p.before(false);p.after(true);assert.equal(p.delay(),40)}
+ p.before(false);p.after(false);p.before(false);assert.equal(p.delay(),16);
+ p.before(true);assert.equal(p.delay(),40);
+});
+test('R5.9 scheduled pacing uses 16ms only for sustained rebuild and preserves foreground protection',async()=>{
+ const {scheduleIndexMaintenance}=await import('../../src/services/v3/index-maintenance.ts');
+ // Virtual time for deterministic timer/quiet-window assertions. Flush the
+ // async lease/status/step chain before inspecting the next scheduled timer.
+ let now=0,seq=0,remaining=5,blocked=false,busy=false,checks=0;
+ const pending=new Map(),steps=[],timers=[];
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,originalNow=performance.now;
+ globalThis.setTimeout=(fn,delay)=>{const key=++seq;pending.set(key,{fn,at:now+delay,delay});timers.push(delay);return key};
+ globalThis.clearTimeout=key=>pending.delete(key);
+ Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+ const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve()};
+ const tick=async(expected)=>{assert.equal(pending.size,1);const [key,t]=pending.entries().next().value;assert.equal(t.delay,expected);pending.delete(key);now=t.at;t.fn();await flush()};
+ const scheduler=scheduleIndexMaintenance({status:async()=>{checks++;return [remaining===0]},steps:[async batch=>{steps.push({now,batch});remaining--;return remaining===0}],lease:async work=>{if(blocked)return false;await work();return true},changed(){},busy:()=>busy});
+ try{
+  await tick(40);assert.equal(steps.length,1);
+  await tick(40);assert.equal(steps.length,2);
+  await tick(16);assert.equal(steps.length,3);
+  scheduler.pause();const pauseAt=now;await tick(350);assert.equal(steps.length,4);assert.ok(steps.at(-1).now-pauseAt>=350);
+  blocked=true;await tick(16);assert.equal(steps.length,4);assert.equal(pending.values().next().value.delay,250);
+  blocked=false;busy=true;await tick(250);assert.equal(steps.length,4);
+  busy=false;await tick(250);assert.equal(steps.length,5);assert.equal(remaining,0);
+  assert.equal(pending.values().next().value.delay,2000);
+  scheduler.wake();await tick(40);assert.equal(steps.length,5);
+  // A single dirty maintenance round is not enough to enter fast mode.
+  remaining=1;scheduler.wake();await tick(40);assert.equal(remaining,0);
+  remaining=2;scheduler.wake();await tick(40);await tick(40);assert.equal(remaining,0);
+  scheduler.wake();assert.equal(pending.values().next().value.delay,40);
+  assert.ok(steps.every(s=>s.batch>=16&&s.batch<=200));assert.ok(checks>=steps.length*2);
+ }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
+ assert.equal(pending.size,0);
+});
+
 test('derived cleanup shares one budget across session prefixes and separates final backfill',async()=>{
  const {cleanDerived}=await import('../../src/services/v3/index-lifecycle.ts');
  const store=sqliteFixture(),ns=canonical([w,d,'1']),ready='view-session-ready';
@@ -5388,6 +5431,43 @@ test('R5.8 P3 migration and backfill interleaving, queue restart, atomic failure
   await p3Ready(repo,16);assert.equal((await p3DrillOracle(repo,store,date,'focus',c.id)).length,0);assert.equal((await p3DrillOracle(repo,store,date,'focus')).filter(r=>r.availableTask).length,0);assert.equal((await p3ForecastOracle(repo,store)).diagnostics.count,0);
  }finally{store.destroy()}
 });
+test('R5.9 P3 shared queue budget, multi-owner atomic rollback and exact restart',async()=>{
+ const store=sqliteFixture(),date='2026-12-05',rows=Array.from({length:80},(_,i)=>p2Task(95000+i,date,p3Stamp(date,'23:00'))),b={...list,id:id(94999),name:'B'};
+ const focus=rows.map((r,i)=>overviewFocus(96000+i,r.id,p3Stamp(date,'09:00'))),long=Array.from({length:48},(_,i)=>overviewFocus(97000+i,rows[40].id,new Date(Date.parse(p3Stamp(date,'12:00'))+i*120000).toISOString()));
+ const queue=p3Prefix+'queue:',owned=p3Prefix+'owner:',observed=[];
+ let sample=null,slowOwner=false;
+ const instrument={transact:(ns,mode,fn)=>store.transact(ns,mode,t=>fn({...t,async scan(p,n,a){const page=await t.scan(p,n,a);if(sample&&mode==='readwrite'&&(p===queue||p.startsWith(owned)))sample.scans.push({p,n,rows:page.length});return page},async remove(k){if(sample&&mode==='readwrite'&&k.startsWith(queue)){sample.removed++;if(slowOwner){slowOwner=false;await new Promise(resolve=>setTimeout(resolve,25))}}return t.remove(k)}}))};
+ const repo=createV3Repository(instrument,scope);
+ const snapshot=()=>store.transact(p1Namespace,'readonly',t=>t.scan(p3Prefix));
+ const step=async(batch=32)=>{sample={scans:[],removed:0};const start=performance.now();try{return await repo.maintainEvidence(batch)}finally{observed.push({...sample,ms:performance.now()-start});sample=null}};
+ try{
+  await repo.bootstrap({...initial,rows:[list,b,...rows,...focus,...long]});
+  for(let i=0;i<100;i++){const phase=await store.transact(p1Namespace,'readonly',async t=>JSON.parse(await t.get(p3State)??'null')?.phase);if(phase==='ready')break;await step();}
+  assert.equal(await store.transact(p1Namespace,'readonly',async t=>(await t.scan(queue)).length),80);
+  assert.equal(await p3Forecast(repo),null);
+  const before=await snapshot();store.failNext();await assert.rejects(step(),/injected/);assert.deepEqual(await snapshot(),before);assert.ok(observed.at(-1).removed>1);
+  // An intentionally slow owner must commit alone; do not begin another
+  // owner after the soft boundary. This is not a hard IDB deadline.
+  slowOwner=true;await step();assert.equal(observed.at(-1).removed,1);assert.ok(observed.at(-1).ms>=20);
+  await step();assert.ok(observed.at(-1).removed>1);assert.ok(await p3Forecast(repo)===null);
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...rows[0],revision:'2',listId:b.id},{...rows[40],revision:'2',listId:b.id}]});
+  store.close();store.reopen();
+  let calls=0;while(true){calls++;if(await step())break;assert.ok(calls<80)}
+  const queueSteps=observed.filter(s=>s.scans.some(x=>x.p===queue));
+  for(const s of queueSteps){const owners=s.scans.filter(x=>x.p===queue&&x.rows).length,records=s.scans.filter(x=>x.p.startsWith(owned)).reduce((sum,x)=>sum+Math.min(x.rows,x.n-1),0);assert.ok(owners+records<=32);assert.ok(owners<=32);assert.ok(s.scans.every(x=>x.n<=33));}
+  assert.ok(queueSteps.some(s=>s.removed>1));assert.ok(calls<30);
+  await p3Ready(repo);await p3ForecastOracle(repo,store);await p3ForecastOracle(repo,store,p3Today,b.id);await p3DrillOracle(repo,store,date,'focus',b.id);
+  console.log('R59_QUEUE '+JSON.stringify({owners:80,remainingCalls:calls,queueSteps:queueSteps.length,maxMs:Math.max(...queueSteps.filter(x=>x.removed!==1).map(x=>x.ms)),maxOwners:Math.max(...queueSteps.map(x=>x.removed))}));
+ }finally{store.destroy()}
+});
+test('R5.9 status snapshot reuses metadata and fence, rejects old writer and preserves independent flags',async()=>use(async(repo,store)=>{
+ await p3Ready(repo);for(const fn of [repo.maintainPartitions,repo.maintainReviewReport])for(let i=0;!await fn(32);i++)assert.ok(i<100);
+ const keys=[],instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async get(k){keys.push(k);return t.get(k)}}))},peer=createV3Repository(instrument,scope);
+ const before=await peer.indexMaintenanceStatus();assert.deepEqual(before,Array(12).fill(true));
+ assert.equal(keys.filter(k=>k==='meta').length,1);assert.equal(keys.filter(k=>k==='view-derived-version').length,1);
+ await store.transact(p1Namespace,'readwrite',async t=>{const m=JSON.parse(await t.get('meta'));m.viewVersion=String(BigInt(m.viewVersion)+1n);await t.put('meta',JSON.stringify(m))});
+ keys.length=0;assert.deepEqual(await peer.indexMaintenanceStatus(),[true,true,true,...Array(9).fill(false)]);assert.equal(keys.filter(k=>k==='meta').length,1);assert.equal(keys.filter(k=>k==='view-derived-version').length,1);
+}));
 test('R5.8 P3 civil month and DST boundary rebuild preserves original drill and forecast attribution',async()=>{
  const saved=process.env.TZ,store=sqliteFixture(),repo=createV3Repository(store,scope);
  try{
