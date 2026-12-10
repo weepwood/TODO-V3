@@ -1,3 +1,4 @@
+import {checkedIndexBatch} from './index-batch.ts';
 import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,invalidateDerived,cleanDerived} from './index-lifecycle.ts';
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
@@ -779,107 +780,113 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  });
  // Existing images backfill only focus entities, in bounded transactions.
  // Writes and rollbacks update the index even before the ready marker exists.
- const maintainFocusReferences=async(ready:string,progress:string,keys:(r:EntityRow)=>string[])=>{
+ const maintainFocusReferences=async(ready:string,progress:string,keys:(r:EntityRow)=>string[],batch=200)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(ready))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(ready)==='1')return true;
-   if(!await cleanDerived(t,ready))return false;
+   if(!await cleanDerived(t,ready,batch))return false;
    const raw=await t.get(progress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-kind:focus:')))throw Error('invalid focus backfill checkpoint');
-   const page=await t.scan('view-kind:focus:',201,after);
-   for(const [k,body] of page.slice(0,200)){
+   const page=await t.scan('view-kind:focus:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
     if(r.kind!=='focus'||viewIndex(r)!==k)throw Error('invalid focus backfill row');
     for(const index of keys(r))await put(t,index,id);
    }
-   if(page.length<=200){await put(t,ready,1);await t.remove(progress);return true}
-   await put(t,progress,page[199][0]);return false;
+   if(page.length<=batch){await put(t,ready,1);await t.remove(progress);return true}
+   await put(t,progress,page[batch-1][0]);return false;
   });
  };
- const maintainTaskFocusIndex=()=>maintainFocusReferences(taskFocusReady,taskFocusProgress,r=>{const k=taskFocusIndex(r);return k?[k]:[]});
- const maintainSessionIndex=()=>maintainFocusReferences(sessionReady,sessionProgress,sessionKeys);
- const maintainStatisticsIndex=async()=>{
+ const maintainTaskFocusIndex=(batch=200)=>maintainFocusReferences(taskFocusReady,taskFocusProgress,r=>{const k=taskFocusIndex(r);return k?[k]:[]},batch);
+ const maintainSessionIndex=(batch=200)=>maintainFocusReferences(sessionReady,sessionProgress,sessionKeys,batch);
+ const maintainStatisticsIndex=async(batch=100)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(statisticsReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(statisticsReady)==='1')return true;
-   if(!await cleanDerived(t,statisticsReady))return false;
+   if(!await cleanDerived(t,statisticsReady,batch))return false;
    const raw=await t.get(statisticsProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view:')))throw Error('invalid statistics backfill checkpoint');
-   const page=await t.scan('view:',101,after);
-   for(const [k,body] of page.slice(0,100)){
+   const page=await t.scan('view:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const r:unknown=JSON.parse(body);validateRow(r,space);
     if(k!==key('view:',r.id))throw Error('invalid statistics backfill row');
     const fact=statisticsRecord(r);if(fact)await put(t,fact.key,fact.value);
    }
-   if(page.length<=100){await put(t,statisticsReady,1);await t.remove(statisticsProgress);return true}
-   await put(t,statisticsProgress,page[99][0]);return false;
+   if(page.length<=batch){await put(t,statisticsReady,1);await t.remove(statisticsProgress);return true}
+   await put(t,statisticsProgress,page[batch-1][0]);return false;
   });
  };
  // Independent readiness permits existing images to continue using the full
  // task path while bounded active-task backfill progresses.
- const maintainReviewIndex=async()=>{
+ const maintainReviewIndex=async(batch=100)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(reviewReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(reviewReady)==='1')return true;
-   if(!await cleanDerived(t,reviewReady))return false;
+   if(!await cleanDerived(t,reviewReady,batch))return false;
    const raw=await t.get(reviewProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid review backfill checkpoint');
-   const page=await t.scan('view-active:',101,after);
-   for(const [k,body] of page.slice(0,100)){
+   const page=await t.scan('view-active:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
     const fact=reviewRecord(r);if(!fact||lifecycleIndex(r)!==k||r.id!==id)throw Error('invalid review backfill row');
     await put(t,fact.key,fact.value);
    }
-   if(page.length<=100){await put(t,reviewReady,1);await t.remove(reviewProgress);return true}
-   await put(t,reviewProgress,page[99][0]);return false;
+   if(page.length<=batch){await put(t,reviewReady,1);await t.remove(reviewProgress);return true}
+   await put(t,reviewProgress,page[batch-1][0]);return false;
   });
  };
- const maintainPlanningIndex=async()=>{
+ const maintainPlanningIndex=async(batch=100)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(planningReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(planningReady)==='1')return true;
    const raw=await t.get(planningProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view:')))throw Error('invalid planning backfill checkpoint');
-   const page=await t.scan('view:',101,after);
-   for(const [k,body] of page.slice(0,100)){
+   const page=await t.scan('view:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const r:unknown=JSON.parse(body);validateRow(r,space);
     if(k!==key('view:',r.id))throw Error('invalid planning backfill row');
     for(const p of planningKeys(r))await put(t,p,r.id);
    }
-   if(page.length<=100){await put(t,planningReady,1);await t.remove(planningProgress);return true}
-   await put(t,planningProgress,page[99][0]);return false;
+   if(page.length<=batch){await put(t,planningReady,1);await t.remove(planningProgress);return true}
+   await put(t,planningProgress,page[batch-1][0]);return false;
   });
  };
- const maintainBrowseIndex=async()=>{
+ const maintainBrowseIndex=async(batch=200)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(browseReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(browseReady)==='1')return true;
    const raw=await t.get(browseProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid browse backfill checkpoint');
-   const page=await t.scan('view-active:',201,after);
-   for(const [k,body] of page.slice(0,200)){
+   const page=await t.scan('view-active:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
     if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid browse backfill index');
     await put(t,browseKey(r)!,browseDocument(r));
    }
-   if(page.length<=200){await put(t,browseReady,1);await t.remove(browseProgress);return true}
-   await put(t,browseProgress,page[199][0]);return false;
+   if(page.length<=batch){await put(t,browseReady,1);await t.remove(browseProgress);return true}
+   await put(t,browseProgress,page[batch-1][0]);return false;
   });
  };
- const maintainSearchIndex=async()=>{
+ const maintainSearchIndex=async(batch=200)=>{
+  checkedIndexBatch(batch);
   if(await read(t=>t.get(searchReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(searchReady)==='1')return true;
    const raw=await t.get(searchProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid search backfill checkpoint');
-   const page=await t.scan('view-active:',201,after);
-   for(const [k,body] of page.slice(0,200)){
+   const page=await t.scan('view-active:',batch+1,after);
+   for(const [k,body] of page.slice(0,batch)){
     const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
     if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid search backfill index');
     await put(t,searchKey(r)!,searchDocument(r));
    }
-   if(page.length<=200){await put(t,searchReady,1);await t.remove(searchProgress);return true}
-   await put(t,searchProgress,page[199][0]);return false;
+   if(page.length<=batch){await put(t,searchReady,1);await t.remove(searchProgress);return true}
+   await put(t,searchProgress,page[batch-1][0]);return false;
   });
  };
  const isInitialized=()=>read(async t=>{const raw=await t.get('meta');if(raw!==undefined){const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true}await requireEmpty(t);return false});

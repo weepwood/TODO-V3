@@ -4821,3 +4821,15 @@ test('legacy staged snapshot cannot publish unmaintained derived facts as ready'
   assert.deepEqual(await repo.reviewModel(period,prior,today,zone,version),review);
  }finally{store.destroy()}
 });
+
+test('adaptive index batches shrink immediately, grow slowly and respect bounds',async()=>{
+ const {adaptiveIndexBatch,checkedIndexBatch}=await import('../../src/services/v3/index-batch.ts');
+ const c=adaptiveIndexBatch();
+ for(let i=0;i<7;i++)c.observe(5);assert.equal(c.size(),64);
+ c.observe(5);assert.equal(c.size(),72);
+ c.observe(100);assert.equal(c.size(),16);
+ for(let i=0;i<1000;i++)c.observe(5);assert.equal(c.size(),200);
+ c.observe(40);assert.equal(c.size(),100);
+ for(let i=0;i<7;i++)c.observe(5);c.observe(20);c.observe(5);assert.equal(c.size(),100);
+ for(const x of [0,15,201,NaN,16.5])assert.throws(()=>checkedIndexBatch(x),/invalid/);
+});

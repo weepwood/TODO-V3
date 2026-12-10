@@ -10,7 +10,7 @@ import {createV3Repository} from './repository.ts';
 import {createSyncEngine} from './sync-engine.ts';
 // Application-facing composition boundary. The host chooses its storage and
 // credentials; a returning device can open offline without a network probe.
-export type WebCoordination={exclusive:<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>Promise<T>;changed:()=>void;deferIndexes?:boolean};
+export type WebCoordination={exclusive:<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>Promise<T>;changed:()=>void;deferIndexes?:boolean;foreground?:<T>(work:()=>Promise<T>)=>Promise<T>};
 export async function openV3Application(store:RecordStore,scope:Scope,transport:Transport,clock=()=>new Date().toISOString(),coordination?:WebCoordination){
  const repository=createV3Repository(store,scope);
  if(!await repository.openLocalFormat()){if(transport.bootstrapInto)await transport.bootstrapInto(repository,counter('0','cursor'));else await repository.bootstrap(await transport.bootstrap())}
@@ -21,17 +21,17 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  const listeners=new Set<()=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();
  const assertOpen=()=>{if(closed)throw Error('V3 application closed')};
- const run=<A extends unknown[],T>(fn:(...args:A)=>Promise<T>)=>(...args:A):Promise<T>=>{
+ const run=<A extends unknown[],T>(fn:(...args:A)=>Promise<T>,foreground=true)=>(...args:A):Promise<T>=>{
   try{assertOpen()}catch(e){return Promise.reject(e)}
-  const p=Promise.resolve().then(()=>fn(...args));active.add(p);void p.then(()=>active.delete(p),()=>active.delete(p));return p;
+  const p=Promise.resolve().then(()=>foreground&&coordination?.foreground?coordination.foreground(()=>fn(...args)):fn(...args));active.add(p);void p.then(()=>active.delete(p),()=>active.delete(p));return p;
  };
  const notify=(publish=true)=>{if(publish){try{coordination?.changed()}catch{/* local transaction is already committed */}}if(closed)return;for(const listener of listeners){try{listener()}catch{/* observer failures cannot reverse a committed write */}}};
  const exclusive=<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>coordination?coordination.exclusive(kind,async()=>{assertOpen();return work()}):work();
  return {
   refreshFromPeer(){notify(false)},
-  indexMaintenanceStatus:run(repository.indexMaintenanceStatus),
+  indexMaintenanceStatus:run(repository.indexMaintenanceStatus,false),
   indexMaintenanceBusy:()=>active.size>0,
-  catalogVersion:run(repository.catalogVersion),focusClockState:run(repository.focusClockState),find:run(repository.find),findConfirmed:run(repository.findConfirmed),listTasks:run(repository.listTasks),listCatalog:run(repository.listCatalog),listChildren:run(repository.listChildren),listCheckins:run(repository.listCheckins),listActiveTasks:run(repository.listActiveTasks),listTrash:run(repository.listTrash),taskPage:run(repository.taskPage),nextActionPage:run(repository.nextActionPage),focusTaskPicker:run(repository.focusTaskPicker),planningAgenda:run(repository.planningAgenda),taskWorkspace:run(repository.taskWorkspace),searchCommands:run(repository.searchCommands),resolveSearchHit:run(repository.resolveSearchHit),goalProgress:run(repository.goalProgress),projectGoalModel:run(repository.projectGoalModel),bundleTemplateModel:run(repository.bundleTemplateModel),previewBundle:run(repository.previewBundle),reviewModel:run(repository.reviewModel),statisticsWorkspace:run(repository.statisticsWorkspace),focusQueueModel:run(repository.focusQueueModel),taskFocusModel:run(repository.taskFocusModel),focusSessionHistory:run(repository.focusSessionHistory),focusRecoveryModel:run(repository.focusRecoveryModel),contentImage:run(repository.contentImage),archiveRestoreStatus:run(repository.archiveRestoreStatus),projectArchiveCatalog:run(repository.projectArchiveCatalog),readProjectArchive:run(repository.readProjectArchive),projectForecast:run(repository.projectForecast),weeklyPlanning:run(repository.weeklyPlanning),smartPlanning:run(repository.smartPlanning),workflowWorkspace:run(repository.workflowWorkspace),previewWorkflow:run(repository.previewWorkflow),planningPage:run(repository.planningPage),boardWindow:run(repository.boardWindow),calendarSupplement:run(repository.calendarSupplement),calendarYear:run(repository.calendarYear),timelineWorkspace:run(repository.timelineWorkspace),smartLists:run(repository.smartLists),statusMigration:run(repository.statusMigration),sectionMigration:run(repository.sectionMigration),taskDetail:run(repository.taskDetail),prepareChecklistAppend:run(repository.prepareChecklistAppend),prepareChecklistOrder:run(repository.prepareChecklistOrder),taskChildrenPage:run(repository.taskChildrenPage),taskActivityPage:run(repository.taskActivityPage),taskOrganization:run(repository.taskOrganization),taskGroupPage:run(repository.taskGroupPage),taskSchedule:run(repository.taskSchedule),taskResources:run(repository.taskResources),taskExtensions:run(repository.taskExtensions),modulePage:run(repository.modulePage),focusHabitOptions:run(repository.focusHabitOptions),habitMonth:run(repository.habitMonth),plannedHabits:run(repository.plannedHabits),habitStatistics:run(repository.habitStatistics),reorderContext:run(repository.reorderContext),history:run(repository.history),pointsBalance:run(repository.pointsBalance),status:run(repository.status),syncState:run(repository.syncState),conflicts:run(repository.conflicts),
+  catalogVersion:run(repository.catalogVersion,false),focusClockState:run(repository.focusClockState,false),find:run(repository.find),findConfirmed:run(repository.findConfirmed),listTasks:run(repository.listTasks),listCatalog:run(repository.listCatalog),listChildren:run(repository.listChildren),listCheckins:run(repository.listCheckins),listActiveTasks:run(repository.listActiveTasks),listTrash:run(repository.listTrash),taskPage:run(repository.taskPage),nextActionPage:run(repository.nextActionPage),focusTaskPicker:run(repository.focusTaskPicker),planningAgenda:run(repository.planningAgenda),taskWorkspace:run(repository.taskWorkspace),searchCommands:run(repository.searchCommands),resolveSearchHit:run(repository.resolveSearchHit),goalProgress:run(repository.goalProgress),projectGoalModel:run(repository.projectGoalModel),bundleTemplateModel:run(repository.bundleTemplateModel),previewBundle:run(repository.previewBundle),reviewModel:run(repository.reviewModel),statisticsWorkspace:run(repository.statisticsWorkspace),focusQueueModel:run(repository.focusQueueModel),taskFocusModel:run(repository.taskFocusModel),focusSessionHistory:run(repository.focusSessionHistory),focusRecoveryModel:run(repository.focusRecoveryModel),contentImage:run(repository.contentImage),archiveRestoreStatus:run(repository.archiveRestoreStatus),projectArchiveCatalog:run(repository.projectArchiveCatalog),readProjectArchive:run(repository.readProjectArchive),projectForecast:run(repository.projectForecast),weeklyPlanning:run(repository.weeklyPlanning),smartPlanning:run(repository.smartPlanning),workflowWorkspace:run(repository.workflowWorkspace),previewWorkflow:run(repository.previewWorkflow),planningPage:run(repository.planningPage),boardWindow:run(repository.boardWindow),calendarSupplement:run(repository.calendarSupplement),calendarYear:run(repository.calendarYear),timelineWorkspace:run(repository.timelineWorkspace),smartLists:run(repository.smartLists),statusMigration:run(repository.statusMigration),sectionMigration:run(repository.sectionMigration),taskDetail:run(repository.taskDetail),prepareChecklistAppend:run(repository.prepareChecklistAppend),prepareChecklistOrder:run(repository.prepareChecklistOrder),taskChildrenPage:run(repository.taskChildrenPage),taskActivityPage:run(repository.taskActivityPage),taskOrganization:run(repository.taskOrganization),taskGroupPage:run(repository.taskGroupPage),taskSchedule:run(repository.taskSchedule),taskResources:run(repository.taskResources),taskExtensions:run(repository.taskExtensions),modulePage:run(repository.modulePage),focusHabitOptions:run(repository.focusHabitOptions),habitMonth:run(repository.habitMonth),plannedHabits:run(repository.plannedHabits),habitStatistics:run(repository.habitStatistics),reorderContext:run(repository.reorderContext),history:run(repository.history),pointsBalance:run(repository.pointsBalance),status:run(repository.status,false),syncState:run(repository.syncState,false),conflicts:run(repository.conflicts),
   importArchiveTasks:run(async(archive:ContentArchive,selection:EntityId[],target:EntityId,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const chosen=structuredClone(selection),verified=await inspectContentArchive(canonical(archive));assertOpen();
    const result=await repository.importArchiveTasks(verified.image,chosen,target,version,operationId,clock());notify();return result;
@@ -80,20 +80,20 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   capture:run(async(command:Command,operationId:OperationId)=>{
    const result=await repository.execute(operationId,command,clock(),'capture');notify();return result;
   }),
-  habitReminderPage:run(repository.habitReminderPage),
+  habitReminderPage:run(repository.habitReminderPage,false),
   deliverHabitReminder:run(async(id:import('../../core/v3/contracts.ts').EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.habitReminderCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
    try{const candidate=await repository.habitReminderCandidate(id,identity,Date.now());if(!candidate||closed)return false;await send(candidate);await repository.markHabitReminder(id,candidate.day,{kind:'habit',id,title:candidate.habit.name,identity,submittedAt:new Date().toISOString()});return true}
    finally{delivering.delete(identity)}
   })),
-  reminderPage:run(repository.reminderPage),
+  reminderPage:run(repository.reminderPage,false),
   deliverReminder:run(async(id:import('../../core/v3/contracts.ts').EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.reminderCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
    try{const candidate=await repository.reminderCandidate(id,identity,Date.now());if(!candidate||closed)return false;
     await send(candidate);await repository.markReminder(id,identity,{kind:'task',id,title:candidate.task.title,identity,submittedAt:new Date().toISOString()});return true;
    }finally{delivering.delete(identity)}
   })),
-  followupPage:run(repository.followupPage),
+  followupPage:run(repository.followupPage,false),
   notificationHistory:run(repository.notificationHistory),
   deliverFollowup:run(async(id:EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.followupCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
@@ -110,10 +110,10 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
     notify(changed);
    }
   })),
-  maintainSearchIndex:run(repository.maintainSearchIndex),
-  maintainBrowseIndex:run(repository.maintainBrowseIndex),
-  maintainPlanningIndex:run(repository.maintainPlanningIndex),
-  maintainStatisticsIndex:run(repository.maintainStatisticsIndex),maintainReviewIndex:run(repository.maintainReviewIndex),maintainTaskFocusIndex:run(repository.maintainTaskFocusIndex),maintainSessionIndex:run(repository.maintainSessionIndex),
+  maintainSearchIndex:run(repository.maintainSearchIndex,false),
+  maintainBrowseIndex:run(repository.maintainBrowseIndex,false),
+  maintainPlanningIndex:run(repository.maintainPlanningIndex,false),
+  maintainStatisticsIndex:run(repository.maintainStatisticsIndex,false),maintainReviewIndex:run(repository.maintainReviewIndex,false),maintainTaskFocusIndex:run(repository.maintainTaskFocusIndex,false),maintainSessionIndex:run(repository.maintainSessionIndex,false),
   inspectStaging:run(repository.inspectStaging),
   inspectUndoRetention:run(repository.inspectUndoRetention),
   pruneConfirmedHistory:run(async(through:Cursor,limit:number=100,after?:Cursor)=>{const result=await repository.pruneConfirmedHistory(through,limit,after);notify();return result}),

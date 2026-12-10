@@ -43,13 +43,13 @@ export async function guardDerivedWrite(t:RecordTransaction):Promise<RecordTrans
 }
 // Clear stale keys in bounded batches before starting a new scan. Writes
 // during cleanup are safe: the subsequent full backfill includes their rows.
-export async function cleanDerived(t:RecordTransaction,ready:string){
+export async function cleanDerived(t:RecordTransaction,ready:string,batch=100){
  if(await t.get(ready+'-cleanup')===undefined)return true;
  const index=indexes.find(i=>i.ready===ready)!;
  for(const prefix of index.prefixes){
-  const page=await t.scan(prefix,101);
-  for(const [k] of page.slice(0,100))await t.remove(k);
-  if(page.length>100)return false;
+  const page=await t.scan(prefix,batch+1);
+  for(const [k] of page.slice(0,batch))await t.remove(k);
+  if(page.length>batch)return false;
  }
  await t.remove(ready+'-cleanup');return true;
 }

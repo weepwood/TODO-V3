@@ -40,6 +40,9 @@ window.closeSession=async()=>{unsub?.();await session?.close()};
 window.notices=()=>notices;
 window.maintenanceStatus=()=>session.app.indexMaintenanceStatus();
 window.lockMaintenance=async()=>{let entered;const ready=new Promise(r=>entered=r);window.lockDone=navigator.locks.request('todo-v3-session:'+JSON.stringify(['guest',w,d])+':1:index-maintenance',async()=>{await new Promise(r=>{window.unlockMaintenance=r;entered()})});await ready};
+window.holdForeground=async()=>{let entered;const ready=new Promise(r=>entered=r);window.foregroundDone=navigator.locks.request('todo-v3-session:'+JSON.stringify(['guest',w,d])+':1:foreground',{mode:'shared'},async()=>{await new Promise(r=>{window.releaseForeground=r;entered()})});await ready};
+window.frontRead=()=>session.app.listTasks(list.id,20);
+window.frontEdit=async()=>{const row=await session.app.find(tasks[4].id);return session.app.execute({type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'Foreground edit'}},id(9999))};
 window.ready=true;
 `;
 test('real IndexedDB legacy index backfill, old writer and cross-tab paginated fences',async()=>{
@@ -77,7 +80,19 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    await a.waitForTimeout(500);
    const blocked=await b.evaluate(()=>window.inspect());assert.equal(blocked.sp,undefined);assert.equal(blocked.rp,undefined);
    const queued=await b.evaluate(async()=> (await navigator.locks.query()).pending.filter(l=>l.name.endsWith(':index-maintenance')).length);assert.equal(queued,0);
+   await a.evaluate(()=>window.holdForeground());
    await a.evaluate(()=>window.unlockMaintenance());
+   await b.waitForTimeout(700);
+   const protectedState=await b.evaluate(()=>window.inspect());assert.deepEqual(protectedState,blocked);
+   assert.equal((await a.evaluate(()=>window.frontRead())).length,20);
+   await a.evaluate(()=>window.frontEdit());
+   assert.equal((await b.evaluate(()=>window.inspect())).count,1);
+   assert.equal(await b.evaluate(async()=> (await navigator.locks.query()).pending.filter(l=>l.name.endsWith(':foreground')).length),0);
+   await a.evaluate(()=>window.releaseForeground());
+   // Repeated input in A must defer maintenance in B even without a DB call.
+   for(let i=0;i<6;i++){await a.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'x'})));await b.waitForTimeout(100)}
+   assert.equal((await b.evaluate(()=>window.inspect())).sp,undefined);
+   assert.equal((await b.evaluate(()=>window.inspect())).rp,undefined);
    await b.waitForFunction(async()=>{const x=await window.inspect();return !!x.sp||!!x.rp},null,{timeout:15000});
    await a.evaluate(()=>window.closeSession());
    for(let i=0;i<200;i++){if((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean))break;await b.waitForTimeout(100)}

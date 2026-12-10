@@ -26,14 +26,21 @@ export async function openV3WebSession(owner:string,scope:Scope,transport:Transp
    channel=new BroadcastChannel(name+':'+scope.generation);
    const signal=channel;
    const exclusive=async<T>(kind:'sync'|'delivery',work:()=>Promise<T>):Promise<T>=>await locks.request(name+':'+kind,{mode:'exclusive'},work);
-   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed'),deferIndexes:true}));
+   const priorityName=name+':'+scope.generation+':foreground';
+   // Shared foreground leases can overlap; maintenance requests an exclusive
+   // lease only if immediately available. Never queue maintenance ahead of UI.
+   const foreground=async<T>(work:()=>Promise<T>):Promise<T>=>{
+    signal.postMessage('foreground');maintenance?.pause();
+    return await locks.request(priorityName,{mode:'shared'},work);
+   };
+   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed'),deferIndexes:true,foreground}));
    let seen=await app.catalogVersion(),seenIndexes=JSON.stringify(await app.indexMaintenanceStatus());
    const inspect=()=>{void app.catalogVersion().then(v=>{if(BigInt(v)>BigInt(seen)){seen=v;app.refreshFromPeer()}},()=>{})};
    // Always read the database rather than trusting message payloads. The
    // focus check covers suspended tabs and messages missed during startup.
    const inspectIndexes=()=>{void app.indexMaintenanceStatus().then(status=>{const key=JSON.stringify(status);if(key!==seenIndexes){seenIndexes=key;app.refreshFromPeer()}},()=>{})};
-   maintenance=scheduleIndexMaintenance({status:app.indexMaintenanceStatus,steps:[app.maintainSearchIndex,app.maintainBrowseIndex,app.maintainPlanningIndex,app.maintainStatisticsIndex,app.maintainReviewIndex,app.maintainTaskFocusIndex,app.maintainSessionIndex],busy:app.indexMaintenanceBusy,lease:async work=>await locks.request(name+':'+scope.generation+':index-maintenance',{mode:'exclusive',ifAvailable:true},async lock=>{if(!lock)return false;await work();return true}),changed:()=>{inspectIndexes();signal.postMessage('indexes')}});
-   signal.onmessage=e=>{if(e.data==='changed'){inspect();maintenance?.wake()}else if(e.data==='indexes')inspectIndexes()};
+   maintenance=scheduleIndexMaintenance({status:app.indexMaintenanceStatus,steps:[app.maintainSearchIndex,app.maintainBrowseIndex,app.maintainPlanningIndex,app.maintainStatisticsIndex,app.maintainReviewIndex,app.maintainTaskFocusIndex,app.maintainSessionIndex],busy:app.indexMaintenanceBusy,lease:async work=>await locks.request(name+':'+scope.generation+':index-maintenance',{mode:'exclusive',ifAvailable:true},async lock=>{if(!lock)return false;return await locks.request(priorityName,{mode:'exclusive',ifAvailable:true},async priority=>{if(!priority)return false;await work();return true})}),activity:()=>signal.postMessage('foreground'),changed:()=>{inspectIndexes();signal.postMessage('indexes')}});
+   signal.onmessage=e=>{if(e.data==='changed'){inspect();maintenance?.wake()}else if(e.data==='indexes')inspectIndexes();else if(e.data==='foreground')maintenance?.pause()};
    const onFocus=()=>{inspect();inspectIndexes();maintenance?.wake()};
    globalThis.addEventListener('focus',onFocus);
    globalThis.document?.addEventListener('visibilitychange',onFocus);
