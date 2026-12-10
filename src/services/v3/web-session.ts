@@ -1,4 +1,5 @@
 import {scheduleIndexMaintenance} from './index-maintenance.ts';
+import {createCapacityMonitor} from './storage-pressure.ts';
 import {canonical,uuid} from '../../core/v3/contracts.ts';
 import {openV3Application} from './application.ts';
 import {openV3IndexedDB} from './indexeddb.ts';
@@ -33,13 +34,14 @@ export async function openV3WebSession(owner:string,scope:Scope,transport:Transp
     signal.postMessage('foreground');maintenance?.pause();
     return await locks.request(priorityName,{mode:'shared'},work);
    };
-   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed'),deferIndexes:true,foreground}));
+   const storage=globalThis.navigator?.storage,capacity=createCapacityMonitor(typeof storage?.estimate==='function'?()=>storage.estimate():undefined);
+   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed'),deferIndexes:true,capacity,foreground}));
    let seen=await app.catalogVersion(),seenIndexes=JSON.stringify(await app.indexMaintenanceStatus());
    const inspect=()=>{void app.catalogVersion().then(v=>{if(BigInt(v)>BigInt(seen)){seen=v;app.refreshFromPeer()}},()=>{})};
    // Always read the database rather than trusting message payloads. The
    // focus check covers suspended tabs and messages missed during startup.
    const inspectIndexes=()=>{void app.indexMaintenanceStatus().then(status=>{const key=JSON.stringify(status);if(key!==seenIndexes){seenIndexes=key;app.refreshFromPeer()}},()=>{})};
-   maintenance=scheduleIndexMaintenance({status:app.indexMaintenanceStatus,steps:[app.maintainSearchIndex,app.maintainBrowseIndex,app.maintainPlanningIndex,app.maintainStatisticsIndex,app.maintainReviewIndex,app.maintainTaskFocusIndex,app.maintainSessionIndex,app.maintainListStatisticsAggregate,app.maintainStatisticsAggregate,app.maintainPartitions,app.maintainEvidence,app.maintainReviewReport],busy:app.indexMaintenanceBusy,lease:async work=>await locks.request(name+':'+scope.generation+':index-maintenance',{mode:'exclusive',ifAvailable:true},async lock=>{if(!lock)return false;return await locks.request(priorityName,{mode:'exclusive',ifAvailable:true},async priority=>{if(!priority)return false;await work();return true})}),activity:()=>signal.postMessage('foreground'),quotaChanged:cooldown=>{if(cooldown.failures)signal.postMessage({kind:'maintenance-quota',...cooldown})},changed:()=>{inspectIndexes();signal.postMessage('indexes')}});
+   maintenance=scheduleIndexMaintenance({capacity,status:app.indexMaintenanceStatus,steps:[app.maintainSearchIndex,app.maintainBrowseIndex,app.maintainPlanningIndex,app.maintainStatisticsIndex,app.maintainReviewIndex,app.maintainTaskFocusIndex,app.maintainSessionIndex,app.maintainListStatisticsAggregate,app.maintainStatisticsAggregate,app.maintainPartitions,app.maintainEvidence,app.maintainReviewReport],busy:app.indexMaintenanceBusy,lease:async work=>await locks.request(name+':'+scope.generation+':index-maintenance',{mode:'exclusive',ifAvailable:true},async lock=>{if(!lock)return false;return await locks.request(priorityName,{mode:'exclusive',ifAvailable:true},async priority=>{if(!priority)return false;await work();return true})}),activity:()=>signal.postMessage('foreground'),quotaChanged:cooldown=>{if(cooldown.failures)signal.postMessage({kind:'maintenance-quota',...cooldown})},changed:()=>{inspectIndexes();signal.postMessage('indexes')}});
    signal.onmessage=e=>{if(e.data==='changed'){inspect();maintenance?.wake()}else if(e.data==='indexes')inspectIndexes();else if(e.data==='foreground')maintenance?.pause();else if(e.data&&typeof e.data==='object'&&e.data.kind==='maintenance-quota')maintenance?.acceptQuota(e.data)};
    const onFocus=()=>{inspect();inspectIndexes();maintenance?.wake()};
    globalThis.addEventListener('focus',onFocus);

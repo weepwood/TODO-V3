@@ -1,4 +1,5 @@
 import {adaptiveIndexBatch} from './index-batch.ts';
+import {allowedMaintenance,type CapacityMonitor} from './storage-pressure.ts';
 // One bounded transaction per turn. No queued maintenance lock requests,
 // no forced idle deadline, and no cancellation inside an active transaction.
 export type MaintenanceStatus=readonly boolean[];
@@ -24,6 +25,7 @@ type Options={
  changed:()=>void;
  busy:()=>boolean;
  activity?:()=>void;
+ capacity?:CapacityMonitor;
  quotaChanged?:(cooldown:MaintenanceQuotaCooldown)=>void;
 };
 export function scheduleIndexMaintenance(options:Options){
@@ -52,6 +54,10 @@ export function scheduleIndexMaintenance(options:Options){
   if(stopped)return;
   if(remainingCooldown()>0){queue();return}
   if(options.busy()||performance.now()<quietUntil||globalThis.document?.visibilityState==='hidden'){queue(250);return}
+  // Never await an estimate while holding the foreground exclusion lock.
+  options.capacity?.refresh();
+  if(options.capacity?.initialPending()){queue(250);return}
+  const allowed=(i:number)=>allowedMaintenance(options.capacity?.status().mode??'normal',i);
   let delay:number|undefined,complete=false;
   active=(async()=>{
    try{
@@ -60,8 +66,11 @@ export function scheduleIndexMaintenance(options:Options){
      const before=await options.status();
      complete=before.every(Boolean);pacing.before(complete);
      if(complete){if(quota.failures)reportQuota({failures:0,until:0});return}
+     // Deferred families remain explicitly not ready. Poll slowly when
+     // only optional work remains; resume automatically on lower pressure.
+     if(before.every((v,i)=>v||!allowed(i))){delay=2000;return}
      if(stopped||remainingCooldown()>0||options.busy()||performance.now()<quietUntil)return;
-     for(let i=0;i<before.length;i++){const n=(next+i)%before.length;if(!before[n]){
+     for(let i=0;i<before.length;i++){const n=(next+i)%before.length;if(!before[n]&&allowed(n)){
       next=(n+1)%before.length;const controller=controllers[n],start=performance.now();
       try{await options.steps[n](controller.size())}finally{controller.observe(performance.now()-start)}break;
      }}
@@ -74,7 +83,7 @@ export function scheduleIndexMaintenance(options:Options){
    }catch(e){
     if(isMaintenanceQuotaError(e)){
      const failures=Math.min(6,quota.failures+1),until=Date.now()+Math.min(300000,10000*2**(failures-1));
-     reportQuota({failures,until});delay=remainingCooldown();
+     options.capacity?.quotaExceeded();reportQuota({failures,until});delay=remainingCooldown();
     }else delay=1000;
    }
   })().finally(()=>{active=undefined;if(!stopped)queue(complete?2000:delay??pacing.delay())});
@@ -90,7 +99,7 @@ export function scheduleIndexMaintenance(options:Options){
  // The next leased status check can still prove the workspace fully ready.
  const acceptQuota=(value:MaintenanceQuotaCooldown)=>{
   if(!Number.isInteger(value.failures)||value.failures<1||value.failures>6||!Number.isFinite(value.until)||value.until<=Date.now()||value.until>Date.now()+300000||value.until<=quota.until)return;
-  reportQuota({failures:Math.max(quota.failures,value.failures),until:value.until},false);wake();
+  options.capacity?.quotaExceeded();reportQuota({failures:Math.max(quota.failures,value.failures),until:value.until},false);wake();
  };
  return {wake,pause,acceptQuota,async stop(){stopped=true;cancelWait();globalThis.removeEventListener?.('pointerdown',activity);globalThis.removeEventListener?.('keydown',activity);globalThis.document?.removeEventListener('visibilitychange',wake);await active}};
 }

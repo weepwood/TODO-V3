@@ -4930,6 +4930,54 @@ test('R5.10 peer quota cooldown extends local deadline without rebroadcast or st
  }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Date.now=originalDate;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
 });
 
+test('R5.11 capacity thresholds, throttling, hysteresis and unavailable estimates',async()=>{
+ const {createCapacityMonitor,allowedMaintenance}=await import('../../src/services/v3/storage-pressure.ts');
+ let now=0,usage=80,quota=100,calls=0,fail=false;
+ const m=createCapacityMonitor(async()=>{calls++;if(fail)throw Error('unavailable');return {usage,quota}},()=>now);
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve()};
+ const sample=async(u,q=100)=>{usage=u;quota=q;now+=30000;m.refresh();await flush()};
+ m.refresh();assert.equal(m.initialPending(),true);await flush();assert.equal(m.status().mode,'protect');assert.equal(calls,1);
+ for(let i=0;i<100;i++)m.refresh();await flush();assert.equal(calls,1);
+ assert.deepEqual(Array.from({length:12},(_,i)=>allowedMaintenance('protect',i)),[true,true,true,true,true,true,true,false,false,false,false,false]);
+ await sample(90);assert.equal(m.status().mode,'critical');
+ assert.deepEqual(Array.from({length:12},(_,i)=>allowedMaintenance('critical',i)),[true,true,true,false,false,true,true,false,false,false,false,false]);
+ await sample(84);assert.equal(m.status().mode,'critical');await sample(86);await sample(84);assert.equal(m.status().mode,'critical');await sample(84);assert.equal(m.status().mode,'protect');
+ await sample(84,120);assert.equal(m.status().mode,'protect');await sample(84,120);assert.equal(m.status().mode,'normal');
+ fail=true;await sample(90);assert.equal(m.status().mode,'normal');assert.equal(m.status().available,false);
+ const none=createCapacityMonitor();none.refresh();assert.equal(none.status().mode,'normal');assert.equal(none.initialPending(),false);
+ fail=false;await sample(95);fail=true;await sample(0);assert.equal(m.status().mode,'critical');assert.equal(m.status().available,false);
+});
+test('R5.11 capacity scheduler defers optional work without falsifying readiness and resumes',async()=>{
+ const {createCapacityMonitor}=await import('../../src/services/v3/storage-pressure.ts');
+ const {scheduleIndexMaintenance}=await import('../../src/services/v3/index-maintenance.ts');
+ let now=0,usage=95,seq=0;
+ const pending=new Map(),flags=Array(12).fill(false),calls=[];
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,originalNow=performance.now;
+ globalThis.setTimeout=(fn,delay)=>{const key=++seq;pending.set(key,{fn,at:now+delay,delay});return key};
+ globalThis.clearTimeout=key=>pending.delete(key);Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+ const flush=async()=>{for(let i=0;i<40;i++)await Promise.resolve()};
+ const m=createCapacityMonitor(async()=>({usage,quota:100}),()=>now);
+ const scheduler=scheduleIndexMaintenance({capacity:m,status:async()=>[...flags],steps:flags.map((_,i)=>async()=>{calls.push(i);flags[i]=true;return true}),lease:async work=>{await work();return true},changed(){},busy:()=>false});
+ const tick=async()=>{assert.equal(pending.size,1);const [key,t]=pending.entries().next().value;pending.delete(key);now=t.at;t.fn();await flush()};
+ try{
+  for(let i=0;i<10;i++)await tick();
+  assert.deepEqual(calls,[0,1,2,5,6]);assert.equal(flags.filter(Boolean).length,5);assert.equal(pending.values().next().value.delay,2000);
+  usage=70;for(let i=0;i<50&&!flags.every(Boolean);i++)await tick();
+  assert.ok(flags.every(Boolean));assert.equal(m.status().mode,'normal');
+ }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
+});
+test('R5.11 capacity protection is not a foreground write authorization gate',async()=>use(async(repo,store)=>{
+ const {createCapacityMonitor}=await import('../../src/services/v3/storage-pressure.ts');
+ const capacity=createCapacityMonitor(async()=>({usage:99,quota:100}));capacity.refresh();for(let i=0;i<20;i++)await Promise.resolve();
+ const app=await openV3Application(store,scope,{bootstrap(){throw Error("offline")}},()=>at,{capacity,deferIndexes:true,exclusive:async(_,work)=>work(),changed(){},foreground:async work=>work()});
+ try{
+  assert.equal(app.capacityStatus().mode,'critical');
+  const row=await app.find(task.id);
+  await app.execute({type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'capacity protected write'}});
+  assert.equal((await app.find(task.id)).title,'capacity protected write');
+  assert.equal((await app.status()).pending.length,1);
+ }finally{await app.dispose()}
+}));
 test('derived cleanup shares one budget across session prefixes and separates final backfill',async()=>{
  const {cleanDerived}=await import('../../src/services/v3/index-lifecycle.ts');
  const store=sqliteFixture(),ns=canonical([w,d,'1']),ready='view-session-ready';
@@ -5670,3 +5718,35 @@ test('R5.8 P4 conflict budget returns no partial result and other summary sectio
  });
  const result=await p4Summary(repo);assert.deepEqual(result.conflicts,{status:'budget'});assert.equal(result.metrics.status,'exact');assert.equal(result.deviation.status,'exact');
 }));
+
+test('R5.12 quota error activates critical protection at low reported usage, including peer cooldown',async()=>{
+ const {createCapacityMonitor}=await import('../../src/services/v3/storage-pressure.ts');
+ const {scheduleIndexMaintenance}=await import('../../src/services/v3/index-maintenance.ts');
+ let now=1000000,seq=0,fail=true;
+ const pending=new Map(),flags=Array(12).fill(false),calls=[],notices=[];
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,originalDate=Date.now,originalNow=performance.now;
+ globalThis.setTimeout=(fn,delay)=>{const key=++seq;pending.set(key,{fn,at:now+delay,delay});return key};
+ globalThis.clearTimeout=key=>pending.delete(key);Date.now=()=>now;Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+ const m=createCapacityMonitor(async()=>({usage:8,quota:100}),()=>now);
+ const flush=async()=>{for(let i=0;i<50;i++)await Promise.resolve()};
+ const scheduler=scheduleIndexMaintenance({capacity:m,status:async()=>[...flags],steps:flags.map((_,i)=>async()=>{calls.push(i);if(fail)throw new DOMException('injected','QuotaExceededError');flags[i]=true;return true}),lease:async work=>{await work();return true},changed(){},busy:()=>false,quotaChanged:q=>notices.push(q)});
+ const tick=async()=>{assert.equal(pending.size,1);const [key,t]=pending.entries().next().value;pending.delete(key);now=t.at;t.fn();await flush()};
+ try{
+  await tick();await tick();
+  assert.equal(m.status().mode,'critical');assert.equal(m.status().usage,8);assert.equal(notices.at(-1).failures,1);assert.equal(pending.values().next().value.delay,10000);
+  fail=false;for(let i=0;i<10;i++)await tick();
+  assert.ok([0,1,2,5,6].every(i=>flags[i]));assert.ok([3,4,7,8,9,10,11].every(i=>!flags[i]));
+  for(let i=0;i<50&&!flags.every(Boolean);i++)await tick();
+  assert.ok(flags.every(Boolean));assert.equal(m.status().mode,'normal');
+  scheduler.acceptQuota({failures:2,until:now+20000});assert.equal(m.status().mode,'critical');
+ }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Date.now=originalDate;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
+});
+test('R5.12 in-flight pre-error estimate cannot count toward quota recovery; absent estimate stays protected',async()=>{
+ const {createCapacityMonitor}=await import('../../src/services/v3/storage-pressure.ts');
+ let now=0,resolve;
+ const m=createCapacityMonitor(()=>new Promise(r=>resolve=r),()=>now);
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve()};
+ m.refresh();await flush();m.quotaExceeded();resolve({usage:8,quota:100});await flush();assert.equal(m.status().mode,'critical');
+ for(let i=0;i<2;i++){now+=30000;m.refresh();await flush();resolve({usage:8,quota:100});await flush();assert.equal(m.status().mode,i===0?'critical':'normal')}
+ const unknown=createCapacityMonitor();unknown.quotaExceeded();unknown.refresh();assert.equal(unknown.status().mode,'critical');
+});

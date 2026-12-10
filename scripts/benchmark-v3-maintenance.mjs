@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
-import {readFileSync,openSync,writeSync,fsyncSync,closeSync} from 'node:fs';
+import {readFileSync,openSync,writeSync,fsyncSync,closeSync,statfsSync,mkdtempSync,rmSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const output=process.argv.find(x=>x.startsWith('--output='))?.slice(9);
 assert.ok(output,'unique --output required');
 const count=Number(process.argv.find(x=>x.startsWith('--count='))?.slice(8)??100000);
 assert.ok(Number.isSafeInteger(count)&&count>=100&&count<=100000);
 const steady=process.argv.includes('--steady');
+const persistent=process.argv.includes('--persistent');
 const capacity=process.argv.includes('--capacity');
 const probeMs=Number(process.argv.find(x=>x.startsWith('--probe-ms='))?.slice(11)??2000);
 assert.ok(Number.isSafeInteger(probeMs)&&probeMs>=500&&probeMs<=10000);
@@ -38,7 +42,7 @@ window.seed=async count=>{
     await t.put('confirmed:'+row.id,JSON.stringify(row));await updateBusiness(t,'confirmed-business:',undefined,row);await writeView(t,row);
    }
   });
-  if(offset%10000===0)window.seedProgress=offset;
+  if((offset+500)%10000===0||offset+500>=total){window.seedProgress=Math.min(total,offset+500);await window.persistMeasurement('seed-progress',{rows:window.seedProgress,total,storage:await navigator.storage.estimate()})}
  }
  await store.transact(ns,'readwrite',async t=>{
   await invalidateDerived(t);
@@ -67,6 +71,15 @@ const events=[],steps=Array.from({length:12},()=>({calls:0,ms:0,batches:{},durat
 const sums={timer16:0,timer40:0,timer250:0,timer350:0,timer1000:0,timer2000:0,timerOther:0,idle:0,active:0,status:0,step:0,leaseMiss:0,errors:0};
 const sample=()=>{const h=performance.memory?.usedJSHeapSize??null;if(h!==null){heapEnd=h;heapPeak=Math.max(heapPeak??0,h)}};
 let phase=null,finalTiming=null;
+const errorStorage=async()=>{try{return await navigator.storage.estimate()}catch(e){return {estimateError:String(e)}}};
+window.txFailure=(details)=>{
+ const info={...details,index:step,phase,elapsedMs:start===undefined?null:performance.now()-start,observedAt:Date.now()};
+ events.push({kind:'txFailure',...info});
+ // Persist the error before obtaining the asynchronous quota estimate.
+ void window.persistMeasurement('transaction-error',info).catch(()=>{});
+ void errorStorage().then(storage=>window.persistMeasurement('error-storage',{...info,storage,sampledAt:Date.now()})).catch(()=>{});
+};
+
 window.measureEvent=(kind,a,b,c)=>{
  if(start===undefined)return;
  if(kind==='timer'){const key='timer'+a;sums[key in sums?key:'timerOther']+=b}
@@ -74,8 +87,8 @@ window.measureEvent=(kind,a,b,c)=>{
  if(kind==='active'){sums.active+=a;if(finalTiming&&finalTiming.activeAtReady===null){finalTiming.active=sums.active;finalTiming.activeAtReady=performance.now()-start;}}
  if(kind==='status')sums.status+=a;
  if(kind==='leaseMiss')sums.leaseMiss++;
- if(kind==='stepError')events.push({kind,index:a,error:b});
- if(kind==='error'){sums.errors++;events.push({kind,error:String(a)})}
+ if(kind==='stepError'){const info={index:a,error:b,elapsedMs:performance.now()-start,observedAt:Date.now()};events.push({kind,...info});void window.persistMeasurement('step-error',info).catch(()=>{})}
+ if(kind==='error'){sums.errors++;const info={error:String(a),elapsedMs:performance.now()-start,observedAt:Date.now()};events.push({kind,...info});void errorStorage().then(storage=>window.persistMeasurement('scheduler-error',{...info,storage,sampledAt:Date.now()})).catch(()=>{})}
  if(kind==='stepStart'){step=a;phase=null;steps[a].calls++;steps[a].batches[b]=(steps[a].batches[b]??0)+1;}
  if(kind==='queue'){if(phase!=='queue')steps[10].queueCalls++;phase='queue';steps[10].queueOwners++;steps[10].queueRows+=a}
  if(kind==='tx'&&step!==null){const s=steps[step];s.txMs+=a.totalMs;s[a.mode==='readonly'?'txRead':'txWrite']++;if(phase==='queue')s.queueTxMs+=a.totalMs;}
@@ -94,7 +107,7 @@ window.ready=true;
 `;
 // Instrument only the isolated benchmark bundle; exact-match edits fail closed.
 const edit=(s,old,next)=>{assert.equal(s.split(old).length,2,'instrumentation anchor '+old);return s.replace(old,next)};
-const plugin={name:'measurement-only',setup(b){b.onLoad({filter:/(index-maintenance|web-session|statistics-evidence)\.ts$/},({path})=>{
+const plugin={name:'measurement-only',setup(b){b.onLoad({filter:/(index-maintenance|web-session|statistics-evidence|indexeddb)\.ts$/},({path})=>{
  let s=readFileSync(path,'utf8');
  if(path.endsWith('/index-maintenance.ts')){
   if(steady)s=edit(s,'REBUILD_DELAY=16','REBUILD_DELAY=40');
@@ -110,6 +123,12 @@ const plugin={name:'measurement-only',setup(b){b.onLoad({filter:/(index-maintena
   s=edit(s,'if(!held)delay=250;','if(!held){event("leaseMiss");delay=250;}');
   s=edit(s,'}catch(e){\n    if(isMaintenanceQuotaError(e)){','}catch(e){event("error",e);\n    if(isMaintenanceQuotaError(e)){');
   s=edit(s,'active=undefined;if(!stopped)','event("active",performance.now()-activeAt);active=undefined;if(!stopped)');
+ }else if(path.endsWith('/indexeddb.ts')){
+  s=edit(s,'let t:IDBTransaction;','let t:IDBTransaction;let bodyDone=false,lastRequest:any=null,failedRequest:any=null;');
+  s=edit(s,'if(!timings)return request(r);','lastRequest={kind};if(!timings)return request(r).catch(e=>{failedRequest={kind,error:String(e),name:e?.name};throw e});');
+  s=edit(s,'entry.maxMs=Math.max(entry.maxMs,elapsed);\n     });','entry.maxMs=Math.max(entry.maxMs,elapsed);\n     }).catch(e=>{failedRequest={kind,error:String(e),name:e?.name};throw e});');
+  s=edit(s,'const out=await fn(adapter);if(observe)','const out=await fn(adapter);bodyDone=true;if(observe)');
+  s=edit(s,'await end.catch(()=>{});throw e','await end.catch(()=>{});try{(globalThis as any).txFailure?.({mode,stage:bodyDone?"commit":"body",lastRequest,failedRequest,name:(e as any)?.name,error:String(e),transactionError:t.error?.name??null})}catch{}throw e');
  }else if(path.endsWith('/web-session.ts'))s=edit(s,'openV3IndexedDB(owner)','openV3IndexedDB(owner,globalThis.indexedDB,t=>(globalThis as any).measureEvent?.("tx",t))');
  else {
   const anchor=s.includes('for(const [k,value] of page.slice(0,limit)){')?'limit':'batch';
@@ -121,23 +140,29 @@ const bundle=await build({stdin:{contents:fixture,loader:'ts',resolveDir:root},b
 const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else res.end('<!doctype html><script type="module" src="/fixture.js"></script>')});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const fd=openSync(output,'wx');
-const log=(type,data)=>{writeSync(fd,JSON.stringify({type,...data})+'\n');fsyncSync(fd)};
-const browser=await chromium.launch({headless:true,args:['--enable-precise-memory-info']});
+const disk=()=>{try{const s=statfsSync(tmpdir());return {path:tmpdir(),availableBytes:s.bavail*s.bsize,totalBytes:s.blocks*s.bsize}}catch(e){return {error:String(e)}}};
+const log=(type,data)=>{writeSync(fd,JSON.stringify({type,recordedAt:Date.now(),disk:disk(),...data})+'\n');fsyncSync(fd)};
+const profile=persistent?mkdtempSync(join(tmpdir(),'todo-v3-maintenance-')):null;
+let browser,context;
 try{
- const context=await browser.newContext({timezoneId:'UTC'});
+ const options={timezoneId:'UTC',headless:true,args:['--enable-precise-memory-info']};
+ if(profile)context=await chromium.launchPersistentContext(profile,options);
+ else {browser=await chromium.launch({headless:true,args:options.args});context=await browser.newContext({timezoneId:'UTC'})}
  try{
-  const page=await context.newPage();page.on('pageerror',e=>console.error(e));await context.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:'+server.address().port+'/')?r.continue():r.abort());
+  const page=await context.newPage();await page.exposeBinding('persistMeasurement',(_source,type,data)=>log(type,data));page.on('pageerror',e=>console.error(e));await context.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:'+server.address().port+'/')?r.continue():r.abort());
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.ready);
-  log('start',{count,names,steady,probeMs});
+  log('start',{count,names,steady,persistent,profile,probeMs,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),chromium:context.browser()?.version()??await page.evaluate(()=>navigator.userAgent),volume:execFileSync('df',['-k',tmpdir()],{encoding:'utf8'}).trim()});
   const seeded=await page.evaluate(n=>window.seed(n),count);log('seeded',seeded);if(capacity)log('capacity-seeded',await page.evaluate(()=>window.capacity()));
   const opened=await page.evaluate(()=>window.open());log('open',opened);assert.equal(opened.visible,'visible');assert.ok(opened.flags.every(x=>!x));
   const probes=[];const deadline=Date.now()+3*3600*1000;
   while(Date.now()<deadline){
    await new Promise(r=>setTimeout(r,probeMs));
-   const p=await page.evaluate(()=>window.probe());log('probe',p);probes.push({queryMs:p.queryMs,editMs:p.editMs});
-   if(p.sums.errors)throw Error('maintenance error '+JSON.stringify(p.events));
+   let p;
+   try{p=await page.evaluate(()=>window.probe())}catch(e){log('probe-error',{error:String(e),storage:await page.evaluate(async()=>{try{return await navigator.storage.estimate()}catch(e){return {error:String(e)}}}).catch(()=>null)});throw e}
+   log('probe',p);probes.push({queryMs:p.queryMs,editMs:p.editMs});
+   if(p.sums.errors){log('failure',{...p,reason:'first maintenance error; stop experiment to preserve evidence'});throw Error('maintenance error '+JSON.stringify(p.events));}
    if(p.readyMs!==null){if(capacity)log('capacity-ready',await page.evaluate(()=>window.capacity()));const result=await page.evaluate(()=>window.finish());log('complete',{...result,...p,probes});console.log('COMPLETE '+p.readyMs+'ms');break}
   }
   assert.ok(Date.now()<deadline,'maintenance timeout');
  }finally{await context.close()}
-}finally{await browser.close();closeSync(fd);await new Promise(r=>server.close(r))}
+}finally{await browser?.close();if(profile)rmSync(profile,{recursive:true,force:true});closeSync(fd);await new Promise(r=>server.close(r))}
