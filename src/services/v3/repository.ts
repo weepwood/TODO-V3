@@ -1,3 +1,5 @@
+import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
+import type {DrillKind,DrillCursor} from './statistics-evidence.ts';
 import {partitionState,partitionPrefix,maintainStatisticsPartitions,readTaskPartitions,readHabitPartitions,readHabitPartition} from './statistics-partitions.ts';
 import {listAggregateState,listAggregatePrefix,listAggregateReady,maintainListAggregate,readListStatisticsOverview} from './list-statistics-aggregate.ts';
 import {aggregateState,aggregatePrefix,newAggregateState,currentAggregateState,localZone,addAggregateBatch,readStatisticsOverview} from './statistics-aggregate.ts';
@@ -8,7 +10,7 @@ import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PR
 import type {ProjectArchive,ProjectBaseline,ProjectMark} from '../../core/v3/project-archive.ts';
 import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
 import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
-import {durationSamples,frozenDurationSamples,durationForecast} from '../../core/duration-forecast.js';
+import {durationSamples,frozenDurationSamples,durationForecast,durationDiagnostics} from '../../core/duration-forecast.js';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
@@ -122,7 +124,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -441,7 +443,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    await put(t,aggregateState,newAggregateState(nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),'ready'));
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
@@ -847,6 +849,51 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    return done;
   });
  };
+ const maintainEvidence=async(batch=100)=>{
+  checkedIndexBatch(batch);
+  return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
+ };
+ const validateEvidenceRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P3 row');return r};
+ async function activityDrillPage(today:string,date:string,timeZone:string,expectedVersion:Cursor,kind:DrillKind,limit=50,cursor:DrillCursor|null=null,signal?:AbortSignal,listId:EntityId|null=null){
+  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
+  if(!civilDay(today)||!civilDay(date)||!civilDay(shiftDay(today,-363))||date<shiftDay(today,-363)||date>today||timeZone!==localZone()||!['task','focus'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid drill query');
+  if(cursor&&(cursor.version!==expectedVersion||cursor.zone!==timeZone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind))throw Error('invalid or stale drill cursor');
+  signal?.throwIfAborted();
+  return read(async t=>{
+   const version=(await meta(t)).viewVersion;if(version!==expectedVersion)throw Error('view-changed');
+   if(listId!==null){const r=await get<EntityRow>(t,key('view:',listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid statistics list')}
+   if(await t.get(derivedVersion)!==JSON.stringify(version)||!await evidenceReady(t,version,timeZone))return null;
+   // Day totals are independent exact P0/P1 buckets, not page counts.
+   const overviewReady=listId===null?(await currentAggregateState(t,version,timeZone))?.phase==='ready':await listAggregateReady(t,version);
+   if(!overviewReady)return null;
+   const overview=listId===null?await readStatisticsOverview(t,version,today,timeZone,0):await readListStatisticsOverview(t,version,today,timeZone,0,listId);
+   const day=overview.days.find(d=>d.date===date)!;
+   const page=await readDrillPage(t,version,timeZone,date,listId,kind,limit,cursor,validateEvidenceRow,signal);
+   return {...page,total:kind==='task'?day.completed:day.focusCount,focusMinutes:Math.round(day.focusMs/60000)};
+  });
+ }
+ async function durationEvidence(today:string,timeZone:string,expectedVersion:Cursor,estimate=30,signal?:AbortSignal,listId:EntityId|null=null){
+  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
+  if(!civilDay(today)||!civilDay(shiftDay(today,-179))||timeZone!==localZone()||!Number.isFinite(estimate)||estimate<=0||estimate>10080)throw Error('invalid duration evidence query');
+  signal?.throwIfAborted();
+  return read(async t=>{
+   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
+   if(listId!==null){const r=await get<EntityRow>(t,key('view:',listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid statistics list')}
+   if(await t.get(derivedVersion)!==JSON.stringify(expectedVersion)||!await evidenceReady(t,expectedVersion,timeZone))return null;
+   const budget=new EvidenceBudget();
+   try{
+    const samples=await readDurationEvidence(t,today,timeZone,listId,budget,signal),frozenEstimates:FrozenEstimate[]=[];
+    // No need to read baseline days that have no eligible samples.
+    for(const date of new Set(samples.map(s=>s.date))){
+     signal?.throwIfAborted();const k='plan-baseline:'+date,raw=await t.get(k);budget.take(k,raw);if(raw===undefined)continue;
+     const b:unknown=JSON.parse(raw);validateBaseline(b);if(b.date!==date)throw Error('计划基线身份不一致');if(b.zone!==timeZone)continue;
+     for(const task of b.tasks)frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
+    }
+    const frozen=frozenDurationSamples({frozenEstimates},samples);
+    signal?.throwIfAborted();return {viewVersion:expectedVersion,today,zone:timeZone,scopeListId:listId,pendingCount:m.pendingCount,estimate,accuracy:'exact' as const,diagnostics:durationDiagnostics(samples),forecast:durationForecast(samples,estimate),frozenDiagnostics:durationDiagnostics(frozen),frozenForecast:durationForecast(frozen,estimate)};
+   }catch(e){if(e instanceof EvidenceBudgetExceeded)return {viewVersion:expectedVersion,today,zone:timeZone,scopeListId:listId,unavailable:'budget' as const};throw e}
+  });
+ }
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsPartitions(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 backfill row');return r}));
@@ -993,7 +1040,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return result;
  };
  const catalogVersion=()=>read(async t=>(await meta(t)).viewVersion);
- const indexMaintenanceStatus=()=>read(async t=>{await meta(t);const flags=[];for(const k of [searchReady,browseReady,planningReady,statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(await t.get(k)==='1');const version=(await meta(t)).viewVersion;flags.push(await listAggregateReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version,localZone(),partitionState))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));return flags});
+ const indexMaintenanceStatus=()=>read(async t=>{await meta(t);const flags=[];for(const k of [searchReady,browseReady,planningReady,statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(await t.get(k)==='1');const version=(await meta(t)).viewVersion;flags.push(await listAggregateReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version,localZone(),partitionState))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await evidenceReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));return flags});
  const listCatalog=(kind:'list'|'folder'|'tag'|'section'|'habit'|'focus'|'series'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',limit=100,afterId?:EntityId)=>read(t=>{
   if(!['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(kind))throw Error('invalid catalog kind');
   return queryIndex(t,'view-kind:'+kind+':',limit,afterId);
@@ -2679,5 +2726,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

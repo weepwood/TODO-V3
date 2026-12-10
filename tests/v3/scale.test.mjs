@@ -6,8 +6,8 @@ import {createV3Repository} from '../../src/services/v3/repository.ts';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001';
 const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z';
 for(const count of [10000,50000,100000])test('V3 SQLite '+count+' task bootstrap, paged query and bounded edit',async()=>{
- const store=sqliteFixture();const metrics={get:0,put:0,scan:0,remove:0,aggregateGet:0,aggregatePut:0,aggregateBucketWrites:0,listAggregateGet:0,listAggregatePut:0,listAggregateBucketWrites:0};
- const instrument={transact:(scope,mode,fn)=>store.transact(scope,mode,tx=>fn(Object.fromEntries(Object.entries(tx).map(([k,f])=>[k,(...args)=>{metrics[k]++;if(args[0]==='view-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'aggregateGet':'aggregatePut']++;if(args[0]==='view-list-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'listAggregateGet':'listAggregatePut']++;if(args[0].startsWith('view-list-aggregate:')&&(k==='put'||k==='remove'))metrics.listAggregateBucketWrites++;if(args[0].startsWith('view-aggregate:')&&(k==='put'||k==='remove'))metrics.aggregateBucketWrites++;return f(...args)}]))))};
+ const store=sqliteFixture();const metrics={get:0,put:0,scan:0,remove:0,aggregateGet:0,aggregatePut:0,aggregateBucketWrites:0,listAggregateGet:0,listAggregatePut:0,listAggregateBucketWrites:0,evidenceGet:0,evidencePut:0,evidenceBucketWrites:0};
+ const instrument={transact:(scope,mode,fn)=>store.transact(scope,mode,tx=>fn(Object.fromEntries(Object.entries(tx).map(([k,f])=>[k,(...args)=>{metrics[k]++;if(args[0]==='view-p3-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'evidenceGet':'evidencePut']++;if(args[0].startsWith('view-p3-aggregate:')&&(k==='put'||k==='remove'))metrics.evidenceBucketWrites++;if(args[0]==='view-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'aggregateGet':'aggregatePut']++;if(args[0]==='view-list-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'listAggregateGet':'listAggregatePut']++;if(args[0].startsWith('view-list-aggregate:')&&(k==='put'||k==='remove'))metrics.listAggregateBucketWrites++;if(args[0].startsWith('view-aggregate:')&&(k==='put'||k==='remove'))metrics.aggregateBucketWrites++;return f(...args)}]))))};
  try{
   const repo=createV3Repository(instrument,{workspaceId:w,deviceId:d,generation:'1'});
   const rows=[{kind:'list',id:id(0),workspaceId:w,revision:'1',name:'Inbox',folderId:null}];
@@ -18,7 +18,7 @@ for(const count of [10000,50000,100000])test('V3 SQLite '+count+' task bootstrap
   const delta=Object.fromEntries(Object.keys(metrics).map(k=>[k,metrics[k]-start[k]]));
   // Keep the original operation ceiling for non-aggregate work, and independently
   // require exactly one compatibility stamp read/write and no bucket changes.
-  assert.equal(delta.scan,0);assert.equal(delta.aggregateGet,1);assert.equal(delta.aggregatePut,1);assert.equal(delta.aggregateBucketWrites,0);assert.equal(delta.listAggregateGet,1);assert.equal(delta.listAggregatePut,0);assert.equal(delta.listAggregateBucketWrites,0);assert.ok(delta.get-delta.aggregateGet-delta.listAggregateGet<=10&&delta.put-delta.aggregatePut-delta.listAggregatePut<=10,JSON.stringify(delta));
+  assert.equal(delta.scan,0);assert.equal(delta.aggregateGet,1);assert.equal(delta.aggregatePut,1);assert.equal(delta.aggregateBucketWrites,0);assert.equal(delta.listAggregateGet,1);assert.equal(delta.listAggregatePut,0);assert.equal(delta.listAggregateBucketWrites,0);assert.equal(delta.evidenceGet,1);assert.equal(delta.evidencePut,0);assert.equal(delta.evidenceBucketWrites,0);assert.ok(delta.get-delta.aggregateGet-delta.listAggregateGet-delta.evidenceGet<=10&&delta.put-delta.aggregatePut-delta.listAggregatePut<=10,JSON.stringify(delta));
   t=performance.now();const page=await repo.listTasks(id(0),100,id(count-100));const pageMs=performance.now()-t;
   assert.equal(page.length,100);assert.equal(page.at(-1).title,'Edited');assert.equal((await repo.find(id(count))).title,'Edited');
   console.log('V3_SCALE '+JSON.stringify({count,bootstrapMs:+bootstrapMs.toFixed(2),editMs:+editMs.toFixed(2),pageMs:+pageMs.toFixed(2),recordOperations:delta}));
@@ -167,5 +167,77 @@ test('R5.8 P2 scale 100000 tasks and 90000 habit checkins',async()=>{
    assert.deepEqual(habits,expectedHabit);assert.equal(habitPhase.entityReads,habitCount);assert.ok(habitPhase.scanRows<=habitCount+5);
    console.log('V3_P2_SCALE '+JSON.stringify({count,habitCount,checkins:habitCount*180,range,listId,bootstrapMs,backfillMs,maintenanceCalls:batches+1,legacy,combined,efficiencyAndPoints:taskPhase,habits:habitPhase,efficiency:task.efficiency,pointsTotal:task.points.total,pointsPeriod:task.points.period,habitAchieved:habits.habitCount,assertions:'passed'}));
   }
+ }finally{store.destroy()}
+});
+
+// One real projection over a 100k-task workspace. Dense and sparse evidence
+// are queried from separate lists in the same image, not fabricated results.
+test('R5.8 P3 scale bounded drill, sparse/dense evidence and migration',async()=>{
+ const store=sqliteFixture(),scope={workspaceId:w,deviceId:d,generation:'1'},zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-06';
+ const {shiftDay}=await import('../../src/core/civil-date.ts');
+ const {durationSamples,durationDiagnostics,durationForecast}=await import('../../src/core/duration-forecast.js');
+ const lists=[0,1,2].map(i=>({kind:'list',id:id(i),workspaceId:w,revision:'1',name:'List '+i,folderId:null}));
+ const rows=[...lists],tasks=[],sessions=[],denseCount=36000,sparseCount=5000,historyCount=2400;
+ const stamp=(date,time)=>new Date(date+'T'+time).toISOString(),day=shiftDay(today,-1),count=100000;
+ for(let i=0;i<count;i++){
+  const listId=lists[i<denseCount?0:i<denseCount+sparseCount?1:2].id,date=i<denseCount?day:shiftDay(today,-1-i%120),completedAt=stamp(date,'23:00');
+  const row={kind:'task',id:id(10+i),workspaceId:w,listId,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:null,deadline:null,durationMinutes:20+i%31,points:0,occurrence:null,title:'Task '+i,notes:'',priority:0,status:'completed',createdAt:'2024-01-01T00:00:00.000Z',updatedAt:completedAt,completedAt,deletedAt:null};
+  rows.push(row);tasks.push({id:row.id,title:row.title,listId,status:row.status,deletedAt:null,completedAt,date:'',duration:row.durationMinutes,points:0});
+  if(i<denseCount+sparseCount){
+   const startedAt=stamp(date,'08:00'),endedAt=new Date(Date.parse(startedAt)+(i%37+1)*60000+1).toISOString();
+   rows.push({kind:'focus',id:id(200000+i),workspaceId:w,revision:'1',taskId:row.id,ownerDeviceId:d,startedAt,endedAt,status:'finished'});
+   sessions.push({id:id(200000+i),taskId:row.id,startedAt,endedAt,seconds:(i%37+1)*60+.001,mode:'stopwatch'});
+  }
+ }
+ // A task with many retained historical sessions makes migration cost
+ // measurable without tying a foreground write to the length of history.
+ const target=rows.find(row=>row.kind==='task'&&row.id===tasks[denseCount].id);
+ assert.equal(target.listId,lists[1].id);
+ for(let i=0;i<historyCount;i++){
+  const startedAt=new Date(Date.parse('2025-01-01T00:00:00.000Z')+i*120000).toISOString(),endedAt=new Date(Date.parse(startedAt)+60001).toISOString(),focusId=id(300000+i);
+  rows.push({kind:'focus',id:focusId,workspaceId:w,revision:'1',taskId:target.id,ownerDeviceId:d,startedAt,endedAt,status:'finished'});
+  sessions.push({id:focusId,taskId:target.id,startedAt,endedAt,seconds:60.001,mode:'stopwatch'});
+ }
+ let gets=0,hits=0,scans=0,scanRows=0,bytes=0,charged=0,puts=0,removes=0,entityReads=0;
+ const reset=()=>{gets=hits=scans=scanRows=bytes=charged=puts=removes=entityReads=0};
+ const measure=start=>({ms:+(performance.now()-start).toFixed(3),pointReads:gets,pointHits:hits,scanCalls:scans,scanRows,logicalBytes:bytes,conservativeBytes:charged,puts,removes,entityReads});
+ const instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async get(k){gets++;if(k.startsWith('view:'))entityReads++;const v=await t.get(k);charged+=(k.length+(v?.length??0))*4;if(v!==undefined){hits++;bytes+=Buffer.byteLength(k)+Buffer.byteLength(v)}return v},async scan(...args){scans++;const rs=await t.scan(...args);scanRows+=rs.length;for(const [k,v] of rs){bytes+=Buffer.byteLength(k)+Buffer.byteLength(v);charged+=(k.length+v.length)*4}return rs},async put(k,v){puts++;await t.put(k,v)},async remove(k){removes++;await t.remove(k)}}))};
+ try{
+  const repo=createV3Repository(instrument,scope);let start=performance.now();
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows});const bootstrapMs=+(performance.now()-start).toFixed(3);rows.length=0;
+  start=performance.now();let calls=0;while(!await repo.maintainEvidence(200))if(++calls>50000)assert.fail('P3 backfill did not finish');const backfillMs=+(performance.now()-start).toFixed(3);
+  for(let i=0;!await repo.maintainListStatisticsAggregate(200);i++)if(i>5000)assert.fail('P1 backfill did not finish');
+  let version=await repo.catalogVersion();
+  const drill={};
+  for(const kind of ['task','focus']){
+   const expected=kind==='task'?tasks.filter(r=>r.listId===lists[0].id):sessions.filter(s=>s.taskId&&Number(s.taskId.slice(-12))<denseCount+10);
+   let cursor=null;
+   for(let p=0;p<2;p++){
+    reset();start=performance.now();
+    const result=await repo.activityDrillPage(today,day,zone,version,kind,50,cursor,undefined,lists[0].id),metrics=measure(start);
+    assert.equal(result.total,denseCount);assert.deepEqual(result.rows.map(r=>r.id),expected.slice(p*50,(p+1)*50).map(r=>r.id));assert.ok(result.next);
+    assert.ok(metrics.scanRows<=52&&metrics.entityReads<=101&&metrics.conservativeBytes<24*1024*1024);
+    drill[kind+'Page'+(p+1)]=metrics;cursor=result.next;
+   }
+  }
+  const forecast={};
+  for(const listId of [lists[1].id,lists[0].id,null]){
+   reset();start=performance.now();const result=await repo.durationEvidence(today,zone,version,30,undefined,listId),metrics=measure(start);
+   if(listId===lists[1].id){
+    const samples=durationSamples({tasks,sessions},today,listId);
+    assert.equal(samples.length,sparseCount);assert.deepEqual(result.diagnostics,durationDiagnostics(samples));assert.deepEqual(result.forecast,durationForecast(samples,30));assert.equal(result.frozenDiagnostics.count,0);assert.ok(metrics.conservativeBytes<24*1024*1024&&metrics.scanRows+metrics.pointReads<100000);assert.equal(metrics.entityReads,1);
+   }else assert.deepEqual(result,{viewVersion:version,today,zone,scopeListId:listId,unavailable:'budget'});
+   forecast[listId===null?'globalDense':listId===lists[0].id?'dense':'sparse']={...metrics,status:result.unavailable??'ok'};
+  }
+  reset();start=performance.now();await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...target,revision:'2',listId:lists[2].id}]});const move=measure(start);
+  assert.ok(move.scanRows<20,'foreground migration scans history');version=await repo.catalogVersion();assert.equal(await repo.durationEvidence(today,zone,version),null);
+  let batches=0,maxBatchMs=0,maxScanRows=0;reset();start=performance.now();
+  while(true){const before=performance.now(),n=scanRows,done=await repo.maintainEvidence(64);maxBatchMs=Math.max(maxBatchMs,performance.now()-before);maxScanRows=Math.max(maxScanRows,scanRows-n);batches++;if(done)break;if(batches>100)assert.fail('migration did not finish')}
+  const migration={...measure(start),batches,maxBatchMs:+maxBatchMs.toFixed(3),maxScanRows};assert.ok(maxScanRows<=66);
+  for(let i=0;!await repo.maintainListStatisticsAggregate(64);i++)if(i>1000)assert.fail('P1 migration did not finish');
+  tasks[denseCount].listId=lists[2].id;
+  const after=await repo.durationEvidence(today,zone,version,30,undefined,lists[2].id),expected=durationSamples({tasks,sessions},today,lists[2].id);assert.equal(expected.length,1);assert.deepEqual(after.diagnostics,durationDiagnostics(expected));assert.deepEqual(after.forecast,durationForecast(expected,30));
+  const targetDate=shiftDay(today,-1-denseCount%120),afterDrill=await repo.activityDrillPage(today,targetDate,zone,version,'focus',50,null,undefined,lists[2].id);assert.equal(afterDrill.total,1);assert.equal(afterDrill.rows[0].taskId,target.id);
+  console.log('V3_P3_SCALE '+JSON.stringify({count,denseCount,sparseCount,historyCount,bootstrapMs,backfillMs,maintenanceCalls:calls+1,drill,forecast,move,migration,assertions:'passed'}));
  }finally{store.destroy()}
 });

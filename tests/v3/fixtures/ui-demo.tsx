@@ -45,6 +45,17 @@ const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每�
 const checks=Array.from({length:7},(_,i)=>({kind:'checkin' as const,id:id(310+i),workspaceId:w,revision,habitId:habit.id,day:localDay(-i),amount:i%3?30:15}));
 const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),workspaceId:w,revision,taskId:tasks[i%tasks.length].id,ownerDeviceId:d,startedAt:new Date(now.getTime()-86400000*(i+1)).toISOString(),endedAt:new Date(now.getTime()-86400000*(i+1)+1500000).toISOString(),status:'finished' as const,targetMinutes:25}));
 const recoveryFixture:EntityRow[]=[];
+// P3 browser-only fixture: one civil day, enough real task and focus facts for two pages.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('r58-p3')){
+ const completed=new Date(now.getTime()-86400000*2);completed.setHours(18,0,0,0);
+ const start=new Date(completed);start.setHours(9,0,0,0);
+ for(let i=1;i<=65;i++){
+  const taskId=id(2000+i),title='P3 任务 '+String(i).padStart(3,'0');
+  recoveryFixture.push({...tasks[0],id:taskId,title,tagIds:[],start:null,deadline:null,status:'completed',points:0,completedAt:completed.toISOString(),updatedAt:completed.toISOString(),sortKey:(0x3000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')});
+  recoveryFixture.push({kind:'focus',id:id(3000+i),workspaceId:w,revision,taskId,ownerDeviceId:d,startedAt:start.toISOString(),endedAt:new Date(start.getTime()+1200000).toISOString(),status:'finished'});
+ }
+}
+
 if(loopback&&!hosted&&new URLSearchParams(location.search).has('r3-recovery')){
  const active=new URLSearchParams(location.search).get('r3-recovery')==='running',sessionId=id(480),startedAt=new Date(now.getTime()-120000).toISOString();
  recoveryFixture.push({kind:'focus',id:sessionId,workspaceId:w,revision,taskId:tasks[7].id,ownerDeviceId:d,startedAt,endedAt:active?null:now.toISOString(),status:active?'running':'finished',targetMinutes:10,cycle:{focusMinutes:10,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},queuePlan:{sessionId,members:[{taskId:tasks[7].id,revision,minutes:10},{taskId:tasks[8].id,revision,minutes:10}]}});

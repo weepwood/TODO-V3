@@ -1,3 +1,4 @@
+import {updateStatisticsEvidence} from './statistics-evidence.ts';
 import {canonical} from '../../core/v3/contracts.ts';
 import type {EntityId,EntityRow} from '../../core/v3/contracts.ts';
 import {businessKey,walletContribution} from '../../core/v3/life-domain.ts';
@@ -78,6 +79,7 @@ export async function writeView(t:RecordTransaction,row:EntityRow){
  await updateStatisticsAggregate(t,old,row);
  await updateListStatisticsAggregate(t,old,row);
  await updateStatisticsPartitions(t,old,row);
+ await updateStatisticsEvidence(t,old,row);
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId){
@@ -94,5 +96,6 @@ export async function removeView(t:RecordTransaction,id:EntityId){
  await updateStatisticsAggregate(t,old,undefined);
  await updateListStatisticsAggregate(t,old,undefined);
  await updateStatisticsPartitions(t,old,undefined);
+ await updateStatisticsEvidence(t,old,undefined);
  await t.remove(key('view:',id));
 }
