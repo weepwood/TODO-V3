@@ -86,6 +86,12 @@ if(loopback&&!hosted&&new URLSearchParams(location.search).has('r5-habit')){
  }
 }
 const events:EntityRow[]=[{kind:'calendar',id:id(500),workspaceId:w,revision,title:'本周项目回顾',start:{kind:'date',date:localDay(1)},end:{kind:'date',date:localDay(2)},archived:false}];
+// R6-03: isolated short, overlapping calendar blocks, never public demo.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('r64')){
+ for(const [i,time,minutes] of [[0,'09:00',10],[1,'09:05',15],[2,'09:20',10]] as const){
+  tasks.push({...tasks[0],id:id(8000+i),title:'R64 short '+i,tagIds:[],start:{kind:'floating',dateTime:localDay(3)+'T'+time},deadline:null,durationMinutes:minutes,sortKey:(0x5000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')});
+ }
+}
 const checklist=['检查任务记录','验证索引一致性','记录测试结论'].map((text,i)=>({kind:'checklist' as const,id:id(600+i),workspaceId:w,revision,taskId:tasks[1].id,text,done:i===0,sortKey:(0x1000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')}));
 const offline=async()=>{throw Error('本地隔离演示，不连接远程服务')};
 function SettingsFixture({app}:{app:V3Application}){

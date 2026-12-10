@@ -1,0 +1,16 @@
+R64_BLANK chromium 390 light 月历 2026-12-13 {"x":355.421875,"y":590.6875,"clearance":31.390625}
+R64_BLANK chromium 390 light 周历 2026-12-16 {"x":165.21875,"y":464.078125,"clearance":25.249999999999996}
+R64_BLANK chromium 390 dark 月历 2026-12-13 {"x":355.421875,"y":590.6875,"clearance":31.390625}
+R64_BLANK chromium 390 dark 周历 2026-12-16 {"x":165.21875,"y":464.078125,"clearance":25.249999999999996}
+R64_BLANK chromium 1440 light 月历 2026-12-13 {"x":1276.859375,"y":578.703125,"clearance":36.796875}
+R64_BLANK chromium 1440 light 周历 2026-12-16 {"x":732.828125,"y":344.4375,"clearance":75.60113582666104}
+R64_BLANK chromium 1440 dark 月历 2026-12-13 {"x":1276.859375,"y":578.703125,"clearance":36.796875}
+R64_BLANK chromium 1440 dark 周历 2026-12-16 {"x":732.828125,"y":344.4375,"clearance":75.60113582666104}
+R64_BLANK webkit 390 light 月历 2026-12-13 {"x":355.421875,"y":590.6875,"clearance":31.390625}
+R64_BLANK webkit 390 light 周历 2026-12-16 {"x":165.171875,"y":464.078125,"clearance":25.26531578351288}
+R64_BLANK webkit 390 dark 月历 2026-12-13 {"x":355.421875,"y":590.6875,"clearance":31.390625}
+R64_BLANK webkit 390 dark 周历 2026-12-16 {"x":165.171875,"y":464.078125,"clearance":25.26531578351288}
+R64_BLANK webkit 1440 light 月历 2026-12-13 {"x":1276.859375,"y":578.703125,"clearance":36.796875}
+R64_BLANK webkit 1440 light 周历 2026-12-16 {"x":732.75,"y":344.4375,"clearance":75.63231175913671}
+R64_BLANK webkit 1440 dark 月历 2026-12-13 {"x":1276.859375,"y":578.703125,"clearance":36.796875}
+R64_BLANK webkit 1440 dark 周历 2026-12-16 {"x":732.75,"y":344.4375,"clearance":75.63231175913671}

@@ -1,0 +1,318 @@
+[
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "light",
+    "mode": "月历",
+    "probes": [
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": -12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "deadline:40000000-0000-4000-8000-000000000103",
+        "actual": "整理统计模块测试结果",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": 12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": -12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": -12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": 12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008002",
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": -12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008002",
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": -12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": 12,
+        "width": 48.5625,
+        "height": 16,
+        "hit": null,
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": -12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008002",
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 12,
+        "dy": 0,
+        "width": 48.5625,
+        "height": 16,
+        "hit": "task:40000000-0000-4000-8000-000000008002",
+        "actual": "R64 short 2",
+        "create": false
+      }
+    ]
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "light",
+    "mode": "周历",
+    "probes": [
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": -12,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 0,
+        "dy": 12,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": -12,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 0,
+        "dx": 12,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": "task:40000000-0000-4000-8000-000000008001",
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": -12,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 0,
+        "dy": 12,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": -12,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": "task:40000000-0000-4000-8000-000000008000",
+        "actual": "R64 short 0",
+        "create": false
+      },
+      {
+        "i": 1,
+        "dx": 12,
+        "dy": 0,
+        "width": 9.171875,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": 0,
+        "width": 14.59375,
+        "height": 14,
+        "hit": "task:40000000-0000-4000-8000-000000008002",
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": -12,
+        "width": 14.59375,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 0,
+        "dy": 12,
+        "width": 14.59375,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 2",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": -12,
+        "dy": 0,
+        "width": 14.59375,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 1",
+        "create": false
+      },
+      {
+        "i": 2,
+        "dx": 12,
+        "dy": 0,
+        "width": 14.59375,
+        "height": 14,
+        "hit": null,
+        "actual": "R64 short 2",
+        "create": false
+      }
+    ]
+  }
+]
