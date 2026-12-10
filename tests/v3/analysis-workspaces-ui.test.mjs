@@ -17,6 +17,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
    const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(12000);
    try{
     await p.goto('http://127.0.0.1:'+server.address().port+'/?r54-trend=1');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+    await p.evaluate(async()=>{const app=window.fixture.app;for(let i=0;i<100;i++)if(await app.maintainListStatisticsAggregate(32))return;throw Error('P1 fixture not ready')});
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
     if(await section.getAttribute('aria-expanded')==='false')await section.click();
@@ -56,6 +57,10 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await investment.waitFor();await investment.getByText(/共 200 分钟 · 8 项有效专注/).waitFor();
     const listFilter=stats.getByRole('combobox',{name:'统计清单',exact:true});
     await listFilter.click();await p.getByRole('option',{name:'收集箱',exact:true}).click();
+    const scopedOverview=stats.locator('[data-aggregate-overview]');
+    await scopedOverview.getByRole('heading',{name:'收集箱 · 清单统计概览',exact:true}).waitFor();
+    await scopedOverview.getByRole('button',{name:'读取完整统计',exact:true}).click();
+    await investment.waitFor();
     await p.waitForFunction(()=>!document.querySelector('.stats')?.parentElement.inert);
     assert.ok(await investment.locator('.stat-distribution').count()<=1);
     await listFilter.click();await p.getByRole('option',{name:'所有清单',exact:true}).click();
@@ -112,7 +117,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node),true);
     // Exercise the unavailable -> ready -> invalidated -> ready transition at
     // the application port. The real IDB maintenance is tested separately.
-    await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace,overview=app.statisticsOverview,status=app.indexMaintenanceStatus;const probe=window.fixture.scopeProbe={original,overview,status,ready:false,calls:0};app.statisticsWorkspace=(...args)=>args[4]?original(...args):Promise.reject(Error('统计超过本机安全读取上限，未生成不完整图表'));app.statisticsOverview=async(...args)=>{probe.calls++;return probe.ready?overview(...args):null};app.indexMaintenanceStatus=async()=>[...(await status()).slice(0,-1),probe.ready];const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Scope failure test',notes:'',priority:0})});
+    await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace,overview=app.statisticsOverview,status=app.indexMaintenanceStatus;const probe=window.fixture.scopeProbe={original,overview,status,ready:false,scopedReady:false,scopedReject:false,calls:0,scopedFullCalls:0};app.statisticsWorkspace=(...args)=>args[4]&&!probe.scopedReject?(probe.scopedFullCalls++,original(...args)):Promise.reject(Error('统计超过本机安全读取上限，未生成不完整图表'));app.statisticsOverview=async(...args)=>{probe.calls++;return (args[4]?probe.scopedReady:probe.ready)?overview(...args):null};app.indexMaintenanceStatus=async()=>[...(await status()).slice(0,-2),probe.scopedReady,probe.ready];const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Scope failure test',notes:'',priority:0})});
     await stats.getByRole('alert').filter({hasText:'全局聚合尚未就绪或已失效'}).waitFor();
     assert.equal(await stats.locator('[data-aggregate-overview]').count(),0);
     assert.equal(await p.evaluate(()=>document.querySelector('.stats').parentElement.inert),true);
@@ -133,9 +138,29 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await p.waitForFunction(()=>document.querySelector('.stats')&&!document.querySelector('.stats').parentElement.inert&&!document.querySelector('[data-aggregate-overview]'));
     assert.equal(await stats.locator('.stats').getAttribute('data-analysis-panel'),'activity');assert.equal(await heat.getAttribute('aria-pressed'),'true');
     await stats.getByText('仅读取此清单；习惯与兑换余额为全工作区',{exact:true}).waitFor();
+    // Scoped fallback is real full data when safe; no false zeros when
+    // over-budget. Simulate status independently of the global aggregate.
+    await stats.getByText(/清单聚合尚未就绪、迁移处理中或已失效/).waitFor();
+    const scopedReady=async (value,reject=false)=>{await p.evaluate(([v,r])=>{const probe=window.fixture.scopeProbe;probe.scopedReady=v;probe.scopedReject=r;window.fixture.app.refreshFromPeer()},[value,reject])};
+    const priorCalls=await p.evaluate(()=>window.fixture.scopeProbe.scopedFullCalls);
+    await scopedReady(true);
+    await aggregate.getByRole('heading',{name:'收集箱 · 清单统计概览',exact:true}).waitFor();
+    assert.equal(await p.evaluate(()=>window.fixture.scopeProbe.scopedFullCalls),priorCalls);
+    await aggregate.getByText('全局可兑换余额',{exact:true}).waitFor();
+    await metricGeometry(aggregate.locator('.stats-overview-metrics'));await check('scoped-aggregate');
+    await scopedReady(false,true);
+    await stats.getByRole('alert').filter({hasText:'清单聚合尚未就绪、迁移处理中或已失效'}).waitFor();
+    assert.equal(await aggregate.count(),0);
+    await scopedReady(true,true);
+    await aggregate.getByRole('heading',{name:'收集箱 · 清单统计概览',exact:true}).waitFor();
+    await aggregate.getByRole('button',{name:'读取完整统计',exact:true}).click();
+    await stats.getByText('精确清单概览 · 完整明细超出安全预算',{exact:true}).waitFor();
+    assert.equal(await aggregate.locator('.metric-value').count(),6);
+    console.log('V3_LIST_AGGREGATE_DEGRADATION_OK',engine.name(),viewport.width);
     await p.evaluate(()=>{const app=window.fixture.app,probe=window.fixture.scopeProbe;app.statisticsWorkspace=probe.original;app.statisticsOverview=probe.overview;app.indexMaintenanceStatus=probe.status});
     await listFilter.click();await p.getByRole('option',{name:'所有清单',exact:true}).click();
     await p.waitForFunction(()=>!document.querySelector('.stats')?.parentElement.inert);
+    await aggregate.waitFor({state:'hidden'});await tabs.waitFor();
     console.log('V3_STATS_SCOPE_RECOVERY_OK',engine.name(),viewport.width);
     await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
     const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');

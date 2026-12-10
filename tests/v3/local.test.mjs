@@ -2177,6 +2177,9 @@ test('application archive import revalidates checksum, transaction capacity and 
 test('local epoch upgrade preserves exact outbox, identities and cursor, refuses invalid future formats',()=>use(async(repo,store)=>{
  const key=canonical([w,d,'1']);
  const request=await repo.execute(op(13400),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Offline legacy intent'}},at);
+ // Finish disposable projections before taking the exact epoch-upgrade snapshot.
+ // Startup maintenance has independent backfill tests; it is not the format migration.
+ await p1Finish(repo);
  await store.transact(key,'readwrite',async tx=>{const m=JSON.parse(await tx.get('meta'));await tx.put('meta',canonical({...m,format:3}))});
  const snapshot=()=>store.transact(key,'readonly',tx=>tx.scan(''));
  const prior=await snapshot(),priorMeta=JSON.parse(prior.find(([k])=>k==='meta')[1]);
@@ -4981,3 +4984,154 @@ test('R5.8 overview candidate publication never inherits flat buckets and rebuil
  assert.equal(await repo.statisticsOverview(today,zone,await repo.catalogVersion()),null);
  await finishOverview(repo);const actual=await overviewOracle(repo,store,today);assert.equal(actual.pending,0);assert.equal(actual.balance,4);
 }));
+
+// P1 uses the pre-aggregation entity scan, including its task-membership
+// filter for focus records, as the independent oracle for all 364 day slots.
+const p1Namespace=canonical([w,d,'1']),p1State='view-list-aggregate-state',p1Prefix='view-list-aggregate:',p1Queue=p1Prefix+'move:';
+const p1Query=async(repo,listId,today='2026-12-06')=>repo.statisticsOverview(today,overviewZone(),await repo.catalogVersion(),undefined,listId);
+async function p1Oracle(repo,store,listId,today='2026-12-06'){
+ const zone=overviewZone(),version=await repo.catalogVersion();
+ const {shiftDay,dayKey}=await import('../../src/core/civil-date.ts');
+ const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-stat-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+ const full=await legacy.statisticsWorkspace(today,zone,version,undefined,listId);
+ const days=Array.from({length:364},(_,i)=>({date:shiftDay(today,i-363),completed:0,focusCount:0,focusMs:0})),byDay=new Map(days.map(d=>[d.date,d]));
+ for(const r of full.data.tasks)if(r.status==='completed'){const day=byDay.get(dayKey(new Date(r.completedAt)));if(day)day.completed++}
+ for(const r of full.data.sessions){const day=byDay.get(dayKey(new Date(r.startedAt)));assert.ok(day);day.focusCount++;day.focusMs+=Math.round(r.seconds*1000)}
+ const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(r=>r.status==='pending').length,balance:full.balance,days};
+ const actual=await p1Query(repo,listId,today);assert.deepEqual(actual,expected);return actual;
+}
+async function p1Finish(repo,batch=32){
+ for(let i=0;i<2000;i++)if(await repo.maintainListStatisticsAggregate(batch))return i+1;
+ assert.fail('P1 maintenance did not finish');
+}
+const p1Sum=(r,k)=>r.days.reduce((n,d)=>n+d[k],0);
+const p1Move=(r,listId)=>({type:'task.organize',id:r.id,baseRevision:r.revision,listId,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:r.sortKey});
+function p1Legacy(store,r57=false){
+ // Simulate old versions at the storage boundary: neither reads nor writes
+ // their unknown derived namespaces. Both still advance the existing fence.
+ const ignored=k=>k.startsWith('view-list-aggregate')||r57&&k.startsWith('view-aggregate');
+ return createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>ignored(k)?Promise.resolve(undefined):t.get(k),put:(k,v)=>ignored(k)?Promise.resolve():t.put(k,v),remove:k=>ignored(k)?Promise.resolve():t.remove(k),scan:async(p,...args)=>(await t.scan(p,...args)).filter(([k])=>!ignored(k))}))},scope);
+}
+test('R5.8 P1 large focus migration is bounded, unavailable mid-queue, exact after repeated moves and restart',async()=>{
+ const store=sqliteFixture(),scans=[],writes=[];
+ const instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async scan(prefix,limit,after){const rows=await t.scan(prefix,limit,after);scans.push({prefix,limit,count:rows.length});return rows},async put(k,v){writes.push(k);await t.put(k,v)}}))};
+ const repo=createV3Repository(instrument,scope);
+ try{
+  const a=list,b={...list,id:id(65001),name:'B'},c={...list,id:id(65002),name:'C'},target={...task,id:id(65010),points:7};
+  // 2,400 effective focus records distributed over 24 calendar months;
+  // the old all-history forecast and recent report paths are independent.
+  const focus=Array.from({length:2400},(_,i)=>overviewFocus(66000+i,target.id,new Date(Date.UTC(2025,i%24,5,12,Math.floor(i/24)%60,0)).toISOString(),'finished',60001+i));
+  const other={...task,id:id(65011),listId:b.id},unbound=overviewFocus(69000,null,'2026-12-01T00:00:00.000Z'),cancel=overviewFocus(69001,target.id,'2026-12-01T01:00:00.000Z','cancelled');
+  await repo.bootstrap({...initial,rows:[a,b,c,target,other,...focus,unbound,cancel]});
+  await p1Finish(repo,64);
+  const before=await p1Oracle(repo,store,a.id),beforeB=await p1Oracle(repo,store,b.id);assert.equal(before.active,1);assert.ok(p1Sum(before,'focusCount')>1000);assert.equal(p1Sum(beforeB,'focusCount'),0);
+  scans.length=writes.length=0;
+  await repo.execute(op(65001),p1Move(target,b.id),at);
+  assert.equal(scans.length,0,'foreground migration must not scan any records');
+  assert.equal(writes.filter(k=>k.startsWith(p1Queue)).length,1);
+  assert.equal(writes.filter(k=>k.startsWith(p1Prefix+'task:')).length,0);
+  assert.equal(await p1Query(repo,a.id),null);assert.equal(await p1Query(repo,b.id),null);
+  const global=await overviewOracle(repo,store,'2026-12-06');assert.equal(p1Sum(global,'focusCount'),p1Sum(before,'focusCount')+1);
+  scans.length=0;
+  assert.equal(await repo.maintainListStatisticsAggregate(16),false);
+  const monthScan=scans.find(s=>s.prefix===p1Prefix+'task:'+target.id+':');
+  assert.ok(monthScan&&monthScan.limit===17&&monthScan.count===17);
+  assert.equal(await p1Query(repo,b.id),null);
+  // During partial redistribution a newly inserted focus into an existing
+  // month and a new earlier month must use the appropriate current owner.
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[overviewFocus(69002,target.id,'2025-01-06T12:00:00.000Z'),overviewFocus(69003,target.id,'2024-12-06T12:00:00.000Z'),overviewFocus(69004,target.id,'2026-12-06T12:00:00.000Z')]});
+  await repo.execute(op(65002),p1Move(await repo.find(target.id),c.id),at);
+  assert.equal(await p1Query(repo,c.id),null);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainListStatisticsAggregate(16),/injected/);
+  assert.equal(await p1Query(repo,c.id),null);await p1Finish(repo,16);
+  const afterA=await p1Oracle(repo,store,a.id),afterB=await p1Oracle(repo,store,b.id),afterC=await p1Oracle(repo,store,c.id);
+  assert.equal(afterA.active,0);assert.equal(afterB.active,1);assert.equal(p1Sum(afterA,'focusCount'),0);assert.equal(p1Sum(afterB,'focusCount'),0);
+  assert.equal(afterC.active,1);assert.equal(p1Sum(afterC,'focusCount'),p1Sum(before,'focusCount')+1);
+ }finally{store.destroy()}
+});
+test('R5.8 P1 interleaved backfill handles task migration ahead of and behind checkpoint',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const b={...list,id:id(70001),name:'B'},early={...task,id:id(70002)},late={...task,id:id(70999)};
+  // Focus rows sort both before and after the corresponding task rows.
+  const focus=[...Array.from({length:12},(_,i)=>overviewFocus(69900+i,late.id,'2026-11-30T23:59:59.000Z')),
+   ...Array.from({length:12},(_,i)=>overviewFocus(70010+i,early.id,'2026-12-01T00:00:00.000Z')),
+   ...Array.from({length:12},(_,i)=>overviewFocus(71000+i,late.id,'2026-12-01T00:00:00.000Z'))];
+  await repo.bootstrap({...initial,rows:[list,b,early,late,...focus]});
+  assert.equal(await p1Query(repo,list.id),null);
+  assert.equal(await repo.maintainListStatisticsAggregate(16),false);
+  assert.equal(await repo.maintainListStatisticsAggregate(16),false);
+  const state=await store.transact(p1Namespace,'readonly',async t=>JSON.parse(await t.get(p1State)));
+  assert.ok(state.after>='view:'+early.id&&state.after<'view:'+late.id);
+  // late has subtotals although its task contribution has not been visited.
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...early,revision:'2',listId:b.id},{...late,revision:'2',listId:b.id}]});
+  assert.equal(await p1Query(repo,b.id),null);
+  const queued=await store.transact(p1Namespace,'readonly',t=>t.scan(p1Queue));assert.ok(queued.some(([k])=>k===p1Queue+late.id));
+  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[overviewFocus(69899,late.id,'2026-12-01T00:00:01.000Z'),overviewFocus(71999,early.id,'2026-12-01T00:00:02.000Z')]});
+  store.close();store.reopen();await p1Finish(repo,16);
+  const a=await p1Oracle(repo,store,list.id),result=await p1Oracle(repo,store,b.id);
+  assert.equal(a.active,0);assert.equal(result.active,2);assert.equal(p1Sum(result,'focusCount'),38);
+ }finally{store.destroy()}
+});
+test('R5.8 P1 R5.7 and P0 writers independently invalidate P1 including interrupted rebuild',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const b={...list,id:id(72001),name:'B'},target={...task,id:id(72002)},focus=overviewFocus(72003,target.id,'2026-12-01T00:00:00.000Z');
+  const old=p1Legacy(store,true),p0=p1Legacy(store);
+  await old.bootstrap({...initial,rows:[list,b,target,focus]});await finishOverview(repo);await p1Finish(repo);
+  await p1Oracle(repo,store,list.id);
+  await p0.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...target,revision:'2',listId:b.id}]});
+  assert.equal(await p1Query(repo,b.id),null);
+  const stamps=await store.transact(p1Namespace,'readonly',async t=>({p1:JSON.parse(await t.get(p1State)).version,p0:JSON.parse(await t.get('view-aggregate-state')).version,derived:JSON.parse(await t.get('view-derived-version'))}));
+  assert.notEqual(stamps.p1,stamps.p0);assert.equal(stamps.p0,stamps.derived);
+  await overviewOracle(repo,store,'2026-12-06');
+  assert.equal(await repo.maintainListStatisticsAggregate(16),false);
+  await old.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...target,revision:'3',status:'completed',completedAt:at,points:5}]});
+  assert.equal(await p1Query(repo,list.id),null);assert.equal(await repo.statisticsOverview('2026-12-06',overviewZone(),await repo.catalogVersion()),null);
+  await p1Finish(repo,16);await finishOverview(repo);
+  const result=await p1Oracle(repo,store,list.id);assert.equal(result.active,1);assert.equal(result.pending,0);assert.equal(p1Sum(result,'focusCount'),1);assert.equal(result.balance,5);
+  assert.equal((await p1Oracle(repo,store,b.id)).active,0);
+ }finally{store.destroy()}
+});
+test('R5.8 P1 ordinary mutations, focus finish, task deletion restoration and missing list match full scan',async()=>use(async(repo,store)=>{
+ const b={...list,id:id(73001),name:'B'},bound=overviewFocus(73002,task.id,'2026-12-01T00:00:00.000Z');
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,b,task,bound]});
+ await p1Finish(repo);
+ const compare=async()=>{const a=await p1Oracle(repo,store,list.id);await p1Oracle(repo,store,b.id);return a};
+ assert.equal(p1Sum(await compare(),'focusCount'),1);
+ await assert.rejects(p1Query(repo,id(73999)),/invalid|row/i);
+ await assert.rejects(p1Query(repo,task.id),/invalid statistics list/);
+ await repo.execute(op(73001),{type:'task.create',id:id(73010),listId:list.id,title:'New',notes:'',priority:0},at);
+ assert.equal((await compare()).active,2);
+ await repo.execute(op(73002),{type:'task.edit',id:id(73010),baseRevision:'1',patch:{title:'Edit'}},at);await compare();
+ await repo.execute(op(73003),{type:'task.complete',id:id(73010),baseRevision:'2'},at);assert.equal((await compare()).pending,1);
+ await repo.execute(op(73004),{type:'task.reopen',id:id(73010),baseRevision:'3'},at);assert.equal((await compare()).pending,2);
+ const start='2026-12-05T12:00:00.000Z',end='2026-12-05T12:02:00.001Z';
+ await repo.execute(op(73005),{type:'focus.start',id:id(73020),taskId:task.id,startedAt:start},start);assert.equal(p1Sum(await compare(),'focusCount'),1);
+ await repo.execute(op(73006),{type:'focus.finish',id:id(73020),baseRevision:'1',endedAt:end},end);
+ assert.equal(p1Sum(await compare(),'focusMs'),180002);
+ store.failNext();await assert.rejects(repo.execute(op(73007),{type:'task.delete',id:task.id,baseRevision:'1'},at),/injected/);assert.equal(p1Sum(await compare(),'focusCount'),2);
+ await repo.execute(op(73007),{type:'task.delete',id:task.id,baseRevision:'1'},at);
+ assert.equal(await p1Query(repo,list.id),null);await p1Finish(repo,16);assert.equal(p1Sum(await compare(),'focusCount'),0);
+ assert.equal(p1Sum(await overviewOracle(repo,store,'2026-12-06'),'focusCount'),2);
+ await repo.execute(op(73008),{type:'task.restore',id:task.id,baseRevision:'2'},at);assert.equal(await p1Query(repo,list.id),null);
+ await p1Finish(repo,16);assert.equal(p1Sum(await compare(),'focusCount'),2);
+}));
+test('R5.8 P1 natural month, DST and time zone changes rebuild scoped buckets exactly',async()=>{
+ const saved=process.env.TZ,store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  process.env.TZ='UTC';
+  const b={...list,id:id(74001),name:'B'},dates=['2025-12-07T23:59:59.999Z','2025-12-08T00:00:00.000Z','2026-02-28T23:59:59.999Z','2026-03-01T00:00:00.000Z','2026-03-08T06:59:59.000Z','2026-03-08T07:00:00.000Z','2026-11-01T05:59:59.000Z','2026-11-01T06:00:00.000Z','2026-11-30T23:59:59.999Z','2026-12-01T00:00:00.000Z','2026-12-07T00:00:00.000Z'];
+  const tasks=dates.map((date,i)=>({...task,id:id(74100+i),createdAt:'2025-01-01T00:00:00.000Z',updatedAt:date,status:'completed',completedAt:date,points:1})),focus=dates.map((date,i)=>overviewFocus(74200+i,tasks[i].id,date,'finished',60001+i));
+  await repo.bootstrap({...initial,rows:[list,b,...tasks,...focus]});await p1Finish(repo);
+  const utc=await p1Oracle(repo,store,list.id);assert.equal(utc.days[0].date,'2025-12-08');assert.equal(utc.days.find(d=>d.date==='2026-03-01').completed,1);
+  for(const zone of ['America/New_York','Asia/Tokyo']){
+   process.env.TZ=zone;assert.equal(await p1Query(repo,list.id),null);await p1Finish(repo,16);
+   const r=await p1Oracle(repo,store,list.id);assert.notDeepEqual(r.days,utc.days);assert.equal(r.active,dates.length);
+   if(zone==='America/New_York'){assert.equal(r.days.find(d=>d.date==='2026-02-28').focusCount,2);assert.equal(r.days.find(d=>d.date==='2026-03-08').focusCount,2);assert.equal(r.days.find(d=>d.date==='2026-11-01').focusCount,2)}
+   else assert.equal(r.days.find(d=>d.date==='2026-12-01').focusCount,2);
+  }
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...tasks[8],revision:'2',listId:b.id}]});
+  assert.equal(await p1Query(repo,b.id),null);await p1Finish(repo,16);await p1Oracle(repo,store,list.id);assert.equal(p1Sum(await p1Oracle(repo,store,b.id),'focusCount'),1);
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved;store.destroy()}
+});

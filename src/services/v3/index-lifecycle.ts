@@ -1,6 +1,7 @@
 // Derived indexes are disposable. Older writers advance the authoritative
 // view version but do not advance this per-image maintenance fence.
 import type {RecordTransaction} from './record-store.ts';
+import {listAggregateState} from './list-statistics-aggregate.ts';
 import {aggregateState,guardAggregateWrite} from './statistics-aggregate.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress} from './statistics-index.ts';
 import {reviewPrefix,reviewReady,reviewProgress} from './review-index.ts';
@@ -14,7 +15,7 @@ const indexes=[
 ];
 const version=(raw:string)=>JSON.stringify(JSON.parse(raw).viewVersion);
 export async function invalidateDerived(t:RecordTransaction){
- await t.remove(aggregateState);
+ await t.remove(aggregateState);await t.remove(listAggregateState);
  for(const {ready,progress} of indexes){
   await t.remove(ready);await t.remove(progress);await t.put(ready+'-cleanup','1');
  }
@@ -38,10 +39,10 @@ export async function guardDerivedWrite(t:RecordTransaction):Promise<RecordTrans
  if(m!==undefined&&await t.get(derivedVersion)!==version(m)){
   await invalidateDerived(t);await t.put(derivedVersion,version(m));
  }
- return guardAggregateWrite({...t,get:k=>k==='meta'?Promise.resolve(m):t.get(k),async put(k,body){
+ return guardAggregateWrite(guardAggregateWrite({...t,get:k=>k==='meta'?Promise.resolve(m):t.get(k),async put(k,body){
   await t.put(k,body);
   if(k==='meta'){m=body;await t.put(derivedVersion,version(body))}
- }});
+ }}),listAggregateState);
 }
 // Clear stale keys in bounded batches before starting a new scan. Writes
 // during cleanup are safe: the subsequent full backfill includes their rows.

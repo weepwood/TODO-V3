@@ -8,6 +8,7 @@ import {browseKey,browseDocument} from './browse-index.ts';
 import {planningKeys} from './planning-index.ts';
 import {statisticsRecord} from './statistics-index.ts';
 import {reviewRecord} from './review-index.ts';
+import {updateListStatisticsAggregate} from './list-statistics-aggregate.ts';
 import {updateStatisticsAggregate} from './statistics-aggregate.ts';
 
 // Projection operations use the caller's transaction (including candidate images
@@ -74,6 +75,7 @@ export async function writeView(t:RecordTransaction,row:EntityRow){
  if(priorReview&&priorReview.key!==nextReview?.key)await t.remove(priorReview.key);
  if(nextReview&&(!priorReview||priorReview.key!==nextReview.key||canonical(priorReview.value)!==canonical(nextReview.value)))await put(t,nextReview.key,nextReview.value);
  await updateStatisticsAggregate(t,old,row);
+ await updateListStatisticsAggregate(t,old,row);
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId){
@@ -88,5 +90,6 @@ export async function removeView(t:RecordTransaction,id:EntityId){
  const stat=statisticsRecord(old);if(stat)await t.remove(stat.key);
  const review=reviewRecord(old);if(review)await t.remove(review.key);
  await updateStatisticsAggregate(t,old,undefined);
+ await updateListStatisticsAggregate(t,old,undefined);
  await t.remove(key('view:',id));
 }
