@@ -5,7 +5,7 @@ import type {ActionFact} from '../../../core/v3/next-action.ts';
 import type {Cursor,EntityId,TaskRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {TaskPageToken} from '../../../services/v3/repository.ts';
-import {browseQuery} from './TaskOrganization.tsx';
+import {browseQuery} from './browse-query.ts';
 import {canScheduleRow} from './row-presentation.ts';
 import {SharedAction as Button} from '../../../components/TypedControls.ts';
 type Page=Extract<Awaited<ReturnType<V3Application['nextActionPage']>>,{status:'ok'}>;

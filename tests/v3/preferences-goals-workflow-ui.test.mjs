@@ -31,7 +31,8 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  await category('外观与布局','appearance');await p.screenshot({path:'/tmp/todo-v3-preferences-'+engine.name()+'-'+viewport.width+'.png'});
  await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
  const openTool=async(name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();await side.getByRole('button',{name,exact:true}).click()};
- await openTool('目标管理');const goals=p.getByRole('region',{name:'目标管理',exact:true});await goals.locator('.goal-panel-standalone').waitFor();await geometry('goals','.task-content');
+ await openTool('目标管理');const goals=p.getByRole('region',{name:'目标管理',exact:true});const assertUniqueGoals=async()=>{await goals.locator('.goal-panel-standalone').waitFor();assert.equal(await goals.locator('.goal-panel-standalone').count(),1);assert.equal(await goals.locator('details').filter({has:p.getByText('项目关联目标',{exact:true})}).count(),1);assert.equal(await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).count(),1)};
+ await assertUniqueGoals();await geometry('goals','.task-content');
  await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();const numeric=goals.getByLabel('月度完成目标',{exact:true});
  await numeric.fill('42');assert.equal(await numeric.inputValue(),'42');
  await numeric.press('Enter');assert.equal(await numeric.inputValue(),'42');
@@ -51,7 +52,7 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  p.once('dialog',d=>d.accept());
  // The drawer stays open after a denied navigation; do not toggle it again.
  const side=p.locator('.sidebar');if(viewport.width<860&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();
- await side.getByRole('button',{name:'目标管理',exact:true}).click();await progress.waitFor();await openTool('自动化工作台');
+ await side.getByRole('button',{name:'目标管理',exact:true}).click();await progress.waitFor();await assertUniqueGoals();await openTool('自动化工作台');
  await workflow.getByRole('button',{name:'展开规则 1',exact:true}).waitFor();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).isVisible(),false);
  await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Fixture rule');
  await workflow.getByRole('button',{name:'执行预览',exact:true}).click();await workflow.getByRole('heading',{name:/执行预览/}).waitFor();

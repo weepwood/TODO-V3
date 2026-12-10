@@ -29,7 +29,7 @@ import type {PlanningMode,PlanningQuery} from '../../../core/v3/planning.ts';
 import {calendarSpan,dayProjector,planningDays,taskSpan,shiftDay,planSegments,blockSpan} from '../../../core/v3/planning.ts';
 import type {CalendarRow,Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
-import {browseQuery} from './TaskOrganization.tsx';
+import {browseQuery} from './browse-query.ts';
 import type {Run} from './TaskOrganization.tsx';
 
 import {useDialogPresence} from '../../../design-system/useDialogPresence.js';

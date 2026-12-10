@@ -4,7 +4,7 @@ import {FocusTaskSelect} from '../../workspaces/LifeSurfaces.jsx';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Cursor,EntityId} from '../../../core/v3/contracts.ts';
 import type {TaskPageToken} from '../../../services/v3/repository.ts';
-import {browseQuery} from './TaskOrganization.tsx';
+import {browseQuery} from './browse-query.ts';
 
 type Page=Extract<Awaited<ReturnType<V3Application['focusTaskPicker']>>,{status:'ok'}>;
 type Candidate={id:string;title:string;disabled?:boolean};

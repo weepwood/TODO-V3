@@ -12,6 +12,7 @@ import {chromium,webkit} from 'playwright';
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
 const user={id:'30000000-0000-4000-8000-000000090001',aud:'authenticated',role:'authenticated',email:'entry-fixture@example.invalid',app_metadata:{provider:'email',providers:['email']},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
 const workspaceId='10000000-0000-4000-8000-000000090001',listId='40000000-0000-4000-8000-000000090001';
+const fixtureTask={kind:'task',id:'40000000-0000-4000-8000-000000090002',workspaceId,listId,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'1000000000000000',start:null,deadline:null,durationMinutes:25,points:0,occurrence:null,title:'Entry fixture task',notes:'',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:'2026-12-05T00:00:00.000Z',updatedAt:'2026-12-05T00:00:00.000Z'};
 const token=[Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url'),Buffer.from(JSON.stringify({sub:user.id,role:'authenticated',aud:'authenticated',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url'),'fixture'].join('.');
 function measure(dir,manifest,roots){
  const seen=new Set(),files=new Set();
@@ -40,7 +41,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
     if(req.headers.authorization!=='Bearer '+token)return json(res,{error:'fixture token required'},401);
     const chunks=[];for await(const b of req)chunks.push(b);const body=JSON.parse(Buffer.concat(chunks));const action=path.split('/').at(-1);calls.push(action);
     if(action==='epoch2-connect-account')return json(res,{protocolVersion:1,workspaceId,deviceId:body.deviceId,generation:'1',owner:user.id});
-    if(action==='epoch2-bootstrap-page')return json(res,{status:'ok',workspaceId,cursor:'0',rows:[{kind:'list',id:listId,workspaceId,revision:'1',name:'Entry fixture inbox',folderId:null}],next:null});
+    if(action==='epoch2-bootstrap-page')return json(res,{status:'ok',workspaceId,cursor:'0',rows:[{kind:'list',id:listId,workspaceId,revision:'1',name:'Entry fixture inbox',folderId:null},fixtureTask],next:null});
     if(action==='epoch2-pull')return json(res,{status:'ok',head:'0',commits:[]});
     if(action==='epoch2-ack')return json(res,{});
     return json(res,{error:'unsupported isolated fixture route'},400);
@@ -56,7 +57,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
  const root='index.html',account=Object.keys(m).find(k=>m[k].name==='AccountRoot'&&m[k].file.endsWith('.js')),host=Object.keys(m).find(k=>m[k].name==='AuthenticatedHost'&&m[k].file.endsWith('.js'));
  assert.ok(m[root]?.isEntry&&account&&host);
  const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host]);
- const optional=Object.fromEntries(['PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings','GoalsWorkspace','ReviewWorkspace','TaskReview','markdown-preview'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
+ const optional=Object.fromEntries(['TaskEditor','PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings','GoalsWorkspace','ReviewWorkspace','TaskReview','markdown-preview'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
  for(const [name,file] of Object.entries(optional)){assert.ok(file,name);assert.ok(!workspace.files.includes(file),name+' loaded eagerly')}
  assert.ok(workspace.bytes<=1750000&&workspace.gzip<=540000,JSON.stringify(workspace));
  console.log('V3_AUTHENTICATED_BUDGET_OK',JSON.stringify({bytes:workspace.bytes,gzip:workspace.gzip}));
@@ -85,6 +86,25 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   for(const file of Object.values(optional))assert.equal(requests.has(file),false,file);
   const rail=p.locator('.rail'),side=p.locator('.sidebar');
   const navNode=await rail.elementHandle();
+  // Delayed and failed production chunk: keep the shell and list usable.
+  const row=p.locator('.task-body').filter({hasText:fixtureTask.title});
+  await row.waitFor();
+  let releaseDetail,detailRequested;
+  const detailHeld=new Promise(r=>releaseDetail=r),detailStarted=new Promise(r=>detailRequested=r);
+  await p.route('**/'+optional.TaskEditor,async route=>{detailRequested();await detailHeld;await route.abort()});
+  await row.click();await detailStarted;
+  const detail=p.getByRole('complementary',{name:'任务详情',exact:true});
+  await detail.getByText('加载任务详情…',{exact:true}).waitFor();
+  assert.ok(await row.isVisible());assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  releaseDetail();await detail.getByRole('alert').filter({hasText:'任务详情暂不可用'}).waitFor();
+  await detail.getByRole('button',{name:'关闭详情',exact:true}).click();
+  await detail.waitFor({state:'detached'});await row.waitFor();
+  assert.ok(await p.getByRole('textbox',{name:'新任务名称',exact:true}).isEnabled());
+  await side.getByRole('button',{name:'今天',exact:true}).click();
+  await p.getByRole('heading',{name:'今天',exact:true}).waitFor();
+  await side.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();await row.waitFor();
+  assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  console.log('V3_DETAIL_CHUNK_FAILURE_RECOVERY_OK',engine.name());
   let release,requested;
   const held=new Promise(r=>release=r),started=new Promise(r=>requested=r);
   await p.route('**/'+optional.PlanningWorkspace,async route=>{requested();await held;await route.continue()});
@@ -112,6 +132,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   assert.ok(requests.has(optional.StatisticsWorkspace));assert.equal(requests.has(optional.TaskReview),false);assert.equal(requests.has(optional['markdown-preview']),false);
   start=performance.now();await stats.getByRole('button',{name:'目标管理',exact:true}).click();
   await p.getByRole('region',{name:'目标管理',exact:true}).locator('.goal-panel-standalone').waitFor();
+  assert.equal(await p.getByRole('region',{name:'目标管理',exact:true}).locator('.goal-panel-standalone').count(),1);
   timings.goalsMs=+(performance.now()-start).toFixed(2);
   assert.ok(requests.has(optional.GoalsWorkspace));assert.equal(requests.has(optional.TaskReview),false);assert.equal(requests.has(optional['markdown-preview']),false);
   const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
@@ -161,6 +182,12 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   const cached=await offlinePage.evaluate(async files=>(await Promise.all(files.map(f=>caches.match(new URL(f,location.href).href)))).every(Boolean),Object.values(optional));
   assert.equal(cached,true);
   await installed.setOffline(true);
+  await offlinePage.locator('.task-body').filter({hasText:fixtureTask.title}).click();
+  const offlineDetail=offlinePage.getByRole('complementary',{name:'任务详情',exact:true});
+  await offlineDetail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+  await offlineDetail.getByRole('button',{name:'关闭详情',exact:true}).click();
+  await offlineDetail.waitFor({state:'detached'});
+  console.log('V3_OFFLINE_DETAIL_CHUNK_OK',engine.name());
   await offlinePage.locator('.rail').getByRole('button',{name:'日历',exact:true}).click();
   await offlinePage.getByRole('region',{name:'月历',exact:true}).waitFor();
   await offlinePage.locator('.rail').getByRole('button',{name:'习惯',exact:true}).click();await offlinePage.getByRole('region',{name:'习惯',exact:true}).waitFor();

@@ -4,15 +4,12 @@ import type {FormEvent,ComponentType} from 'react';
 import {TaskGroupProperty} from '../TaskDetail.jsx';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {EntityId,Cursor,Command,TaskRow,CatalogRow} from '../../../core/v3/contracts.ts';
-import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
+import type {BrowseQuery} from '../../../core/v3/task-query.ts';
+import {browseQuery} from './browse-query.ts';
 import type {TaskPageToken} from '../../../services/v3/repository.ts';
 import {organizeTask,newEntityId} from './task-intents.ts';
 
 export type Run=(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;
-export function browseQuery(view:TaskView='all',text='',listId:EntityId|null=null):BrowseQuery{
- const n=new Date(),day=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-');
- return {kind:'browse',view,day,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,text,priority:null,listId,tagId:null};
-}
 type Organization=Awaited<ReturnType<V3Application['taskOrganization']>>;
 function LinkedTaskPicker({app,task,version,disabled,onPick}:{app:V3Application;task:TaskRow;version:Cursor;disabled:boolean;onPick:(row:TaskRow,kind:'parent'|'dependency',version:Cursor)=>void}){
  const [text,setText]=useState(''),[kind,setKind]=useState<'parent'|'dependency'>('parent'),[completed,setCompleted]=useState(false);

@@ -36,9 +36,28 @@ test('V3 touch ownership, scroll cancellation and stable hover targets',async()=
  await start();await emit('touchstart',[[1,0,0],[2,15,15]],[[2,15,15]]);await emit('touchend',[[1,0,0]],[[2,15,15]]);await emit('touchmove',[[1,-100,0]]);await end(-100,0);await click();await quiet();
  await start();await emit('touchmove',[[2,-90,0]]);await emit('touchend',[],[[2,-90,0]]);await click();await quiet();
  await start();await emit('touchmove',[[1,-50,0]]);await emit('touchcancel',[],[[1,-50,0]]);await click();await quiet();
- await start();await p.waitForFunction(()=>document.querySelector('.task-row[data-gesture=held]'));await emit('touchmove',[[1,-95,0]]);await end(-95,0);await click();await quiet();
- await start();await p.waitForFunction(()=>document.querySelector('.task-row[data-gesture=held]'));await end();assert.equal(await row.evaluate(e=>e.classList.contains('checked')),true);await click();assert.equal(await row.evaluate(e=>e.classList.contains('checked')),true);
+ await start();await row.locator('xpath=self::*[@data-gesture="held"]').waitFor();await emit('touchmove',[[1,-95,0]]);await end(-95,0);await click();await quiet();
+ // Inject a derived notification mid-hold and hold the actual workspace
+ // query open so the assertion observes the refresh, not just its end.
+ await p.evaluate(()=>{const app=window.fixture.app,original=app.taskWorkspace;const probe=window.fixture.touchRefresh={original,entered:0,release:null};app.taskWorkspace=async(...args)=>{probe.entered++;await (probe.gate??=new Promise(r=>probe.release=r));return original(...args)}});
+ await start();await p.evaluate(()=>window.fixture.app.refreshFromIndexes());
+ await p.waitForFunction(()=>window.fixture.touchRefresh.entered>0);
+ assert.equal(await row.locator('.multi-toggle').isEnabled(),true);
+ await row.locator('xpath=self::*[@data-gesture="held"]').waitFor();await end();
+ assert.equal(await row.evaluate(e=>e.classList.contains('checked')),true);
+ await p.evaluate(()=>{const app=window.fixture.app,probe=window.fixture.touchRefresh;app.taskWorkspace=probe.original;probe.release()});
+ console.log('V3_INDEX_REFRESH_PRESERVES_HOLD',engine.name());
+await click();assert.equal(await row.evaluate(e=>e.classList.contains('checked')),true);
  await p.getByRole('button',{name:'清除选择',exact:true}).click();await quiet();
+ // A peer authority invalidation must still revoke an in-flight gesture.
+ await p.evaluate(()=>{const app=window.fixture.app,original=app.taskWorkspace;const probe=window.fixture.authorityRefresh={original,entered:0,release:null};app.taskWorkspace=async(...args)=>{probe.entered++;await (probe.gate??=new Promise(r=>probe.release=r));return original(...args)}});
+ await start();await p.evaluate(()=>window.fixture.app.refreshFromPeer());
+ await p.waitForFunction(()=>window.fixture.authorityRefresh.entered>0);
+ await row.locator('.multi-toggle:disabled').waitFor();
+ await end();await click();await quiet();
+ await p.evaluate(()=>{const app=window.fixture.app,probe=window.fixture.authorityRefresh;app.taskWorkspace=probe.original;probe.release()});
+ await p.waitForFunction(()=>{const r=[...document.querySelectorAll('.task-row')].find(e=>e.textContent.includes('整理今天的任务'));return r?.querySelector('.multi-toggle')?.disabled===false});
+ console.log('V3_AUTHORITY_REFRESH_CANCELS_HOLD',engine.name());
  await start();await emit('touchmove',[[1,-100,0]]);await end(-100,0);await menu.waitFor();await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'});await quiet();
  await start();await end(2,2);await detail.waitFor();await click();await detail.waitFor();
  await p.getByRole('button',{name:'关闭详情',exact:true}).click();await detail.waitFor({state:'hidden'});

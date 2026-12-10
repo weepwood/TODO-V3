@@ -24,7 +24,7 @@ export function GoalWorkspace({data,today,storage,onClose,onOpenReport,onEditing
  return <WorkspaceSurface quiet={!!progressSource} page title="目标管理" className="goal-workspace" onClose={onClose} description="管理本机目标版本，查看所选日期的月度及年度累计实际进展。">
   <div className="goal-workspace-toolbar"><div>{!progressSource&&<h2>目标与进展</h2>}<p className="muted small">所有清单 · 截至 {cutoff}</p></div><div className="review-dates"><DatePicker label="目标查询日期" value={cutoff} required onChange={change}/><button className="secondary compact" onClick={()=>change(today)}>今天</button></div></div>
   {progressSource&&!remote.ready&&<p role={remote.error?'alert':'status'}>{remote.error?'读取目标进展失败：'+remote.error:'正在读取当前版本的目标进展…'}{remote.error&&<button className="secondary compact" onClick={remote.retry}>重试</button>}</p>}
-  <GoalPanel key={cutoff} progressSource={progressSource} progressVersion={progressVersion} progressReady={!progressSource||remote.ready} data={data} insights={insights} storage={storage} live standalone reportDate={cutoff} today={today} onOpenReport={onOpenReport} onEditingChange={editingChange}/>
+  <GoalPanel key={'general:'+cutoff} progressSource={progressSource} progressVersion={progressVersion} progressReady={!progressSource||remote.ready} data={data} insights={insights} storage={storage} live standalone reportDate={cutoff} today={today} onOpenReport={onOpenReport} onEditingChange={editingChange}/>
   {renderProjectGoals?.(cutoff,projectEditingChange)}
  </WorkspaceSurface>
 }

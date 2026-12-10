@@ -19,17 +19,18 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  const maintainSearch=async()=>{try{await repository.maintainSearchIndex()}catch{/* legacy full scan remains available */}try{await repository.maintainBrowseIndex()}catch{/* legacy browse remains available */}try{await repository.maintainPlanningIndex()}catch{/* legacy planning remains available */}try{await repository.maintainStatisticsIndex()}catch{/* legacy statistics remains available */}try{await repository.maintainReviewIndex()}catch{/* full review task scan remains available */}try{await repository.maintainTaskFocusIndex()}catch{/* full focus scan remains available */}try{await repository.maintainSessionIndex()}catch{/* full session scan remains available */}try{await repository.maintainListStatisticsAggregate()}catch{/* full scoped statistics remains available */}try{await repository.maintainReviewReport()}catch{/* bounded review remains unavailable */}try{await repository.maintainEvidence()}catch{/* original full statistics remains available */}try{await repository.maintainPartitions()}catch{/* full statistics remains available */}try{await repository.maintainStatisticsAggregate()}catch{/* full statistics remains available */}};
  if(!coordination?.deferIndexes)await maintainSearch();
  const engine=createSyncEngine(repository,transport);
- const listeners=new Set<()=>void>(),delivering=new Set<string>();
+ const listeners=new Set<(kind:'authority'|'indexes')=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();
  const assertOpen=()=>{if(closed)throw Error('V3 application closed')};
  const run=<A extends unknown[],T>(fn:(...args:A)=>Promise<T>,foreground=true)=>(...args:A):Promise<T>=>{
   try{assertOpen()}catch(e){return Promise.reject(e)}
   const p=Promise.resolve().then(()=>foreground&&coordination?.foreground?coordination.foreground(()=>fn(...args)):fn(...args));active.add(p);void p.then(()=>active.delete(p),()=>active.delete(p));return p;
  };
- const notify=(publish=true)=>{if(publish){try{coordination?.changed()}catch{/* local transaction is already committed */}}if(closed)return;for(const listener of listeners){try{listener()}catch{/* observer failures cannot reverse a committed write */}}};
+ const notify=(publish=true,kind:'authority'|'indexes'='authority')=>{if(publish){try{coordination?.changed()}catch{/* local transaction is already committed */}}if(closed)return;for(const listener of listeners){try{listener(kind)}catch{/* observer failures cannot reverse a committed write */}}};
  const exclusive=<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>coordination?coordination.exclusive(kind,async()=>{assertOpen();return work()}):work();
  return {
   refreshFromPeer(){notify(false)},
+  refreshFromIndexes(){notify(false,'indexes')},
   capacityStatus:()=>coordination?.capacity?.status()??unknownCapacity,
   subscribeCapacity:(listener:()=>void)=>coordination?.capacity?.subscribe(listener)??(()=>{}),
   indexMaintenanceStatus:run(repository.indexMaintenanceStatus,false),
@@ -121,7 +122,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   inspectUndoRetention:run(repository.inspectUndoRetention),
   pruneConfirmedHistory:run(async(through:Cursor,limit:number=100,after?:Cursor)=>{const result=await repository.pruneConfirmedHistory(through,limit,after);notify();return result}),
   discardRejected:run(async()=>{await repository.discardRejected();notify()}),
-  subscribe(listener:()=>void){assertOpen();listeners.add(listener);return()=>{listeners.delete(listener)}},
+  subscribe(listener:(kind:'authority'|'indexes')=>void){assertOpen();listeners.add(listener);return()=>{listeners.delete(listener)}},
   async freezeForRebind(){
    assertOpen();closed=true;listeners.clear();await Promise.allSettled([...active]);
    const state=await repository.syncState();
