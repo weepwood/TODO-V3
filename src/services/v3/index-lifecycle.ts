@@ -46,10 +46,15 @@ export async function guardDerivedWrite(t:RecordTransaction):Promise<RecordTrans
 export async function cleanDerived(t:RecordTransaction,ready:string,batch=100){
  if(await t.get(ready+'-cleanup')===undefined)return true;
  const index=indexes.find(i=>i.ready===ready)!;
+ let remaining=batch;
  for(const prefix of index.prefixes){
-  const page=await t.scan(prefix,batch+1);
-  for(const [k] of page.slice(0,batch))await t.remove(k);
-  if(page.length>batch)return false;
+  const page=await t.scan(prefix,remaining+1);
+  for(const [k] of page.slice(0,remaining))await t.remove(k);
+  if(page.length>remaining)return false;
+  remaining-=page.length;
  }
- await t.remove(ready+'-cleanup');return true;
+ await t.remove(ready+'-cleanup');
+ // Do not combine a nonempty final cleanup batch with a full backfill.
+ // The next transaction can resume with no cleanup marker.
+ return remaining===batch;
 }

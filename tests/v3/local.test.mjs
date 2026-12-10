@@ -4833,3 +4833,19 @@ test('adaptive index batches shrink immediately, grow slowly and respect bounds'
  for(let i=0;i<7;i++)c.observe(5);c.observe(20);c.observe(5);assert.equal(c.size(),100);
  for(const x of [0,15,201,NaN,16.5])assert.throws(()=>checkedIndexBatch(x),/invalid/);
 });
+
+test('derived cleanup shares one budget across session prefixes and separates final backfill',async()=>{
+ const {cleanDerived}=await import('../../src/services/v3/index-lifecycle.ts');
+ const store=sqliteFixture(),ns=canonical([w,d,'1']),ready='view-session-ready';
+ try{
+  await store.transact(ns,'readwrite',async t=>{
+   await t.put(ready+'-cleanup','1');
+   for(let i=0;i<12;i++){await t.put('view-session-root:'+i,'1');await t.put('view-session-phase:'+i,'1')}
+  });
+  const clean=()=>store.transact(ns,'readwrite',t=>cleanDerived(t,ready,16));
+  assert.equal(await clean(),false);
+  assert.equal(await store.transact(ns,'readonly',async t=>(await t.scan('view-session-root:')).length+(await t.scan('view-session-phase:')).length),8);
+  assert.equal(await clean(),false);
+  assert.equal(await clean(),true);
+ }finally{store.destroy()}
+});
