@@ -99,3 +99,57 @@
 .v3-shell .sidebar .section-label.sidebar-section-heading>.icon-button[aria-label="新建分类"]{opacity:1}
 
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell.compact-mobile .sidebar .nav-row{min-height:46px}}
+
+/* R6: task title owns the primary track, even with all metadata enabled.
+   Keep real controls in distinct grid cells; no overlay steals row gestures. */
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]{
+ display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
+ column-gap:4px;row-gap:0;padding-inline:2px;align-items:center
+}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{grid-column:1;grid-row:1}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>:is(.task-body,.inline-title-editor){grid-column:2;grid-row:1;min-width:0;align-self:stretch;justify-content:center;padding-block:5px}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-body>span,
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id] .task-title-text{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-body>small{white-space:normal;overflow-wrap:anywhere}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-more{grid-column:3;grid-row:1}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.multi-toggle{grid-column:1;grid-row:2}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle{grid-column:3;grid-row:2}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta{
+ grid-column:2;grid-row:2;max-width:none;min-width:0;justify-content:flex-start;flex-wrap:wrap;row-gap:4px;white-space:normal
+}
+/* JSX metadata contains a whitespace separator even when there are no fields.
+   In that case keep selection and drag in the single compact row, without
+   losing their independent 44px controls or shrinking the title to zero. */
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]:not(:has(>.task-row-meta>*)){
+ display:flex;gap:4px
+}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta:not(:has(>*)){display:none}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]:not(:has(>.task-row-meta>*))>:is(.task-check,.task-more,.multi-toggle,.drag-handle){flex:none}
+@container work-area (max-width:540px){
+ /* Tags are hidden in this existing narrow layout; a tags-only row has
+    no visible metadata either. */
+ .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]:not(:has(>.task-row-meta>:not(.row-tags))){display:flex;gap:4px}
+ .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta:not(:has(>:not(.row-tags))){display:none}
+ .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]:not(:has(>.task-row-meta>:not(.row-tags)))>:is(.task-check,.task-more,.multi-toggle,.drag-handle){flex:none}
+}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta>:is(.muted.small,.task-date,.task-warning,.advanced-column-value){max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]::after{inset-inline:50px 2px}
+
+/* Desktop: enlarge the actual button, not a pseudo hit overlay. The 16px
+   visual indicator and the adjacent row-body click remain independent. */
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{
+ width:32px;height:32px;min-width:32px;min-height:32px;position:relative;
+ border:0;background:transparent;isolation:isolate;--task-check-ring:var(--muted)
+}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check::before{
+ content:"";position:absolute;inset:8px;border:1.5px solid var(--task-check-ring);border-radius:5px;z-index:-1;pointer-events:none
+}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:#5c91d4}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:#d0a04c}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:#db6874}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled){--task-check-ring:var(--accent)}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled):hover::before{background:var(--active)}
+@media(prefers-reduced-motion:no-preference){
+ .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:not(:disabled){transform:none}
+ .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:not(:disabled)::before{transform:scale(.9)}
+}
