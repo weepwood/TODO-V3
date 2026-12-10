@@ -1,0 +1,322 @@
+[
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "light",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 338,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.703125,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 332,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "theme": "dark",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 338,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.703125,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 332,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "chromium",
+    "width": 1440,
+    "theme": "light",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 1056,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.703125,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 1050,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "chromium",
+    "width": 1440,
+    "theme": "dark",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 1056,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.703125,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 1050,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "theme": "light",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 338,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.671875,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 332,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "theme": "dark",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 338,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.671875,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 332,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 336,
+        "h": 44,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "webkit",
+    "width": 1440,
+    "theme": "light",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 1056,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.671875,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 1050,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  },
+  {
+    "engine": "webkit",
+    "width": 1440,
+    "theme": "dark",
+    "measures": [
+      {
+        "label": "下一步行动",
+        "w": 1056,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "统计口径",
+        "w": 60.671875,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "时长预测与回测",
+        "w": 1050,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "当前计划及专注明细",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      },
+      {
+        "label": "项目关联目标",
+        "w": 1054,
+        "h": 32,
+        "hit": true
+      }
+    ],
+    "sharedDates": 6,
+    "boardMove": true,
+    "detail": true
+  }
+]

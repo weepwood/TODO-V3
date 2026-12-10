@@ -52,3 +52,12 @@
 :root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) .activity-heatmap-layout{--heat-cell:var(--analytics-heat-cell);--heat-gap:var(--analytics-heat-gap)}
 :root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) :is(.heatmap button,.heatmap i,.heatmap-key i){border-radius:var(--analytics-heat-radius)}
 :root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) .heatmap-key i{width:var(--analytics-heat-cell);height:var(--analytics-heat-cell)}
+
+/* R6-04: native summary owns its whole hit box. Preserve native marker,
+   text size and color; expand layout rather than overlap adjacent controls. */
+.v3-shell .task-content :is(details.review-section,details.v3-analysis-notes,details.v3-forecast-disclosure,details.goal-history,.goal-workspace details)>summary{
+ box-sizing:border-box;min-height:32px;min-width:32px;padding-block:0;align-content:center;cursor:pointer
+}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .task-content :is(details.review-section,details.v3-analysis-notes,details.v3-forecast-disclosure,details.goal-history,.goal-workspace details)>summary{min-height:44px;min-width:44px}
+}

@@ -8,6 +8,7 @@ import type {TaskRow,ListRow,EntityId,Cursor,CatalogRow} from '../../../core/v3/
 import {matrixCanMove,matrixCapture,matrixMove} from '../../../core/v3/matrix.ts';
 import type {MatrixRule,MatrixGesture} from '../../../core/v3/matrix.ts';
 import {dayProjector} from '../../../core/v3/planning.ts';
+import {taskDateLabel} from './date-label.ts';
 import {temporalLabel} from './task-intents.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {Run} from './TaskOrganization.tsx';
@@ -15,10 +16,12 @@ import type {V3Application} from '../../../services/v3/web-session.ts';
 
 // A bounded, read-only board presentation model. No legacy workspace snapshot,
 // no legacy writer, no conversion of timestamps for domain commands.
-function display(row:TaskRow,day?:ReturnType<typeof dayProjector>){
+function display(row:TaskRow,today:string,zone:string,day?:ReturnType<typeof dayProjector>){
+ const start=taskDateLabel(row.start,today,zone),due=taskDateLabel(row.deadline,today,zone);
  return {id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:row.deletedAt,completedAt:row.completedAt,
   priority:row.priority,stage:row.stage??'todo',customStage:row.customStage,tags:row.tagIds,
   date:day?day(row.start)??'':row.start?temporalLabel(row.start):'',deadline:day?day(row.deadline):row.deadline?temporalLabel(row.deadline):null,
+  dateLabel:start?.label,dateExact:start?.exact,deadlineLabel:due?.label,deadlineExact:due?.exact,
   duration:row.durationMinutes,points:row.points,manualProgress:row.manualProgress};
 }
 type Card=ReturnType<typeof display>;
@@ -37,7 +40,7 @@ export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,p
  const [showCompleted,setShowCompleted]=useState(true),compact=useCompactLayout();
  const allLists=useMemo(()=>Array.from(new Map([...lists,...owners].map(l=>[l.id,l])).values()),[lists,owners]);
  const ownerMap=useMemo(()=>new Map(owners.map(l=>[l.id,l])),[owners]),rowMap=useMemo(()=>new Map(rows.map(r=>[r.id,r])),[rows]);
- const cards=useMemo(()=>{const day=mode==='matrix'?dayProjector(zone):undefined;return rows.map(r=>display(r,day))},[rows,mode,zone]),cardMap=useMemo(()=>new Map(cards.map(r=>[r.id,r])),[cards]);
+ const cards=useMemo(()=>{const day=mode==='matrix'?dayProjector(zone):undefined;return rows.map(r=>display(r,today,zone,day))},[rows,mode,zone,today]),cardMap=useMemo(()=>new Map(cards.map(r=>[r.id,r])),[cards]);
  const scope=(group:BoardGroup,listId:EntityId|null,showCompleted:boolean):BoardScope=>({group,listId,showCompleted});
  function capture(id:EntityId,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,rule:MatrixRule){
   const row=rowMap.get(id),list=row&&ownerMap.get(row.listId);

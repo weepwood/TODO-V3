@@ -8,7 +8,7 @@ import {Check,ChevronDown,ChevronUp} from 'lucide-react';
 // Declarative options are consumed by SmartSelect, never rendered as native options.
 export function SelectOption(){return null}
 const encode=value=>'v:'+String(value??'');
-export function SmartSelect({value,onValueChange,children,disabled=false,'aria-label':label,'aria-labelledby':labelledBy,className='',id}){
+export function SmartSelect({value,onValueChange,children,disabled=false,'aria-label':label,'aria-labelledby':labelledBy,className='',id,triggerContent}){
  const feedback=useFieldControl(),parentOpen=useOverlayParentOpen();
  const options=React.Children.toArray(children).filter(React.isValidElement);
  const selected=options.find(o=>String(o.props.value??'')===String(value??''));
@@ -18,7 +18,7 @@ export function SmartSelect({value,onValueChange,children,disabled=false,'aria-l
  useTransientPopover(open,()=>setOpen(false));
  return <Select.Root value={selected&&!placeholder?encode(value):''} onValueChange={v=>onValueChange?.(v.slice(2))} disabled={disabled} open={open} onOpenChange={next=>{if(next)escaped.current=false;setOpen(next)}}>
   <Select.Trigger {...motion.trigger} {...feedback} id={id??feedback.id} className={'smart-select-trigger '+className} aria-label={label} aria-labelledby={labelledBy} data-value={String(value??'')}>
-   <Select.Value placeholder={selected?.props.children??'请选择'}/><Select.Icon asChild><ChevronDown className="smart-select-chevron" size={15}/></Select.Icon>
+   <Select.Value placeholder={selected?.props.children??'请选择'}>{triggerContent}</Select.Value><Select.Icon asChild><ChevronDown className="smart-select-chevron" size={15}/></Select.Icon>
   </Select.Trigger>
   <Select.Portal><Select.Content {...motion.content} onEscapeKeyDown={()=>{escaped.current=true}} onCloseAutoFocus={e=>{
     // Radix restores focus asynchronously. Do not steal an intentional

@@ -3,15 +3,17 @@ import {initialRanks} from '../../../core/v3/group-order.ts';
 import {transactionCommand,validateCommand,nextCounter} from '../../../core/v3/contracts.ts';
 import type {TaskRow,Command,ListRow,EntityId,CatalogRow,TransactionMember} from '../../../core/v3/contracts.ts';
 import type {TemporalValue} from '../../../core/v3/temporal.ts';
-import {temporalLabel,scheduleTask,reorderList,taskEditFingerprint} from './task-intents.ts';
-export function rowPresentation(row:TaskRow,today:string,now=Date.now()){
+import {taskDateLabel,compactDateLabel} from './date-label.ts';
+import {scheduleTask,reorderList,taskEditFingerprint} from './task-intents.ts';
+export function rowPresentation(row:TaskRow,today:string,now=Date.now(),zone=Intl.DateTimeFormat().resolvedOptions().timeZone){
  const start=row.start,deadline=row.deadline;
  const date=start?.kind==='date'?start.date:start?.kind==='floating'?start.dateTime.slice(0,10):'';
  const time=start?.kind==='floating'?start.dateTime.slice(11):'';
- const startLabel=start&&(start.kind==='instant'||start.kind==='zoned')?temporalLabel(start):null;
+ const startDisplay=taskDateLabel(start,today,zone),deadlineDisplay=taskDateLabel(deadline,today,zone);
+ const completedDisplay=row.completedAt&&Number.isFinite(Date.parse(row.completedAt))?taskDateLabel({kind:'instant',timestamp:row.completedAt},today,zone):null;
  const overdue=deadline?.kind==='date'?deadline.date<today:deadline?.kind==='floating'?new Date(deadline.dateTime).getTime()<now:deadline?Date.parse(deadline.timestamp)<now:false;
  return {task:{id:row.id,title:row.title,listId:row.listId,priority:row.priority,status:row.status,stage:row.stage??'todo',customStage:row.customStage,deletedAt:row.deletedAt,completedAt:row.completedAt,tags:row.tagIds,date,time,duration:row.durationMinutes,points:row.points,manualProgress:row.manualProgress},
-  source:{executionHoldLabel:executionHoldLabel(row,today),startLabel,deadlineLabel:deadline?temporalLabel(deadline):null,deadlineOverdue:overdue,recurring:row.occurrence!==null,canSchedule:canScheduleRow(row)}};
+  source:{executionHoldLabel:executionHoldLabel(row,today),startLabel:startDisplay?.label??null,startExact:startDisplay?.exact,startLate:!!startDisplay&&startDisplay.day<today,deadlineLabel:deadlineDisplay?.label??null,deadlineExact:deadlineDisplay?.exact,completedLabel:completedDisplay?compactDateLabel(completedDisplay.day,today)+'完成':null,completedExact:completedDisplay?.exact,deadlineOverdue:overdue,recurring:row.occurrence!==null,canSchedule:canScheduleRow(row)}};
 }
 export function canScheduleRow(row:TaskRow){
  return row.status==='pending'&&row.occurrence===null&&!row.plan?.locked&&!row.plan?.segments.length&&(!row.start||row.start.kind==='date'||row.start.kind==='floating');
