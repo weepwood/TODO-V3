@@ -1,3 +1,4 @@
+import {reviewPartitionState} from './review-partitions.ts';
 import {evidenceState} from './statistics-evidence.ts';
 // Derived indexes are disposable. Older writers advance the authoritative
 // view version but do not advance this per-image maintenance fence.
@@ -17,7 +18,7 @@ const indexes=[
 ];
 const version=(raw:string)=>JSON.stringify(JSON.parse(raw).viewVersion);
 export async function invalidateDerived(t:RecordTransaction){
- await t.remove(aggregateState);await t.remove(listAggregateState);await t.remove(partitionState);await t.remove(evidenceState);
+ await t.remove(aggregateState);await t.remove(listAggregateState);await t.remove(partitionState);await t.remove(evidenceState);await t.remove(reviewPartitionState);
  for(const {ready,progress} of indexes){
   await t.remove(ready);await t.remove(progress);await t.put(ready+'-cleanup','1');
  }
@@ -41,10 +42,10 @@ export async function guardDerivedWrite(t:RecordTransaction):Promise<RecordTrans
  if(m!==undefined&&await t.get(derivedVersion)!==version(m)){
   await invalidateDerived(t);await t.put(derivedVersion,version(m));
  }
- return guardAggregateWrite(guardAggregateWrite(guardAggregateWrite(guardAggregateWrite({...t,get:k=>k==='meta'?Promise.resolve(m):t.get(k),async put(k,body){
+ return guardAggregateWrite(guardAggregateWrite(guardAggregateWrite(guardAggregateWrite(guardAggregateWrite({...t,get:k=>k==='meta'?Promise.resolve(m):t.get(k),async put(k,body){
   await t.put(k,body);
   if(k==='meta'){m=body;await t.put(derivedVersion,version(body))}
- }}),listAggregateState),partitionState),evidenceState);
+ }}),listAggregateState),partitionState),evidenceState),reviewPartitionState);
 }
 // Clear stale keys in bounded batches before starting a new scan. Writes
 // during cleanup are safe: the subsequent full backfill includes their rows.

@@ -2179,7 +2179,7 @@ test('local epoch upgrade preserves exact outbox, identities and cursor, refuses
  const request=await repo.execute(op(13400),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Offline legacy intent'}},at);
  // Finish disposable projections before taking the exact epoch-upgrade snapshot.
  // Startup maintenance has independent backfill tests; it is not the format migration.
- await p1Finish(repo);await p2Finish(repo);await p3Finish(repo);
+ await p1Finish(repo);await p2Finish(repo);await p3Finish(repo);await p4Finish(repo);
  await store.transact(key,'readwrite',async tx=>{const m=JSON.parse(await tx.get('meta'));await tx.put('meta',canonical({...m,format:3}))});
  const snapshot=()=>store.transact(key,'readonly',tx=>tx.scan(''));
  const prior=await snapshot(),priorMeta=JSON.parse(prior.find(([k])=>k==='meta')[1]);
@@ -5417,4 +5417,126 @@ test('R5.8 P3 dense evidence exceeds unchanged logical budget without returning 
  const version=await repo.catalogVersion();
  assert.deepEqual(await p3Forecast(repo),{viewVersion:version,today:p3Today,zone:overviewZone(),scopeListId:null,unavailable:'budget'});
  const other=await p3Forecast(repo,p3Today,list.id);assert.equal(other.diagnostics.count,0);assert.equal(other.forecast,null);
+}));
+
+// R5.8 P4: the original entity-scan review is the independent oracle.
+const p4Use=async fn=>{const store=sqliteFixture();try{await fn(createV3Repository(store,scope),store)}finally{store.destroy()}};
+const p4State='view-p4-aggregate-state',p4Prefix='view-p4-aggregate:';
+const p4Today='2026-12-06',p4Period={since:'2026-12-04',until:'2026-12-06'},p4Previous={since:'2026-12-01',until:'2026-12-03'};
+const p4Floating=dateTime=>({kind:'floating',dateTime});
+const p4Instant=timestamp=>({kind:'instant',timestamp});
+async function p4Finish(repo,batch=16){
+ for(let i=0;i<10000;i++)if(await repo.maintainReviewReport(batch))return;
+ assert.fail('P4 maintenance did not finish');
+}
+async function p4Ready(repo,batch=16){await p3Ready(repo,batch);await p2Finish(repo,batch);await p4Finish(repo,batch)}
+function p4Legacy(store,writer=false){
+ const hidden=k=>writer?(k===p4State||k.startsWith(p4Prefix)):['view-review-ready','view-stat-ready'].includes(k);
+ return createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>hidden(k)?Promise.resolve(undefined):t.get(k),put:(k,v)=>writer&&hidden(k)?Promise.resolve():t.put(k,v),remove:k=>writer&&hidden(k)?Promise.resolve():t.remove(k),scan:async(p,...args)=>(await t.scan(p,...args)).filter(([k])=>!writer||!hidden(k))}))},scope);
+}
+const p4Summary=async(repo,p=p4Period,prior=p4Previous,today=p4Today)=>repo.reviewReportSummary(p,prior,today,overviewZone(),await repo.catalogVersion());
+const p4Page=async(repo,kind,limit=3,cursor=null,p=p4Period,today=p4Today)=>repo.reviewReportPage(p,today,overviewZone(),await repo.catalogVersion(),kind,limit,cursor);
+const p4Exact=s=>{assert.equal(s.status,'exact');return s.value};
+const p4Pick=(o,keys)=>Object.fromEntries(keys.map(k=>[k,o[k]]));
+const p4Metrics=m=>({...p4Pick(m.visual.metrics,['completed','plannedMinutes','focusMinutes','points']),outstanding:m.r.outstanding.length,overdue:m.r.overdue.length,...p4Pick(m.visual.insights,['deadlineTotal','deadlineMet']),efficiency:p4Pick(m.visual.insights,['planned','plannedDone','dated','onTime','completionRate','onTimeRate']),trend:m.visual.trend});
+async function p4Oracle(repo,store,p=p4Period,prior=p4Previous,today=p4Today){
+ const {shiftDay}=await import('../../src/core/v3/planning.ts'),zone=overviewZone(),v=await repo.catalogVersion(),legacy=p4Legacy(store);
+ const expected=await legacy.reviewModel(p,prior,today,zone,v),before=shiftDay(prior.since,-1),prev=await legacy.reviewModel(prior,{since:before,until:before},today,zone,v);
+ const actual=await p4Summary(repo,p,prior,today);
+ assert.equal(actual.viewVersion,v);assert.equal(actual.zone,zone);assert.deepEqual(actual.period,p);assert.deepEqual(actual.previous,prior);
+ assert.deepEqual(p4Exact(actual.metrics),{current:p4Metrics(expected),previous:p4Metrics(prev)});
+ assert.deepEqual(p4Exact(actual.habits),{habits:expected.r.habits,habitCount:expected.r.habitCount,previousHabitCount:expected.previous.metrics.habitCount});
+ const conflict=p4Exact(actual.conflicts);assert.equal(conflict.conflictCount,expected.r.conflictCount);assert.equal(conflict.previousConflictCount,expected.previous.metrics.conflicts);
+ assert.deepEqual(p4Exact(actual.deviation),p4Pick(expected.visual.insights,['matched','estimated','actual','bias','medianError']));
+ assert.deepEqual(p4Exact(actual.longTrend),{months:expected.visual.months,goalProgress:p4Pick(expected.visual.insights,['month','yearlyCompleted','yearlyFocus','monthlyCompleted','monthlyFocus'])});
+ for(const k of ['baseline','habitAssociation','listTime'])assert.deepEqual(actual[k],{status:'full-path-required'});
+ return {actual,expected};
+}
+async function p4All(repo,kind,limit=3,p=p4Period,today=p4Today){
+ let cursor=null,rows=[],pages=0;const seen=new Set();
+ do{
+  const page=await p4Page(repo,kind,limit,cursor,p,today),value=p4Exact(page);assert.ok(value.rows.length<=limit);
+  assert.deepEqual(page.period,p);assert.equal(page.kind,kind);assert.equal(page.viewVersion,await repo.catalogVersion());
+  for(const row of value.rows){assert.ok(!seen.has(row.id),'duplicate '+row.id);seen.add(row.id);rows.push(row)}
+  cursor=value.next;assert.ok(++pages<2000,'pagination failed to progress');
+ }while(cursor);
+ return rows;
+}
+const p4Sort=rows=>[...rows].sort((a,b)=>a.id.localeCompare(b.id));
+async function p4PagesOracle(repo,store,p=p4Period,prior=p4Previous,today=p4Today,limits=[1,3,100]){
+ const v=await repo.catalogVersion(),full=await p4Legacy(store).reviewModel(p,prior,today,overviewZone(),v);
+ for(const limit of limits){
+  for(const k of ['completed','planned','outstanding','overdue'])assert.deepEqual(p4Sort(await p4All(repo,k,limit,p,today)),p4Sort(full.r[k]));
+  assert.deepEqual(p4Sort(await p4All(repo,'action',limit,p,today)),p4Sort(full.commands));
+ }
+ return full;
+}
+test('R5.8 P4 summary and historical deviation exactly match independent review including overlaps and late focus',async()=>p4Use(async(repo,store)=>{
+ const date='2026-12-05',done=p3Stamp(date,'12:00'),a={...p2Task(91001,date,done,9),deadline:p2Date(date)},b={...p2Task(91002,'2026-12-04',done,-3),durationMinutes:40,deadline:p4Instant(p3Stamp(date,'11:00'))},c=p2Task(91003,'2026-12-01',p3Stamp('2026-12-02'),5),old=p2Task(91004,'2020-01-01',null),pending=p2Task(91005,date,null),future=p2Task(91006,'2026-12-06',p3Stamp('2026-12-07'),4);
+ const h=p2Habit(91007,false),h2=p2Habit(91008,true);
+ const focus=[overviewFocus(91100,a.id,p3Stamp(date,'09:00'),'finished',1800000),overviewFocus(91101,a.id,p3Stamp(date,'09:10'),'finished',1800000),overviewFocus(91102,a.id,p3Stamp(date,'11:50'),'finished',1200000),overviewFocus(91103,b.id,'2020-01-01T00:00:00.000Z','finished',900000),overviewFocus(91104,b.id,p3Stamp(date,'12:30'),'finished',600000),overviewFocus(91105,null,p3Stamp(date,'08:00'),'finished',89999),overviewFocus(91106,null,p3Stamp(date,'08:01'),'finished',90001)];
+ await repo.bootstrap({...initial,rows:[list,a,b,c,old,pending,future,h,h2,...focus,p2Check(91200,h,date,3,3),p2Check(91201,h,'2026-12-01',7),p2Check(91202,h2,'2026-12-02',8)]});
+ assert.equal((await p4Summary(repo)).metrics.status,'not-ready');await p4Ready(repo);
+ const {actual,expected}=await p4Oracle(repo,store);
+ assert.equal(actual.metrics.value.current.plannedMinutes,130);assert.equal(actual.metrics.value.current.overdue,1);
+ assert.equal(actual.metrics.value.current.deadlineTotal,2);assert.equal(actual.metrics.value.current.deadlineMet,1);
+ assert.deepEqual(actual.deviation.value,{matched:2,estimated:70,actual:75,bias:5,medianError:27.5});
+ assert.equal((await p3Forecast(repo)).diagnostics.count,1);assert.equal(expected.r.completed.length,2);
+ const historical={since:'2020-01-01',until:'2020-01-02'},prior={since:'2019-12-30',until:'2019-12-31'};await p4Oracle(repo,store,historical,prior);
+ await p4PagesOracle(repo,store);const raw=await p4Legacy(store).statisticsWorkspace(p4Today,overviewZone(),await repo.catalogVersion());const wanted=raw.data.sessions.filter(f=>{const d=new Date(f.startedAt);return d>=new Date(p4Period.since+'T00:00')&&d<new Date('2026-12-07T00:00')});
+ const actualFocus=await p4All(repo,'focus',2);assert.deepEqual(p4Sort(actualFocus.map(f=>p4Pick(f,['id','taskId','startedAt','endedAt','seconds','mode']))),p4Sort(wanted));
+}));
+test('R5.8 P4 cross-day conflicts and action eligibility, authoritative revisions and cursor fences',async()=>p4Use(async(repo,store)=>{
+ const date='2026-12-05',day='2026-12-04',a={...p2Task(92001,p4Floating(date+'T00:05'),null),durationMinutes:30},b={...p2Task(92002,p4Floating(day+'T23:50'),null),durationMinutes:30},touch={...p2Task(92003,p4Floating(date+'T00:35'),null),durationMinutes:30};
+ const event={kind:'calendar',id:id(92004),workspaceId:w,revision:'1',title:'remote segment collision',start:p4Floating('2026-12-07T10:00'),end:p4Floating('2026-12-07T11:00'),archived:false};
+ const segment={...p2Task(92005,date,null),plan:{minutes:30,locked:false,segments:[{id:id(92006),dateTime:'2026-12-07T10:15',minutes:30}]}};
+ const locked={...p2Task(92007,date,null),plan:{minutes:30,locked:true,segments:[]}},waiting={...p2Task(92008,date,null),executionHold:{kind:'waiting',date,reason:'reply'}},snoozed={...p2Task(92009,date,null),executionHold:{kind:'snoozed',date:'2026-12-07',reason:''}},expired={...p2Task(92010,date,null),executionHold:{kind:'snoozed',date,reason:''}},absolute=p2Task(92011,p4Instant(p3Stamp(date,'17:00')),null),future=p2Task(92012,'2026-12-07',null);
+ const series={kind:'series',id:id(92013),workspaceId:w,revision:'1',listId:list.id,frequency:'daily',interval:1,startsOn:date,endsOn:null,title:'repeat',notes:'',priority:0,archived:false};
+ const repeat={...p2Task(92014,date,null),occurrence:{seriesId:series.id,day:date,ruleRevision:'1',mode:'fixed',previousId:null,completedOn:null}};
+ const old=p2Task(92015,'2025-01-01',null),rows=[a,b,touch,segment,locked,waiting,snoozed,expired,absolute,future,repeat,old];
+ await repo.bootstrap({...initial,rows:[list,series,event,...rows]});await p4Ready(repo);
+ const {actual}=await p4Oracle(repo,store);assert.deepEqual(actual.conflicts.value.current,[a.id,b.id,segment.id].sort());
+ const full=await p4PagesOracle(repo,store);assert.deepEqual(full.commands.map(c=>c.id).sort(),[a.id,b.id,touch.id,expired.id,old.id].sort());
+ assert.deepEqual(full.commands.find(c=>c.id===a.id),{type:'task.schedule',id:a.id,baseRevision:'1',start:p4Floating('2026-12-07T00:05'),deadline:null,durationMinutes:30});
+ const first=await p4Page(repo,'action',1),cursor=p4Exact(first).next;assert.ok(cursor);
+ await assert.rejects(p4Page(repo,'planned',1,cursor),/cursor/);await assert.rejects(p4Page(repo,'action',101),/invalid review page query/);
+ await repo.execute(op(92000),{type:'task.edit',id:a.id,baseRevision:'1',patch:{title:'peer edit'}},p3Stamp(date));
+ await assert.rejects(repo.reviewReportPage(p4Period,p4Today,overviewZone(),first.viewVersion,'action',1,cursor),/view-changed/);
+ await assert.rejects(p4Page(repo,'action',1,cursor),/cursor/);await assert.rejects(repo.execute(op(92001),full.commands.find(c=>c.id===a.id),p3Stamp(date),'application',first.viewVersion),/view-changed/);
+ await p4PagesOracle(repo,store);
+}));
+test('R5.8 P4 backfill interleaving, rollback and old writer invalidate/rebuild',async()=>p4Use(async(repo,store)=>{
+ const old=p4Legacy(store,true),date='2026-12-05',rows=Array.from({length:24},(_,i)=>p2Task(93000+i,date,null));
+ await old.bootstrap({...initial,rows:[list,...rows]});await repo.maintainReviewReport(16);await repo.maintainReviewReport(16);
+ const checkpoint=()=>store.transact(p1Namespace,'readonly',async t=>JSON.parse(await t.get(p4State)));
+ const before=await checkpoint();assert.ok(before.after);
+ store.failNext();await assert.rejects(repo.maintainReviewReport(16),/injected/);assert.deepEqual(await checkpoint(),before);
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...rows[0],revision:'2',start:p2Date('2020-01-01')},{...rows.at(-1),revision:'2',status:'completed',completedAt:p3Stamp(date),updatedAt:p3Stamp(date)},p2Task(92999,date,null),p2Task(93100,date,null)]});
+ assert.equal((await p4Summary(repo)).metrics.status,'not-ready');await p4Ready(repo,16);await p4Oracle(repo,store);await p4PagesOracle(repo,store);
+ await old.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...rows[1],revision:'2',start:p4Floating(date+'T10:00'),durationMinutes:50}]});
+ const stale=await p4Summary(repo);assert.equal(stale.metrics.status,'not-ready');assert.equal(stale.conflicts.status,'not-ready');assert.equal((await p4Page(repo,'planned')).status,'not-ready');
+ await p4Ready(repo,16);await p4Oracle(repo,store);await p4PagesOracle(repo,store);
+}));
+test('R5.8 P4 zone rebuild and civil/DST boundaries preserve original review',async()=>p4Use(async(repo,store)=>{
+ const saved=process.env.TZ;try{
+ process.env.TZ='UTC';
+ const done=['2026-02-28T23:59:59.999Z','2026-03-01T00:00:00.000Z','2026-03-08T06:59:59.000Z','2026-03-08T07:00:00.000Z','2026-11-01T05:59:59.000Z','2026-11-01T06:00:00.000Z'].map((s,i)=>({...p2Task(94000+i,null,s,i-2),deadline:p4Instant(s)}));
+ const spring=p2Task(94010,p4Floating('2026-03-08T02:30'),null),fold=p2Task(94011,p4Floating('2026-11-01T01:30'),null),normal=p2Task(94012,p4Floating('2026-11-01T02:30'),null);
+ await repo.bootstrap({...initial,rows:[list,...done,spring,fold,normal,...done.map((r,i)=>overviewFocus(94100+i,r.id,new Date(Date.parse(r.completedAt)-60000).toISOString(),'finished',90000))]});
+ for(const zone of ['UTC','America/New_York','Asia/Tokyo']){
+  process.env.TZ=zone;if(zone!=='UTC')assert.equal((await p4Summary(repo)).metrics.status,'not-ready');await p4Ready(repo);
+  for(const [p,prior,today] of [[{since:'2026-02-28',until:'2026-03-08'},{since:'2026-02-20',until:'2026-02-27'},'2026-03-08'],[{since:'2026-10-31',until:'2026-11-01'},{since:'2026-10-29',until:'2026-10-30'},'2026-11-01']]){
+   const {actual}=await p4Oracle(repo,store,p,prior,today);await p4PagesOracle(repo,store,p,prior,today,[2]);
+   if(zone==='America/New_York')assert.equal(actual.conflicts.value.unresolvedIntervals,2);
+  }
+ }
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved}
+}));
+test('R5.8 P4 conflict budget returns no partial result and other summary sections remain exact',async()=>p4Use(async(repo,store)=>{
+ await repo.bootstrap(initial);await p4Ready(repo);
+ // Budget-only compact facts, separately from real projection oracles above.
+ await store.transact(p1Namespace,'readwrite',async t=>{
+  for(let i=0;i<4000;i++){const owner=id(95000+i),start=Date.parse('2026-12-05T10:00:00Z');await t.put(p4Prefix+'busy:'+owner,canonical({plannedDay:'2026-12-05',unresolved:0,ranges:Array.from({length:31},(_,j)=>({id:owner,start:start+j*60000,end:start+(j+2)*60000}))}))}
+ });
+ const result=await p4Summary(repo);assert.deepEqual(result.conflicts,{status:'budget'});assert.equal(result.metrics.status,'exact');assert.equal(result.deviation.status,'exact');
 }));

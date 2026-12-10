@@ -17,7 +17,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
    const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(12000);
    try{
     await p.goto('http://127.0.0.1:'+server.address().port+'/?r54-trend=1');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
-    await p.evaluate(async()=>{const app=window.fixture.app;for(let i=0;i<100;i++)if(await app.maintainListStatisticsAggregate(32)){for(let j=0;j<100;j++)if(await app.maintainPartitions(32)){for(let k=0;k<100;k++)if(await app.maintainEvidence(32))return;throw Error('P3 fixture not ready')}throw Error('P2 fixture not ready')}throw Error('P1 fixture not ready')});
+    await p.evaluate(async()=>{const app=window.fixture.app;for(let i=0;i<100;i++)if(await app.maintainListStatisticsAggregate(32)){for(let j=0;j<100;j++)if(await app.maintainPartitions(32)){for(let k=0;k<100;k++)if(await app.maintainEvidence(32)){for(let l=0;l<100;l++)if(await app.maintainReviewReport(32))return;throw Error('P4 fixture not ready')}throw Error('P3 fixture not ready')}throw Error('P2 fixture not ready')}throw Error('P1 fixture not ready')});
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
     if(await section.getAttribute('aria-expanded')==='false')await section.click();
@@ -183,6 +183,8 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
     const review=p.getByRole('region',{name:'任务回顾',exact:true});await review.locator('.review-metrics').waitFor();await check('review');
     await metricGeometry(review.locator('.review-metrics'));
+    await review.getByText(/仅计完成前已结束的绑定专注/).waitFor();
+    await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
     await review.getByText(/精确完成时刻前已结束的绑定专注/).waitFor();
     await review.getByText(/仅纳入最近90天内已知活动计划日/).waitFor();
     console.log('V3_REVIEW_EVIDENCE_OK',engine.name(),viewport.width);

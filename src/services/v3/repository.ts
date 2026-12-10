@@ -1,3 +1,5 @@
+import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions,reviewSection,readReviewMetrics,readReviewHabits,readReviewConflicts,readReviewDetail,readReviewDeviation,readReviewLongTrend} from './review-partitions.ts';
+import type {ReviewDetailKind,ReviewDetailCursor} from './review-partitions.ts';
 import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
 import type {DrillKind,DrillCursor} from './statistics-evidence.ts';
 import {partitionState,partitionPrefix,maintainStatisticsPartitions,readTaskPartitions,readHabitPartitions,readHabitPartition} from './statistics-partitions.ts';
@@ -52,7 +54,7 @@ import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,se
 import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
 import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
 import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
-import {reviewAccumulator} from '../../core/v3/review.ts';
+import {reviewAccumulator,validateReviewQuery} from '../../core/v3/review.ts';
 import {reviewTaskFact} from '../../core/v3/review-fact.ts';
 import {reviewPrefix,reviewReady,reviewProgress,reviewRecord,readReviewTask} from './review-index.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
@@ -124,7 +126,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -443,7 +445,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    await put(t,aggregateState,newAggregateState(nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),'ready'));
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
@@ -849,6 +851,39 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    return done;
   });
  };
+ const maintainReviewReport=async(batch=100)=>{
+  checkedIndexBatch(batch);
+  return write(async t=>maintainReviewPartitions(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
+ };
+ async function reviewReportSummary(period:ReviewRange,previous:ReviewRange,today:string,zone:string,version:Cursor,signal?:AbortSignal){
+  validateReviewQuery(period,previous,today,zone);counter(version,'cursor');signal?.throwIfAborted();
+  return read(async t=>{
+   const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');
+   const ready=await t.get(derivedVersion)===JSON.stringify(version);
+   const p4=ready&&await reviewPartitionsReady(t,version,zone),p0=ready&&(await currentAggregateState(t,version,zone))?.phase==='ready',p2=ready&&(await currentAggregateState(t,version,zone,partitionState))?.phase==='ready',p3=ready&&await evidenceReady(t,version,zone);
+   const unavailable={status:'not-ready' as const},legacy={status:'full-path-required' as const};
+   const metrics=p0&&p2&&p4?await reviewSection(t,async tx=>({current:await readReviewMetrics(tx,period,signal),previous:await readReviewMetrics(tx,previous,signal)})):unavailable;
+   const habits=p2?await reviewSection(t,tx=>readReviewHabits(tx,period,previous,validateEvidenceRow,signal)):unavailable;
+   const conflicts=p4?await reviewSection(t,tx=>readReviewConflicts(tx,period,previous,signal)):unavailable;
+   const deviation=p3?await reviewSection(t,tx=>readReviewDeviation(tx,version,zone,period,validateEvidenceRow,signal)):unavailable;
+   const longTrend=p0&&p2?await reviewSection(t,tx=>readReviewLongTrend(tx,period.until,signal)):unavailable;
+   signal?.throwIfAborted();
+   return {viewVersion:version,today,zone,period,previous,pendingCount:m.pendingCount,metrics,habits,conflicts,deviation,baseline:legacy,habitAssociation:legacy,listTime:legacy,longTrend};
+  });
+ }
+ async function reviewReportPage(period:ReviewRange,today:string,zone:string,version:Cursor,kind:ReviewDetailKind,limit=50,cursor:ReviewDetailCursor|null=null,signal?:AbortSignal){
+  const prior=shiftDay(period.since,-1);validateReviewQuery(period,{since:prior,until:prior},today,zone);counter(version,'cursor');
+  if(!['completed','focus','planned','outstanding','overdue','action'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid review page query');
+  if(cursor&&(cursor.version!==version||cursor.zone!==zone||cursor.today!==today||canonical(cursor.period)!==canonical(period)||cursor.kind!==kind))throw Error('invalid or stale review cursor');
+  signal?.throwIfAborted();
+  return read(async t=>{
+   if((await meta(t)).viewVersion!==version)throw Error('view-changed');
+   const ready=await t.get(derivedVersion)===JSON.stringify(version)&&(kind==='completed'||kind==='focus'?await evidenceReady(t,version,zone):await reviewPartitionsReady(t,version,zone));
+   const base={viewVersion:version,zone,today,period,kind};if(!ready)return {...base,status:'not-ready' as const};
+   const result=await reviewSection(t,tx=>readReviewDetail(tx,version,zone,today,period,kind,limit,cursor,validateEvidenceRow,signal));
+   signal?.throwIfAborted();return {...base,...result};
+  });
+ }
  const maintainEvidence=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
@@ -1040,7 +1075,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return result;
  };
  const catalogVersion=()=>read(async t=>(await meta(t)).viewVersion);
- const indexMaintenanceStatus=()=>read(async t=>{await meta(t);const flags=[];for(const k of [searchReady,browseReady,planningReady,statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(await t.get(k)==='1');const version=(await meta(t)).viewVersion;flags.push(await listAggregateReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version,localZone(),partitionState))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await evidenceReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));return flags});
+ const indexMaintenanceStatus=()=>read(async t=>{await meta(t);const flags=[];for(const k of [searchReady,browseReady,planningReady,statisticsReady,reviewReady,taskFocusReady,sessionReady])flags.push(await t.get(k)==='1');const version=(await meta(t)).viewVersion;flags.push(await listAggregateReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push((await currentAggregateState(t,version,localZone(),partitionState))?.phase==='ready'&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await evidenceReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));flags.push(await reviewPartitionsReady(t,version)&&await t.get(derivedVersion)===JSON.stringify(version));return flags});
  const listCatalog=(kind:'list'|'folder'|'tag'|'section'|'habit'|'focus'|'series'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',limit=100,afterId?:EntityId)=>read(t=>{
   if(!['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(kind))throw Error('invalid catalog kind');
   return queryIndex(t,'view-kind:'+kind+':',limit,afterId);
@@ -2726,5 +2761,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

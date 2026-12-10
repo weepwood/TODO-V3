@@ -6,8 +6,8 @@ import {createV3Repository} from '../../src/services/v3/repository.ts';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001';
 const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z';
 for(const count of [10000,50000,100000])test('V3 SQLite '+count+' task bootstrap, paged query and bounded edit',async()=>{
- const store=sqliteFixture();const metrics={get:0,put:0,scan:0,remove:0,aggregateGet:0,aggregatePut:0,aggregateBucketWrites:0,listAggregateGet:0,listAggregatePut:0,listAggregateBucketWrites:0,evidenceGet:0,evidencePut:0,evidenceBucketWrites:0};
- const instrument={transact:(scope,mode,fn)=>store.transact(scope,mode,tx=>fn(Object.fromEntries(Object.entries(tx).map(([k,f])=>[k,(...args)=>{metrics[k]++;if(args[0]==='view-p3-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'evidenceGet':'evidencePut']++;if(args[0].startsWith('view-p3-aggregate:')&&(k==='put'||k==='remove'))metrics.evidenceBucketWrites++;if(args[0]==='view-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'aggregateGet':'aggregatePut']++;if(args[0]==='view-list-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'listAggregateGet':'listAggregatePut']++;if(args[0].startsWith('view-list-aggregate:')&&(k==='put'||k==='remove'))metrics.listAggregateBucketWrites++;if(args[0].startsWith('view-aggregate:')&&(k==='put'||k==='remove'))metrics.aggregateBucketWrites++;return f(...args)}]))))};
+ const store=sqliteFixture();const metrics={get:0,put:0,scan:0,remove:0,aggregateGet:0,aggregatePut:0,aggregateBucketWrites:0,listAggregateGet:0,listAggregatePut:0,listAggregateBucketWrites:0,evidenceGet:0,evidencePut:0,evidenceBucketWrites:0,reviewGet:0,reviewPut:0,reviewBucketWrites:0};
+ const instrument={transact:(scope,mode,fn)=>store.transact(scope,mode,tx=>fn(Object.fromEntries(Object.entries(tx).map(([k,f])=>[k,(...args)=>{metrics[k]++;if(args[0]==='view-p4-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'reviewGet':'reviewPut']++;if(args[0].startsWith('view-p4-aggregate:')&&(k==='put'||k==='remove'))metrics.reviewBucketWrites++;if(args[0]==='view-p3-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'evidenceGet':'evidencePut']++;if(args[0].startsWith('view-p3-aggregate:')&&(k==='put'||k==='remove'))metrics.evidenceBucketWrites++;if(args[0]==='view-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'aggregateGet':'aggregatePut']++;if(args[0]==='view-list-aggregate-state'&&(k==='get'||k==='put'))metrics[k==='get'?'listAggregateGet':'listAggregatePut']++;if(args[0].startsWith('view-list-aggregate:')&&(k==='put'||k==='remove'))metrics.listAggregateBucketWrites++;if(args[0].startsWith('view-aggregate:')&&(k==='put'||k==='remove'))metrics.aggregateBucketWrites++;return f(...args)}]))))};
  try{
   const repo=createV3Repository(instrument,{workspaceId:w,deviceId:d,generation:'1'});
   const rows=[{kind:'list',id:id(0),workspaceId:w,revision:'1',name:'Inbox',folderId:null}];
@@ -18,7 +18,7 @@ for(const count of [10000,50000,100000])test('V3 SQLite '+count+' task bootstrap
   const delta=Object.fromEntries(Object.keys(metrics).map(k=>[k,metrics[k]-start[k]]));
   // Keep the original operation ceiling for non-aggregate work, and independently
   // require exactly one compatibility stamp read/write and no bucket changes.
-  assert.equal(delta.scan,0);assert.equal(delta.aggregateGet,1);assert.equal(delta.aggregatePut,1);assert.equal(delta.aggregateBucketWrites,0);assert.equal(delta.listAggregateGet,1);assert.equal(delta.listAggregatePut,0);assert.equal(delta.listAggregateBucketWrites,0);assert.equal(delta.evidenceGet,1);assert.equal(delta.evidencePut,0);assert.equal(delta.evidenceBucketWrites,0);assert.ok(delta.get-delta.aggregateGet-delta.listAggregateGet-delta.evidenceGet<=10&&delta.put-delta.aggregatePut-delta.listAggregatePut<=10,JSON.stringify(delta));
+  assert.equal(delta.scan,0);assert.equal(delta.aggregateGet,1);assert.equal(delta.aggregatePut,1);assert.equal(delta.aggregateBucketWrites,0);assert.equal(delta.listAggregateGet,1);assert.equal(delta.listAggregatePut,0);assert.equal(delta.listAggregateBucketWrites,0);assert.equal(delta.evidenceGet,1);assert.equal(delta.evidencePut,0);assert.equal(delta.evidenceBucketWrites,0);assert.equal(delta.reviewGet,1);assert.equal(delta.reviewPut,0);assert.equal(delta.reviewBucketWrites,0);assert.ok(delta.get-delta.aggregateGet-delta.listAggregateGet-delta.evidenceGet-delta.reviewGet<=10&&delta.put-delta.aggregatePut-delta.listAggregatePut<=10,JSON.stringify(delta));
   t=performance.now();const page=await repo.listTasks(id(0),100,id(count-100));const pageMs=performance.now()-t;
   assert.equal(page.length,100);assert.equal(page.at(-1).title,'Edited');assert.equal((await repo.find(id(count))).title,'Edited');
   console.log('V3_SCALE '+JSON.stringify({count,bootstrapMs:+bootstrapMs.toFixed(2),editMs:+editMs.toFixed(2),pageMs:+pageMs.toFixed(2),recordOperations:delta}));
@@ -239,5 +239,69 @@ test('R5.8 P3 scale bounded drill, sparse/dense evidence and migration',async()=
   const after=await repo.durationEvidence(today,zone,version,30,undefined,lists[2].id),expected=durationSamples({tasks,sessions},today,lists[2].id);assert.equal(expected.length,1);assert.deepEqual(after.diagnostics,durationDiagnostics(expected));assert.deepEqual(after.forecast,durationForecast(expected,30));
   const targetDate=shiftDay(today,-1-denseCount%120),afterDrill=await repo.activityDrillPage(today,targetDate,zone,version,'focus',50,null,undefined,lists[2].id);assert.equal(afterDrill.total,1);assert.equal(afterDrill.rows[0].taskId,target.id);
   console.log('V3_P3_SCALE '+JSON.stringify({count,denseCount,sparseCount,historyCount,bootstrapMs,backfillMs,maintenanceCalls:calls+1,drill,forecast,move,migration,assertions:'passed'}));
+ }finally{store.destroy()}
+});
+
+// R5.8 P4: real 100k-task projection, sparse report and dense interval shape.
+test('R5.8 P4 scale review summary, conflicts, action and detail pages',async()=>{
+ const store=sqliteFixture(),scope={workspaceId:w,deviceId:d,generation:'1'},zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-06',period={since:'2026-12-05',until:today},previous={since:'2026-12-03',until:'2026-12-04'};
+ const {canonical,validateRow}=await import('../../src/core/v3/contracts.ts');
+ const {reviewAccumulator,reviewAction}=await import('../../src/core/v3/review.ts');
+ const {readReviewMetrics,readReviewConflicts,reviewSection}=await import('../../src/services/v3/review-partitions.ts');
+ const {reviewTaskFact}=await import('../../src/core/v3/review-fact.ts');
+ const {statisticsFocus}=await import('../../src/core/v3/statistics.ts');
+ const {dayProjector}=await import('../../src/core/v3/planning.ts');
+ const count=100000,doneCount=1000,busyCount=3500,plannedCount=30000,stamp=(date,time)=>new Date(date+'T'+time).toISOString(),date='2026-12-05';
+ const list={kind:'list',id:id(0),workspaceId:w,revision:'1',name:'Inbox',folderId:null},rows=[list],tasks=[],focus=[];
+ const oracle=reviewAccumulator(period,previous,today,zone);oracle.list(list);
+ for(let i=0;i<count;i++){
+  const done=i<doneCount,planned=i<plannedCount,start=i>=doneCount&&i<doneCount+busyCount?{kind:'floating',dateTime:date+'T10:00'}:planned?{kind:'date',date:i%5===0?'2026-12-04':date}:null,completedAt=done?stamp(date,'20:00'):null;
+  const row={kind:'task',id:id(i+1),workspaceId:w,listId:list.id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start,deadline:done?{kind:'date',date:i%2?date:'2026-12-04'}:null,durationMinutes:30,points:done?i%3-1:0,occurrence:null,title:'Task '+i,notes:'',priority:0,status:done?'completed':'pending',createdAt:'2024-01-01T00:00:00.000Z',updatedAt:completedAt??at,completedAt,deletedAt:null};
+  rows.push(row);tasks.push(row);
+  // Independent formulas below cover large workspace; original accumulator
+  // also runs on the complete relevant subset, omitting only undated pending rows.
+  if(planned){oracle.task(reviewTaskFact(row));oracle.action(row)}
+  if(done){
+   const f={kind:'focus',id:id(200000+i),workspaceId:w,revision:'1',taskId:row.id,ownerDeviceId:d,startedAt:stamp(date,'08:00'),endedAt:stamp(date,'08:20'),status:'finished'};
+   rows.push(f);focus.push(f);oracle.focusFact(statisticsFocus(f));
+  }
+ }
+ let gets=0,hits=0,scanCalls=0,scanRows=0,bytes=0,charged=0,entities=0;
+ const reset=()=>{gets=hits=scanCalls=scanRows=bytes=charged=entities=0};
+ const measure=start=>({ms:+(performance.now()-start).toFixed(3),pointReads:gets,pointHits:hits,scanCalls,scanRows,logicalBytes:bytes,conservativeBytes:charged,entityReads:entities});
+ const instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async get(k){gets++;if(k.startsWith('view:'))entities++;const v=await t.get(k);charged+=(k.length+(v?.length??0))*4;if(v!==undefined){hits++;bytes+=Buffer.byteLength(k)+Buffer.byteLength(v)}return v},async scan(...a){scanCalls++;const rs=await t.scan(...a);scanRows+=rs.length;for(const [k,v] of rs){bytes+=Buffer.byteLength(k)+Buffer.byteLength(v);charged+=(k.length+v.length)*4}return rs}}))};
+ const safe=m=>assert.ok(m.pointReads+m.scanRows<100000&&m.conservativeBytes<24*1024*1024,JSON.stringify(m));
+ const pick=(o,keys)=>Object.fromEntries(keys.map(k=>[k,o[k]]));
+ try{
+  const repo=createV3Repository(instrument,scope);let start=performance.now();await repo.bootstrap({workspaceId:w,cursor:'0',rows});rows.length=0;const bootstrapMs=+(performance.now()-start).toFixed(3);
+  const maintenance={};for(const name of ['maintainStatisticsAggregate','maintainPartitions','maintainEvidence','maintainReviewReport']){start=performance.now();let calls=1;while(!await repo[name](200)){if(++calls>50000)assert.fail(name+' did not finish')}maintenance[name]={ms:+(performance.now()-start).toFixed(3),calls}}
+  let version=await repo.catalogVersion();const expected=oracle.result(version);
+  reset();start=performance.now();const result=await repo.reviewReportSummary(period,previous,today,zone,version),summary=measure(start);
+  for(const name of ['metrics','habits','conflicts','deviation','longTrend'])assert.equal(result[name].status,'exact',name);
+  safe(summary);
+  const current=result.metrics.value.current,r=expected.r,v=expected.visual;
+  assert.deepEqual(pick(current,['completed','plannedMinutes','focusMinutes','points']),pick(v.metrics,['completed','plannedMinutes','focusMinutes','points']));
+  assert.equal(current.outstanding,r.outstanding.length);assert.equal(current.overdue,r.overdue.length);assert.deepEqual(pick(current,['deadlineTotal','deadlineMet']),pick(v.insights,['deadlineTotal','deadlineMet']));assert.deepEqual(current.efficiency,pick(v.insights,['planned','plannedDone','dated','onTime','completionRate','onTimeRate']));assert.deepEqual(current.trend,v.trend);
+  assert.deepEqual(result.deviation.value,pick(v.insights,['matched','estimated','actual','bias','medianError']));assert.equal(result.conflicts.value.conflictCount,busyCount);assert.equal(result.conflicts.value.conflictCount,r.conflictCount);assert.deepEqual(result.longTrend.value.months,v.months);
+  const namespace=canonical([w,d,'1']);
+  reset();start=performance.now();const metrics=await instrument.transact(namespace,'readonly',t=>reviewSection(t,tx=>readReviewMetrics(tx,period))),metricsOnly=measure(start);assert.deepEqual(metrics.value,current);safe(metricsOnly);assert.equal(metricsOnly.scanRows,0);
+  reset();start=performance.now();const conflict=await instrument.transact(namespace,'readonly',t=>reviewSection(t,tx=>readReviewConflicts(tx,period,previous))),conflicts=measure(start);assert.deepEqual(conflict.value,result.conflicts.value);safe(conflicts);
+  const day=dayProjector(zone),order=(a,b)=>day(a.start).localeCompare(day(b.start))||a.id.localeCompare(b.id),planned=tasks.filter(t=>t.start&&day(t.start)>=period.since&&day(t.start)<=period.until).sort(order),pending=planned.filter(t=>t.status==='pending'),overdue=tasks.filter(t=>t.status==='pending'&&t.start&&day(t.start)<period.since).sort(order),actions=[...tasks.filter(t=>t.status==='pending'&&t.start&&day(t.start)<=period.until)].sort(order).map(t=>reviewAction(t,today,zone)).filter(Boolean);
+  const pages={};
+  for(const [kind,wanted,p] of [['planned',planned,period],['outstanding',pending,period],['overdue',overdue,period],['action',actions,period],['completed',tasks.slice(0,doneCount),{since:date,until:date}],['focus',focus,{since:date,until:date}]]){
+   let cursor=null;for(let i=0;i<2;i++){
+    reset();start=performance.now();const page=await repo.reviewReportPage(p,today,zone,version,kind,50,cursor),m=measure(start);
+    assert.equal(page.status,'exact');assert.deepEqual(page.value.rows.map(r=>r.id),wanted.slice(i*50,(i+1)*50).map(r=>r.id));if(kind==='action')assert.deepEqual(page.value.rows,wanted.slice(i*50,(i+1)*50));assert.ok(page.value.next);assert.ok(m.scanRows<=51&&m.entityReads<=100);safe(m);pages[kind+(i+1)]=m;cursor=page.value.next;
+   }
+  }
+  // Real authoritative updates, 3500 * 31 intervals > unchanged interval cap.
+  start=performance.now();let seq=0;for(let i=doneCount;i<doneCount+busyCount;i+=100){
+   const changes=tasks.slice(i,Math.min(i+100,doneCount+busyCount)).map(t=>({...t,revision:'2',plan:{minutes:30,locked:false,segments:Array.from({length:30},(_,j)=>({id:id(400000+Number(t.id.slice(-12))*30+j),dateTime:date+'T10:00',minutes:30}))}}));
+   await repo.receiveCommit({workspaceId:w,from:String(seq),to:String(++seq),changes});
+  }
+  const denseWriteMs=+(performance.now()-start).toFixed(3);version=await repo.catalogVersion();
+  reset();start=performance.now();const dense=await repo.reviewReportSummary(period,previous,today,zone,version),denseSummary=measure(start);assert.deepEqual(dense.conflicts,{status:'budget'});assert.deepEqual(dense.metrics,result.metrics);assert.deepEqual(dense.deviation,result.deviation);assert.deepEqual(dense.habits,result.habits);
+  reset();start=performance.now();const denseOnly=await instrument.transact(namespace,'readonly',t=>reviewSection(t,tx=>readReviewConflicts(tx,period,previous))),denseConflicts=measure(start);assert.deepEqual(denseOnly,{status:'budget'});
+  console.log('V3_P4_SCALE '+JSON.stringify({count,doneCount,busyCount,plannedCount,focusCount:focus.length,bootstrapMs,maintenance,summary,metricsOnly,conflicts,pages,denseWriteMs,denseSummary,denseConflicts,assertions:'passed'}));
  }finally{store.destroy()}
 });

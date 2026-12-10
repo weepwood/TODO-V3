@@ -98,15 +98,19 @@ export async function addAggregateBatch(t:RecordTransaction,rows:readonly Entity
  const d:Delta=new Map();for(const row of rows)contribution(d,row,zone,1);await apply(t,d);
 }
 export type StatisticsOverview={viewVersion:Cursor;today:string;zone:string;active:number;pending:number;balance:number;days:{date:string;completed:number;focusCount:number;focusMs:number}[]};
+export async function readActivityDays(t:RecordTransaction,since:string,until:string,prefix=aggregatePrefix){
+ const months=new Map<string,number[]>(),days:StatisticsOverview['days']=[];
+ for(let date=since;date<=until;date=shiftDay(date,1)){
+  const k=monthKey(date,prefix);
+  let v=months.get(k);if(!v){v=aggregateVector(await t.get(k),93);months.set(k,v)}
+  const j=(Number(date.slice(8))-1)*3,[completed,focusCount,focusMs]=v.slice(j,j+3) as Day;
+  days.push({date,completed,focusCount,focusMs});if(date===until)break;
+ }
+ return days;
+}
 export async function readStatisticsOverview(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,prefix=aggregatePrefix):Promise<StatisticsOverview>{
  const [active,pending]=aggregateVector(await t.get(prefix+'totals'),2) as Totals;
  if(pending>active)throw Error('invalid statistics aggregate totals');
- const months=new Map<string,number[]>(),days:StatisticsOverview['days']=[];
- for(let i=363;i>=0;i--){
-  const date=shiftDay(today,-i),k=monthKey(date,prefix);
-  let v=months.get(k);if(!v){v=aggregateVector(await t.get(k),93);months.set(k,v)}
-  const j=(Number(date.slice(8))-1)*3,[completed,focusCount,focusMs]=v.slice(j,j+3) as Day;
-  days.push({date,completed,focusCount,focusMs});
- }
+ const days=await readActivityDays(t,shiftDay(today,-363),today,prefix);
  return {viewVersion:version,today,zone,active,pending,balance,days};
 }

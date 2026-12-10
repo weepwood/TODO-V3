@@ -14,7 +14,7 @@ export type ReviewRange={since:string;until:string};
 type ReviewTaskFact={id:TaskRow['id'];title:string;listId:TaskRow['listId'];status:'pending'|'completed';deletedAt:null;completedAt:string|null;date:string;duration:number;points:number};
 type FocusFact=StatisticsFocus;
 type HabitFact={id:HabitRow['id'];name:string;days:string[];target:number;sampleDays?:string[]};
-type BusyRange={id:string;start:number;end:number};
+export type BusyRange={id:string;start:number;end:number};
 type ScheduleCommand=Extract<TransactionMember,{type:'task.schedule'}>;
 const MAX_FACTS=100000,MAX_BYTES=24*1024*1024;
 function validRange(r:ReviewRange){
@@ -22,26 +22,36 @@ function validRange(r:ReviewRange){
 }
 // A floating time must resolve uniquely. Never choose one of two DST folds.
 // Absolute / zoned values retain their exact instant.
-function timedInstant(v:TemporalValue|null):number|null{
+export function timedInstant(v:TemporalValue|null):number|null{
  if(!v||v.kind==='date')return null;
  return v.kind==='floating'?uniqueWallInstant(v.dateTime.slice(0,10),v.dateTime.slice(11)):Date.parse(v.timestamp);
 }
-function conflictsOf(ranges:BusyRange[]){
+export function conflictsOf(ranges:BusyRange[]){
  const conflicts=new Set<string>();
  ranges.sort((a,b)=>a.start-b.start||a.end-b.end);
  let active:BusyRange|undefined;
  for(const r of ranges){if(active&&r.start<active.end){conflicts.add(r.id);conflicts.add(active.id)}if(!active||r.end>active.end)active=r}
  return conflicts;
 }
-export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string){
+export function validateReviewQuery(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string){
  validRange(period);validRange(previous);
  if(!civilDay(today)||period.until>today||previous.until>=period.since||timeZone!==Intl.DateTimeFormat().resolvedOptions().timeZone)throw Error('invalid local review query');
+}
+export function reviewActionCandidate(row:ReviewSummaryTask,today:string,zone:string){
+ return row.status==='pending'&&!row.plan?.locked&&!row.plan?.segments.length&&row.start!==null&&(row.start.kind==='date'||row.start.kind==='floating')&&(dayProjector(zone)(row.start)??'')<=today&&civilDay(shiftDay(today,1));
+}
+export function reviewAction(row:TaskRow,today:string,zone:string):ScheduleCommand|null{
+ if(!reviewActionCandidate({...row,plan:row.plan??null},today,zone)||row.occurrence||executionHeld(row,today)||!row.start||(row.start.kind!=='date'&&row.start.kind!=='floating'))return null;
+ const tomorrow=shiftDay(today,1),start=row.start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+row.start.dateTime.slice(10)};
+ return start.kind==='date'||timedInstant(start)!==null?{type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes}:null;
+}
+export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string){
+ validateReviewQuery(period,previous,today,timeZone);
  const day=dayProjector(timeZone),tasks:ReviewTaskFact[]=[],sessions:FocusFact[]=[],habits=new Map<string,HabitFact>(),lists:{id:string;name:string}[]=[],ranges:BusyRange[]=[],commands:ScheduleCommand[]=[];
  const deadlines=new Map<string,boolean>(),habitRows=new Map<string,HabitRow>(),firstObserved=new Map<string,string>();
  let count=0,bytes=0,unresolved=0;
  const take=(cost=0)=>{count++;bytes+=cost;if(count>MAX_FACTS||bytes>MAX_BYTES)throw Error('回顾数据超出本机安全查询上限，请缩小工作空间规模；未生成不完整报告')};
- const tomorrow=shiftDay(today,1);
- const needsAction=(row:ReviewSummaryTask)=>row.status==='pending'&&!row.plan?.locked&&!row.plan?.segments.length&&row.start!==null&&(row.start.kind==='date'||row.start.kind==='floating')&&(day(row.start)??'')<=today&&civilDay(tomorrow);
+ const needsAction=(row:ReviewSummaryTask)=>reviewActionCandidate(row,today,timeZone);
  return {
   needsAction,
   task(row:ReviewSummaryTask){
@@ -62,12 +72,7 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
     else{const deadline=timedInstant(row.deadline);if(deadline===null)unresolved++;else deadlines.set(row.id,Date.parse(row.completedAt)<=deadline)}
    }
   },
-  action(row:TaskRow){
-   if(needsAction({...row,plan:row.plan??null})&&!row.occurrence&&!executionHeld(row,today)&&row.start&&(row.start.kind==='date'||row.start.kind==='floating')){
-    const start=row.start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+row.start.dateTime.slice(10)};
-    if(start.kind==='date'||timedInstant(start)!==null)commands.push({type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes});
-   }
-  },
+  action(row:TaskRow){const command=reviewAction(row,today,timeZone);if(command)commands.push(command)},
   focusFact(fact:StatisticsFocus){take(150);sessions.push(fact)},
   list(row:ListRow){take(row.name.length*4+80);lists.push({id:row.id,name:row.name})},
   habit(row:HabitRow){take(row.name.length*4+80);habits.set(row.id,{id:row.id,name:row.name,days:[],target:row.target});if(habitRows.size<30){take(JSON.stringify([row.rhythm??null,row.lifecycle??null]).length*4);habitRows.set(row.id,row)}},

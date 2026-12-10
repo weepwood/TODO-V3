@@ -56,6 +56,20 @@ if(loopback&&!hosted&&new URLSearchParams(location.search).has('r58-p3')){
  }
 }
 
+// P4 isolated browser fixture, including a deterministic cross-day overlap.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('r58-p4')){
+ const done=new Date(now);done.setHours(12,0,0,0);
+ const start=new Date(done);start.setHours(9,0,0,0);
+ for(let i=1;i<=65;i++){
+  const taskId=id(4000+i);
+  recoveryFixture.push({...tasks[0],id:taskId,title:'P4 完成 '+String(i).padStart(3,'0'),tagIds:[],start:null,deadline:null,status:'completed',points:0,completedAt:done.toISOString(),updatedAt:done.toISOString(),sortKey:(0x4000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')});
+  recoveryFixture.push({kind:'focus',id:id(5000+i),workspaceId:w,revision,taskId,ownerDeviceId:d,startedAt:start.toISOString(),endedAt:new Date(start.getTime()+1200000).toISOString(),status:'finished'});
+  recoveryFixture.push({...tasks[0],id:id(6000+i),title:'P4 待办 '+String(i).padStart(3,'0'),tagIds:[],start:{kind:'date',date:localDay()},deadline:null,sortKey:(0x5000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')});
+ }
+ recoveryFixture.push({...tasks[0],id:id(7001),title:'P4 跨日冲突',tagIds:[],start:{kind:'floating',dateTime:localDay()+'T00:05'},durationMinutes:30,deadline:null});
+ recoveryFixture.push({kind:'calendar',id:id(7002),workspaceId:w,revision,title:'P4 跨日时间块',start:{kind:'floating',dateTime:localDay(-1)+'T23:50'},end:{kind:'floating',dateTime:localDay()+'T00:20'},archived:false});
+}
+
 if(loopback&&!hosted&&new URLSearchParams(location.search).has('r3-recovery')){
  const active=new URLSearchParams(location.search).get('r3-recovery')==='running',sessionId=id(480),startedAt=new Date(now.getTime()-120000).toISOString();
  recoveryFixture.push({kind:'focus',id:sessionId,workspaceId:w,revision,taskId:tasks[7].id,ownerDeviceId:d,startedAt,endedAt:active?null:now.toISOString(),status:active?'running':'finished',targetMinutes:10,cycle:{focusMinutes:10,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},queuePlan:{sessionId,members:[{taskId:tasks[7].id,revision,minutes:10},{taskId:tasks[8].id,revision,minutes:10}]}});

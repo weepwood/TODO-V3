@@ -11,7 +11,7 @@ import {readStatisticsFocus,statisticsPrefix} from './statistics-index.ts';
 export const evidenceState='view-p3-aggregate-state',evidencePrefix='view-p3-aggregate:';
 const drillPrefix=(kind:'task'|'focus',scope:EntityId|null,day:string)=>evidencePrefix+'drill:'+kind+':'+(scope??'all')+':'+day+':';
 const ownerMarker=(id:EntityId)=>evidencePrefix+'seen:'+id;
-const ownerPrefix=(id:EntityId)=>evidencePrefix+'owner:'+id+':';
+export const ownerPrefix=(id:EntityId)=>evidencePrefix+'owner:'+id+':';
 const queuePrefix=evidencePrefix+'queue:';
 const sampleOwner=(id:EntityId)=>evidencePrefix+'sample-owner:'+id;
 const samplePrefix=(scope:EntityId|null,day:string)=>evidencePrefix+'sample:'+(scope??'all')+':'+day+':';
@@ -28,7 +28,7 @@ const fresh=():Work=>({after:null,first:null,end:null,actual:0,overlap:false});
 const queue=(t:RecordTransaction,id:EntityId)=>put(t,queuePrefix+id,fresh());
 function taskSignature(r:EntityRow|undefined){return r?.kind==='task'?canonical([r.status,r.listId,r.sortKey,r.completedAt,r.durationMinutes]):''}
 function focusFact(r:EntityRow|undefined){return r?.kind==='focus'?statisticsFocus(r):null}
-function parseOwned(k:string,raw:string,id:EntityId):Owned{
+export function parseOwned(k:string,raw:string,id:EntityId):Owned{
  const v=JSON.parse(raw) as Owned;
  const f=readStatisticsFocus(statisticsPrefix+'focus:'+v.fact.id,JSON.stringify(v.fact));
  if(f.taskId!==id||ownedKey(f)!==k)throw Error('invalid P3 focus owner');

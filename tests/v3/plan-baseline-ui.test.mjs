@@ -25,6 +25,7 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
      await side.getByRole('button',{name:'统计',exact:true}).click();
      const stats=p.getByRole('region',{name:'统计',exact:true});
      await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
+     await p.getByRole('region',{name:'任务回顾',exact:true}).getByRole('button',{name:'读取完整报告',exact:true}).click();
      await p.getByRole('region',{name:'任务回顾',exact:true}).locator('.review-metrics').waitFor();
     };
     await p.goto(url);await open();
@@ -46,10 +47,12 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
     const g=await p.evaluate(()=>{const c=document.querySelector('.task-content');return {width:innerWidth,doc:document.documentElement.scrollWidth,client:c.clientWidth,scroll:c.scrollWidth}});
     assert.ok(g.doc<=g.width+1&&g.scroll<=g.client+1,JSON.stringify(g));
     await review.getByRole('button',{name:'上一周期',exact:true}).click();
+    await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
     await panel.locator('summary').waitFor();if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
     await panel.getByText('不能补录过去日期的计划基线',{exact:true}).waitFor();
     assert.equal(await freeze.count(),0);
     await review.getByRole('button',{name:'今天',exact:true}).click();
+    await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
     await panel.locator('summary').filter({hasText:'已冻结'}).waitFor();if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
     await original.getByText(/原估计 30 分钟/).waitFor();
     // Reload from the same isolated database, not from fixture data.
@@ -67,6 +70,7 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
     assert.ok(exported.cursor!==undefined&&exported.viewVersion!==undefined);
     for(const mode of ['每周','每月']){
      await review.getByRole('button',{name:mode,exact:true}).click();
+    await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
      const period=review.locator('details').filter({has:p.locator('summary').filter({hasText:'历史计划基线汇总'})});
      await period.locator('summary').filter({hasText:/1\/\d+ 天/}).waitFor();
      if(!await period.evaluate(el=>el.open))await period.locator('summary').click();
