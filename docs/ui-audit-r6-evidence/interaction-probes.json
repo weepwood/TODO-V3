@@ -1,0 +1,558 @@
+[
+  {
+    "name": "completion-hit-390",
+    "w": 44,
+    "h": 44,
+    "cx": 96,
+    "cy": 386.6875,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "completion-coordinate-390",
+    "offset": 20,
+    "completed": true
+  },
+  {
+    "name": "completion-center-390",
+    "completed": true
+  },
+  {
+    "name": "summary-hit-390",
+    "w": 338,
+    "h": 20,
+    "cx": 195,
+    "cy": 274.6875,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "summary-coordinate-390",
+    "offset": 18,
+    "before": false,
+    "after": true
+  },
+  {
+    "name": "list-title-390",
+    "rows": [
+      {
+        "title": "检查 V3 索引性能1/3 子任务",
+        "w": 0,
+        "scroll": 19,
+        "child": 102.140625
+      },
+      {
+        "title": "验证日历时间范围查询",
+        "w": 25.71875,
+        "scroll": 26,
+        "child": 130
+      },
+      {
+        "title": "整理统计模块测试结果",
+        "w": 18.515625,
+        "scroll": 19,
+        "child": 130
+      },
+      {
+        "title": "准备项目发布清单",
+        "w": 19.25,
+        "scroll": 19,
+        "child": 104
+      },
+      {
+        "title": "完成数据层回归测试",
+        "w": 153,
+        "scroll": 153,
+        "child": 117
+      }
+    ]
+  },
+  {
+    "name": "keyboard-390",
+    "tag": "BUTTON",
+    "text": "检查 V3 索引性能1/3 子任务",
+    "cls": "task-body",
+    "visible": true,
+    "outline": "2px solid rgb(70, 103, 194)",
+    "shadow": "none"
+  },
+  {
+    "name": "calendar-hit-390",
+    "w": 48.578125,
+    "h": 19.390625,
+    "cx": 194.9921875,
+    "cy": 477.2109375,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "calendar-coordinate-390",
+    "detail": true
+  },
+  {
+    "name": "board-empty-390",
+    "text": "暂无任务"
+  },
+  {
+    "name": "loading-390",
+    "inert": true,
+    "text": "统计\n统计口径\n清单 \n所有清单\n\n正在更新统计 · 显示上次结果（所有清单）\n\n区间\n近 14 天\n任务回顾\n目标管理\n任务概览\n活动分析\n任务积分\n任务概览\n区间完成\n4\n待处理\n10\n区间专注分钟\n200\n区间习惯达标（全部）\n4\n完成效率\n当前计划完成率\n44.4%\n\n4 / 9 项当前计划\n\n按计划日期完成率\n25%\n\n1 / 4 项有日期的已完成任务\n\n跟随当前统计区间与清单；计划日期为当前记录，不是历史原始计划。计划日期不等于截止期限。\n\n近 14 天完成趋势\n11-28\n11-29\n11-30\n12-01\n12-02\n12-03\n12-04\n12-05\n12-06\n12-07\n12-08\n12-09\n12-10\n4\n12-11\n时长预测与回测\n清单完成分布 · 近 14 天\n收集箱\n1 项\n工作项目\n1 项\n个人学习\n1 项\n生活安排\n1 项\n清单专注投入 · 近 14 天"
+  },
+  {
+    "name": "error-390",
+    "text": "Error: synthetic stats read failure · 可选择单独清单缩小读取范围 · 保留上次统计（所有清单），暂不可操作重新读取"
+  },
+  {
+    "name": "retry-390",
+    "inert": false
+  },
+  {
+    "name": "completion-hit-1440",
+    "w": 16,
+    "h": 16,
+    "cx": 341,
+    "cy": 314.4375,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          false,
+          true,
+          false,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          false,
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          false,
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "completion-coordinate-1440",
+    "offset": 12,
+    "completed": false
+  },
+  {
+    "name": "completion-center-1440",
+    "completed": true
+  },
+  {
+    "name": "summary-hit-1440",
+    "w": 706,
+    "h": 20,
+    "cx": 685,
+    "cy": 217.4375,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "summary-coordinate-1440",
+    "offset": 18,
+    "before": false,
+    "after": false
+  },
+  {
+    "name": "list-title-1440",
+    "rows": [
+      {
+        "title": "检查 V3 索引性能1/3 子任务",
+        "w": 442.46875,
+        "scroll": 442,
+        "child": 102.140625
+      },
+      {
+        "title": "验证日历时间范围查询",
+        "w": 522.71875,
+        "scroll": 523,
+        "child": 130
+      },
+      {
+        "title": "整理统计模块测试结果",
+        "w": 515.515625,
+        "scroll": 516,
+        "child": 130
+      },
+      {
+        "title": "准备项目发布清单",
+        "w": 516.25,
+        "scroll": 516,
+        "child": 104
+      },
+      {
+        "title": "完成数据层回归测试",
+        "w": 601,
+        "scroll": 601,
+        "child": 117
+      }
+    ]
+  },
+  {
+    "name": "keyboard-1440",
+    "tag": "BUTTON",
+    "text": "检查 V3 索引性能1/3 子任务",
+    "cls": "task-body",
+    "visible": true,
+    "outline": "2px solid rgb(70, 103, 194)",
+    "shadow": "none"
+  },
+  {
+    "name": "hover-1440",
+    "before": {
+      "x": 320,
+      "y": 234.4375,
+      "width": 730,
+      "height": 49.59375
+    },
+    "after": {
+      "x": 320,
+      "y": 234.4375,
+      "width": 730,
+      "height": 49.59375
+    },
+    "handle": {
+      "w": 21,
+      "h": 49.59375,
+      "cx": 309.5,
+      "cy": 259.234375,
+      "points": [
+        {
+          "d": 0,
+          "hit": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "d": 8,
+          "hit": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "d": 12,
+          "hit": [
+            false,
+            false,
+            true,
+            true
+          ]
+        },
+        {
+          "d": 20,
+          "hit": [
+            false,
+            false,
+            true,
+            true
+          ]
+        },
+        {
+          "d": 24,
+          "hit": [
+            false,
+            false,
+            true,
+            true
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "drag-keyboard",
+    "dragging": "true"
+  },
+  {
+    "name": "calendar-hit-1440",
+    "w": 99.140625,
+    "h": 20.796875,
+    "cx": 685.0078125,
+    "cy": 414.5078125,
+    "points": [
+      {
+        "d": 0,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 8,
+        "hit": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "d": 12,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 20,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      },
+      {
+        "d": 24,
+        "hit": [
+          true,
+          true,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  {
+    "name": "calendar-coordinate-1440",
+    "detail": true
+  },
+  {
+    "name": "board-empty-1440",
+    "text": "暂无任务"
+  },
+  {
+    "name": "loading-1440",
+    "inert": true,
+    "text": "统计\n统计口径\n清单 \n所有清单\n\n正在更新统计 · 显示上次结果（所有清单）\n\n区间\n近 14 天\n任务回顾\n目标管理\n任务概览\n活动分析\n任务积分\n任务概览\n区间完成\n4\n待处理\n10\n区间专注分钟\n200\n区间习惯达标（全部）\n4\n完成效率\n当前计划完成率\n44.4%\n\n4 / 9 项当前计划\n\n按计划日期完成率\n25%\n\n1 / 4 项有日期的已完成任务\n\n跟随当前统计区间与清单；计划日期为当前记录，不是历史原始计划。计划日期不等于截止期限。\n\n近 14 天完成趋势\n11-28\n11-29\n11-30\n12-01\n12-02\n12-03\n12-04\n12-05\n12-06\n12-07\n12-08\n12-09\n12-10\n4\n12-11\n时长预测与回测\n清单完成分布 · 近 14 天\n收集箱\n1 项\n工作项目\n1 项\n个人学习\n1 项\n生活安排\n1 项\n清单专注投入 · 近 14 天"
+  },
+  {
+    "name": "error-1440",
+    "text": "Error: synthetic stats read failure · 可选择单独清单缩小读取范围 · 保留上次统计（所有清单），暂不可操作重新读取"
+  },
+  {
+    "name": "retry-1440",
+    "inert": false
+  }
+]
