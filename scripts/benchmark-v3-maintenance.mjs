@@ -10,6 +10,7 @@ assert.ok(output,'unique --output required');
 const count=Number(process.argv.find(x=>x.startsWith('--count='))?.slice(8)??100000);
 assert.ok(Number.isSafeInteger(count)&&count>=100&&count<=100000);
 const steady=process.argv.includes('--steady');
+const capacity=process.argv.includes('--capacity');
 const probeMs=Number(process.argv.find(x=>x.startsWith('--probe-ms='))?.slice(11)??2000);
 assert.ok(Number.isSafeInteger(probeMs)&&probeMs>=500&&probeMs<=10000);
 const names=['search','browse','planning','statistics','review','taskFocus','session','P1','P0','P2','P3','P4'];
@@ -44,9 +45,24 @@ window.seed=async count=>{
   for(const k of ['view-search-ready','view-browse-ready','view-plan-ready'])await t.remove(k);
   const m=JSON.parse(await t.get('meta'));m.viewVersion=String(BigInt(m.viewVersion)+1n);await t.put('meta',JSON.stringify(m));
  });
- return {count,owners,history,total,usage:(await navigator.storage.estimate()).usage};
+ return {count,owners,history,total,...await navigator.storage.estimate()};
 };
 let session,start,step=null,n=0,ready=null,heapStart=null,heapPeak=null,heapEnd=null;
+window.capacity=async()=>{
+ const groups={},encoder=new TextEncoder(),scopeBytes=encoder.encode(JSON.stringify(['guest',ns])).length;
+ let after;
+ for(;;){
+  const page=await store.transact(ns,'readonly',t=>t.scan('',1000,after));
+  for(const [key,body] of page){
+   const group=key.startsWith('view-')?key.split(':')[0]:key.split(':')[0];
+   const g=groups[group]??={rows:0,keyBytes:0,bodyBytes:0,scopeBytes:0};
+   g.rows++;g.keyBytes+=encoder.encode(key).length;g.bodyBytes+=encoder.encode(body).length;g.scopeBytes+=scopeBytes;
+  }
+  if(page.length<1000)break;after=page.at(-1)[0];
+ }
+ return {groups,...await navigator.storage.estimate(),persisted:await navigator.storage.persisted()};
+};
+
 const events=[],steps=Array.from({length:12},()=>({calls:0,ms:0,batches:{},durations:[],txMs:0,txRead:0,txWrite:0,queueCalls:0,queueOwners:0,queueMs:0,queueTxMs:0,queueRows:0})),firstReady=Array(12).fill(null);
 const sums={timer16:0,timer40:0,timer250:0,timer350:0,timer1000:0,timer2000:0,timerOther:0,idle:0,active:0,status:0,step:0,leaseMiss:0,errors:0};
 const sample=()=>{const h=performance.memory?.usedJSHeapSize??null;if(h!==null){heapEnd=h;heapPeak=Math.max(heapPeak??0,h)}};
@@ -58,6 +74,7 @@ window.measureEvent=(kind,a,b,c)=>{
  if(kind==='active'){sums.active+=a;if(finalTiming&&finalTiming.activeAtReady===null){finalTiming.active=sums.active;finalTiming.activeAtReady=performance.now()-start;}}
  if(kind==='status')sums.status+=a;
  if(kind==='leaseMiss')sums.leaseMiss++;
+ if(kind==='stepError')events.push({kind,index:a,error:b});
  if(kind==='error'){sums.errors++;events.push({kind,error:String(a)})}
  if(kind==='stepStart'){step=a;phase=null;steps[a].calls++;steps[a].batches[b]=(steps[a].batches[b]??0)+1;}
  if(kind==='queue'){if(phase!=='queue')steps[10].queueCalls++;phase='queue';steps[10].queueOwners++;steps[10].queueRows+=a}
@@ -70,7 +87,7 @@ window.open=async()=>{start=performance.now();heapStart=performance.memory?.used
 window.probe=async()=>{const app=session.app,t=performance.now();let queryMs=null,editMs=null;
  if(ready===null){const rows=await app.listTasks(list.id,20);if(rows.length!==20)throw Error('bad query');queryMs=performance.now()-t;
  if(n++%4===0){const row=await app.find(id(10)),e=performance.now();await app.execute({type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'R59 '+n}},id(800000+n));editMs=performance.now()-e}}
- sample();return {elapsedMs:performance.now()-start,readyMs:ready,firstReady:[...firstReady],sums:{...sums},finalTiming,steps:steps.map(({durations,...s})=>({...s,latency:summary(durations)})),heapStart,heapPeak,heapEnd,queryMs,editMs,events:events.splice(0)};
+ sample();return {elapsedMs:performance.now()-start,readyMs:ready,firstReady:[...firstReady],sums:{...sums},finalTiming,steps:steps.map(({durations,...s})=>({...s,latency:summary(durations)})),heapStart,heapPeak,heapEnd,storage:await navigator.storage.estimate(),queryMs,editMs,events:events.splice(0)};
 };
 window.finish=async()=>{await session.close();const flags=await repo.indexMaintenanceStatus();if(!flags.every(Boolean))throw Error('not all indexes ready');const row=await repo.find(id(10));const evidence=await store.transact(ns,'readonly',t=>t.scan('view-p3-aggregate:queue:',1));if(evidence.length)throw Error('queue not empty');return {flags,edited:row.title,usage:(await navigator.storage.estimate()).usage}};
 window.ready=true;
@@ -88,10 +105,10 @@ const plugin={name:'measurement-only',setup(b){b.onLoad({filter:/(index-maintena
   s=edit(s,'idle=globalThis.requestIdleCallback(deadline=>{','idleAt=performance.now();idle=globalThis.requestIdleCallback(deadline=>{event("idle",performance.now()-idleAt);');
   s=edit(s,'active=(async()=>{','const activeAt=performance.now();active=(async()=>{');
   s=edit(s,'const before=await options.status();','const statusAt=performance.now(),before=await options.status();event("status",performance.now()-statusAt);event("flags",before);');
-  s=edit(s,'try{await options.steps[n](controller.size())}finally{controller.observe(performance.now()-start)}','event("stepStart",n,controller.size());try{await options.steps[n](controller.size())}finally{const elapsed=performance.now()-start;controller.observe(elapsed);event("stepEnd",n,elapsed)}');
+  s=edit(s,'try{await options.steps[n](controller.size())}finally{controller.observe(performance.now()-start)}','event("stepStart",n,controller.size());try{await options.steps[n](controller.size())}catch(e){event("stepError",n,String(e));throw e}finally{const elapsed=performance.now()-start;controller.observe(elapsed);event("stepEnd",n,elapsed)}');
   s=edit(s,'const after=await options.status();','const afterAt=performance.now(),after=await options.status();event("status",performance.now()-afterAt);event("flags",after);');
   s=edit(s,'if(!held)delay=250;','if(!held){event("leaseMiss");delay=250;}');
-  s=edit(s,'}catch{delay=1000}','}catch(e){event("error",e);delay=1000}');
+  s=edit(s,'}catch(e){\n    if(isMaintenanceQuotaError(e)){','}catch(e){event("error",e);\n    if(isMaintenanceQuotaError(e)){');
   s=edit(s,'active=undefined;if(!stopped)','event("active",performance.now()-activeAt);active=undefined;if(!stopped)');
  }else if(path.endsWith('/web-session.ts'))s=edit(s,'openV3IndexedDB(owner)','openV3IndexedDB(owner,globalThis.indexedDB,t=>(globalThis as any).measureEvent?.("tx",t))');
  else {
@@ -112,14 +129,14 @@ try{
   const page=await context.newPage();page.on('pageerror',e=>console.error(e));await context.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:'+server.address().port+'/')?r.continue():r.abort());
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.ready);
   log('start',{count,names,steady,probeMs});
-  const seeded=await page.evaluate(n=>window.seed(n),count);log('seeded',seeded);
+  const seeded=await page.evaluate(n=>window.seed(n),count);log('seeded',seeded);if(capacity)log('capacity-seeded',await page.evaluate(()=>window.capacity()));
   const opened=await page.evaluate(()=>window.open());log('open',opened);assert.equal(opened.visible,'visible');assert.ok(opened.flags.every(x=>!x));
   const probes=[];const deadline=Date.now()+3*3600*1000;
   while(Date.now()<deadline){
    await new Promise(r=>setTimeout(r,probeMs));
    const p=await page.evaluate(()=>window.probe());log('probe',p);probes.push({queryMs:p.queryMs,editMs:p.editMs});
    if(p.sums.errors)throw Error('maintenance error '+JSON.stringify(p.events));
-   if(p.readyMs!==null){const result=await page.evaluate(()=>window.finish());log('complete',{...result,...p,probes});console.log('COMPLETE '+p.readyMs+'ms');break}
+   if(p.readyMs!==null){if(capacity)log('capacity-ready',await page.evaluate(()=>window.capacity()));const result=await page.evaluate(()=>window.finish());log('complete',{...result,...p,probes});console.log('COMPLETE '+p.readyMs+'ms');break}
   }
   assert.ok(Date.now()<deadline,'maintenance timeout');
  }finally{await context.close()}

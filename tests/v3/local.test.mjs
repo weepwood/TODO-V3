@@ -4880,6 +4880,56 @@ test('R5.9 scheduled pacing uses 16ms only for sustained rebuild and preserves f
  assert.equal(pending.size,0);
 });
 
+test('R5.10 quota cooldown grows to cap, survives foreground wake and resets only on full readiness',async()=>{
+ const {scheduleIndexMaintenance}=await import('../../src/services/v3/index-maintenance.ts');
+ let now=1000000,seq=0,ready=false,error='QuotaExceededError',calls=0;
+ const pending=new Map(),notices=[];
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,originalDate=Date.now,originalNow=performance.now;
+ globalThis.setTimeout=(fn,delay)=>{const key=++seq;pending.set(key,{fn,at:now+delay,delay});return key};
+ globalThis.clearTimeout=key=>pending.delete(key);Date.now=()=>now;
+ Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+ const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve()};
+ const timer=()=>{assert.equal(pending.size,1);return pending.entries().next().value};
+ const tick=async(delay)=>{const [key,t]=timer();assert.equal(t.delay,delay);pending.delete(key);now=t.at;t.fn();await flush()};
+ const scheduler=scheduleIndexMaintenance({status:async()=>[ready],steps:[async()=>{calls++;if(error)throw new DOMException('injected',error);return false}],lease:async work=>{await work();return true},changed(){},busy:()=>false,quotaChanged:q=>notices.push({...q})});
+ try{
+  await tick(40);
+  for(const [i,delay] of [10000,20000,40000,80000,160000,300000,300000].entries()){
+   assert.equal(notices.at(-1).failures,Math.min(i+1,6));assert.equal(notices.at(-1).until-now,delay);
+   now+=100;scheduler.wake();assert.equal(timer()[1].delay,delay-100);
+   scheduler.pause();assert.equal(timer()[1].delay,delay-100);
+   assert.equal(calls,i+1);
+   await tick(delay-100);
+  }
+  error=null;await tick(300000);assert.equal(notices.at(-1).failures,6);
+  ready=true;await tick(16);assert.deepEqual(notices.at(-1),{failures:0,until:0});
+  ready=false;error='QuotaExceededError';scheduler.wake();await tick(40);assert.equal(timer()[1].delay,10000);
+  // Complete and then verify unrelated exceptions retain the prior 1s policy.
+  ready=true;await tick(10000);ready=false;error='UnknownError';scheduler.wake();await tick(40);assert.equal(timer()[1].delay,1000);
+  scheduler.wake();assert.equal(timer()[1].delay,40);
+ }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Date.now=originalDate;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
+});
+test('R5.10 peer quota cooldown extends local deadline without rebroadcast or stale clearing',async()=>{
+ const {scheduleIndexMaintenance}=await import('../../src/services/v3/index-maintenance.ts');
+ let now=1000000,seq=0,calls=0,ready=false;
+ const pending=new Map(),notices=[];
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,originalDate=Date.now,originalNow=performance.now;
+ globalThis.setTimeout=(fn,delay)=>{const key=++seq;pending.set(key,{fn,at:now+delay,delay});return key};
+ globalThis.clearTimeout=key=>pending.delete(key);Date.now=()=>now;
+ Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+ const scheduler=scheduleIndexMaintenance({status:async()=>[ready],steps:[async()=>{calls++;throw new DOMException('injected','QuotaExceededError')}],lease:async work=>{await work();return true},changed(){},busy:()=>false,quotaChanged:q=>notices.push({...q})});
+ const timer=()=>{assert.equal(pending.size,1);return pending.entries().next().value};
+ const tick=async(delay)=>{const [key,t]=timer();assert.equal(t.delay,delay);pending.delete(key);now=t.at;t.fn();for(let i=0;i<30;i++)await Promise.resolve()};
+ try{
+  scheduler.acceptQuota({failures:2,until:now+20000});assert.equal(timer()[1].delay,20000);
+  scheduler.acceptQuota({failures:0,until:0});scheduler.acceptQuota({failures:1,until:now+5000});scheduler.acceptQuota({failures:6,until:now+300001});
+  assert.equal(timer()[1].delay,20000);assert.equal(notices.length,0);
+  now+=100;scheduler.pause();scheduler.wake();assert.equal(timer()[1].delay,19900);
+  await tick(19900);assert.equal(calls,1);assert.equal(notices.at(-1).failures,3);assert.equal(timer()[1].delay,40000);
+  ready=true;await tick(40000);assert.deepEqual(notices.at(-1),{failures:0,until:0});
+ }finally{await scheduler.stop();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;Date.now=originalDate;Object.defineProperty(performance,'now',{configurable:true,value:originalNow})}
+});
+
 test('derived cleanup shares one budget across session prefixes and separates final backfill',async()=>{
  const {cleanDerived}=await import('../../src/services/v3/index-lifecycle.ts');
  const store=sqliteFixture(),ns=canonical([w,d,'1']),ready='view-session-ready';
