@@ -4849,3 +4849,135 @@ test('derived cleanup shares one budget across session prefixes and separates fi
   assert.equal(await clean(),true);
  }finally{store.destroy()}
 });
+
+// Compare the new materialized overview against the original *entity* scan,
+// not another reader of the aggregate buckets. All 364 day slots are checked.
+const overviewZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
+async function overviewOracle(repo,store,today,zone=overviewZone()){
+ const {shiftDay,dayKey}=await import('../../src/core/civil-date.ts');
+ const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-stat-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+ const version=await repo.catalogVersion(),full=await legacy.statisticsWorkspace(today,zone,version);
+ const days=Array.from({length:364},(_,i)=>({date:shiftDay(today,i-363),completed:0,focusCount:0,focusMs:0})),byDay=new Map(days.map(d=>[d.date,d]));
+ for(const t of full.data.tasks)if(t.status==='completed'){
+  const d=byDay.get(dayKey(new Date(t.completedAt)));if(d)d.completed++;
+ }
+ for(const s of full.data.sessions){
+  const d=byDay.get(dayKey(new Date(s.startedAt)));assert.ok(d);d.focusCount++;d.focusMs+=Math.round(s.seconds*1000);
+ }
+ const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(t=>t.status==='pending').length,balance:full.balance,days};
+ const actual=await repo.statisticsOverview(today,zone,version);
+ assert.deepEqual(actual,expected);return actual;
+}
+async function finishOverview(repo){
+ for(let i=0;i<100;i++)if(await repo.maintainStatisticsAggregate(16))return;
+ assert.fail('aggregate backfill did not finish');
+}
+const overviewFocus=(n,taskId,start,status='finished',ms=60001)=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt:start,endedAt:status==='running'?null:new Date(Date.parse(start)+ms).toISOString(),status});
+test('R5.8 overview reconciles every daily bucket through commands, list migration, rollback and deletion',async()=>use(async(repo,store)=>{
+ const today='2026-12-06',other={...list,id:id(61000),name:'Other'},bound=overviewFocus(61001,task.id,'2026-12-04T23:59:59.000Z'),unbound=overviewFocus(61002,null,'2026-12-05T01:00:00.000Z'),cancelled=overviewFocus(61003,null,'2026-12-05T02:00:00.000Z','cancelled');
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,other,{...task,revision:'2',points:7},bound,unbound,cancelled]});
+ const compare=()=>overviewOracle(repo,store,today);
+ const first=await compare();assert.equal(first.active,1);assert.equal(first.pending,1);assert.equal(first.days.reduce((n,x)=>n+x.focusCount,0),2);assert.equal(first.days.reduce((n,x)=>n+x.focusMs,0),120002);
+ let n=61010,cursor=1;
+ const command=async(cmd,when=at)=>{
+  const req=await repo.execute(op(n++),cmd,when);await compare();
+  const row=await repo.find(cmd.id);await repo.receiveReceipt(ack(req,String(cursor+1),row.revision));
+  await repo.receiveCommit({workspaceId:w,from:String(cursor),to:String(++cursor),changes:[row]});return compare();
+ };
+ await command({type:'task.create',id:id(61005),listId:list.id,title:'New',notes:'',priority:0});
+ await command({type:'task.edit',id:task.id,baseRevision:'2',patch:{title:'Edited'}});
+ const preMove=await compare();
+ const moved=await command({type:'task.organize',id:task.id,baseRevision:'3',listId:other.id,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:task.sortKey});
+ assert.deepEqual(moved.days,preMove.days);assert.equal(moved.active,preMove.active);
+ const completed=await command({type:'task.complete',id:task.id,baseRevision:'4'});
+ assert.equal(completed.pending,1);assert.equal(completed.balance,7);
+ store.failNext();await assert.rejects(repo.execute(op(n++),{type:'task.reopen',id:task.id,baseRevision:'5'},at),/injected/);assert.deepEqual(await compare(),completed);
+ const rejected=await repo.execute(op(n++),{type:'task.reopen',id:task.id,baseRevision:'5'},at);
+ assert.equal((await compare()).balance,0);
+ await repo.receiveReceipt({...ack(rejected,String(cursor),'5'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();
+ assert.equal((await compare()).balance,7);
+ await command({type:'task.reopen',id:task.id,baseRevision:'5'});
+ const deleted=await command({type:'task.delete',id:task.id,baseRevision:'6'});
+ assert.equal(deleted.active,1);assert.equal(deleted.days.reduce((n,x)=>n+x.focusCount,0),2);
+ await command({type:'task.restore',id:task.id,baseRevision:'7'});
+ const v=await repo.catalogVersion();await assert.rejects(repo.statisticsOverview(today,overviewZone(),'999'),/view-changed/);
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsOverview(today,overviewZone(),v,controller.signal),/abort/i);
+}));
+
+test('R5.8 overview backfill resumes with interleaved insert update delete on both sides of anchor and legacy writers',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),ns=canonical([w,d,'1']),today='2026-12-06',zone=overviewZone();
+ const state='view-aggregate-state',prefix='view-aggregate:';
+ // Simulate R5.7: it writes all old projection keys including
+ // view-derived-version, but cannot read/write/remove R5.8 keys.
+ const isNew=k=>k===state||k.startsWith(prefix);
+ const old=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>isNew(k)?Promise.resolve(undefined):t.get(k),put:(k,v)=>isNew(k)?Promise.resolve():t.put(k,v),remove:k=>isNew(k)?Promise.resolve():t.remove(k)}))},scope);
+ try{
+  const tasks=Array.from({length:64},(_,i)=>({...task,id:id(62000+i*10),title:'Backfill '+i,points:1}));
+  await old.bootstrap({...initial,rows:[list,...tasks]});
+  const query=async()=>repo.statisticsOverview(today,zone,await repo.catalogVersion());
+  assert.equal(await query(),null);
+  assert.equal(await repo.maintainStatisticsAggregate(16),false); // clean
+  assert.equal(await repo.maintainStatisticsAggregate(16),false); // first 16
+  const checkpoint=await store.transact(ns,'readonly',async t=>JSON.parse(await t.get(state)));
+  assert.equal(checkpoint.phase,'fill');assert.ok(checkpoint.after>='view:'+tasks[10].id&&checkpoint.after<'view:'+tasks[30].id);
+  assert.equal(await query(),null);
+  // Insert and delete on both sides of the durable checkpoint.
+  const completed=r=>({...r,status:'completed',completedAt:at,updatedAt:at});
+  const deleted=r=>({...r,status:'deleted',deletedAt:at});
+  const changes=[{...completed(tasks[2]),revision:'2'},{...deleted(tasks[3]),revision:'2'},{...completed(tasks[40]),revision:'2'},{...deleted(tasks[41]),revision:'2'},completed({...task,id:id(61999),points:3}),{...task,id:id(62999),points:2}];
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes});
+  assert.equal(await query(),null);
+  store.close();store.reopen();store.failNext();
+  await assert.rejects(repo.maintainStatisticsAggregate(16),/injected/);
+  assert.equal(await query(),null);await finishOverview(repo);
+  const after=await overviewOracle(repo,store,today);assert.equal(after.active,64);assert.equal(after.pending,61);assert.equal(after.balance,5);
+  await old.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...completed(tasks[5]),revision:'2'}]});
+  const stamp=await store.transact(ns,'readonly',async t=>({derived:JSON.parse(await t.get('view-derived-version')),aggregate:JSON.parse(await t.get(state)).version}));
+  assert.equal(stamp.derived,await repo.catalogVersion());assert.notEqual(stamp.aggregate,stamp.derived);assert.equal(await query(),null);
+  assert.equal(await repo.maintainStatisticsAggregate(16),false);
+  assert.equal(await repo.maintainStatisticsAggregate(16),false);
+  // Old writer during partial rebuild invalidates checkpoint again.
+  await old.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...completed(tasks[6]),revision:'2'}]});
+  assert.equal(await query(),null);
+  await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[{...completed(tasks[7]),revision:'2'}]});
+  assert.equal(await query(),null);await finishOverview(repo);
+  const rebuilt=await overviewOracle(repo,store,today);assert.equal(rebuilt.pending,58);assert.equal(rebuilt.balance,8);
+ }finally{store.destroy()}
+});
+
+test('R5.8 overview natural-month and DST boundaries reconcile after device time-zone change',async()=>{
+ const saved=process.env.TZ,store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  process.env.TZ='UTC';
+  const dates=['2026-02-28T23:59:59.999Z','2026-03-01T00:00:00.000Z','2026-03-08T06:59:59.000Z','2026-03-08T07:00:00.000Z','2026-11-01T05:59:59.000Z','2026-11-01T06:00:00.000Z','2026-11-30T23:59:59.999Z','2026-12-01T00:00:00.000Z','2025-12-07T00:00:00.000Z','2025-12-08T00:00:00.000Z','2026-12-07T00:00:00.000Z'];
+  const tasks=dates.map((date,i)=>({...task,id:id(63000+i),createdAt:'2025-01-01T00:00:00.000Z',updatedAt:date,status:'completed',completedAt:date,points:1}));
+  const focuses=dates.map((date,i)=>overviewFocus(63100+i,tasks[i].id,date,'finished',60001+i));
+  await repo.bootstrap({...initial,rows:[list,...tasks,...focuses]});
+  const today='2026-12-06',utc=await overviewOracle(repo,store,today);
+  assert.equal(utc.days.length,364);assert.equal(utc.days[0].date,'2025-12-08');assert.equal(utc.days.find(d=>d.date==='2026-03-01').completed,1);
+  for(const zone of ['America/New_York','Asia/Tokyo']){
+   process.env.TZ=zone;assert.equal(overviewZone(),zone);
+   const v=await repo.catalogVersion();assert.equal(await repo.statisticsOverview(today,zone,v),null);
+   await finishOverview(repo);const r=await overviewOracle(repo,store,today);
+   assert.equal(r.active,dates.length);assert.equal(r.balance,dates.length);
+   assert.notDeepEqual(r.days,utc.days);
+   if(zone==='America/New_York'){
+    assert.equal(r.days.find(d=>d.date==='2026-02-28').completed,2);
+    assert.equal(r.days.find(d=>d.date==='2026-03-08').completed,2);
+    assert.equal(r.days.find(d=>d.date==='2026-11-01').completed,2);
+   }else assert.equal(r.days.find(d=>d.date==='2026-12-01').completed,2);
+  }
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved;store.destroy()}
+});
+
+test('R5.8 overview candidate publication never inherits flat buckets and rebuilds independently',async()=>use(async(repo,store)=>{
+ const today='2026-12-06',zone=overviewZone();
+ await overviewOracle(repo,store,today);
+ const next={...task,revision:'2',status:'completed',completedAt:at,points:4};
+ const m={workspaceId:w,snapshotId:id(64000),cursor:'1',total:2};
+ let p=await repo.beginSnapshot(m);p=await repo.appendSnapshot(p,{status:'ok',...m,rows:[list,next],next:null});
+ assert.equal((await overviewOracle(repo,store,today)).pending,1);
+ await repo.publishSnapshot(p);
+ assert.equal(await repo.statisticsOverview(today,zone,await repo.catalogVersion()),null);
+ await finishOverview(repo);const actual=await overviewOracle(repo,store,today);assert.equal(actual.pending,0);assert.equal(actual.balance,4);
+}));

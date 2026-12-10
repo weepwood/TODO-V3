@@ -19,7 +19,7 @@ const offline={bootstrap(){throw Error('unexpected network')}};
 const store=await openV3IndexedDB('guest'),repo=createV3Repository(store,scope);
 const reports=async(r=repo)=>{const v=await r.catalogVersion();return [await r.statisticsWorkspace(today,zone,v),await r.reviewModel(period,prior,today,zone,v)]};
 const edit=(r,i,title,rev='1')=>r.execute(id(1000+i),{type:'task.edit',id:tasks[i].id,baseRevision:rev,patch:{title}},at);
-window.dropFacts=()=>store.transact(ns,'readwrite',async t=>{for(const p of ['view-stat','view-review','view-derived-'])for(const [k] of await t.scan(p))await t.remove(k)});
+window.dropFacts=()=>store.transact(ns,'readwrite',async t=>{for(const p of ['view-stat','view-review','view-derived-','view-aggregate'])for(const [k] of await t.scan(p))await t.remove(k)});
 window.seed=async()=>{await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...tasks]});await window.dropFacts();return reports()};
 window.openLegacy=async()=>{const app=await openV3Application(store,scope,offline);const result=await reports(app);await app.dispose();return result};
 window.reports=()=>reports();
@@ -28,6 +28,9 @@ window.finish=async()=>{for(const maintain of [repo.maintainStatisticsIndex,repo
 window.legacyEdit=()=>edit(createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,put:(k,v)=>/^view-(derived-|review|stat:|task-focus|session-)/.test(k)?Promise.resolve():t.put(k,v),remove:k=>/^view-(derived-|review|stat:|task-focus|session-)/.test(k)?Promise.resolve():t.remove(k)}))},scope),0,'Legacy edit');
 window.edit=i=>edit(repo,i,'Peer '+i);
 window.version=()=>repo.catalogVersion();
+window.overview=async()=>repo.statisticsOverview(today,zone,await repo.catalogVersion());
+window.finishAggregate=async()=>{for(let i=0;i<20;i++)if(await repo.maintainStatisticsAggregate(32))return window.overview();throw Error('aggregate not ready')};
+window.r57Complete=async()=>{const old=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k.startsWith('view-aggregate')?Promise.resolve(undefined):t.get(k),put:(k,v)=>k.startsWith('view-aggregate')?Promise.resolve():t.put(k,v),remove:k=>k.startsWith('view-aggregate')?Promise.resolve():t.remove(k)}))},scope);const row=await old.find(tasks[6].id);return old.execute(id(2006),{type:'task.complete',id:row.id,baseRevision:row.revision},at)};
 window.stale=v=>repo.statisticsWorkspace(today,zone,v);
 window.startRead=async(kind,abort)=>{let release,entered;const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);window.releaseRead=release;
  const controller=new AbortController();window.abortRead=()=>controller.abort();let paused=false;
@@ -71,6 +74,7 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    for(const k of ['put','getAll','delete']){assert.equal(t.requests[k].count,1);assert.ok(t.requests[k].ms>=0)}
    assert.ok(t.totalMs>=0&&t.firstResponseMs>=0&&t.completionMs>=0);
    const initial=await a.evaluate(()=>window.seed());
+   assert.equal(await a.evaluate(()=>window.overview()),null);
    assert.deepEqual(await a.evaluate(()=>window.openLegacy()),initial);
    const partial=await a.evaluate(()=>window.inspect());assert.equal(partial.stat,undefined);assert.equal(partial.review,undefined);assert.ok(partial.sp&&partial.rp);
    await a.reload();await a.waitForFunction(()=>window.ready);await open(b);
@@ -87,6 +91,16 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    const result=await a.evaluate(()=>window.reports());assert.deepEqual(await b.evaluate(()=>window.reports()),result);
    for(const title of ['Legacy edit','Peer 1','Peer 2','Peer 3'])assert.ok(result[0].data.tasks.some(t=>t.title===title));
    assert.equal((await a.evaluate(()=>window.inspect())).count,250);
+   const before=await a.evaluate(()=>window.finishAggregate());
+   assert.equal(before.active,250);assert.equal(before.pending,250);
+   assert.deepEqual(await b.evaluate(()=>window.overview()),before);
+   await b.evaluate(()=>window.r57Complete());assert.equal(await a.evaluate(()=>window.overview()),null);
+   await a.reload();await a.waitForFunction(()=>window.ready);
+   const rebuilt=await a.evaluate(()=>window.finishAggregate());
+   assert.equal(rebuilt.active,250);assert.equal(rebuilt.pending,249);
+   assert.equal(rebuilt.days.find(d=>d.date==='2026-12-05').completed,1);
+   assert.deepEqual(await b.evaluate(()=>window.overview()),rebuilt);
+   console.log('V3_AGGREGATE_REAL_IDB_OK '+engine.name());
    console.log('V3_INDEX_LIFECYCLE_REAL_IDB_OK '+engine.name());
    // Explicitly hold the same production lease to verify non-queuing and
    // no writes while another tab owns maintenance.
@@ -113,6 +127,7 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    await a.evaluate(()=>window.closeSession());
    for(let i=0;i<200;i++){if((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean))break;await b.waitForTimeout(100)}
    assert.ok((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean));
+   const scheduledOverview=await b.evaluate(()=>window.overview());assert.equal(scheduledOverview.pending,249);
    await b.waitForFunction(()=>window.notices()>0,null,{timeout:5000});
    const final=await b.evaluate(()=>window.inspect());assert.equal(final.count,250);assert.equal(final.sp,undefined);assert.equal(final.rp,undefined);
    await b.evaluate(()=>window.closeSession());
