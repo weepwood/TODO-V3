@@ -23,7 +23,7 @@ export function validateProjectGoals(rows:unknown):asserts rows is ProjectGoal[]
 }
 export function projectGoalAccumulator(goals:ProjectGoal[],cutoff:string,zone:string){
  validateProjectGoals(goals);if(goals.length>PROJECT_GOAL_PERIOD_LIMIT||!civilDay(cutoff)||goals.some(g=>!cutoff.startsWith(g.period)||g.period!==goals[0].period))throw Error('项目目标周期不匹配');
- const day=dayProjector(zone),byList=new Map<EntityId,number[]>(),byTask=new Map<EntityId,number[]>(),membership=new Map<EntityId,{indices:number[];credited:number;title:string;listId:EntityId;completedDay:string|null;focusMilliseconds:number}>();
+ const day=dayProjector(zone),byList=new Map<EntityId,number[]>(),byTask=new Map<EntityId,number[]>(),membership=new Map<EntityId,{indices:number[];credited:number;title:string;listId:EntityId;completedDay:string|null;focusMilliseconds:number;focusCount:number}>();
  const rows=goals.map(goal=>({goal,active:0,pending:0,completed:0,focusMilliseconds:0,contributors:0}));
  const add=(map:Map<EntityId,number[]>,id:EntityId,i:number)=>{const a=map.get(id)??[];a.push(i);map.set(id,a)};
  for(const [i,g] of goals.entries()){for(const id of g.listIds)add(byList,id,i);for(const id of g.taskIds)add(byTask,id,i)}
@@ -36,7 +36,7 @@ export function projectGoalAccumulator(goals:ProjectGoal[],cutoff:string,zone:st
    const matches=[...new Set([...(byList.get(row.listId)??[]),...(byTask.get(row.id)??[])])];
    if(!matches.length)return;
    const completedDay=row.status==='completed'&&row.completedAt?day({kind:'instant',timestamp:row.completedAt}):null;
-   const member={indices:matches,credited:0,title:row.title,listId:row.listId,completedDay,focusMilliseconds:0};membership.set(row.id,member);
+   const member={indices:matches,credited:0,title:row.title,listId:row.listId,completedDay,focusMilliseconds:0,focusCount:0};membership.set(row.id,member);
    for(const i of matches){const r=rows[i];r.active++;if(row.status==='pending')r.pending++;
     if(inPeriod(completedDay,r.goal)){r.completed++;credit(member,i)}
    }
@@ -45,12 +45,12 @@ export function projectGoalAccumulator(goals:ProjectGoal[],cutoff:string,zone:st
    count();if(!row.taskId||row.status!=='finished'||!row.endedAt||row.cycle?.phase==='break')return;
    const member=membership.get(row.taskId);if(!member)return;
    const startedDay=day({kind:'instant',timestamp:row.startedAt}),ms=focusActiveMs(row);if(ms<=0||!inPeriod(startedDay,rows[member.indices[0]].goal))return;
-   member.focusMilliseconds+=ms;
+   member.focusMilliseconds+=ms;member.focusCount++;
    for(const i of member.indices){const r=rows[i];r.focusMilliseconds+=ms;credit(member,i);if(!Number.isSafeInteger(r.focusMilliseconds))throw Error('专注累计溢出')}
   },
   result(){
    const groups=goals.map(()=>new Map<EntityId,{listId:EntityId;members:number;completed:number;focusMilliseconds:number}>());
-   const top=goals.map(()=>[] as {id:EntityId;title:string;listId:EntityId;completed:boolean;focusMinutes:number}[]);
+   const top=goals.map(()=>[] as {id:EntityId;title:string;listId:EntityId;completed:boolean;focusMinutes:number;focusCount:number}[]);
    const contributed=[];
    for(const [id,m] of membership){
     const completed=inPeriod(m.completedDay,goals[m.indices[0]]);
@@ -61,7 +61,7 @@ export function projectGoalAccumulator(goals:ProjectGoal[],cutoff:string,zone:st
     if(m.credited)contributed.push({id,m,completed});
    }
    contributed.sort((a,b)=>b.m.focusMilliseconds-a.m.focusMilliseconds||Number(b.completed)-Number(a.completed)||a.id.localeCompare(b.id));
-   for(const {id,m,completed} of contributed)for(const i of m.indices)if(top[i].length<20)top[i].push({id,title:m.title,listId:m.listId,completed,focusMinutes:Math.round(m.focusMilliseconds/60000)});
+   for(const {id,m,completed} of contributed)for(const i of m.indices)if(top[i].length<20)top[i].push({id,title:m.title,listId:m.listId,completed,focusMinutes:Math.round(m.focusMilliseconds/60000),focusCount:m.focusCount});
    return rows.map(({focusMilliseconds,...row},i)=>({...row,focusMinutes:Math.round(focusMilliseconds/60000),groups:[...groups[i].values()].sort((a,b)=>a.listId.localeCompare(b.listId)).map(({focusMilliseconds,...g})=>({...g,focusMinutes:Math.round(focusMilliseconds/60000)})),topContributors:top[i]}))
   }
  };

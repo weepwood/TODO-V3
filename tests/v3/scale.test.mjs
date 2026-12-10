@@ -22,3 +22,32 @@ for(const count of [10000,50000,100000])test('V3 SQLite '+count+' task bootstrap
   console.log('V3_SCALE '+JSON.stringify({count,bootstrapMs:+bootstrapMs.toFixed(2),editMs:+editMs.toFixed(2),pageMs:+pageMs.toFixed(2),recordOperations:delta}));
  }finally{store.destroy()}
 });
+
+// Explicit scoped reports must stay complete even when the combined
+// workspace exceeds its aggregate retention budget.
+test('V3 scoped statistics retains all selected facts in a 100000-task partitioned workspace',async()=>{
+ const store=sqliteFixture(),scope={workspaceId:w,deviceId:d,generation:'1'},zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-06';
+ let scans=0,entities=0,bytes=0;
+ const instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async get(k){if(k.startsWith('view:'))entities++;const v=await t.get(k);if(v!==undefined)bytes+=Buffer.byteLength(k)+Buffer.byteLength(v);return v},async scan(...a){const rows=await t.scan(...a);scans+=rows.length;for(const [k,v] of rows)bytes+=Buffer.byteLength(k)+Buffer.byteLength(v);return rows}}))};
+ try{
+  const repo=createV3Repository(instrument,scope),count=100000;
+  const lists=Array.from({length:4},(_,i)=>({kind:'list',id:id(i),workspaceId:w,revision:'1',name:'Scope '+i,folderId:null}));
+  const rows=[...lists];
+  for(let i=1;i<=count;i++){
+   const done=i%5!==0;rows.push({kind:'task',id:id(10+i),workspaceId:w,listId:lists[i%4].id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:null,deadline:null,durationMinutes:30,points:done?1:0,occurrence:null,title:'Task '+i,notes:'',priority:0,status:done?'completed':'pending',createdAt:at,updatedAt:at,completedAt:done?at:null,deletedAt:null});
+  }
+  for(let i=1;i<=10000;i++)rows.push({kind:'focus',id:id(200000+i),workspaceId:w,revision:'1',taskId:id(10+i),ownerDeviceId:d,startedAt:'2026-12-04T00:00:00.000Z',endedAt:'2026-12-04T00:01:00.001Z',status:'finished'});
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows});rows.length=0;
+  const version=await repo.catalogVersion();scans=entities=bytes=0;
+  let t=performance.now();await assert.rejects(repo.statisticsWorkspace(today,zone,version),/统计超过本机安全读取上限/);const full={ms:+(performance.now()-t).toFixed(2),scanRows:scans,entities,logicalBytes:bytes,status:'budget-rejected'};
+  scans=entities=bytes=0;t=performance.now();
+  const result=await repo.statisticsWorkspace(today,zone,version,undefined,lists[1].id);
+  const scoped={ms:+(performance.now()-t).toFixed(2),scanRows:scans,entities,logicalBytes:bytes,status:'ok'};
+  assert.equal(result.scopeListId,lists[1].id);assert.equal(result.data.tasks.length,25000);assert.equal(result.data.sessions.length,2500);
+  assert.equal(result.data.tasks.filter(t=>t.status==='completed').length,20000);
+  assert.equal(result.data.forecastSessions.length,2000);assert.equal(result.balance,80000);
+  assert.ok(result.data.tasks.every(t=>t.listId===lists[1].id));
+  assert.equal(result.data.sessions.reduce((n,s)=>n+Math.round(s.seconds*1000),0),150002500);
+  console.log('V3_STATS_SCOPE_SCALE '+JSON.stringify({count,focusCount:10000,full,scoped,tasks:25000,focus:2500}));
+ }finally{store.destroy()}
+});

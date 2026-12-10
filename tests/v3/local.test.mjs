@@ -53,6 +53,22 @@ test('shared projection maintains identical flat and candidate images and rolls 
   const [removed,removedCandidate]=await inspect();assert.deepEqual(removedCandidate,removed);
   assert.deepEqual(removed.filter(([k])=>k!=='wallet:balance').map(([k])=>k),['view:'+list.id,'view-kind:list:'+list.id]);
   assert.deepEqual(removed.find(([k])=>k==='wallet:balance'),['wallet:balance','0']);
+  const timer={kind:'focus',id:id(98),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-05T00:00:00.000Z',endedAt:null,status:'running'};
+  const finished={...timer,revision:'2',endedAt:'2026-12-05T00:02:00.000Z',status:'finished'};
+  const focusKey='view-task-focus:'+task.id+':'+timer.id;
+  await writeBoth(tx=>writeView(tx,timer));
+  const before=await inspect();assert.deepEqual(before[0],before[1]);assert.ok(!before[0].some(([k])=>k===focusKey));
+  store.failNext();await assert.rejects(writeBoth(tx=>writeView(tx,finished)),/injected/);assert.deepEqual(await inspect(),before);
+  await writeBoth(tx=>writeView(tx,finished));
+  const after=await inspect();assert.deepEqual(after[0],after[1]);assert.deepEqual(after[0].find(([k])=>k===focusKey),[focusKey,JSON.stringify(timer.id)]);
+  await writeBoth(tx=>removeView(tx,timer.id));assert.deepEqual(await inspect(),[removed,removed]);
+  const session={...timer,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},targetMinutes:1,queuePlan:{sessionId:timer.id,members:[{taskId:task.id,revision:'1'},{taskId:id(97),revision:'1'}]}};
+  await writeBoth(tx=>writeView(tx,session));
+  const pair=await inspect();assert.deepEqual(pair[0],pair[1]);assert.equal(pair[0].filter(([k])=>k.startsWith('view-session-')).length,2);
+  store.failNext();await assert.rejects(writeBoth(tx=>removeView(tx,session.id)),/injected/);assert.deepEqual(await inspect(),pair);
+  await writeBoth(tx=>removeView(tx,session.id));assert.deepEqual(await inspect(),[removed,removed]);
+
+
  }finally{store.destroy()}
 });
 test('wire validation exact fields, null safety, unicode and bigint boundary',()=>{
@@ -1012,6 +1028,66 @@ test('rebinding freeze preserves pending requests and refuses further writes',as
  }finally{store.destroy()}
 });
 
+test('task focus index narrows reads, preserves fallback results and resumes transactional backfill',()=>use(async(repo,store)=>{
+ const other={...task,id:id(29000),title:'Other',sortKey:'8fffffffffffffff'};
+ const start='2026-12-04T10:00:00.000Z',end='2026-12-04T10:02:00.001Z';
+ const focus=(n,taskId)=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt:start,endedAt:end,status:'finished'});
+ const related=[focus(29001,task.id),focus(29002,task.id),focus(29410,task.id)];
+ const unrelated=Array.from({length:405},(_,i)=>focus(29003+i,other.id));
+ const running={...focus(29000,task.id),id:id(28999),status:'running',endedAt:null};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,other,running,...related,...unrelated]});
+ const scoped=canonical([w,d,'1']),keys=()=>store.transact(scoped,'readonly',t=>t.scan('view-task-focus:'));
+ assert.equal((await keys()).length,408);
+ let focusReads=0;
+ const instrumented=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>{if(k.startsWith('view:')&&Number(k.slice(-12))>=28999&&k!=='view:'+other.id)focusReads++;return t.get(k)}}))},scope);
+ const version=await repo.catalogVersion(),indexed=await instrumented.taskFocusModel(task.id,version);
+ const narrow=focusReads;assert.equal(narrow,3);assert.equal(indexed.count,3);assert.equal(indexed.actualMs,360003);
+ await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-task-focus:'))await t.remove(k);await t.remove('view-task-focus-ready')});
+ focusReads=0;assert.deepEqual(await instrumented.taskFocusModel(task.id,version),indexed);assert.equal(focusReads,409);
+ console.log('V3_TASK_FOCUS_READS indexed='+narrow+' fallback='+focusReads);
+ assert.equal(await repo.maintainTaskFocusIndex(),false);
+ assert.deepEqual(await repo.taskFocusModel(task.id,version),indexed);
+ // Finish behind the backfill checkpoint; failure and rejection must restore all projections.
+ const cmd={type:'focus.finish',id:running.id,baseRevision:'1',endedAt:end};
+ store.failNext();await assert.rejects(repo.execute(op(29000),cmd,end),/injected/);
+ assert.equal((await repo.find(running.id)).status,'running');
+ assert.equal((await keys()).some(([k])=>k.endsWith(running.id)),false);
+ const req=await repo.execute(op(29000),cmd,end);
+ assert.equal((await keys()).some(([k])=>k.endsWith(running.id)),true);
+ assert.equal((await repo.taskFocusModel(task.id,await repo.catalogVersion())).count,4);
+ await repo.receiveReceipt({...ack(req,'1','2'),status:'conflict',entityRevision:null,reason:'revision-conflict'});await repo.discardRejected();
+ assert.equal((await keys()).some(([k])=>k.endsWith(running.id)),false);
+ store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainTaskFocusIndex(),/injected/);
+ assert.equal(await repo.maintainTaskFocusIndex(),false);assert.equal(await repo.maintainTaskFocusIndex(),true);
+ assert.equal((await keys()).length,408);
+ const v=await repo.catalogVersion(),model=await repo.taskFocusModel(task.id,v);
+ assert.deepEqual({...model,viewVersion:version},indexed);
+ const queue=await repo.focusQueueModel([task.id,other.id],'2026-12-05','UTC','',v,undefined,start);
+ assert.equal(queue.rows[0].actualMs,360003);assert.equal(queue.rows[0].subsequentMs,360003);assert.equal(queue.rows[1].actualMs,405*120001);
+ // Confirm a finish after readiness, then reject a mismatched index pointer.
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...running,revision:'2',status:'finished',endedAt:end}]});
+ const latest=await repo.catalogVersion();assert.equal((await repo.taskFocusModel(task.id,latest)).count,4);
+ await assert.rejects(repo.taskFocusModel(task.id,v),/view-changed/);
+ await store.transact(scoped,'readwrite',t=>t.put('view-task-focus:'+task.id+':'+unrelated[0].id,JSON.stringify(unrelated[0].id)));
+ await assert.rejects(repo.taskFocusModel(task.id,latest),/invalid report index/);
+}));
+
+test('task focus summary matches queue budget, exact elapsed time and bounded sources',()=>use(async repo=>{
+ const t={...task,durationMinutes:22},other={...task,id:id(19800),title:'Other',sortKey:'8fffffffffffffff'};
+ const stamps=i=>new Date(Date.parse(at)+i*180000).toISOString();
+ const finished=Array.from({length:22},(_,i)=>({kind:'focus',id:id(19801+i),workspaceId:w,revision:'1',taskId:t.id,ownerDeviceId:d,startedAt:stamps(i),endedAt:new Date(Date.parse(stamps(i))+120001).toISOString(),status:'finished',clock:{pausedAt:null,pausedMs:60000,changedAt:new Date(Date.parse(stamps(i))+120001).toISOString()}}));
+ const ignored=[{...finished[0],id:id(19830),status:'cancelled'},{...finished[0],id:id(19831),status:'running',endedAt:null,clock:undefined},{...finished[0],id:id(19832),taskId:other.id},{...finished[0],id:id(19833),targetMinutes:1,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'break',round:1},clock:undefined}].map(({clock,...r})=>clock?{...r,clock}:r);
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,{...t,revision:'2'},other,...finished,...ignored]});
+ const version=(await repo.contentImage()).viewVersion,model=await repo.taskFocusModel(t.id,version);
+ assert.equal(model.actualMs,1320022);assert.equal(model.budgetMs,1320000);assert.equal(model.remainingMs,0);assert.equal(model.overrunMs,22);
+ assert.equal(model.count,22);assert.equal(model.recent.length,20);assert.equal(model.recent[0].id,finished.at(-1).id);assert.equal(model.recent.at(-1).id,finished[2].id);
+ const queue=await repo.focusQueueModel([t.id],'2026-12-05','UTC','',version);assert.equal(queue.rows[0].actualMs,model.actualMs);
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.taskFocusModel(t.id,version,controller.signal),/abort/i);
+ await repo.execute(op(19800),{type:'task.patch',id:t.id,baseRevision:'2',patch:{durationMinutes:30}},at);
+ await assert.rejects(repo.taskFocusModel(t.id,version),/view-changed/);
+ const updated=await repo.taskFocusModel(t.id,(await repo.contentImage()).viewVersion);assert.equal(updated.remainingMs,479978);assert.equal(updated.overrunMs,0);
+}));
+
 test('V3 goal progress matches original local calendar semantics, including optimistic edits and full bounded pages',async()=>{
  const store=sqliteFixture();
  try{
@@ -1076,9 +1152,9 @@ test('V3 review aggregates authoritative facts, preserves absolute time and prep
   const pending={...task,id:id(501),createdAt,updatedAt:createdAt,start:floating(today+'T10:00'),deadline:date('2026-12-07')};
   const exact={...task,id:id(502),createdAt,updatedAt:createdAt,start:absolute(stamp(6,14))};
   const overdue={...task,id:id(503),createdAt,updatedAt:createdAt,start:date('2026-12-05')};
-  const habit={kind:'habit',id:id(504),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:3,unit:'pages',archived:false};
+  const habit={kind:'habit',id:id(504),workspaceId:w,revision:'2',name:'Read',mode:'quantity',target:3,unit:'pages',archived:false,targetVersions:[{from:today,target:5}]};
   const rows=[list,done,pending,exact,overdue,habit,
-   {kind:'checkin',id:id(505),workspaceId:w,revision:'1',habitId:habit.id,day:today,amount:3},
+   {kind:'checkin',id:id(505),workspaceId:w,revision:'1',habitId:habit.id,day:today,amount:2,targetAtRecord:2,targetRevision:'1'},
    {kind:'checkin',id:id(506),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-05',amount:2},
    {kind:'focus',id:id(507),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:stamp(6,9),endedAt:stamp(6,9,30),status:'finished'},
    {kind:'focus',id:id(508),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:stamp(6,8),endedAt:stamp(6,8,30),status:'cancelled'},
@@ -1094,13 +1170,36 @@ test('V3 review aggregates authoritative facts, preserves absolute time and prep
   const command=model.commands.find(c=>c.id===pending.id);
   assert.deepEqual(command.start,floating('2026-12-07T10:00'));assert.deepEqual(command.deadline,pending.deadline);assert.equal(command.durationMinutes,30);
   assert.equal(model.previous.metrics.habitCount,0);
-  assert.match(model.r.notes.join(' '),/当前 V3 目标数量/);
+  assert.match(model.r.notes.join(' '),/首次记录目标.*基线目标/);
   await repo.execute(op(702),command,stamp(6,13),'application',version);
   await assert.rejects(repo.reviewModel(period,previous,today,zone,version),/view-changed/);
   const next=await repo.find(pending.id);assert.deepEqual(next.start,command.start);assert.deepEqual(next.deadline,pending.deadline);
   await assert.rejects(repo.reviewModel({since:'2026-10-01',until:today},previous,today,zone,version),/invalid review period/);
  }finally{store.destroy()}
 });
+
+test('V3 review excludes post-completion focus and non-scheduled habit association days',()=>use(async repo=>{
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-09',stamp=(day,h,m=0)=>new Date(2026,11,day,h,m).toISOString();
+ const done={...task,revision:'2',status:'completed',completedAt:stamp(9,12),updatedAt:stamp(9,12),durationMinutes:30};
+ const focus=(n,start,end)=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:start,endedAt:end,status:'finished'});
+ const h={kind:'habit',id:id(19900),workspaceId:w,revision:'1',name:'Scheduled',mode:'quantity',target:20,unit:'分钟',archived:false,rhythm:[{from:'2026-11-30',days:[1,3,5],goal:2}],lifecycle:{initial:'active',changes:[{from:'2026-12-02',status:'paused'},{from:'2026-12-07',status:'active'}]}};
+ const legacy={kind:'habit',id:id(19901),workspaceId:w,revision:'1',name:'Legacy',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const check=(n,habitId,day,amount)=>({kind:'checkin',id:id(n),workspaceId:w,revision:'1',habitId,day,amount});
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,done,h,legacy,
+  focus(19910,stamp(9,10),stamp(9,10,30)),focus(19911,stamp(9,11,50),stamp(9,12,10)),focus(19912,stamp(9,13),stamp(9,13,15)),
+  check(19920,h.id,'2026-11-30',20),check(19921,h.id,'2026-12-01',20),check(19922,h.id,'2026-12-02',20),check(19923,h.id,'2026-12-07',20),check(19924,h.id,'2026-12-10',20),
+  check(19925,legacy.id,'2026-12-06',5),check(19926,legacy.id,'2026-12-08',20)]});
+ const v=await repo.catalogVersion(),period={since:'2026-12-07',until:today},prior={since:'2026-12-04',until:'2026-12-06'};
+ const model=await repo.reviewModel(period,prior,today,zone,v),insights=model.visual.insights;
+ assert.equal(model.r.focusMinutes,65);assert.equal(insights.actual,30);assert.equal(insights.matched,1);assert.equal(insights.bias,0);
+ assert.equal(insights.evidence,'v3');
+ assert.deepEqual(insights.habits.map(h=>[h.name,h.days,h.checked,h.unchecked]),[['Scheduled',3,2,1],['Legacy',4,1,3]]);
+ const {validVisual}=await import('../../src/core/review-visual.js'),{insightsMarkdown}=await import('../../src/core/review-insights.js');
+ assert.ok(validVisual(model.visual));assert.match(insightsMarkdown(insights),/达标 2 天，未达标 1 天/);
+ const old={...model.visual,insights:{...insights}};delete old.insights.evidence;assert.ok(validVisual(old));assert.match(insightsMarkdown(old.insights),/打卡 2 天，未打卡 1 天/);
+ const past=await repo.reviewModel({since:'2026-12-01',until:'2026-12-01'},{since:'2026-11-30',until:'2026-11-30'},today,zone,v);
+ assert.deepEqual(past.visual.insights.habits.map(h=>[h.days,h.checked]),[[1,1],[0,0]]);
+}));
 
 test('V3 palette ranking searches beyond the first page and all live task states with identical full-result semantics',async()=>{
  const store=sqliteFixture();
@@ -1702,6 +1801,56 @@ test('V3 original statistics projection uses full fenced current facts and autho
  assert.equal(r.balance,20);assert.equal(r.data.tasks.length,1);assert.deepEqual(r.data.habits[0].days,['2026-12-05']);assert.equal(r.data.sessions.length,1);assert.equal(r.data.sessions[0].seconds,150);
  await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,'999'),/view-changed/);
  const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsWorkspace('2026-12-06',zone,version,controller.signal),{name:'AbortError'});
+}));
+
+test('statistics list scope matches complete client filtering and retains global habits and wallet',()=>use(async(repo,store)=>{
+ const today='2026-12-06',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,otherList={...list,id:id(39100),name:'Other'};
+ const done={...task,revision:'2',status:'completed',completedAt:'2026-12-05T12:00:00.000Z',updatedAt:'2026-12-05T12:00:00.000Z',points:20,start:{kind:'date',date:'2026-12-05'}};
+ const other={...done,id:id(39101),listId:otherList.id,revision:'1',points:10};
+ const older={...done,id:id(39102),revision:'1',completedAt:'2025-01-01T12:00:00.000Z',updatedAt:'2025-01-01T12:00:00.000Z',createdAt:'2024-01-01T00:00:00.000Z',start:null,points:3};
+ const pending={...task,id:id(39103),start:{kind:'date',date:'2026-12-06'}};
+ const focus=(n,taskId,start='2026-12-04T00:00:00.000Z')=>({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId,ownerDeviceId:d,startedAt:start,endedAt:new Date(Date.parse(start)+60001).toISOString(),status:'finished'});
+ const habit={kind:'habit',id:id(39104),workspaceId:w,revision:'1',name:'Water',mode:'quantity',target:8,unit:'cup',archived:false};
+ const check={kind:'checkin',id:id(39105),workspaceId:w,revision:'1',habitId:habit.id,day:today,amount:8};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,otherList,done,other,older,pending,habit,check,focus(39110,done.id),focus(39111,other.id),focus(39112,null),focus(39113,done.id,'2024-12-04T00:00:00.000Z')]});
+ const v=await repo.catalogVersion(),full=await repo.statisticsWorkspace(today,zone,v),scoped=await repo.statisticsWorkspace(today,zone,v,undefined,list.id);
+ const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>['view-stat-ready','view-review-ready'].includes(k)?Promise.resolve(undefined):t.get(k)}))},scope);
+ assert.deepEqual(await legacy.statisticsWorkspace(today,zone,v,undefined,list.id),scoped);
+ assert.equal(scoped.scopeListId,list.id);assert.equal(full.scopeListId,null);
+ assert.deepEqual(scoped.data.tasks,full.data.tasks.filter(t=>t.listId===list.id));
+ assert.deepEqual(scoped.data.sessions,full.data.sessions.filter(s=>s.taskId===done.id));assert.equal(scoped.data.sessions.length,1);assert.equal(scoped.data.forecastSessions.length,2);
+ assert.deepEqual(scoped.data.habits,full.data.habits);assert.deepEqual(scoped.data.habitTrend,full.data.habitTrend);assert.equal(scoped.balance,33);
+ const {prepareActivity}=await import('../../src/core/stats-drill.js'),{efficiencySummary}=await import('../../src/core/review-insights.js'),{summarizePoints}=await import('../../src/core/points.ts'),{durationSamples}=await import('../../src/core/duration-forecast.js');
+ const a=prepareActivity(full.data,list.id,true),b=prepareActivity(scoped.data,list.id,true),since='2026-12-01';
+ assert.deepEqual(a.range(since,today),b.range(since,today));assert.deepEqual(a.day('2026-12-04'),b.day('2026-12-04'));assert.equal(a.pending,b.pending);
+ assert.deepEqual(efficiencySummary(full.data.tasks,since,today,list.id),efficiencySummary(scoped.data.tasks,since,today,list.id));
+ assert.deepEqual(summarizePoints(full.data.tasks,{since,today,list:list.id}),summarizePoints(scoped.data.tasks,{since,today,list:list.id}));
+ assert.deepEqual(durationSamples(full.data,today,list.id),durationSamples(scoped.data,today,list.id));
+ await assert.rejects(repo.statisticsWorkspace(today,zone,v,undefined,done.id),/invalid statistics list/);
+ const controller=new AbortController();controller.abort();await assert.rejects(repo.statisticsWorkspace(today,zone,v,controller.signal,list.id),/abort/i);
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...done,revision:'3',listId:otherList.id}]});
+ await assert.rejects(repo.statisticsWorkspace(today,zone,v,undefined,list.id),/view-changed/);
+ const next=await repo.statisticsWorkspace(today,zone,await repo.catalogVersion(),undefined,list.id);assert.equal(next.data.sessions.length,0);assert.equal(next.balance,33);
+}));
+
+test('statistics habit trend uses dated rhythm, lifecycle and frozen target without inferring unknown plans',()=>use(async repo=>{
+ const today='2026-12-09',zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const h={kind:'habit',id:id(19950),workspaceId:w,revision:'1',name:'Scheduled',mode:'quantity',target:20,unit:'分钟',archived:false,rhythm:[{from:'2026-11-30',days:[1,3,5],goal:2},{from:'2026-12-07',days:[1,2,3],goal:2}],lifecycle:{initial:'active',changes:[{from:'2026-12-02',status:'paused'},{from:'2026-12-07',status:'active'}]},targetVersions:[{from:'2026-12-08',target:40}]};
+ const unknown={kind:'habit',id:id(19951),workspaceId:w,revision:'1',name:'No rhythm',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const check=(n,habitId,day,amount,target)=>({kind:'checkin',id:id(n),workspaceId:w,revision:'1',habitId,day,amount,...(target===undefined?{}:{targetAtRecord:target,targetRevision:'1'})});
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,unknown,
+  check(19960,h.id,'2026-11-30',20),check(19961,h.id,'2026-12-01',20),check(19962,h.id,'2026-12-02',20),
+  check(19963,h.id,'2026-12-07',20),check(19964,h.id,'2026-12-08',30,40),check(19965,h.id,'2026-12-09',10,10),
+  check(19966,h.id,'2026-12-10',40),check(19967,unknown.id,'2026-12-09',20)]});
+ const model=await repo.statisticsWorkspace(today,zone,await repo.catalogVersion()),trend=model.data.habitTrend;
+ assert.equal(trend.days.length,180);assert.equal(trend.configured,1);assert.equal(trend.unconfigured,1);assert.equal(trend.unavailable,false);
+ assert.deepEqual(trend.days.filter(d=>d.planned),[
+  {date:'2026-11-30',planned:1,achieved:1},{date:'2026-12-07',planned:1,achieved:1},
+  {date:'2026-12-08',planned:1,achieved:0},{date:'2026-12-09',planned:1,achieved:1}]);
+ assert.deepEqual(model.data.habits.find(r=>r.id===h.id).days,['2026-11-30','2026-12-01','2026-12-02','2026-12-07','2026-12-09']);
+ const {habitTrendAccumulator}=await import('../../src/core/v3/habit-statistics.ts');
+ const bounded=habitTrendAccumulator(today);for(let i=0;i<556;i++)bounded.habit({...h,id:id(40000+i)});
+ assert.equal(bounded.result().unavailable,true);assert.deepEqual(bounded.result().days,[]);
 }));
 
 test('calendar supplemental layers use actual completion, habit target and focus elapsed facts; forecasts never materialize',()=>use(async repo=>{
@@ -2524,6 +2673,58 @@ test('statistics forecast includes old sessions of recent completed tasks and pr
  assert.equal(durationSamples(r.data,'2026-12-06')[0].actual,40);
 }));
 
+test('focus candidate compact prefilter preserves ordering, hold gates and independent backlog totals',()=>use(async(repo,store)=>{
+ const day='2026-12-06',zone='UTC',otherList={...list,id:id(37000),name:'Other'};
+ const make=(n,title,patch={})=>({...task,id:id(n),listId:n%2?list.id:otherList.id,title,sortKey:(BigInt(n)*100000000000000n).toString(16).padStart(16,'0'),notes:'large notes '.repeat(200),...patch});
+ const date=d=>({kind:'date',date:d});
+ const matches=Array.from({length:110},(_,i)=>make(37001+i,i%2?'CAFÉ '+i:'Cafe\u0301 '+i,{start:i%3?null:date(day)}));
+ // Stored text must be NFC. Query normalization is independent of storage.
+ for(const r of matches)r.title=r.title.normalize('NFC');
+ const backlog=Array.from({length:110},(_,i)=>make(37200+i,'Backlog '+i,{start:date('2026-12-05')}));
+ const unrelated=Array.from({length:200},(_,i)=>make(37400+i,'Unrelated '+i,{start:i%2?null:date('2026-12-07')}));
+ const done=Array.from({length:400},(_,i)=>make(37600+i,'CAFÉ done '+i,{status:'completed',completedAt:at}));
+ const held=[make(38000,'CAFÉ waiting',{start:date(day),executionHold:{kind:'waiting',date:'2026-12-05',reason:'Reply'}}),make(38001,'CAFÉ snoozed',{start:date(day),executionHold:{kind:'snoozed',date:'2026-12-07',reason:''}}),make(38002,'CAFÉ expired',{start:date(day),executionHold:{kind:'snoozed',date:day,reason:''}}),make(38003,'CAFÉ future',{start:date('2026-12-07')}),make(38004,'Backlog waiting',{start:date(day),executionHold:{kind:'waiting',date:day,reason:'Reply'}})];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,otherList,task,...matches,...backlog,...unrelated,...done,...held]});
+ let reads=0,legacy=false,statsOff=false,browseOff=false,compactScans=0;
+ const instrumented=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>{if(legacy&&(k==='view-browse-ready'||k==='view-stat-ready')||statsOff&&k==='view-stat-ready'||browseOff&&k==='view-browse-ready')return Promise.resolve(undefined);if(k.startsWith('view:'))reads++;return t.get(k)},scan:async(prefix,...args)=>{const rows=await t.scan(prefix,...args);if(prefix==='view-stat:task:'||prefix==='view-browse:pending:')compactScans+=rows.length;return rows}}))},scope);
+ const query=async(text,version=undefined)=>instrumented.focusQueueModel([task.id],day,zone,text,version??await repo.catalogVersion());
+ const v=await repo.catalogVersion(),indexed=await query(' cafe\u0301 ',v),narrow=reads,pendingScans=compactScans;
+ browseOff=true;compactScans=0;assert.deepEqual(await query(' cafe\u0301 ',v),indexed);assert.equal(compactScans-pendingScans,402);browseOff=false;
+ assert.equal(indexed.matched,112);assert.equal(indexed.choices.length,100);assert.equal(indexed.backlogCount,148);assert.equal(indexed.backlog.length,100);
+ assert.ok(!indexed.choices.some(r=>r.id===held[0].id||r.id===held[1].id));
+ legacy=true;reads=0;assert.deepEqual(await query(' cafe\u0301 ',v),indexed);const wide=reads;
+ assert.ok(narrow<wide/2);console.log('V3_FOCUS_CANDIDATE_READS indexed='+narrow+' fallback='+wide);
+ reads=0;const blank=await query('',v),blankWide=reads;
+ legacy=false;reads=0;assert.deepEqual(await query('',v),blank);const blankNarrow=reads;
+ assert.equal(blankWide-blankNarrow,400);console.log('V3_FOCUS_BLANK_READS indexed='+blankNarrow+' fallback='+blankWide);
+ statsOff=true;assert.deepEqual(await query(' cafe\u0301 ',v),indexed);statsOff=false;
+ // A held task changing status without modifying the statistics fact must
+ // still be reconsidered. Search changes also roll back atomically.
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[{...held[0],revision:'2',executionHold:{kind:'snoozed',date:day,reason:''}}]});
+ const fresh=await query(' café ');assert.equal(fresh.matched,113);assert.equal(fresh.backlogCount,149);
+ await assert.rejects(query('café',v),/view-changed/);
+ const target=unrelated[0],req=await repo.execute(op(37000),{type:'task.edit',id:target.id,baseRevision:'1',patch:{title:'CAFÉ new'}},at);
+ assert.equal((await query('café')).matched,114);
+ await repo.receiveReceipt({...ack(req,'2','2'),status:'conflict',entityRevision:null,reason:'revision-conflict'});await repo.discardRejected();
+ assert.equal((await query('café')).matched,113);
+ const controller=new AbortController();controller.abort();await assert.rejects(instrumented.focusQueueModel([],day,zone,'café',await repo.catalogVersion(),controller.signal),/abort/i);
+ // A write between compact pages must invalidate the whole accumulated result.
+ let touched=false;
+ const changing=createV3Repository({transact:async(s,m,fn)=>{
+  let scanned=false;const result=await store.transact(s,m,t=>fn({...t,scan:(prefix,...args)=>{if(prefix==='view-browse:pending:')scanned=true;return t.scan(prefix,...args)}}));
+  if(m==='readonly'&&scanned&&!touched){touched=true;await repo.execute(op(37001),{type:'task.edit',id:unrelated[1].id,baseRevision:'1',patch:{title:'Changed during query'}},at)}
+  return result;
+ }},scope);
+ await assert.rejects(changing.focusQueueModel([task.id],day,zone,'café',await repo.catalogVersion()),/view-changed/);assert.equal(touched,true);
+ const scoped=canonical([w,d,'1']),victim=unrelated[2],statKey='view-stat:task:'+victim.listId+':'+victim.sortKey+':'+victim.id;
+ const original=await store.transact(scoped,'readonly',t=>t.get(statKey));
+ await store.transact(scoped,'readwrite',t=>t.remove(statKey));
+ await assert.rejects(query('café'),/missing focus candidate fact/);
+ await store.transact(scoped,'readwrite',t=>t.put(statKey,original));
+ assert.equal((await query('café')).matched,113);
+
+}));
+
 test('V3 manual focus queue uses full effective history, dependency gates and atomic cross-task switch',()=>use(async(repo,store)=>{
  const {readQueue,saveQueue,moveQueue,queueEligible,queueStartCommand}=await import('../../src/features/tasks/v3/focus-queue.ts');
  const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
@@ -2649,6 +2850,18 @@ test('cycle statistics count scheduled days and completed full weeks without bac
  assert.equal(next.streak,0);assert.equal(next.weekCompleted,2);assert.equal(next.weeks,1);
 }));
 
+test('habit cycle facts respect paused weeks, frozen and legacy targets, and historical cutoff',()=>use(async repo=>{
+ const h={kind:'habit',id:id(18360),workspaceId:w,revision:'1',name:'Cycle',mode:'quantity',target:20,unit:'分钟',archived:false,rhythm:[{from:'2026-11-23',days:[1,3,5],goal:2}],lifecycle:{initial:'active',changes:[{from:'2026-11-30',status:'paused'},{from:'2026-12-07',status:'active'}]},targetVersions:[{from:'2026-12-07',target:40}]};
+ const entries=[['2026-11-22',20],['2026-11-23',20],['2026-11-25',20],['2026-11-30',40],['2026-12-07',10,10],['2026-12-08',40],['2026-12-09',20],['2026-12-11',40,40]];
+ const records=entries.map(([day,amount,target],i)=>({kind:'checkin',id:id(18361+i),workspaceId:w,revision:'1',habitId:h.id,day,amount,...(target===undefined?{}:{targetAtRecord:target,targetRevision:'1'})}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,...records]});
+ const version=(await repo.contentImage()).viewVersion;
+ assert.equal((await repo.habitStatistics(h.id,'2026-11-22',version)).stats,null);
+ assert.deepEqual((await repo.habitStatistics(h.id,'2026-12-08',version)).stats,{streak:1,weeks:1,weekCompleted:1,goal:2,fullWeek:true});
+ assert.deepEqual((await repo.habitStatistics(h.id,'2026-12-09',version)).stats,{streak:2,weeks:2,weekCompleted:2,goal:2,fullWeek:true});
+ assert.deepEqual((await repo.habitStatistics(h.id,'2026-12-11',version)).stats,{streak:3,weeks:2,weekCompleted:3,goal:2,fullWeek:true});
+}));
+
 test('habit reminder scanner does not starve later candidates after a failed delivery',async()=>{
  const {startV3HabitReminders}=await import('../../src/services/v3/reminder-service.ts');
  const candidates=[{habit:{id:id(18340)},identity:'first'},{habit:{id:id(18341)},identity:'second'}],delivered=[],errors=[];
@@ -2754,6 +2967,30 @@ test('quantity journal preserves a legacy baseline, manual edit and removal, cor
  store.close();store.reopen();assert.deepEqual(await repo.find(c.id),saved);
 }));
 
+test('habit entry preflight mirrors quantity bounds and immutable credit limits',()=>use(async repo=>{
+ const {habitEntryBounds,habitJournalFull,habitCreditIssue}=await import('../../src/features/tasks/v3/habit-entry-ui.ts');
+ const h={kind:'habit',id:id(18730),workspaceId:w,revision:'1',name:'Ledger',mode:'quantity',target:20,unit:'分钟',archived:false};
+ const c={kind:'checkin',id:id(18731),workspaceId:w,revision:'2',habitId:h.id,day:'2026-12-05',amount:2,journal:{base:0,entries:[{revision:'1',kind:'manual',delta:5},{revision:'2',kind:'correction',delta:-3}]}};
+ const max={...c,id:id(18732),day:'2026-12-06',revision:'1',amount:1000000000,journal:{base:0,entries:[{revision:'1',kind:'manual',delta:1000000000}]}};
+ const full={...c,id:id(18733),day:'2026-12-07',revision:'256',amount:256,journal:{base:0,entries:Array.from({length:256},(_,i)=>({revision:String(i+1),kind:'manual',delta:1}))}};
+ const timer={kind:'focus',id:id(18734),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:'2026-12-07T10:00:00.000Z',endedAt:null,status:'running'};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,c,max,full,timer]});
+ assert.deepEqual(habitEntryBounds(c,'1'),{min:3,max:1000000000,previous:5});
+ assert.deepEqual(habitEntryBounds(max,'1'),{min:0,max:1000000000,previous:1000000000});
+ assert.equal(habitEntryBounds(full,'1'),null);assert.equal(habitJournalFull(full),true);
+ assert.match(habitCreditIssue(full,1),/流水已达上限/);assert.match(habitCreditIssue(max,1),/数量将超过上限/);
+ assert.equal(habitCreditIssue({...max,amount:999999999},1),'');assert.match(habitCreditIssue({...max,amount:999999999},2),/数量将超过上限/);
+ assert.match(habitCreditIssue(null,0),/有效专注/);assert.equal(habitCreditIssue(null,1440),'');assert.match(habitCreditIssue(null,1441),/有效专注/);
+ await assert.rejects(repo.execute(op(18730),{type:'habit.logAdjust',id:c.id,baseRevision:'2',entryRevision:'1',amount:2},at),/habit-quantity-underflow/);
+ await repo.execute(op(18730),{type:'habit.logAdjust',id:c.id,baseRevision:'2',entryRevision:'1',amount:3},at);
+ assert.equal((await repo.find(c.id)).amount,0);
+ const finish={type:'focus.finishHabit',id:timer.id,baseRevision:'1',endedAt:'2026-12-07T10:01:00.000Z',habitId:h.id,habitRevision:'1',day:full.day,checkinId:full.id,checkinRevision:'256'};
+ await assert.rejects(repo.execute(op(18731),finish,at),/habit-journal-limit/);
+ assert.equal((await repo.find(timer.id)).status,'running');assert.deepEqual(await repo.find(full.id),full);
+ await repo.execute(op(18731),{type:'focus.finish',id:timer.id,baseRevision:'1',endedAt:finish.endedAt},at);
+ assert.equal((await repo.find(timer.id)).habitCredit,undefined);assert.deepEqual(await repo.find(full.id),full);
+}));
+
 test('habit journal rejects forged sources, history rewrite, negative totals and excessive daily entries',()=>use(async repo=>{
  const h={kind:'habit',id:id(18710),workspaceId:w,revision:'1',name:'Read',mode:'quantity',target:20,unit:'分钟',archived:false};
  const c={kind:'checkin',id:id(18711),workspaceId:w,revision:'2',habitId:h.id,day:'2026-12-05',amount:2,journal:{base:0,entries:[{revision:'1',kind:'manual',delta:5},{revision:'2',kind:'correction',delta:-3}]}};
@@ -2822,7 +3059,7 @@ test('automatic queue rechecks a dependency reopened on another device before st
  assert.equal(await repo.find(id(18824)),undefined);
 }));
 
-test('focus session history aggregates complete chains beyond focus pages with independent paging and stale view fences',()=>use(async repo=>{
+test('focus session history aggregates complete chains beyond focus pages with independent paging and stale view fences',()=>use(async(repo,store)=>{
  const second={...task,id:id(18900),title:'Second'};
  const config={focusMinutes:5,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
  const sessions=Array.from({length:23},(_,i)=>{
@@ -2835,9 +3072,30 @@ test('focus session history aggregates complete chains beyond focus pages with i
    {...common,id:id(18912+i*3),taskId:second.id,startedAt:stamp(7),endedAt:stamp(i===0?9:12),targetMinutes:5,cycle:{...config,phase:'focus',round:2}}
   ];
  });
- await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,...sessions.flat()]});
+ const unrelated=Array.from({length:405},(_,i)=>({kind:'focus',id:id(35000+i),workspaceId:w,revision:'1',taskId:null,ownerDeviceId:d,startedAt:at,endedAt:new Date(Date.parse(at)+60000).toISOString(),status:'finished'}));
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second,...sessions.flat(),...unrelated]});
  const version=(await repo.contentImage()).viewVersion;
- const page=await repo.focusSessionHistory(version);
+ let reads=0,activeScans=0;
+ const measured=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>{if(k.startsWith('view:')&&Number(k.slice(-12))>=18910)reads++;return t.get(k)},scan:(prefix,...args)=>{if(prefix==='view-active:')activeScans++;return t.scan(prefix,...args)}}))},scope);
+ const page=await measured.focusSessionHistory(version),indexedReads=reads;
+ assert.equal(indexedReads,81);
+ const indexedNext=await measured.focusSessionHistory(version,page.next);
+ reads=0;const recovery=await measured.focusRecoveryModel(sessions[0][0].id,'2026-12-05','UTC',version),recoveryReads=reads;
+ assert.equal(activeScans,0);assert.equal(recoveryReads,50);
+ const scoped=canonical([w,d,'1']),clear=()=>store.transact(scoped,'readwrite',async t=>{for(const prefix of ['view-session-root:','view-session-phase:'])for(const [k] of await t.scan(prefix))await t.remove(k);await t.remove('view-session-ready')});
+ await clear();reads=0;assert.deepEqual(await measured.focusSessionHistory(version),page);
+ assert.equal(reads,948);console.log('V3_SESSION_HISTORY_READS indexed='+indexedReads+' fallback='+reads);
+ assert.deepEqual(await measured.focusSessionHistory(version,page.next),indexedNext);
+ reads=0;assert.deepEqual(await measured.focusRecoveryModel(sessions[0][0].id,'2026-12-05','UTC',version),recovery);
+ console.log('V3_SESSION_RECOVERY_READS indexed='+recoveryReads+' fallback='+reads);assert.equal(reads,521);assert.equal(activeScans,0);
+ assert.equal(await repo.maintainSessionIndex(),false);
+ assert.deepEqual(await repo.focusSessionHistory(version),page);
+ store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainSessionIndex(),/injected/);
+ assert.equal(await repo.maintainSessionIndex(),false);assert.equal(await repo.maintainSessionIndex(),true);
+ assert.deepEqual(await repo.focusSessionHistory(version),page);
+ assert.deepEqual(await repo.focusSessionHistory(version,page.next),indexedNext);
+ assert.deepEqual(await repo.focusRecoveryModel(sessions[0][0].id,'2026-12-05','UTC',version),recovery);
+
  assert.equal(page.total,23);assert.equal(page.rows.length,20);assert.equal(page.rows[0].id,sessions[22][0].id);
  const first=page.rows[0];assert.equal(first.status,'goal-reached');assert.equal(first.focusMs,600000);assert.equal(first.breakMs,60000);assert.equal(first.completed,2);assert.equal(first.phases.length,3);
  assert.deepEqual(first.tasks.map(t=>[t.title,t.focusMs]),[['Task',300000],['Second',300000]]);
@@ -2849,6 +3107,29 @@ test('focus session history aggregates complete chains beyond focus pages with i
  const changed=await repo.focusSessionHistory((await repo.contentImage()).viewVersion);
  assert.equal(changed.rows[0].tasks[1].title,'Renamed');assert.equal(changed.rows[0].tasks[1].revision,'1');
 }));
+test('session reference projections follow speculative root creation, rollback and authoritative promotion',()=>use(async(repo,store)=>{
+ const rootId=id(36000),second={...task,id:id(36001)},cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,second]});
+ const command={type:'focus.start',id:rootId,taskId:task.id,startedAt:at,targetMinutes:1,cycle:cfg,queuePlan:{sessionId:rootId,members:[{taskId:task.id,revision:'1'},{taskId:second.id,revision:'1'}]}};
+ const scoped=canonical([w,d,'1']),refs=()=>store.transact(scoped,'readonly',async t=>[...await t.scan('view-session-root:'),...await t.scan('view-session-phase:')]);
+ store.failNext();await assert.rejects(repo.execute(op(36000),command,at),/injected/);assert.deepEqual(await refs(),[]);
+ const req=await repo.execute(op(36000),command,at);assert.equal((await refs()).length,2);
+ assert.equal((await repo.focusSessionHistory(await repo.catalogVersion())).rows[0].status,'running');
+ await repo.receiveReceipt({...ack(req,'1','1'),status:'conflict',entityRevision:null,reason:'revision-conflict'});await repo.discardRejected();assert.deepEqual(await refs(),[]);
+ const secondReq=await repo.execute(op(36001),command,at),root=await repo.find(rootId);
+ await repo.receiveReceipt(ack(secondReq,'2','1'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[root]});
+ assert.equal((await refs()).length,2);
+ const candidate=await repo.focusCycleCandidate(Date.parse(at)+60000,id(36002));
+ const advanced=await repo.execute(op(36002),candidate.command,new Date(Date.parse(at)+60000).toISOString());
+ assert.equal((await refs()).length,3);
+ assert.equal((await repo.focusSessionHistory(await repo.catalogVersion())).rows[0].phases.length,2);
+ await repo.receiveReceipt({...ack(advanced,'2','2'),status:'conflict',entityRevision:null,reason:'revision-conflict'});await repo.discardRejected();
+ assert.equal((await refs()).length,2);
+ const latest=await repo.catalogVersion();assert.equal((await repo.focusSessionHistory(latest)).rows[0].phases.length,1);
+ await store.transact(scoped,'readwrite',t=>t.put('view-session-phase:'+rootId+':'+id(36002),JSON.stringify(rootId)));
+ await assert.rejects(repo.focusSessionHistory(latest),/invalid report index/);
+}));
+
 test('session summary refuses incomplete or duplicate chains and distinguishes cancelled and active phases',async()=>{
  const {focusSessionSummary}=await import('../../src/core/v3/focus-session-history.ts');
  const rootId=id(19000),cfg={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2};
@@ -3040,6 +3321,28 @@ test('recovery deducts later saved focus before calculating a new plan and rejec
  const last={...first,id:id(19525),taskId:second.id,startedAt:rest.endedAt,endedAt:'2026-12-05T00:11:00.000Z',cycle:{...cfg,phase:'focus',round:2}};
  await repo.bootstrap({...initial,cursor:'2',rows:[list,task,second,root,later,first,rest,last]});
  await assert.rejects(repo.focusRecoveryModel(otherId,'2026-12-05','UTC',(await repo.contentImage()).viewVersion),/已达计划目标/);
+}));
+
+test('focus queue and session recovery use exact elapsed milliseconds at minute boundaries',()=>use(async repo=>{
+ const first={...task,revision:'2',durationMinutes:2},second={...task,id:id(19530),durationMinutes:3},third={...task,id:id(19531),durationMinutes:2};
+ const rootId=id(19532),cfg={focusMinutes:3,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:3};
+ const root={kind:'focus',id:rootId,workspaceId:w,revision:'2',taskId:first.id,ownerDeviceId:d,startedAt:at,endedAt:new Date(Date.parse(at)+60001).toISOString(),status:'finished',targetMinutes:2,cycle:{...cfg,phase:'focus',round:1},queuePlan:{sessionId:rootId,members:[{taskId:first.id,revision:'2',minutes:2},{taskId:second.id,revision:'1',minutes:3},{taskId:third.id,revision:'1',minutes:2}]}};
+ const prior={kind:'focus',id:id(19533),workspaceId:w,revision:'1',taskId:second.id,ownerDeviceId:d,startedAt:'2026-12-04T10:00:00.000Z',endedAt:'2026-12-04T10:02:00.001Z',status:'finished',clock:{pausedAt:null,pausedMs:60000,changedAt:'2026-12-04T10:02:00.001Z'}};
+ const exact={...prior,id:id(19534),taskId:third.id,endedAt:'2026-12-04T10:02:00.000Z',clock:{...prior.clock,changedAt:'2026-12-04T10:02:00.000Z'}};
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,first,second,third,root,prior,exact]});
+ const version=(await repo.contentImage()).viewVersion;
+ const model=await repo.focusQueueModel([first.id,second.id,third.id],'2026-12-05','UTC','',version);
+ const {queueEligible,queueRemainingMinutes,queueStartCommand,queueSessionPlan,recoveryQueueFacts}=await import('../../src/features/tasks/v3/focus-queue.ts');
+ const facts=model.rows.map(r=>({...r,skipped:false}));
+ assert.deepEqual(facts.map(r=>[r.actual,r.actualMs,queueRemainingMinutes(r),queueEligible(r)]),[[60,60001,0,false],[60,60001,1,true],[60,60000,1,true]]);
+ assert.throws(()=>queueStartCommand(facts[0],null,d,3,id(19535),at),/不可执行/);
+ assert.equal(queueStartCommand(facts[1],null,d,3,id(19535),at).targetMinutes,1);
+ assert.deepEqual(queueSessionPlan(facts,cfg,true).members.map(m=>m.minutes),[1,1]);
+ const recovery=await repo.focusRecoveryModel(rootId,'2026-12-05','UTC',version);
+ assert.deepEqual(recovery.rows.map(r=>[r.remaining,r.reason]),[[59,'剩余不足1分钟'],[119,null],[60,null]]);
+ const restored=recoveryQueueFacts(recovery.rows);
+ assert.deepEqual(restored.map(r=>[r.budget,r.actualMs,queueRemainingMinutes(r)]),[[180,60001,1],[120,60000,1]]);
+ assert.deepEqual(queueSessionPlan(restored,cfg,true).members.map(m=>m.minutes),[1,1]);
 }));
 
 test('original detail civil controls preserve time semantics and reject conversion of absolute timestamps',async()=>{
@@ -3933,19 +4236,27 @@ test('incrementally maintained statistics facts equal full entity oracle through
   const focuses=Array.from({length:230},(_,i)=>({...{kind:'focus',id:id(27000+i),workspaceId:w,revision:'1',taskId:tasks[i].id,ownerDeviceId:d,startedAt:i%2?'2025-01-01T00:00:00.000Z':'2026-12-04T10:00:00.000Z',endedAt:i%2?'2025-01-01T00:30:00.000Z':'2026-12-04T10:30:00.000Z'},status:i%5===0?'cancelled':'finished'}));
   const checkins=[{kind:'checkin',id:id(28001),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-05',amount:6,targetAtRecord:6,targetRevision:'1'},{kind:'checkin',id:id(28002),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:6}];
   await repo.bootstrap({...initial,rows:[list,habit,...tasks,...focuses,...checkins]});
-  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>k==='view-stat-ready'?Promise.resolve(undefined):t.get(k)}))},scope);
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>['view-stat-ready','view-review-ready'].includes(k)?Promise.resolve(undefined):t.get(k)}))},scope);
   const compare=async(today='2026-12-06')=>{const v=await repo.catalogVersion(),actual=await repo.statisticsWorkspace(today,zone,v);assert.deepEqual(actual,await legacy.statisticsWorkspace(today,zone,v));return actual};
+  let reads=0,factReads=0,legacyReview=false;
+  const measured=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>{if(legacyReview&&['view-stat-ready','view-review-ready'].includes(k))return Promise.resolve(undefined);if(k.startsWith('view:'))reads++;return t.get(k)},scan:async(prefix,...args)=>{const r=await t.scan(prefix,...args);if(prefix==='view-stat:focus:'||prefix==='view-stat:checkin:')factReads+=r.length;return r}}))},scope);
+  const review=async(today='2026-12-06')=>{const v=await repo.catalogVersion(),period={since:'2026-12-05',until:today},previous={since:'2026-12-03',until:'2026-12-04'};reads=0;factReads=0;legacyReview=false;const actual=await measured.reviewModel(period,previous,today,zone,v),narrow=reads,compact=factReads;legacyReview=true;reads=0;assert.deepEqual(await measured.reviewModel(period,previous,today,zone,v),actual);const wide=reads;legacyReview=false;return {actual,narrow,wide,compact}};
+  const r=await review();assert.equal(r.narrow,152);assert.equal(r.wide,684);assert.equal(r.compact,186);console.log('V3_REVIEW_ENTITY_READS indexed='+r.narrow+' fallback='+r.wide+' compact='+r.compact);
   const first=await compare();assert.equal(first.data.tasks.length,450);assert.deepEqual(first.data.habits[0].days,['2026-12-05']);assert.ok(first.data.forecastSessions.some(s=>s.startedAt.startsWith('2025')));
-  await compare('2026-12-07');
+  await compare('2026-12-07');await review('2026-12-07');
   const target=tasks[1],req=await repo.execute(op(26001),{type:'task.edit',id:target.id,baseRevision:'1',patch:{title:'乐观修改',notes:'not a statistic'}},at);
-  assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,'乐观修改');
-  await repo.receiveReceipt({...ack(req,'0','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,target.title);
+  assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,'乐观修改');await review();
+  await repo.receiveReceipt({...ack(req,'0','2'),status:'conflict',entityRevision:null,reason:'field-conflict'});await repo.discardRejected();assert.equal((await compare()).data.tasks.find(r=>r.id===target.id).title,target.title);await review();
   const next={...target,revision:'2',status:'completed',completedAt:'2026-12-05T10:00:00.000Z',updatedAt:'2026-12-05T10:00:00.000Z',points:20};
   store.failNext();await assert.rejects(repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[next]}),/injected/);await compare();
   await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[next,{...habit,revision:'2',target:6}]});
   const updated=await compare();assert.equal(updated.data.tasks.find(r=>r.id===target.id).status,'completed');assert.deepEqual(updated.data.habits[0].days,['2026-12-05','2026-12-06']);
   const scoped=canonical([w,d,'1']),facts=await store.transact(scoped,'readonly',t=>t.scan('view-stat:'));
-  assert.ok(!facts.some(([,raw])=>raw.includes('unneeded notes')));assert.equal(facts.filter(([k])=>k.startsWith('view-stat:focus:')).length,184);
+  assert.ok(!facts.some(([,raw])=>raw.includes('unneeded notes')));assert.equal(facts.filter(([k])=>k.startsWith('view-stat:focus:')).length,184);await review();
+  const controller=new AbortController();let aborted=false;
+  const cancelling=createV3Repository({transact:async(s,m,fn)=>{let scanned=false;const result=await store.transact(s,m,t=>fn({...t,scan:(prefix,...args)=>{if(prefix==='view-stat:focus:')scanned=true;return t.scan(prefix,...args)}}));if(scanned&&!aborted){aborted=true;controller.abort()}return result}},scope);
+  const version=await repo.catalogVersion(),period={since:'2026-12-05',until:'2026-12-06'},previous={since:'2026-12-03',until:'2026-12-04'};
+  await assert.rejects(cancelling.reviewModel(period,previous,'2026-12-06',zone,version,controller.signal),/abort/i);assert.equal(aborted,true);
  }finally{store.destroy()}
 });
 
@@ -4131,6 +4442,7 @@ test('R3 immutable daily baseline is version fenced, atomic and compares only ob
   store.close();store.reopen();
   const reopened=createV3Repository(store,scope),version=await reopened.catalogVersion();
   const result=await reopened.reviewModel(period,prior,'2026-12-08',zone,version),b=result.baseline;
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>['view-stat-ready','view-review-ready'].includes(k)?Promise.resolve(undefined):t.get(k)}))},scope);assert.deepEqual(await legacy.reviewModel(period,prior,'2026-12-08',zone,version),result);
   assert.deepEqual(b.baseline,base);assert.equal(b.planned,3);assert.equal(b.plannedMinutes,110);
   assert.equal(b.completed,1);assert.equal(b.changed,1);assert.equal(b.missing,1);
   assert.equal(b.matched,1);assert.equal(b.estimated,60);assert.equal(b.recorded,20);assert.equal(b.bias,-40);
@@ -4217,6 +4529,7 @@ test('R3 period baseline counts task-days with coverage and frozen estimates nev
   await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[done,session]});
   const version=await repo.catalogVersion(),period={since:first,until:third},previous={since:'2026-12-04',until:'2026-12-06'};
   const review=await repo.reviewModel(period,previous,third,zone,version),b=review.baselinePeriod;
+  const legacy=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>['view-stat-ready','view-review-ready'].includes(k)?Promise.resolve(undefined):t.get(k)}))},scope);assert.deepEqual(await legacy.reviewModel(period,previous,third,zone,version),review);
   assert.equal(b.frozen,2);assert.equal(b.planned,2);assert.equal(b.plannedMinutes,90);assert.equal(b.completed,1);assert.equal(b.changed,2);
   assert.equal(b.matched,1);assert.equal(b.estimated,60);assert.equal(b.recorded,90);assert.equal(b.bias,30);
   assert.deepEqual(b.dates.map(r=>[r.state,r.planned,r.completed]),[['frozen',1,0],['frozen',1,1],['missing',null,null]]);
@@ -4228,6 +4541,7 @@ test('R3 period baseline counts task-days with coverage and frozen estimates nev
   // A saved overlapping session makes the measurement ambiguous in both models.
   await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...session,id:id(30602),startedAt:stamp(second,'09:30'),endedAt:stamp(second,'10:00')}]});
   const latest=await repo.catalogVersion(),r=await repo.reviewModel(period,previous,third,zone,latest);
+  assert.deepEqual(await legacy.reviewModel(period,previous,third,zone,latest),r);
   assert.equal(r.baselinePeriod.matched,0);assert.equal(r.baselinePeriod.bias,null);
   const s=await repo.statisticsWorkspace(third,zone,latest);
   assert.equal(frozenDurationSamples(s.data,durationSamples(s.data,third)).length,0);
@@ -4275,6 +4589,7 @@ test('R4 project goals union list and explicit task membership, fence edits and 
   assert.deepEqual(total,{goal,active:4,pending:1,completed:2,contributors:3,focusMinutes:90});
   assert.deepEqual(groups,[{listId:list.id,members:3,completed:1,focusMinutes:60},{listId:other.id,members:1,completed:1,focusMinutes:30}]);
   assert.deepEqual(topContributors.map(t=>[t.id,t.completed,t.focusMinutes]),[[a.id,true,30],[b.id,true,30],[c.id,false,30]]);
+  assert.deepEqual(topContributors.map(t=>t.focusCount),[1,1,1]);
   assert.equal(m.labels[list.id],list.name);assert.equal(m.labels[b.id],b.title);
   assert.equal((await repo.goalProgress([date],zone,next))[date].monthlyFocus,150);
   assert.equal((await repo.projectGoalModel('2026',date,zone,next)).rows.length,0);
@@ -4425,4 +4740,30 @@ test('R4 project review without baseline retains unknown effort and excludes ove
  for(const [n,start,end] of [[31140,'09:00','09:30'],[31141,'09:15','09:45']])a.focus({kind:'focus',id:id(n),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:'2026-12-09T'+start+':00.000Z',endedAt:'2026-12-09T'+end+':00.000Z',status:'finished'});
  const review=a.review({format:1,id:id(31142),listId:list.id,name:list.name,zone,capturedAt:at,cursor:'0',viewVersion:'0'},''),s=projectReviewSummary(review);
  assert.equal(s.added,null);assert.equal(s.recordedFocus,null);assert.equal(s.bias,null);assert.equal(review.focus[0].all,null);assert.equal(review.baseline,null);
+});
+
+test('review compact task index backfills atomically, detects missing facts and fences paginated reads',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),scoped=canonical([w,d,'1']),zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ try{
+  const today='2026-12-06',period={since:today,until:today},prior={since:'2026-12-05',until:'2026-12-05'};
+  const tasks=Array.from({length:250},(_,i)=>({...task,id:id(39700+i),title:'Review '+i,notes:'Excluded payload '.repeat(100),start:i%3===0?{kind:'date',date:today}:null,deadline:{kind:'date',date:today}}));
+  await repo.bootstrap({...initial,rows:[list,...tasks]});
+  await store.transact(scoped,'readwrite',async t=>{for(const [k] of await t.scan('view-review:task:'))await t.remove(k);await t.remove('view-review-ready')});
+  assert.equal(await repo.maintainReviewIndex(),false);
+  await repo.execute(op(39700),{type:'task.edit',id:tasks[0].id,baseRevision:'1',patch:{title:'Updated behind checkpoint'}},at);
+  const version=await repo.catalogVersion(),fallback=await repo.reviewModel(period,prior,today,zone,version);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainReviewIndex(),/injected/);
+  assert.equal(await repo.maintainReviewIndex(),false);assert.equal(await repo.maintainReviewIndex(),true);
+  assert.deepEqual(await repo.reviewModel(period,prior,today,zone,version),fallback);
+  const records=await store.transact(scoped,'readonly',t=>t.scan('view-review:task:'));
+  assert.equal(records.length,250);assert.ok(records.every(([,raw])=>!raw.includes('Excluded payload')));
+  let scanned=false;const controller=new AbortController();
+  const cancelled=createV3Repository({transact:async(s,m,fn)=>{const result=await store.transact(s,m,t=>fn({...t,scan:(p,...a)=>{if(p==='view-review:task:')scanned=true;return t.scan(p,...a)}}));if(scanned)controller.abort();return result}},scope);
+  await assert.rejects(cancelled.reviewModel(period,prior,today,zone,version,controller.signal),/abort/i);
+  let changed=false;
+  const changing=createV3Repository({transact:async(s,m,fn)=>{let page=false;const result=await store.transact(s,m,t=>fn({...t,scan:(p,...a)=>{if(p==='view-review:task:')page=true;return t.scan(p,...a)}}));if(page&&!changed){changed=true;await repo.execute(op(39701),{type:'task.edit',id:tasks[1].id,baseRevision:'1',patch:{title:'Concurrent edit'}},at)}return result}},scope);
+  await assert.rejects(changing.reviewModel(period,prior,today,zone,version),/view-changed/);
+  await store.transact(scoped,'readwrite',t=>t.remove(records[220][0]));
+  await assert.rejects(repo.reviewModel(period,prior,today,zone,await repo.catalogVersion()),/incomplete review task index/);
+ }finally{store.destroy()}
 });

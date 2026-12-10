@@ -1,5 +1,7 @@
-import {canonical,counter,exact,focusActiveMs,instant,uuid,validText,validateTaskPlan} from './contracts.ts';
+import {canonical,counter,exact,instant,uuid,validText,validateTaskPlan} from './contracts.ts';
 import type {Cursor,EntityId,FocusRow,Revision,TaskPlan,TaskRow,TaskTiming} from './contracts.ts';
+import {statisticsFocus} from './statistics.ts';
+import type {StatisticsFocus} from './statistics.ts';
 import {nullableTemporal} from './temporal.ts';
 import {civilDay} from './recurrence.ts';
 import {dayProjector,shiftDay} from './planning.ts';
@@ -48,20 +50,21 @@ const timing=(t:BaselineTask)=>canonical([t.start,t.deadline,t.durationMinutes,t
 export function baselineComparison(baseline:PlanBaseline){
  validateBaseline(baseline);
  const day=dayProjector(baseline.zone),ids=new Set(baseline.tasks.map(t=>t.id)),current=new Map<EntityId,{task:BaselineTask;completedAt:string|null;status:'pending'|'completed'}>(),actual=new Map<EntityId,{start:string;end:string;ms:number}[]>();
+ const focusFact=(row:StatisticsFocus)=>{
+   if(!row.taskId||!ids.has(row.taskId))return;
+   const t=current.get(row.taskId);
+   if(!t||t.status!=='completed'||!t.completedAt||t.completedAt<baseline.capturedAt||day({kind:'instant',timestamp:t.completedAt})!==baseline.date||row.startedAt<baseline.capturedAt||day({kind:'instant',timestamp:row.startedAt})!==baseline.date||row.endedAt>t.completedAt)return;
+   // Restore exact integer elapsed milliseconds from the compact seconds fact.
+   const ms=Math.round(row.seconds*1000);if(ms<=0)return;
+   const intervals=actual.get(row.taskId)??[];intervals.push({start:row.startedAt,end:row.endedAt,ms});actual.set(row.taskId,intervals);
+ };
  return {
   task(row:TaskRow){
    if(!ids.has(row.id)||row.status==='deleted')return;
    current.set(row.id,{task:baselineTask(row),completedAt:row.completedAt,status:row.status});
   },
-  focus(row:FocusRow){
-   if(row.status!=='finished'||row.cycle?.phase==='break'||!row.taskId||!ids.has(row.taskId)||!row.endedAt)return;
-   // Only saved sessions wholly attributable to the post-capture cohort,
-   // and ending before its observed completion. Unknown effort stays unknown.
-   const t=current.get(row.taskId);
-   if(!t||t.status!=='completed'||!t.completedAt||t.completedAt<baseline.capturedAt||day({kind:'instant',timestamp:t.completedAt})!==baseline.date||row.startedAt<baseline.capturedAt||day({kind:'instant',timestamp:row.startedAt})!==baseline.date||row.endedAt>t.completedAt)return;
-   const ms=focusActiveMs(row);if(ms<=0)return;
-   const intervals=actual.get(row.taskId)??[];intervals.push({start:row.startedAt,end:row.endedAt,ms});actual.set(row.taskId,intervals);
-  },
+  focus(row:FocusRow){const fact=statisticsFocus(row);if(fact)focusFact(fact)},
+  focusFact,
   result(){
    const rows=baseline.tasks.map(original=>{
     const now=current.get(original.id),done=!!now&&now.status==='completed'&&!!now.completedAt&&now.completedAt>=baseline.capturedAt&&day({kind:'instant',timestamp:now.completedAt})===baseline.date;
@@ -86,7 +89,8 @@ export function periodBaselineComparison(since:string,until:string,baselines:rea
  for(const b of baselines)for(const t of b.tasks){const group=byTask.get(t.id)??[];group.push(byDate.get(b.date)!);byTask.set(t.id,group)}
  return {
   task(row:TaskRow){for(const c of byTask.get(row.id)??[])c.task(row)},
-  focus(row:FocusRow){if(row.taskId)for(const c of byTask.get(row.taskId)??[])c.focus(row)},
+  focus(row:FocusRow){const fact=statisticsFocus(row);if(fact&&fact.taskId)for(const c of byTask.get(fact.taskId)??[])c.focusFact(fact)},
+  focusFact(row:StatisticsFocus){if(row.taskId)for(const c of byTask.get(row.taskId)??[])c.focusFact(row)},
   result(){
    const daily=baselines.map(b=>byDate.get(b.date)!.result());
    const dates:{date:string;state:'frozen'|'missing'|'other-zone';planned:number|null;plannedMinutes:number|null;completed:number|null;changed:number|null;missing:number|null;matched:number|null;estimated:number|null;recorded:number|null}[]=[];

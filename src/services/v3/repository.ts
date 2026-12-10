@@ -14,8 +14,9 @@ import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
 import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
 import {key,get,put} from './record-json.ts';
-import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
+import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {checkImmutable} from './entity-continuity.ts';
+import {statisticsFocus} from '../../core/v3/statistics.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
 import {planningPrefix,planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
@@ -45,6 +46,8 @@ import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-sea
 import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
 import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator} from '../../core/v3/review.ts';
+import {reviewTaskFact} from '../../core/v3/review-fact.ts';
+import {reviewPrefix,reviewReady,reviewProgress,reviewRecord,readReviewTask} from './review-index.ts';
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
@@ -114,7 +117,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -433,10 +436,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress','confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);await put(t,statisticsReady,1);
+   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);await put(t,statisticsReady,1);await put(t,reviewReady,1);await put(t,taskFocusReady,1);await put(t,sessionReady,1);
  }
  async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
   const p=await get<unknown>(t,snapshotMeta);
@@ -473,7 +476,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(await readSnapshot(t)||await activeImage(t)===m.snapshotId||await t.get(retiredImageKey)!==undefined||(await t.scan(imagePrefix(m.snapshotId),1)).length)throw Error('snapshot stage already exists');
    const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
    const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};
-   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(imageTransaction(t,m.snapshotId),statisticsReady,1);await put(t,snapshotMeta,p);return p;
+   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(imageTransaction(t,m.snapshotId),statisticsReady,1);await put(imageTransaction(t,m.snapshotId),reviewReady,1);await put(imageTransaction(t,m.snapshotId),taskFocusReady,1);await put(imageTransaction(t,m.snapshotId),sessionReady,1);await put(t,snapshotMeta,p);return p;
   });
  };
  const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>writeRaw(async t=>{
@@ -770,6 +773,26 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true;
  });
+ // Existing images backfill only focus entities, in bounded transactions.
+ // Writes and rollbacks update the index even before the ready marker exists.
+ const maintainFocusReferences=async(ready:string,progress:string,keys:(r:EntityRow)=>string[])=>{
+  if(await read(t=>t.get(ready))==='1')return true;
+  return write(async t=>{
+   await meta(t);if(await t.get(ready)==='1')return true;
+   const raw=await t.get(progress),after=raw===undefined?undefined:JSON.parse(raw);
+   if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-kind:focus:')))throw Error('invalid focus backfill checkpoint');
+   const page=await t.scan('view-kind:focus:',201,after);
+   for(const [k,body] of page.slice(0,200)){
+    const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+    if(r.kind!=='focus'||viewIndex(r)!==k)throw Error('invalid focus backfill row');
+    for(const index of keys(r))await put(t,index,id);
+   }
+   if(page.length<=200){await put(t,ready,1);await t.remove(progress);return true}
+   await put(t,progress,page[199][0]);return false;
+  });
+ };
+ const maintainTaskFocusIndex=()=>maintainFocusReferences(taskFocusReady,taskFocusProgress,r=>{const k=taskFocusIndex(r);return k?[k]:[]});
+ const maintainSessionIndex=()=>maintainFocusReferences(sessionReady,sessionProgress,sessionKeys);
  const maintainStatisticsIndex=async()=>{
   if(await read(t=>t.get(statisticsReady))==='1')return true;
   return write(async t=>{
@@ -784,6 +807,24 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
    if(page.length<=100){await put(t,statisticsReady,1);await t.remove(statisticsProgress);return true}
    await put(t,statisticsProgress,page[99][0]);return false;
+  });
+ };
+ // Independent readiness permits existing images to continue using the full
+ // task path while bounded active-task backfill progresses.
+ const maintainReviewIndex=async()=>{
+  if(await read(t=>t.get(reviewReady))==='1')return true;
+  return write(async t=>{
+   await meta(t);if(await t.get(reviewReady)==='1')return true;
+   const raw=await t.get(reviewProgress),after=raw===undefined?undefined:JSON.parse(raw);
+   if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid review backfill checkpoint');
+   const page=await t.scan('view-active:',101,after);
+   for(const [k,body] of page.slice(0,100)){
+    const id=uuid(JSON.parse(body),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+    const fact=reviewRecord(r);if(!fact||lifecycleIndex(r)!==k||r.id!==id)throw Error('invalid review backfill row');
+    await put(t,fact.key,fact.value);
+   }
+   if(page.length<=100){await put(t,reviewReady,1);await t.remove(reviewProgress);return true}
+   await put(t,reviewProgress,page[99][0]);return false;
   });
  };
  const maintainPlanningIndex=async()=>{
@@ -987,21 +1028,23 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  };
  // Each read page is independently bounded, with the same view fence.
  // A mid-query write invalidates all accumulated results.
- async function* reportRows(prefix:string,expectedVersion:Cursor){
+ async function* reportRows(prefix:string,expectedVersion:Cursor,signal?:AbortSignal){
   let after:string|undefined;
   for(;;){
+   signal?.throwIfAborted();
    const page=await read(async t=>{
     const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
     const keys=await t.scan(prefix,201,after),rows:EntityRow[]=[];
     for(const [k,raw] of keys.slice(0,200)){
-     const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-     const expected=prefix==='view-active:'?lifecycleIndex(r):viewIndex(r);
+     signal?.throwIfAborted();
+     const id=prefix===browsePrefix+'pending:'?browseIdentity(k,'pending').id:uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
+     const expected=prefix.startsWith('view-active:')?lifecycleIndex(r):prefix.startsWith(taskFocusPrefix)?taskFocusIndex(r):prefix.startsWith(sessionPhasePrefix)?sessionPhaseIndex(r):prefix===browsePrefix+'pending:'&&r.kind==='task'?browseKey(r):viewIndex(r);
      if(!expected||!expected.startsWith(prefix)||expected!==k)throw Error('invalid report index');
      rows.push(r);
     }
     return {rows,next:keys.length>200?keys[199][0]:undefined};
    });
-   yield* page.rows;
+   signal?.throwIfAborted();yield* page.rows;
    if(!page.next)break;after=page.next;
   }
  }
@@ -1210,14 +1253,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value;
   });
  }
- async function reviewModel(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string,expectedVersion:Cursor){
-  counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
+ async function reviewModel(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
+  signal?.throwIfAborted();counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
   const base=await read(async t=>{
    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
    if(period.since!==period.until){
     const values:PlanBaseline[]=[],otherZoneDates:string[]=[];
     for(let date=period.since;date<=period.until;date=baselineShiftDay(date,1)){
-     const value=await get<PlanBaseline>(t,baselineKey(date));if(value===undefined)continue;
+     signal?.throwIfAborted();const value=await get<PlanBaseline>(t,baselineKey(date));if(value===undefined)continue;
      validateBaseline(value);if(value.date!==date)throw Error('计划基线身份不一致');
      if(value.zone===timeZone)values.push(value);else otherZoneDates.push(date);
     }
@@ -1229,19 +1272,55 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   });
   const comparison=base.value?baselineComparison(base.value):null;
   const periodComparison=periodBaselineComparison(period.since,period.until,base.values,base.otherZoneDates);
-  const streams=['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:','view-kind:calendar:'];
-  for(const prefix of streams)for await(const row of reportRows(prefix,expectedVersion)){
-   switch(row.kind){
-    case 'task':aggregate.task(row);comparison?.task(row);periodComparison?.task(row);break;
-    case 'focus':aggregate.focus(row);comparison?.focus(row);periodComparison?.focus(row);break;
-    case 'list':aggregate.list(row);break;
-    case 'habit':aggregate.habit(row);break;
-    case 'checkin':aggregate.checkin(row);break;
-    case 'calendar':aggregate.calendar(row);break;
-    default:throw Error('unexpected report entity');
+  const flags=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return {statistics:await t.get(statisticsReady)==='1',review:await t.get(reviewReady)==='1'}});
+  const indexed=flags.statistics;
+  const baselineIds=new Set(base.values.flatMap(b=>b.tasks.map(t=>t.id)));
+  const consumeEntity=(row:TaskRow)=>{aggregate.action(row);comparison?.task(row);periodComparison.task(row)};
+  if(flags.review){
+   // Pair the compact page with the authoritative lifecycle directory.
+   // A missing, extra or reordered fact is an error, not a partial report.
+   let after:string|undefined;
+   for(;;){
+    signal?.throwIfAborted();
+    const page=await read(async t=>{
+     if((await meta(t)).viewVersion!==expectedVersion||await t.get(reviewReady)!=='1')throw Error('view-changed');
+     const active=await t.scan('view-active:',201,after===undefined?undefined:'view-active:'+after);
+     const facts=await t.scan(reviewPrefix,201,after===undefined?undefined:reviewPrefix+after);
+     if(active.length!==facts.length||active.some(([k],i)=>k.slice('view-active:'.length)!==facts[i][0].slice(reviewPrefix.length)))throw Error('incomplete review task index');
+     for(let i=0;i<Math.min(200,facts.length);i++){
+      signal?.throwIfAborted();
+      const [k,raw]=facts[i],fact=readReviewTask(k,raw);
+      if(uuid(JSON.parse(active[i][1]),'entity')!==fact.id)throw Error('invalid review task owner');
+      aggregate.task(fact);
+      if(baselineIds.has(fact.id)||aggregate.needsAction(fact)){
+       const row=await get<EntityRow>(t,key('view:',fact.id));validateRow(row,space);
+       if(row.kind!=='task'||lifecycleIndex(row)!==active[i][0]||canonical(reviewTaskFact(row))!==canonical(fact))throw Error('invalid review task entity');
+       consumeEntity(row);
+      }
+     }
+     return facts.length>200?facts[199][0].slice(reviewPrefix.length):undefined;
+    });
+    signal?.throwIfAborted();if(page===undefined)break;after=page;
    }
+  }else for await(const row of reportRows('view-active:',expectedVersion,signal)){
+   if(row.kind!=='task')throw Error('unexpected review task');aggregate.task(reviewTaskFact(row));consumeEntity(row);
   }
-  await checkReportVersion(expectedVersion);
+  const focusFact=(fact:import('../../core/v3/statistics.ts').StatisticsFocus)=>{aggregate.focusFact(fact);comparison?.focusFact(fact);periodComparison.focusFact(fact)};
+  if(indexed){for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact)}
+  else for await(const row of reportRows('view-kind:focus:',expectedVersion,signal)){
+   if(row.kind!=='focus')throw Error('unexpected review focus');const fact=statisticsFocus(row);if(fact)focusFact(fact);
+  }
+  for(const prefix of ['view-kind:list:','view-kind:habit:'])for await(const row of reportRows(prefix,expectedVersion,signal)){
+   if(row.kind==='list')aggregate.list(row);else if(row.kind==='habit')aggregate.habit(row);else throw Error('unexpected report catalog');
+  }
+  if(indexed){for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact)}
+  else for await(const row of reportRows('view-checkin:',expectedVersion,signal)){
+   if(row.kind!=='checkin')throw Error('unexpected report checkin');aggregate.checkin(row);
+  }
+  for await(const row of reportRows('view-kind:calendar:',expectedVersion,signal)){
+   if(row.kind!=='calendar')throw Error('unexpected report calendar');aggregate.calendar(row);
+  }
+  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   const result=aggregate.result(expectedVersion),baseline=comparison?.result()??null;
   if(baseline){
    const {capturedAt,cursor}=baseline.baseline;
@@ -1308,7 +1387,67 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   signal?.throwIfAborted();await checkReportVersion(initial.viewVersion);signal?.throwIfAborted();
   return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
  }
- async function focusQueueModel(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string){
+ // Use the same fenced reader for detail, queue and recovery budget.
+ // During incremental upgrade, a complete fallback scan is mandatory.
+ async function* taskFocusRows(ids:EntityId[],expectedVersion:Cursor,signal?:AbortSignal){
+  if(!ids.length)return;
+  signal?.throwIfAborted();
+  const ready=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(taskFocusReady)==='1'});
+  const wanted=new Set(ids);
+  for(const prefix of ready?ids.map(id=>taskFocusPrefix+id+':'):['view-kind:focus:']){
+   for await(const r of reportRows(prefix,expectedVersion)){
+    signal?.throwIfAborted();if(r.kind!=='focus')throw Error('invalid focus index');
+    // Yield examined rows as well so both paths retain their scan budget.
+    yield {row:r,matched:!!r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&!!r.endedAt&&r.cycle?.phase!=='break'};
+   }
+  }
+ }
+ // Compact statistics facts preserve list/rank/id order. Only skip rows
+ // proven irrelevant to BOTH title matches and the independent backlog count.
+ // Hold status is absent from these facts: verify all possible contributors.
+ async function* focusCandidateRows(today:string,day:ReturnType<typeof dayProjector>,wanted:Set<EntityId>,needle:string,expectedVersion:Cursor,signal?:AbortSignal){
+  signal?.throwIfAborted();
+  const flags=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return {stats:needle!==''&&await t.get(statisticsReady)==='1',browse:await t.get(browseReady)==='1'}});
+  if(!flags.stats){
+   for await(const r of reportRows(flags.browse?browsePrefix+'pending:':'view-active:',expectedVersion)){
+    signal?.throwIfAborted();if(r.kind!=='task')throw Error('invalid focus task index');yield r;
+   }
+   return;
+  }
+  // Both indexes share the list/rank/id suffix. When both are ready,
+  // enumerate only pending keys and point-read their compact statistics facts.
+  // This narrows the existing scan budget rather than increasing it.
+  const statPrefix=statisticsPrefix+'task:',pendingPrefix=browsePrefix+'pending:',prefix=flags.browse?pendingPrefix:statPrefix;let after:string|undefined;
+  for(;;){
+   signal?.throwIfAborted();
+   const page=await read(async t=>{
+    if((await meta(t)).viewVersion!==expectedVersion||await t.get(statisticsReady)!=='1'||flags.browse&&await t.get(browseReady)!=='1')throw Error('view-changed');
+    const keys=await t.scan(prefix,201,after),rows:(TaskRow|null)[]=[];
+    for(const [indexKey,indexRaw] of keys.slice(0,200)){
+     signal?.throwIfAborted();
+     const k=flags.browse?statPrefix+indexKey.slice(pendingPrefix.length):indexKey;
+     const raw=flags.browse?await t.get(k):indexRaw;
+     if(raw===undefined)throw Error('missing focus candidate fact');
+     const f=readStatisticsTask(k,raw);
+     if(flags.browse){
+      const candidate=browseCandidate(indexKey,indexRaw,'pending');
+      if(f.status!=='pending'||candidate.id!==f.id||candidate.facts.listId!==f.listId||canonical(candidate.facts.start)!==canonical(f.start))throw Error('inconsistent focus candidate indexes');
+     }
+     const date=day(f.start),matches=f.title.normalize('NFC').toLocaleLowerCase().includes(needle);
+     if(f.status!=='pending'||wanted.has(f.id)||!matches&&(!date||date>today)){rows.push(null);continue}
+     const r=await get<EntityRow>(t,key('view:',f.id));validateRow(r,space);
+     const fact=statisticsRecord(r);
+     if(r.kind!=='task'||fact?.key!==k||canonical(fact.value)!==raw)throw Error('invalid focus candidate fact');
+     rows.push(r);
+    }
+    return {rows,next:keys.length>200?keys[199][0]:undefined};
+   });
+   yield* page.rows;
+   if(!page.next)break;after=page.next;
+  }
+ }
+ const focusQueueModel=(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string)=>readFocusQueue(ids,today,timeZone,text,expectedVersion,signal,since,true);
+ async function readFocusQueue(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string,includeCandidates=true){
   counter(expectedVersion,'cursor');if(!civilDay(today)||!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||typeof text!=='string'||text.length>200)throw Error('invalid focus queue query');
   for(const id of ids)uuid(id,'entity');const day=dayProjector(timeZone),wanted=new Set(ids),needle=text.normalize('NFC').trim().toLocaleLowerCase();
   const snapshot=await read(async t=>{
@@ -1334,22 +1473,44 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   });
   const choices:{id:EntityId;title:string;day:string|null}[]=[],backlog:EntityId[]=[],totals=new Map<EntityId,number>(),subsequent=new Map<EntityId,number>();let matched=0,backlogCount=0,examined=0;
   const count=()=>{if(++examined>100000)throw Error('专注队列超过安全读取上限，请缩小工作空间；未生成不完整预算')};
-  for await(const r of reportRows('view-active:',expectedVersion)){
-   signal?.throwIfAborted();count();if(r.kind!=='task')throw Error('invalid focus task index');
-   if(r.status!=='pending'||wanted.has(r.id)||executionHeld(r,today))continue;
+  if(includeCandidates)for await(const r of focusCandidateRows(today,day,wanted,needle,expectedVersion,signal)){
+   signal?.throwIfAborted();count();
+   if(!r||r.status!=='pending'||wanted.has(r.id)||executionHeld(r,today))continue;
    const date=day(r.start);if(date&&date<=today){backlogCount++;if(backlog.length<100)backlog.push(r.id)}
    if(!r.title.normalize('NFC').toLocaleLowerCase().includes(needle))continue;
    matched++;if(choices.length<100)choices.push({id:r.id,title:r.title,day:date});
   }
-  if(ids.length)for await(const r of reportRows('view-kind:focus:',expectedVersion)){
-   signal?.throwIfAborted();count();if(r.kind!=='focus')throw Error('invalid focus index');
-   if(r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&r.cycle?.phase!=='break'){
+  for await(const {row:r,matched} of taskFocusRows(ids,expectedVersion,signal)){
+   count();
+   if(matched&&r.taskId){
     const ms=focusActiveMs(r);totals.set(r.taskId,(totals.get(r.taskId)??0)+ms);
     if(since&&r.startedAt>=since)subsequent.set(r.taskId,(subsequent.get(r.taskId)??0)+ms);
    }
   }
   signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000),...(since?{subsequentMs:subsequent.get(r.id)??0}:{})})),choices,matched,backlog,backlogCount};
+  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000),actualMs:totals.get(r.id)??0,...(since?{subsequentMs:subsequent.get(r.id)??0}:{})})),choices,matched,backlog,backlogCount};
+ }
+ // Explicit task-detail query: all saved effective focus, with only the
+ // newest 20 source rows retained. Same budget semantics as the focus queue.
+ async function taskFocusModel(id:EntityId,expectedVersion:Cursor,signal?:AbortSignal){
+  uuid(id,'entity');counter(expectedVersion,'cursor');signal?.throwIfAborted();
+  const task=await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='task')throw Error('invalid focus task');
+   return {id:row.id,revision:row.revision,budgetMs:row.durationMinutes*60000};
+  });
+  type Source={id:EntityId;startedAt:string;endedAt:string;activeMs:number;habitCredit:FocusRow['habitCredit']|null};
+  const recent:Source[]=[];let actualMs=0,count=0,examined=0;
+  for await(const {row:r,matched} of taskFocusRows([id],expectedVersion,signal)){
+   if(++examined>100000)throw Error('任务专注超过100000条读取预算，未生成不完整结果');
+   if(!matched||!r.endedAt)continue;
+   const activeMs=focusActiveMs(r);actualMs+=activeMs;count++;
+   if(!Number.isSafeInteger(actualMs))throw Error('专注累计溢出');
+   recent.push({id:r.id,startedAt:r.startedAt,endedAt:r.endedAt,activeMs,habitCredit:r.habitCredit??null});
+   recent.sort((a,b)=>b.startedAt.localeCompare(a.startedAt)||a.id.localeCompare(b.id));if(recent.length>20)recent.pop();
+  }
+  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
+  return {viewVersion:expectedVersion,...task,actualMs,count,remainingMs:Math.max(0,task.budgetMs-actualMs),overrunMs:Math.max(0,actualMs-task.budgetMs),recent};
  }
  async function focusSessionHistory(expectedVersion:Cursor,after?:EntityId,signal?:AbortSignal){
   counter(expectedVersion,'cursor');if(after)uuid(after,'entity');
@@ -1358,9 +1519,32 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const r=await get<EntityRow>(t,key('view:',after));validateRow(r,space);
    if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid session history anchor');return focusTimeIndex(r)!;
   }):null;
-  // Retain at most one page of roots; do not materialize the entire history.
+  // A ready directory supplies exact total and ordered page keys without
+  // decoding unrelated timer bodies. Validate selected roots against rows.
+  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(sessionReady)==='1'});
   const roots:FocusRow[]=[];let scanned=0,total=0;
-  for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+  if(indexed){
+   const rootAnchor=anchor?sessionRootPrefix+anchor.slice('view-focus:'.length):null;
+   let cursor:string|undefined;
+   for(;;){
+    signal?.throwIfAborted();
+    const batch=await read(async t=>{
+     if((await meta(t)).viewVersion!==expectedVersion||await t.get(sessionReady)!=='1')throw Error('view-changed');
+     const keys=await t.scan(sessionRootPrefix,201,cursor);
+     for(const [k,raw] of keys.slice(0,200)){
+      signal?.throwIfAborted();if(++total>100000)throw Error('连续会话历史超过100000条根节点读取预算');
+      const id=uuid(JSON.parse(raw),'entity'),suffix=k.slice(sessionRootPrefix.length);
+      if(!/^\d{16}:/.test(suffix)||suffix.slice(17)!==id)throw Error('invalid session root index');
+      if(roots.length>=21||rootAnchor&&k<=rootAnchor)continue;
+      const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
+      if(row.kind!=='focus'||sessionRootIndex(row)!==k)throw Error('invalid session root index');
+      roots.push(row);
+     }
+     return keys.length>200?keys[199][0]:undefined;
+    });
+    if(!batch)break;cursor=batch;
+   }
+  }else for await(const r of reportRows('view-kind:focus:',expectedVersion)){
    signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
    if(r.kind!=='focus')throw Error('invalid focus history index');
    if(r.queuePlan?.sessionId!==r.id)continue;
@@ -1370,7 +1554,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const page=roots.slice(0,20),selected=new Map(page.map(r=>[r.id,[] as FocusRow[]]));
   if(page.length){
    scanned=0;
-   for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+   const prefixes=indexed?page.map(r=>sessionPhasePrefix+r.id+':'):['view-kind:focus:'];
+   for(const prefix of prefixes)for await(const r of reportRows(prefix,expectedVersion)){
     signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
     if(r.kind!=='focus')throw Error('invalid focus history index');
     const bucket=r.queuePlan&&selected.get(r.queuePlan.sessionId);
@@ -1393,8 +1578,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const r=await get<EntityRow>(t,key('view:',sessionId));validateRow(r,space);
    if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid recovery session');return r;
   });
+  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(sessionReady)==='1'});
   const records:FocusRow[]=[];let scanned=0;
-  for await(const r of reportRows('view-kind:focus:',expectedVersion)){
+  for await(const r of reportRows(indexed?sessionPhasePrefix+sessionId+':':'view-kind:focus:',expectedVersion)){
    signal?.throwIfAborted();if(++scanned>100000)throw Error('会话恢复超过计时读取预算');
    if(r.kind!=='focus')throw Error('invalid focus index');if(r.queuePlan?.sessionId!==sessionId)continue;
    if(records.length>=39)throw Error('invalid recovery phase count');
@@ -1406,14 +1592,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const summary=focusSessionSummary(root,records);
   if(summary.status==='running'||summary.status==='goal-reached')throw Error('会话仍在运行或已达计划目标');
   if(!summary.endedAt)throw Error('invalid recovery end');
-  const model=await focusQueueModel(summary.tasks.map(t=>t.id),today,timeZone,'',expectedVersion,signal,summary.endedAt);
+  const model=await readFocusQueue(summary.tasks.map(t=>t.id),today,timeZone,'',expectedVersion,signal,summary.endedAt,false);
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
  }
  // Read bounded compact facts at one logical view version; do not cache
  // a partially accumulated report or reuse it after changes to the view.
- async function* statisticsRows<T>(kind:string,expectedVersion:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal){
-  const prefix=statisticsPrefix+kind+':';let after:string|undefined;
+ async function* statisticsRows<T>(kind:string,expectedVersion:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal,listId?:EntityId){
+  const prefix=statisticsPrefix+kind+':'+(listId?listId+':':'');let after:string|undefined;
   for(;;){
    signal?.throwIfAborted();
    const page=await read(async t=>{
@@ -1424,20 +1610,31 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(page.length<=200)break;after=page[199][0];
   }
  }
- async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
-  counter(expectedVersion,'cursor');const aggregate=statisticsAccumulator(today,timeZone);
+ async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal,listId:EntityId|null=null){
+  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');const aggregate=statisticsAccumulator(today,timeZone);
   signal?.throwIfAborted();
-  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(statisticsReady)==='1'});
+  const selectedIds=listId===null?null:new Set<EntityId>();
+  const indexed=await read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   if(listId!==null){const row=await get<EntityRow>(t,key('view:',listId));validateRow(row,space);if(row.kind!=='list')throw Error('invalid statistics list');aggregate.list(row)}
+   return await t.get(statisticsReady)==='1';
+  });
+  const taskFact=(r:import('../../core/v3/statistics.ts').StatisticsTask)=>{
+   if(listId!==null&&r.listId!==listId)throw Error('invalid statistics scope');
+   aggregate.task(r);if(r.status!=='deleted')selectedIds?.add(r.id);
+  };
+  const focusFact=(r:import('../../core/v3/statistics.ts').StatisticsFocus)=>{if(!selectedIds||r.taskId!==null&&selectedIds.has(r.taskId))aggregate.focusFact(r)};
+  const taskPrefix='view-active:'+(listId===null?'':listId+':'),catalogPrefixes=listId===null?['view-kind:list:','view-kind:habit:']:['view-kind:habit:'];
   if(indexed){
-   for await(const fact of statisticsRows('task',expectedVersion,readStatisticsTask,signal))aggregate.task(fact);
-   for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))aggregate.focusFact(fact);
-   for(const prefix of ['view-kind:list:','view-kind:habit:'])for await(const row of reportRows(prefix,expectedVersion)){
+   for await(const fact of statisticsRows('task',expectedVersion,readStatisticsTask,signal,listId??undefined))taskFact(fact);
+   for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact);
+   for(const prefix of catalogPrefixes)for await(const row of reportRows(prefix,expectedVersion)){
     signal?.throwIfAborted();if(row.kind==='list')aggregate.list(row);else if(row.kind==='habit')aggregate.habit(row);else throw Error('unexpected statistics entity');
    }
    for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact);
-  }else for(const prefix of ['view-active:','view-kind:focus:','view-kind:list:','view-kind:habit:','view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
+  }else for(const prefix of [taskPrefix,'view-kind:focus:',...catalogPrefixes,'view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
    signal?.throwIfAborted();
-   switch(row.kind){case 'task':aggregate.task(row);break;case 'focus':aggregate.focus(row);break;case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
+   switch(row.kind){case 'task':taskFact(row);break;case 'focus':{const fact=statisticsFocus(row);if(fact)focusFact(fact);break}case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
   }
   // Read only bounded daily local records, project the minimal estimate
   // facts and discard full baseline bodies. The same view fence covers both
@@ -1451,12 +1648,12 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     for(let j=i;j<Math.min(i+7,180);j++){
      const date=baselineShiftDay(today,-j),b=await get<PlanBaseline>(t,baselineKey(date));if(b===undefined)continue;
      validateBaseline(b);if(b.date!==date)throw Error('计划基线身份不一致');if(b.zone!==timeZone)continue;
-     for(const task of b.tasks)frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
+     for(const task of b.tasks)if(!selectedIds||selectedIds.has(task.id))frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
     }
    });
   }
   signal?.throwIfAborted();
-  return read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();const result=aggregate.result(expectedVersion,await wallet(t));return {...result,data:{...result.data,frozenEstimates,forecastPendingCount:m.pendingCount}}});
+  return read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();const result=aggregate.result(expectedVersion,await wallet(t));return {...result,scopeListId:listId,data:{...result.data,frozenEstimates,forecastPendingCount:m.pendingCount}}});
  }
  // Complete ranked palette search with bounded memory (top 60 only).
  // Cancellation is checked between reads and within each page. No partial
@@ -2043,11 +2240,19 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  async function habitStatistics(id:EntityId,today:string,expected:Cursor,signal?:AbortSignal){
   uuid(id,'entity');counter(expected,'cursor');if(!civilDay(today))throw Error('invalid habit statistics day');
   const habit=await read(async t=>{if((await meta(t)).viewVersion!==expected)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='habit')throw Error('invalid habit');return r});
-  const records:CheckinRow[]=[];
-  if(habit.rhythm?.length)for await(const row of reportRows('view-checkin:'+id+':',expected)){
-   signal?.throwIfAborted();if(row.kind!=='checkin'||row.habitId!==id)throw Error('invalid habit statistics index');
-   if(records.length>=HABIT_HISTORY_DAYS)throw Error('习惯历史超过36600条读取预算');
-   records.push(row);
+  const records:import('../../core/v3/habit-statistics.ts').HabitCheckinFact[]=[];
+  const first=habit.rhythm?.[0]?.from;
+  if(first&&first<=today){
+   if((Date.parse(today)-Date.parse(first))/86400000>=HABIT_HISTORY_DAYS)throw Error('习惯周期历史超过100年读取预算');
+   let examined=0;
+   // Checkin index is ordered by civil day. Retain only compact facts in
+   // the actual reporting range, not potentially large immutable journals.
+   for await(const row of reportRows('view-checkin:'+id+':',expected)){
+    signal?.throwIfAborted();if(row.kind!=='checkin'||row.habitId!==id)throw Error('invalid habit statistics index');
+    if(row.day>today)break;
+    if(++examined>HABIT_HISTORY_DAYS)throw Error('习惯历史超过36600条读取预算');
+    if(row.day>=first)records.push({habitId:row.habitId,day:row.day,amount:row.amount,targetAtRecord:row.targetAtRecord});
+   }
   }
   await checkReportVersion(expected);signal?.throwIfAborted();
   return {viewVersion:expected,stats:habitCycleStats(habit,today,records)};
@@ -2386,5 +2591,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,freezePlanBaseline,statisticsWorkspace,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
 }

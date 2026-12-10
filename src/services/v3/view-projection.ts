@@ -7,6 +7,7 @@ import {searchKey,searchDocument} from './search-prefilter.ts';
 import {browseKey,browseDocument} from './browse-index.ts';
 import {planningKeys} from './planning-index.ts';
 import {statisticsRecord} from './statistics-index.ts';
+import {reviewRecord} from './review-index.ts';
 
 // Projection operations use the caller's transaction (including candidate images
 // and speculative overlays). They must not open, commit or retry transactions.
@@ -18,6 +19,17 @@ export const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.op
 export const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);
 // Inverse UTC milliseconds gives newest-first ordering with stable UUID ties.
 export const focusTimeIndex=(row:EntityRow)=>row.kind==='focus'?'view-focus:'+String(999999999999999-Date.parse(row.startedAt)).padStart(16,'0')+':'+row.id:null;
+
+// Additive local index of saved effective focus by task. The value is only
+// an entity ID; the authoritative visible row is validated on reads.
+export const taskFocusPrefix='view-task-focus:',taskFocusReady='view-task-focus-ready',taskFocusProgress='view-task-focus-progress';
+export const taskFocusIndex=(r:EntityRow)=>r.kind==='focus'&&r.taskId&&r.status==='finished'&&r.endedAt&&r.cycle?.phase!=='break'?taskFocusPrefix+r.taskId+':'+r.id:null;
+
+// Session directory is time ordered; phase references are scoped by root ID.
+export const sessionRootPrefix='view-session-root:',sessionPhasePrefix='view-session-phase:',sessionReady='view-session-ready',sessionProgress='view-session-progress';
+export const sessionRootIndex=(r:EntityRow)=>r.kind==='focus'&&r.queuePlan?.sessionId===r.id?sessionRootPrefix+focusTimeIndex(r)!.slice('view-focus:'.length):null;
+export const sessionPhaseIndex=(r:EntityRow)=>r.kind==='focus'&&r.queuePlan?sessionPhasePrefix+r.queuePlan.sessionId+':'+r.id:null;
+export const sessionKeys=(r:EntityRow)=>[sessionRootIndex(r),sessionPhaseIndex(r)].filter((k):k is string=>k!==null);
 
 export async function updateBusiness(t:RecordTransaction,prefix:string,old:EntityRow|undefined,row:EntityRow|undefined){
  const a=old?businessKey(old):null,b=row?businessKey(row):null;
@@ -35,6 +47,10 @@ export async function writeView(t:RecordTransaction,row:EntityRow){
  const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
  const priorAuto=old?autoSeriesIndex(old):null,auto=autoSeriesIndex(row);
  const priorFocus=old?focusTimeIndex(old):null,focus=focusTimeIndex(row);if(priorFocus&&priorFocus!==focus)await t.remove(priorFocus);if(focus&&priorFocus!==focus)await put(t,focus,row.id);
+ const priorTaskFocus=old?taskFocusIndex(old):null,nextTaskFocus=taskFocusIndex(row);if(priorTaskFocus&&priorTaskFocus!==nextTaskFocus)await t.remove(priorTaskFocus);if(nextTaskFocus&&priorTaskFocus!==nextTaskFocus)await put(t,nextTaskFocus,row.id);
+ const priorSession=old?sessionKeys(old):[],nextSession=sessionKeys(row);
+ for(const k of priorSession)if(!nextSession.includes(k))await t.remove(k);
+ for(const k of nextSession)if(!priorSession.includes(k))await put(t,k,row.id);
  if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
@@ -53,16 +69,21 @@ export async function writeView(t:RecordTransaction,row:EntityRow){
  const priorStat=old?statisticsRecord(old):null,nextStat=statisticsRecord(row);
  if(priorStat&&priorStat.key!==nextStat?.key)await t.remove(priorStat.key);
  if(nextStat&&(!priorStat||priorStat.key!==nextStat.key||canonical(priorStat.value)!==canonical(nextStat.value)))await put(t,nextStat.key,nextStat.value);
+ const priorReview=old?reviewRecord(old):null,nextReview=reviewRecord(row);
+ if(priorReview&&priorReview.key!==nextReview?.key)await t.remove(priorReview.key);
+ if(nextReview&&(!priorReview||priorReview.key!==nextReview.key||canonical(priorReview.value)!==canonical(nextReview.value)))await put(t,nextReview.key,nextReview.value);
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId){
  const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
  if(!old)return;
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
- if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);
+ if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);const taskFocus=taskFocusIndex(old);if(taskFocus)await t.remove(taskFocus);
+ for(const k of sessionKeys(old))await t.remove(k);
  const life=lifecycleIndex(old);if(life)await t.remove(life);const auto=autoSeriesIndex(old);if(auto)await t.remove(auto);
  if(old.kind==='task'){const search=searchKey(old),browse=browseKey(old);if(search)await t.remove(search);if(browse)await t.remove(browse)}
  for(const k of planningKeys(old))await t.remove(k);
  const stat=statisticsRecord(old);if(stat)await t.remove(stat.key);
+ const review=reviewRecord(old);if(review)await t.remove(review.key);
  await t.remove(key('view:',id));
 }
