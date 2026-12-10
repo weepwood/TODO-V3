@@ -104,3 +104,68 @@ for(const listCount of [4,1])test('R5.8 P1 scale '+listCount+' list 100000 tasks
   }
  }finally{store.destroy()}
 });
+
+// P2: 100k tasks plus 90k daily checkins, across signed points history,
+// overdue/early plans, 500 configured habits and the full comparison window.
+// The public query shares task buckets between efficiency and points;
+// measure that shared phase once, never attribute its cost twice.
+test('R5.8 P2 scale 100000 tasks and 90000 habit checkins',async()=>{
+ const store=sqliteFixture(),scope={workspaceId:w,deviceId:d,generation:'1'},zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-06',range=90,count=100000,habitCount=500;
+ const {shiftDay}=await import('../../src/core/civil-date.ts');
+ const {efficiencySummary}=await import('../../src/core/review-insights.js');
+ const {summarizePoints}=await import('../../src/core/points.ts');
+ const {habitTrendAccumulator}=await import('../../src/core/v3/habit-statistics.ts');
+ const {readTaskPartitions,readHabitPartitions}=await import('../../src/services/v3/statistics-partitions.ts');
+ const {validateRow,canonical}=await import('../../src/core/v3/contracts.ts');
+ const lists=Array.from({length:4},(_,i)=>({kind:'list',id:id(i),workspaceId:w,revision:'1',name:'Scope '+i,folderId:null}));
+ const rows=[...lists],facts=[],trend=habitTrendAccumulator(today),days=Array.from({length:180},(_,i)=>shiftDay(today,i-179)),since=shiftDay(today,1-range);
+ let expectedHabits=0,expectedBalance=0;
+ for(let i=0;i<count;i++){
+  const l=lists[i%4].id,plan=shiftDay(today,-(Math.floor(i/4)%400)),done=i%5!==0;
+  const completedAt=done?new Date(shiftDay(plan,i%17-5)+'T12:00:00').toISOString():null;
+  const points=i%7===0?-9:i%3===0?0:13;
+  const r={kind:'task',id:id(10+i),workspaceId:w,listId:l,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:{kind:'date',date:plan},deadline:null,durationMinutes:30,points,occurrence:null,title:'Task '+i,notes:'',priority:0,status:done?'completed':'pending',createdAt:'2024-01-01T00:00:00.000Z',updatedAt:completedAt??at,completedAt,deletedAt:null};
+  rows.push(r);facts.push({...r,date:plan});if(done)expectedBalance+=points;
+ }
+ for(let h=0;h<habitCount;h++){
+  const habit={kind:'habit',id:id(200000+h),workspaceId:w,revision:'1',name:'Habit '+h,mode:'quantity',target:8,unit:'cup',archived:false,rhythm:[{from:days[0],days:[1,2,3,4,5],goal:4}]};
+  rows.push(habit);trend.habit(habit);
+  for(let j=0;j<180;j++){
+   const amount=(h+j)%3===0?4:8,targetAtRecord=(h+j)%5===0?10:8;
+   rows.push({kind:'checkin',id:id(300000+h*180+j),workspaceId:w,revision:'1',habitId:habit.id,day:days[j],amount,targetAtRecord,targetRevision:'1'});
+   if(amount>=targetAtRecord){trend.achieved(habit.id,days[j]);if(days[j]>=since)expectedHabits++}
+  }
+ }
+ const expectedHabit={habitCount:expectedHabits,habitTrend:trend.result()};
+ let gets=0,hits=0,scanCalls=0,scanRows=0,bytes=0,charged=0,entityReads=0;
+ const reset=()=>{gets=hits=scanCalls=scanRows=bytes=charged=entityReads=0};
+ const metrics=start=>({ms:+(performance.now()-start).toFixed(3),pointReads:gets,pointHits:hits,scanCalls,scanRows,records:hits+scanRows,logicalBytes:bytes,conservativeBytes:charged,entityReads});
+ const instrument={transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,async get(k){gets++;if(k.startsWith('view:'))entityReads++;const v=await t.get(k);charged+=(k.length+(v?.length??0))*4;if(v!==undefined){hits++;bytes+=Buffer.byteLength(k)+Buffer.byteLength(v)}return v},async scan(...args){scanCalls++;const rs=await t.scan(...args);scanRows+=rs.length;for(const [k,v] of rs){bytes+=Buffer.byteLength(k)+Buffer.byteLength(v);charged+=(k.length+v.length)*4}return rs}}))};
+ const expected=listId=>{
+  const list=listId??'all',p=summarizePoints(facts,{since,today,list});
+  return {efficiency:efficiencySummary(facts,since,today,list),points:{total:p.total,period:p.period,daily:days.slice(-range).map(date=>({date,...(p.daily.get(date)??{positive:0,negative:0,net:0,count:0})}))}};
+ };
+ try{
+  const repo=createV3Repository(instrument,scope);
+  let start=performance.now();await repo.bootstrap({workspaceId:w,cursor:'0',rows});rows.length=0;const bootstrapMs=+(performance.now()-start).toFixed(3);
+  const version=await repo.catalogVersion();assert.equal(await repo.statisticsPartitions(today,zone,range,version),null);
+  start=performance.now();let batches=0;while(!await repo.maintainPartitions(200))if(++batches>2000)assert.fail('P2 maintenance did not finish');
+  const backfillMs=+(performance.now()-start).toFixed(3);
+  reset();start=performance.now();await assert.rejects(repo.statisticsWorkspace(today,zone,version),/统计超过本机安全读取上限/);const legacy=metrics(start);
+  for(const listId of [null,lists[0].id]){
+   const taskExpected=expected(listId);
+   reset();start=performance.now();const result=await repo.statisticsPartitions(today,zone,range,version,undefined,listId),combined=metrics(start);
+   assert.deepEqual(result,{viewVersion:version,today,zone,range,scopeListId:listId,balance:expectedBalance,...taskExpected,habits:expectedHabit});
+   assert.equal(result.habits.habitTrend.unavailable,false);assert.equal(result.habits.habitTrend.configured,habitCount);
+   assert.ok(combined.pointReads+combined.scanRows<100000&&combined.conservativeBytes<24*1024*1024);
+   assert.equal(combined.entityReads,habitCount+(listId?1:0));
+   reset();start=performance.now();
+   const task=await instrument.transact(canonical([w,d,'1']),'readonly',t=>readTaskPartitions(t,today,range,listId)),taskPhase=metrics(start);
+   assert.deepEqual(task,taskExpected);assert.equal(taskPhase.entityReads,0);assert.equal(taskPhase.scanRows,0);assert.ok(taskPhase.pointReads<=100);
+   reset();start=performance.now();
+   const habits=await instrument.transact(canonical([w,d,'1']),'readonly',t=>readHabitPartitions(t,today,range,(r,k)=>{validateRow(r,w);assert.equal(k,'view:'+r.id);return r})),habitPhase=metrics(start);
+   assert.deepEqual(habits,expectedHabit);assert.equal(habitPhase.entityReads,habitCount);assert.ok(habitPhase.scanRows<=habitCount+5);
+   console.log('V3_P2_SCALE '+JSON.stringify({count,habitCount,checkins:habitCount*180,range,listId,bootstrapMs,backfillMs,maintenanceCalls:batches+1,legacy,combined,efficiencyAndPoints:taskPhase,habits:habitPhase,efficiency:task.efficiency,pointsTotal:task.points.total,pointsPeriod:task.points.period,habitAchieved:habits.habitCount,assertions:'passed'}));
+  }
+ }finally{store.destroy()}
+});

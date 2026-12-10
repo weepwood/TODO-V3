@@ -2179,7 +2179,7 @@ test('local epoch upgrade preserves exact outbox, identities and cursor, refuses
  const request=await repo.execute(op(13400),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Offline legacy intent'}},at);
  // Finish disposable projections before taking the exact epoch-upgrade snapshot.
  // Startup maintenance has independent backfill tests; it is not the format migration.
- await p1Finish(repo);
+ await p1Finish(repo);await p2Finish(repo);
  await store.transact(key,'readwrite',async tx=>{const m=JSON.parse(await tx.get('meta'));await tx.put('meta',canonical({...m,format:3}))});
  const snapshot=()=>store.transact(key,'readonly',tx=>tx.scan(''));
  const prior=await snapshot(),priorMeta=JSON.parse(prior.find(([k])=>k==='meta')[1]);
@@ -5135,3 +5135,138 @@ test('R5.8 P1 natural month, DST and time zone changes rebuild scoped buckets ex
   assert.equal(await p1Query(repo,b.id),null);await p1Finish(repo,16);await p1Oracle(repo,store,list.id);assert.equal(p1Sum(await p1Oracle(repo,store,b.id),'focusCount'),1);
  }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved;store.destroy()}
 });
+
+// R5.8 P2: use the authoritative entity-scan statistics path, then the same
+// public selectors used by the original statistics workspace. No P2 bucket
+// contents or implementation formulas are used to construct the expected values.
+const p2State='view-p2-aggregate-state',p2Prefix='view-p2-aggregate:',p2Day='2026-12-06';
+const p2Query=async(repo,today=p2Day,range=14,listId=null)=>repo.statisticsPartitions(today,overviewZone(),range,await repo.catalogVersion(),undefined,listId);
+async function p2Finish(repo,batch=64){
+ for(let i=0;i<5000;i++)if(await repo.maintainPartitions(batch))return i+1;
+ assert.fail('P2 maintenance did not finish');
+}
+function p2Legacy(store,oldWriter=false){
+ const hidden=k=>k==='view-stat-ready'||oldWriter&&(k===p2State||k.startsWith(p2Prefix));
+ return createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,get:k=>hidden(k)?Promise.resolve(undefined):t.get(k),put:(k,v)=>oldWriter&&hidden(k)?Promise.resolve():t.put(k,v),remove:k=>oldWriter&&hidden(k)?Promise.resolve():t.remove(k),scan:async(p,...args)=>(await t.scan(p,...args)).filter(([k])=>!oldWriter||!hidden(k))}))},scope);
+}
+async function p2Oracle(repo,store,today=p2Day,range=14,listId=null){
+ const {efficiencySummary}=await import('../../src/core/review-insights.js');
+ const {summarizePoints}=await import('../../src/core/points.ts');
+ const {shiftDay}=await import('../../src/core/civil-date.ts');
+ const zone=overviewZone(),version=await repo.catalogVersion(),since=shiftDay(today,1-range);
+ const full=await p2Legacy(store).statisticsWorkspace(today,zone,version,undefined,listId);
+ const points=summarizePoints(full.data.tasks,{since,today,list:listId??'all'});
+ const zero={positive:0,negative:0,net:0,count:0};
+ const expected={viewVersion:version,today,zone,range,scopeListId:listId,balance:full.balance,
+  efficiency:efficiencySummary(full.data.tasks,since,today,listId??'all'),
+  points:{total:points.total,period:points.period,daily:Array.from({length:range},(_,i)=>{const date=shiftDay(since,i);return {date,...(points.daily.get(date)??zero)}})},
+  habits:{habitCount:full.data.habits.reduce((n,h)=>n+h.days.filter(day=>day>=since&&day<=today).length,0),habitTrend:full.data.habitTrend}};
+ const actual=await p2Query(repo,today,range,listId);assert.deepEqual(actual,expected);return actual;
+}
+const p2Date=date=>({kind:'date',date});
+const p2Task=(n,plan,done,points=0,owner=list.id)=>({...task,id:id(n),listId:owner,start:typeof plan==='string'?p2Date(plan):plan,points,createdAt:'1900-01-01T00:00:00.000Z',updatedAt:done??at,status:done?'completed':'pending',completedAt:done});
+const p2Habit=(n,configured=true)=>({kind:'habit',id:id(n),workspaceId:w,revision:'1',name:'Habit '+n,mode:'quantity',target:8,unit:'cup',archived:false,...(configured?{rhythm:[{from:'2026-06-01',days:[0,1,2,3,4,5,6],goal:7}]}:{})});
+const p2Check=(n,h,day,amount,target)=>({kind:'checkin',id:id(n),workspaceId:w,revision:'1',habitId:h.id,day,amount,...(target===undefined?{}:{targetAtRecord:target,targetRevision:'1'})});
+test('R5.8 P2 task mutations and scoped efficiency, signed points, cutoff and historical totals match full scan',async()=>use(async(repo,store)=>{
+ const b={...list,id:id(75001),name:'B'},stamp='2026-12-05T12:00:00.000Z';
+ const rows=[
+  p2Task(75002,'2026-12-01','2026-12-05T12:00:00.000Z',13),
+  p2Task(75003,'2026-12-06','2026-11-30T12:00:00.000Z',-7),
+  p2Task(75004,'2026-12-05','2026-12-07T12:00:00.000Z',999),
+  p2Task(75005,'2026-09-08','2026-12-06T12:00:00.000Z',4),
+  p2Task(75006,'2026-09-07','2026-12-06T12:00:00.000Z',-3),
+  p2Task(75007,null,'2024-12-31T12:00:00.000Z',30),
+  p2Task(75008,null,'1999-12-31T12:00:00.000Z',-2),
+  p2Task(75009,null,'2026-01-01T12:00:00.000Z',10,b.id),
+  p2Task(75010,null,'2027-01-01T12:00:00.000Z',500,b.id),
+  p2Task(75011,'2026-12-05',null,5),
+  p2Task(75012,'2026-12-06','2026-12-06T12:00:00.000Z',0,b.id)];
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,b,task,...rows]});
+ assert.equal(await p2Query(repo),null);await p2Finish(repo);
+ const compare=async()=>{for(const r of [1,7,14,30,90])for(const l of [null,list.id,b.id])await p2Oracle(repo,store,p2Day,r,l)};
+ await compare();
+ const result=await p2Oracle(repo,store,p2Day,90);assert.equal(result.points.total.net,45);assert.equal(result.points.period.net,7);
+ // 89-day late completion falls within a 90-day period; 90-day late
+ // completion contributes to dated/onTime but not the period's plannedDone.
+ assert.equal(result.efficiency.planned,6);assert.equal(result.efficiency.plannedDone,4);
+ await p2Oracle(repo,store,'2026-12-03',90);await p2Oracle(repo,store,'2000-01-01',7);await p2Oracle(repo,store,'2027-01-02',90);
+ const newId=id(75020),run=async(n,c,when=stamp)=>{await repo.execute(op(n),c,when);await compare()};
+ await run(75020,{type:'task.create',id:newId,listId:list.id,title:'new',notes:'',priority:0,initial:{durationMinutes:30,points:5,startDate:'2026-12-04'}});
+ await run(75021,{type:'task.schedule',id:newId,baseRevision:'1',start:p2Date('2026-12-01'),deadline:null,durationMinutes:45});
+ await run(75022,{type:'task.complete',id:newId,baseRevision:'2'});
+ await run(75023,{type:'task.points',id:newId,baseRevision:'3',points:-11});
+ store.failNext();await assert.rejects(repo.execute(op(75024),{type:'task.delete',id:newId,baseRevision:'4'},stamp),/injected/);await compare();
+ await run(75024,{type:'task.delete',id:newId,baseRevision:'4'});
+ await run(75025,{type:'task.restore',id:newId,baseRevision:'5'});
+ await run(75026,{type:'task.reopen',id:rows[0].id,baseRevision:'1'});
+ await run(75027,p1Move(await repo.find(newId),b.id));
+ const version=await repo.catalogVersion();await assert.rejects(repo.statisticsPartitions(p2Day,overviewZone(),91,version),/invalid P2/);
+ const cancelled=new AbortController();cancelled.abort();await assert.rejects(repo.statisticsPartitions(p2Day,overviewZone(),14,version,cancelled.signal),/abort/i);
+}));
+test('R5.8 P2 habit snapshots, legacy goals, rhythm/lifecycle, checkin correction and journal undo match full scan',async()=>use(async(repo,store)=>{
+ const h=p2Habit(75100),u=p2Habit(75101,false),legacy=p2Check(75102,h,'2026-11-30',5),snapshot=p2Check(75103,h,'2026-12-01',5,8),unconfigured=p2Check(75104,u,'2026-12-05',8,8);
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,h,u,legacy,snapshot,unconfigured]});await p2Finish(repo);
+ const compare=async()=>{for(const n of [1,7,14,30,90])await p2Oracle(repo,store,p2Day,n);return p2Oracle(repo,store,p2Day,14)};
+ assert.equal((await compare()).habits.habitCount,1);
+ await repo.execute(op(75100),{type:'habit.edit',id:h.id,baseRevision:'1',name:h.name,target:4,archived:false},at);
+ assert.equal((await compare()).habits.habitCount,2); // legacy changes, snapshot does not
+ const record=id(75110);await repo.execute(op(75101),{type:'habit.checkin',id:record,habitId:h.id,habitRevision:'2',day:'2026-12-05',amount:2},at);await compare();
+ await repo.execute(op(75102),{type:'habit.increment',id:record,baseRevision:'1',delta:3},at);
+ assert.equal((await compare()).habits.habitCount,3);
+ await repo.execute(op(75103),{type:'habit.logAdjust',id:record,baseRevision:'2',entryRevision:'2',amount:0},at);
+ assert.equal((await compare()).habits.habitCount,2);
+ await repo.execute(op(75104),{type:'habit.correct',id:record,baseRevision:'3',amount:0},at);await compare();
+ await repo.execute(op(75105),{type:'habit.lifecycle',id:h.id,baseRevision:'2',day:'2026-12-05',status:'paused'},at);await compare();
+ await repo.execute(op(75106),{type:'habit.lifecycle',id:h.id,baseRevision:'3',day:'2026-12-06',status:'active'},at);await compare();
+ await repo.execute(op(75107),{type:'habit.rhythm',id:h.id,baseRevision:'4',day:'2026-12-06',days:[1,3],goal:2},at);await p2Oracle(repo,store,'2026-12-14',30);
+ await repo.execute(op(75108),{type:'habit.target',id:h.id,baseRevision:'5',day:'2026-12-06',target:10},at);await compare();
+ const v=await repo.catalogVersion(),partition=await repo.habitPartition(h.id,p2Day,180,v);
+ const full=(await repo.listCheckins(h.id)).map(({habitId,day,amount,targetAtRecord})=>({habitId,day,amount,...(targetAtRecord===undefined?{}:{targetAtRecord})})).sort((a,b)=>a.day.localeCompare(b.day));
+ assert.deepEqual(partition.records,full);assert.equal(partition.records.find(r=>r.day==='2026-12-05').amount,0);
+}));
+test('R5.8 P2 writes on both sides of backfill checkpoint, rollback, restart and legacy writer invalidate independently',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),old=p2Legacy(store,true);
+ try{
+  const h=p2Habit(75200),checks=[p2Check(75201,h,'2026-11-30',8),p2Check(75999,h,'2026-12-01',4,8)];
+  const rows=Array.from({length:40},(_,i)=>p2Task(75300+i*10,'2026-12-01',null,i+1));
+  await old.bootstrap({...initial,rows:[list,h,...checks,...rows]});
+  assert.equal(await p2Query(repo),null);assert.equal(await repo.maintainPartitions(16),false);assert.equal(await repo.maintainPartitions(16),false);
+  const state=await store.transact(p1Namespace,'readonly',async t=>JSON.parse(await t.get(p2State)));assert.ok(state.after>='view:'+rows[5].id&&state.after<'view:'+rows[25].id);
+  const completed=r=>({...r,revision:'2',status:'completed',completedAt:at,updatedAt:at}),deleted=r=>({...r,revision:'2',status:'deleted',deletedAt:at,updatedAt:at});
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[completed(rows[2]),deleted(rows[3]),completed(rows[30]),deleted(rows[31]),{...checks[0],revision:'2',amount:0},{...checks[1],revision:'2',amount:8},p2Task(75250,'2026-12-01',at,5),p2Task(75998,'2026-12-01',at,-3)]});
+  assert.equal(await p2Query(repo),null);store.close();store.reopen();store.failNext();
+  await assert.rejects(repo.maintainPartitions(16),/injected/);assert.equal(await p2Query(repo),null);await p2Finish(repo,16);await p2Oracle(repo,store);
+  await old.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[completed(rows[5])]});
+  const stamps=await store.transact(p1Namespace,'readonly',async t=>({p2:JSON.parse(await t.get(p2State)).version,derived:JSON.parse(await t.get('view-derived-version'))}));
+  assert.notEqual(stamps.p2,stamps.derived);assert.equal(stamps.derived,await repo.catalogVersion());assert.equal(await p2Query(repo),null);
+  for(let i=0;i<500;i++){await repo.maintainPartitions(16);const s=await store.transact(p1Namespace,'readonly',async t=>JSON.parse(await t.get(p2State)));if(s.phase==='fill'&&s.after!==null)break}
+  await old.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[completed(rows[6])]});assert.equal(await p2Query(repo),null);
+  await repo.receiveCommit({workspaceId:w,from:'3',to:'4',changes:[completed(rows[7])]});assert.equal(await p2Query(repo),null);
+  await p2Finish(repo,16);await p2Oracle(repo,store);
+ }finally{store.destroy()}
+});
+test('R5.8 P2 natural month, DST, instant/floating dates and habit civil dates survive zone rebuild',async()=>{
+ const saved=process.env.TZ,store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  process.env.TZ='UTC';
+  const stamps=['2026-02-28T23:59:59.999Z','2026-03-01T00:00:00.000Z','2026-03-08T06:59:59.000Z','2026-03-08T07:00:00.000Z','2026-11-01T05:59:59.000Z','2026-11-01T06:00:00.000Z','2026-11-30T23:59:59.999Z','2026-12-01T00:00:00.000Z'];
+  const rows=stamps.map((s,i)=>p2Task(76000+i,i%2?{kind:'floating',dateTime:s.slice(0,16)}:{kind:'instant',timestamp:s},s,i%2?-(i+1):i+1));
+  const h=p2Habit(76100),checks=[p2Check(76101,h,'2026-11-30',8,8),p2Check(76102,h,'2026-12-01',8,8)];
+  await repo.bootstrap({...initial,rows:[list,h,...rows,...checks]});await p2Finish(repo);
+  const utc=await p2Oracle(repo,store,p2Day,90);await p2Oracle(repo,store,'2026-03-09',90);
+  for(const zone of ['America/New_York','Asia/Tokyo']){
+   process.env.TZ=zone;assert.equal(overviewZone(),zone);assert.equal(await p2Query(repo),null);await p2Finish(repo,16);
+   const r=await p2Oracle(repo,store,p2Day,90);await p2Oracle(repo,store,'2026-03-09',90);
+   assert.notDeepEqual(r.points.daily,utc.points.daily);assert.deepEqual(r.habits,utc.habits);
+  }
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved;store.destroy()}
+});
+test('R5.8 P2 habit budget distinguishes configured count from catalogue count and preserves checkin count when trend is unavailable',async()=>use(async(repo,store)=>{
+ const configured=Array.from({length:555},(_,i)=>p2Habit(77000+i)),extra=p2Habit(78000,false),record=p2Check(78001,extra,'2026-12-05',8,8);
+ await repo.bootstrap({...initial,cursor:'1',rows:[list,task,...configured,extra,record]});await p2Finish(repo);
+ const a=await p2Oracle(repo,store);assert.equal(a.habits.habitTrend.configured,555);assert.equal(a.habits.habitTrend.unconfigured,1);assert.equal(a.habits.habitTrend.unavailable,false);assert.equal(a.habits.habitCount,1);
+ const extraConfigured={...extra,revision:'2',rhythm:configured[0].rhythm};
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[extraConfigured]});
+ const b=await p2Oracle(repo,store);assert.equal(b.habits.habitTrend.configured,556);assert.equal(b.habits.habitTrend.unavailable,true);assert.deepEqual(b.habits.habitTrend.days,[]);assert.equal(b.habits.habitCount,1);
+ const own=await repo.habitPartition(extra.id,p2Day,14,await repo.catalogVersion());assert.equal(own.records.length,1);
+}));

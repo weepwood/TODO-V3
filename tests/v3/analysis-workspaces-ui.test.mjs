@@ -17,7 +17,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
    const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(12000);
    try{
     await p.goto('http://127.0.0.1:'+server.address().port+'/?r54-trend=1');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
-    await p.evaluate(async()=>{const app=window.fixture.app;for(let i=0;i<100;i++)if(await app.maintainListStatisticsAggregate(32))return;throw Error('P1 fixture not ready')});
+    await p.evaluate(async()=>{const app=window.fixture.app;for(let i=0;i<100;i++)if(await app.maintainListStatisticsAggregate(32)){for(let j=0;j<100;j++)if(await app.maintainPartitions(32))return;throw Error('P2 fixture not ready')}throw Error('P1 fixture not ready')});
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
     if(await section.getAttribute('aria-expanded')==='false')await section.click();
@@ -117,7 +117,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     assert.equal(await p.evaluate(()=>document.querySelector('.stats')===window.fixture.statsProbe.node),true);
     // Exercise the unavailable -> ready -> invalidated -> ready transition at
     // the application port. The real IDB maintenance is tested separately.
-    await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace,overview=app.statisticsOverview,status=app.indexMaintenanceStatus;const probe=window.fixture.scopeProbe={original,overview,status,ready:false,scopedReady:false,scopedReject:false,calls:0,scopedFullCalls:0};app.statisticsWorkspace=(...args)=>args[4]&&!probe.scopedReject?(probe.scopedFullCalls++,original(...args)):Promise.reject(Error('统计超过本机安全读取上限，未生成不完整图表'));app.statisticsOverview=async(...args)=>{probe.calls++;return (args[4]?probe.scopedReady:probe.ready)?overview(...args):null};app.indexMaintenanceStatus=async()=>[...(await status()).slice(0,-2),probe.scopedReady,probe.ready];const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Scope failure test',notes:'',priority:0})});
+    await p.evaluate(async()=>{const app=window.fixture.app,original=app.statisticsWorkspace,overview=app.statisticsOverview,partitions=app.statisticsPartitions,status=app.indexMaintenanceStatus;const probe=window.fixture.scopeProbe={original,overview,partitions,status,p2Ready:false,p2Habits:true,ready:false,scopedReady:false,scopedReject:false,calls:0,scopedFullCalls:0};app.statisticsWorkspace=(...args)=>args[4]&&!probe.scopedReject?(probe.scopedFullCalls++,original(...args)):Promise.reject(Error('统计超过本机安全读取上限，未生成不完整图表'));app.statisticsOverview=async(...args)=>{probe.calls++;return (args[4]?probe.scopedReady:probe.ready)?overview(...args):null};app.statisticsPartitions=async(...args)=>{if(!probe.p2Ready)return null;const model=await partitions(...args);return model&&!probe.p2Habits?{...model,habits:null}:model};app.indexMaintenanceStatus=async()=>[...(await status()).slice(0,7),probe.scopedReady,probe.ready,probe.p2Ready];const list=(await app.listCatalog('list'))[0];await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'Scope failure test',notes:'',priority:0})});
     await stats.getByRole('alert').filter({hasText:'全局聚合尚未就绪或已失效'}).waitFor();
     assert.equal(await stats.locator('[data-aggregate-overview]').count(),0);
     assert.equal(await p.evaluate(()=>document.querySelector('.stats').parentElement.inert),true);
@@ -128,7 +128,24 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await aggregate.waitFor();
     assert.equal(await aggregate.locator('.metric-value').count(),6);
     assert.equal(await aggregate.getByText('区间习惯达标（全部）',{exact:true}).count(),0);
-    await aggregate.getByText(/全局习惯、效率、积分明细/).waitFor();
+    await aggregate.getByText(/积分明细、清单分布、日期钻取/).waitFor();
+    await aggregate.getByText('计划效率暂不可用，未生成不完整指标。',{exact:true}).waitFor();
+    await aggregate.getByText('积分统计暂不可用。',{exact:true}).waitFor();
+    const p2Ready=async (value,habits=true)=>{await p.evaluate(([v,h])=>{window.fixture.scopeProbe.p2Ready=v;window.fixture.scopeProbe.p2Habits=h;window.fixture.app.refreshFromPeer()},[value,habits])};
+    await p2Ready(true);
+    await aggregate.locator('.efficiency-overview .insight-metrics').waitFor();
+    await aggregate.getByRole('region',{name:'积分统计',exact:true}).locator('.points-metrics').waitFor();
+    await aggregate.getByRole('region',{name:'习惯计划日达标趋势',exact:true}).getByText('2 / 12 习惯日',{exact:true}).waitFor();
+    assert.equal(await aggregate.getByRole('textbox',{name:'搜索积分明细'}).count(),0);
+    assert.equal(await aggregate.getByRole('button',{name:/净积分/}).first().isDisabled(),true);
+    await p2Ready(false);await aggregate.getByText('积分统计暂不可用。',{exact:true}).waitFor();
+    await p2Ready(true,false);await aggregate.getByText('习惯分区超过安全读取预算，未生成不完整指标。',{exact:true}).waitFor();
+    assert.equal(await aggregate.getByText('区间习惯达标（全部）',{exact:true}).count(),0);
+    await aggregate.locator('.efficiency-overview .insight-metrics').waitFor();
+    await p2Ready(false);await aggregate.getByText('积分统计暂不可用。',{exact:true}).waitFor();
+    await p2Ready(true,true);await aggregate.getByRole('region',{name:'习惯计划日达标趋势',exact:true}).waitFor();
+    console.log('V3_P2_DEGRADATION_OK',engine.name(),viewport.width);
+    await p2Ready(false);await aggregate.getByText('积分统计暂不可用。',{exact:true}).waitFor();
     await ready(false);
     await stats.getByRole('alert').filter({hasText:'全局聚合尚未就绪或已失效'}).waitFor();
     assert.equal(await aggregate.count(),0);
@@ -157,7 +174,7 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await stats.getByText('精确清单概览 · 完整明细超出安全预算',{exact:true}).waitFor();
     assert.equal(await aggregate.locator('.metric-value').count(),6);
     console.log('V3_LIST_AGGREGATE_DEGRADATION_OK',engine.name(),viewport.width);
-    await p.evaluate(()=>{const app=window.fixture.app,probe=window.fixture.scopeProbe;app.statisticsWorkspace=probe.original;app.statisticsOverview=probe.overview;app.indexMaintenanceStatus=probe.status});
+    await p.evaluate(()=>{const app=window.fixture.app,probe=window.fixture.scopeProbe;app.statisticsWorkspace=probe.original;app.statisticsOverview=probe.overview;app.statisticsPartitions=probe.partitions;app.indexMaintenanceStatus=probe.status});
     await listFilter.click();await p.getByRole('option',{name:'所有清单',exact:true}).click();
     await p.waitForFunction(()=>!document.querySelector('.stats')?.parentElement.inert);
     await aggregate.waitFor({state:'hidden'});await tabs.waitFor();
