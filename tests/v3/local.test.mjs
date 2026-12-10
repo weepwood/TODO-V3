@@ -3759,7 +3759,7 @@ test('prebuilt image publication avoids rewriting confirmed rows and indexes in 
  try{
   const instrument={transact(scope,mode,fn){return store.transact(scope,mode,async t=>{
    const stats={put:0,remove:0,switch:false,projectionWrites:0};
-   const tx={...t,async put(k,v){stats.put++;if(k===activeImageKey)stats.switch=true;if(k.startsWith('image:'))stats.projectionWrites++;await t.put(k,v)},async remove(k){stats.remove++;await t.remove(k)}};
+   const tx={...t,async put(k,v){stats.put++;if(k===activeImageKey)stats.switch=true;if(k.startsWith('image:')&&!k.endsWith(':view-derived-version'))stats.projectionWrites++;await t.put(k,v)},async remove(k){stats.remove++;await t.remove(k)}};
    const result=await fn(tx);if(mode==='readwrite')transactions.push(stats);return result;
   })}};
   const repo=createV3Repository(instrument,scope);
@@ -3773,7 +3773,8 @@ test('prebuilt image publication avoids rewriting confirmed rows and indexes in 
   transactions.length=0;
   await repo.publishSnapshot(p);
   const commit=transactions.find(t=>t.switch);
-  assert.deepEqual(commit,{put:3,remove:1,switch:true,projectionWrites:0});
+  // One version stamp put and one staged-count removal are constant-size metadata.
+  assert.deepEqual(commit,{put:4,remove:2,switch:true,projectionWrites:0});
   assert.equal((await repo.list()).length,1001);
   assert.equal((await repo.listTasks(list.id,100)).length,100);
   console.log('V3_IMAGE_PUBLICATION_WRITES '+JSON.stringify({entities:rows.length,...commit}));
@@ -4765,5 +4766,58 @@ test('review compact task index backfills atomically, detects missing facts and 
   await assert.rejects(changing.reviewModel(period,prior,today,zone,version),/view-changed/);
   await store.transact(scoped,'readwrite',t=>t.remove(records[220][0]));
   await assert.rejects(repo.reviewModel(period,prior,today,zone,await repo.catalogVersion()),/incomplete review task index/);
+ }finally{store.destroy()}
+});
+
+test('legacy writer invalidates ready facts and interrupted cleanup never blesses stale rows',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),ns=canonical([w,d,'1']),zone=Intl.DateTimeFormat().resolvedOptions().timeZone,today='2026-12-06';
+ const period={since:today,until:today},prior={since:'2026-12-05',until:'2026-12-05'};
+ const tasks=Array.from({length:250},(_,i)=>({...task,id:id(51000+i),title:'Legacy '+i}));
+ // The simulated old client uses the real command path, but drops all
+ // writes/removals of the new indexes and the maintenance version stamp.
+ const old=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  put:(k,v)=>/^view-(derived-|review|stat:|task-focus|session-)/.test(k)?Promise.resolve():t.put(k,v),
+  remove:k=>/^view-(derived-|review|stat:|task-focus|session-)/.test(k)?Promise.resolve():t.remove(k)
+ }))},scope);
+ const reports=async()=>{const v=await repo.catalogVersion();return [await repo.statisticsWorkspace(today,zone,v),await repo.reviewModel(period,prior,today,zone,v)]};
+ const finish=async()=>{for(const maintain of [repo.maintainStatisticsIndex,repo.maintainReviewIndex]){let done=false;for(let i=0;i<12&&!done;i++)done=await maintain();assert.ok(done)}};
+ try{
+  await repo.bootstrap({...initial,rows:[list,...tasks]});
+  const original=await repo.catalogVersion();
+  await old.execute(op(51000),{type:'task.edit',id:tasks[0].id,baseRevision:'1',patch:{title:'Legacy changed same key'}},at);
+  await assert.rejects(repo.statisticsWorkspace(today,zone,original),/view-changed/);
+  const fallback=await reports();assert.ok(fallback[0].data.tasks.some(t=>t.title==='Legacy changed same key'));
+  assert.equal(await repo.maintainStatisticsIndex(),false);assert.equal(await repo.maintainReviewIndex(),false);
+  assert.deepEqual(await reports(),fallback);
+  store.close();store.reopen();store.failNext();await assert.rejects(repo.maintainReviewIndex(),/injected/);
+  await old.execute(op(51001),{type:'task.edit',id:tasks[1].id,baseRevision:'1',patch:{title:'Legacy during cleanup'}},at);
+  const latest=await reports();assert.ok(latest[0].data.tasks.some(t=>t.title==='Legacy during cleanup'));
+  await repo.execute(op(51002),{type:'task.edit',id:tasks[2].id,baseRevision:'1',patch:{title:'New writer during rebuild'}},at);
+  const expected=await reports();await finish();assert.deepEqual(await reports(),expected);
+  const facts=await store.transact(ns,'readonly',t=>t.scan('view-review:task:'));assert.equal(facts.length,250);
+  assert.ok(facts.some(([,v])=>JSON.parse(v).title==='Legacy changed same key'));
+  assert.ok(facts.some(([,v])=>JSON.parse(v).title==='Legacy during cleanup'));
+  assert.ok(facts.some(([,v])=>JSON.parse(v).title==='New writer during rebuild'));
+ }finally{store.destroy()}
+});
+
+test('legacy staged snapshot cannot publish unmaintained derived facts as ready',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),ns=canonical([w,d,'1']),zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const m={workspaceId:w,snapshotId:id(51999),cursor:'0',total:2};
+ try{
+  let p=await repo.beginSnapshot(m);
+  p=await repo.appendSnapshot(p,{status:'ok',...m,rows:initial.rows,next:null});
+  await store.transact(ns,'readwrite',async t=>{
+   const candidate=imageTransaction(t,m.snapshotId);
+   await candidate.remove('view-derived-stage-count');
+   for(const prefix of ['view-stat:','view-review:task:'])for(const [k] of await candidate.scan(prefix))await candidate.remove(k);
+  });
+  await repo.publishSnapshot(p);
+  const version=await repo.catalogVersion(),today='2026-12-06',period={since:today,until:today},prior={since:'2026-12-05',until:'2026-12-05'};
+  const statistics=await repo.statisticsWorkspace(today,zone,version),review=await repo.reviewModel(period,prior,today,zone,version);
+  assert.equal(statistics.data.tasks.length,1);
+  assert.equal(await repo.maintainStatisticsIndex(),true);assert.equal(await repo.maintainReviewIndex(),true);
+  assert.deepEqual(await repo.statisticsWorkspace(today,zone,version),statistics);
+  assert.deepEqual(await repo.reviewModel(period,prior,today,zone,version),review);
  }finally{store.destroy()}
 });

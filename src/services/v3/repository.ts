@@ -1,3 +1,4 @@
+import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,invalidateDerived,cleanDerived} from './index-lifecycle.ts';
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
 import type {ProjectArchive,ProjectBaseline,ProjectMark} from '../../core/v3/project-archive.ts';
@@ -117,7 +118,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -354,8 +355,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
 
  const readRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
  const writeRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
- const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
- const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(imageTransaction(t,await activeImage(t))));
+ const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(guardDerivedRead(imageTransaction(t,await activeImage(t)))));
+ const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(await guardDerivedWrite(imageTransaction(t,await activeImage(t)))));
  // At most one retired image. Reclaim it in bounded transactions, never
  // delete the current image or a candidate in use. Failure is resumable.
  async function collectRetired(maxBatches=Infinity){
@@ -436,10 +437,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validateBootstrap(t,cursor,rows);
    for(const [k] of await t.scan('confirmed:'))await t.remove(k);
    for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
+   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
    await put(t,'wallet:balance',0);
    for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   await finishBootstrap(t,cursor,old,retired);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);await put(t,statisticsReady,1);await put(t,reviewReady,1);await put(t,taskFocusReady,1);await put(t,sessionReady,1);
+   await finishBootstrap(t,cursor,old,retired);await put(t,derivedVersion,(await meta(t)).viewVersion);await put(t,searchReady,1);await put(t,browseReady,1);await put(t,planningReady,1);await put(t,statisticsReady,1);await put(t,reviewReady,1);await put(t,taskFocusReady,1);await put(t,sessionReady,1);
  }
  async function readSnapshot(t:RecordTransaction):Promise<SnapshotProgress|null>{
   const p=await get<unknown>(t,snapshotMeta);
@@ -476,7 +477,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(await readSnapshot(t)||await activeImage(t)===m.snapshotId||await t.get(retiredImageKey)!==undefined||(await t.scan(imagePrefix(m.snapshotId),1)).length)throw Error('snapshot stage already exists');
    const raw=await t.get('meta');if(raw!==undefined&&BigInt(m.cursor)<BigInt((await meta(t)).cursor))throw Error('stale snapshot');
    const p:SnapshotProgress={...m,count:0,bytes:0,afterId:null,complete:false};
-   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(imageTransaction(t,m.snapshotId),statisticsReady,1);await put(imageTransaction(t,m.snapshotId),reviewReady,1);await put(imageTransaction(t,m.snapshotId),taskFocusReady,1);await put(imageTransaction(t,m.snapshotId),sessionReady,1);await put(t,snapshotMeta,p);return p;
+   await put(imageTransaction(t,m.snapshotId),'wallet:balance',0);await put(imageTransaction(t,m.snapshotId),searchReady,1);await put(imageTransaction(t,m.snapshotId),browseReady,1);await put(imageTransaction(t,m.snapshotId),planningReady,1);await put(imageTransaction(t,m.snapshotId),statisticsReady,1);await put(imageTransaction(t,m.snapshotId),reviewReady,1);await put(imageTransaction(t,m.snapshotId),taskFocusReady,1);await put(imageTransaction(t,m.snapshotId),sessionReady,1);await put(imageTransaction(t,m.snapshotId),derivedStageCount,0);await put(t,snapshotMeta,p);return p;
   });
  };
  const appendSnapshot=(expected:SnapshotProgress,page:SnapshotPage)=>writeRaw(async t=>{
@@ -486,6 +487,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const k=key('confirmed:',row.id);if(await candidate.get(k)!==undefined)throw Error('duplicate staged row');
    await put(candidate,k,row);await updateBusiness(candidate,'confirmed-business:',undefined,row);await writeView(candidate,row);
   }
+  if(await candidate.get(derivedStageCount)===JSON.stringify(current.count))await put(candidate,derivedStageCount,next.count);else await candidate.remove(derivedStageCount);
   await put(t,snapshotMeta,next);return next;
  });
  const discardSnapshot=async(expected:SnapshotProgress)=>{
@@ -503,7 +505,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const {old,retired}=await validatePriorImage(imageTransaction(t,prior),p.cursor,p.count,lookup);
    // Shared history, outbox and identities are not copied. Rebase them in
    // the same transaction as the pointer and synchronization cursor.
-   await finishBootstrap(candidate,p.cursor,old,retired);await clearFragment(t);
+   await finishBootstrap(candidate,p.cursor,old,retired);
+   if(await candidate.get(derivedStageCount)!==JSON.stringify(p.count))await invalidateDerived(candidate);
+   await candidate.remove(derivedStageCount);await put(candidate,derivedVersion,(await meta(candidate)).viewVersion);await clearFragment(t);
    await put(t,activeImageKey,p.snapshotId);await put(t,retiredImageKey,prior);await t.remove(snapshotMeta);
   });
   await bestEffortCollect();
@@ -779,6 +783,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(await read(t=>t.get(ready))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(ready)==='1')return true;
+   if(!await cleanDerived(t,ready))return false;
    const raw=await t.get(progress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-kind:focus:')))throw Error('invalid focus backfill checkpoint');
    const page=await t.scan('view-kind:focus:',201,after);
@@ -797,6 +802,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(await read(t=>t.get(statisticsReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(statisticsReady)==='1')return true;
+   if(!await cleanDerived(t,statisticsReady))return false;
    const raw=await t.get(statisticsProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view:')))throw Error('invalid statistics backfill checkpoint');
    const page=await t.scan('view:',101,after);
@@ -815,6 +821,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(await read(t=>t.get(reviewReady))==='1')return true;
   return write(async t=>{
    await meta(t);if(await t.get(reviewReady)==='1')return true;
+   if(!await cleanDerived(t,reviewReady))return false;
    const raw=await t.get(reviewProgress),after=raw===undefined?undefined:JSON.parse(raw);
    if(after!==undefined&&(typeof after!=='string'||!after.startsWith('view-active:')))throw Error('invalid review backfill checkpoint');
    const page=await t.scan('view-active:',101,after);
