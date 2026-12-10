@@ -9,6 +9,7 @@ const fixture=`
 import {openV3IndexedDB} from './src/services/v3/indexeddb.ts';
 import {createV3Repository} from './src/services/v3/repository.ts';
 import {openV3Application} from './src/services/v3/application.ts';
+import {openV3WebSession} from './src/services/v3/web-session.ts';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001',scope={workspaceId:w,deviceId:d,generation:'1'},ns=JSON.stringify([w,d,'1']);
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z',today='2026-12-06',zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
 const list={kind:'list',id:id(1),workspaceId:w,revision:'1',name:'Inbox',folderId:null};
@@ -18,7 +19,8 @@ const offline={bootstrap(){throw Error('unexpected network')}};
 const store=await openV3IndexedDB('guest'),repo=createV3Repository(store,scope);
 const reports=async(r=repo)=>{const v=await r.catalogVersion();return [await r.statisticsWorkspace(today,zone,v),await r.reviewModel(period,prior,today,zone,v)]};
 const edit=(r,i,title,rev='1')=>r.execute(id(1000+i),{type:'task.edit',id:tasks[i].id,baseRevision:rev,patch:{title}},at);
-window.seed=async()=>{await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...tasks]});await store.transact(ns,'readwrite',async t=>{for(const p of ['view-stat','view-review','view-derived-'])for(const [k] of await t.scan(p))await t.remove(k)});return reports()};
+window.dropFacts=()=>store.transact(ns,'readwrite',async t=>{for(const p of ['view-stat','view-review','view-derived-'])for(const [k] of await t.scan(p))await t.remove(k)});
+window.seed=async()=>{await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...tasks]});await window.dropFacts();return reports()};
 window.openLegacy=async()=>{const app=await openV3Application(store,scope,offline);const result=await reports(app);await app.dispose();return result};
 window.reports=()=>reports();
 window.inspect=()=>store.transact(ns,'readonly',async t=>({stat:await t.get('view-stat-ready'),review:await t.get('view-review-ready'),sp:await t.get('view-stat-progress'),rp:await t.get('view-review-progress'),count:(await t.scan('view-review:task:')).length}));
@@ -32,6 +34,12 @@ window.startRead=async(kind,abort)=>{let release,entered;const gate=new Promise(
  const instrument=createV3Repository({transact:async(s,m,fn)=>{let page=false;const result=await store.transact(s,m,t=>fn({...t,scan:(p,...a)=>{if(p===(kind==='review'?'view-review:task:':'view-stat:task:'))page=true;return t.scan(p,...a)}}));if(page&&!paused){paused=true;entered();await gate}return result}},scope);
  const v=await repo.catalogVersion();window.pendingRead=(kind==='review'?instrument.reviewModel(period,prior,today,zone,v,controller.signal):instrument.statisticsWorkspace(today,zone,v,controller.signal)).then(()=>({ok:true}),e=>({error:String(e)}));await ready;
 };
+let session,unsub,notices=0;
+window.openSession=async()=>{session=await openV3WebSession('guest',scope,offline);unsub=session.app.subscribe(()=>notices++);return session.app.indexMaintenanceStatus()};
+window.closeSession=async()=>{unsub?.();await session?.close()};
+window.notices=()=>notices;
+window.maintenanceStatus=()=>session.app.indexMaintenanceStatus();
+window.lockMaintenance=async()=>{let entered;const ready=new Promise(r=>entered=r);window.lockDone=navigator.locks.request('todo-v3-session:'+JSON.stringify(['guest',w,d])+':1:index-maintenance',async()=>{await new Promise(r=>{window.unlockMaintenance=r;entered()})});await ready};
 window.ready=true;
 `;
 test('real IndexedDB legacy index backfill, old writer and cross-tab paginated fences',async()=>{
@@ -61,6 +69,24 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    for(const title of ['Legacy edit','Peer 1','Peer 2','Peer 3'])assert.ok(result[0].data.tasks.some(t=>t.title===title));
    assert.equal((await a.evaluate(()=>window.inspect())).count,250);
    console.log('V3_INDEX_LIFECYCLE_REAL_IDB_OK '+engine.name());
+   // Explicitly hold the same production lease to verify non-queuing and
+   // no writes while another tab owns maintenance.
+   await a.evaluate(()=>window.dropFacts());
+   await a.evaluate(()=>window.lockMaintenance());
+   await Promise.all([a.evaluate(()=>window.openSession()),b.evaluate(()=>window.openSession())]);
+   await a.waitForTimeout(500);
+   const blocked=await b.evaluate(()=>window.inspect());assert.equal(blocked.sp,undefined);assert.equal(blocked.rp,undefined);
+   const queued=await b.evaluate(async()=> (await navigator.locks.query()).pending.filter(l=>l.name.endsWith(':index-maintenance')).length);assert.equal(queued,0);
+   await a.evaluate(()=>window.unlockMaintenance());
+   await b.waitForFunction(async()=>{const x=await window.inspect();return !!x.sp||!!x.rp},null,{timeout:15000});
+   await a.evaluate(()=>window.closeSession());
+   for(let i=0;i<200;i++){if((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean))break;await b.waitForTimeout(100)}
+   assert.ok((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean));
+   await b.waitForFunction(()=>window.notices()>0,null,{timeout:5000});
+   const final=await b.evaluate(()=>window.inspect());assert.equal(final.count,250);assert.equal(final.sp,undefined);assert.equal(final.rp,undefined);
+   await b.evaluate(()=>window.closeSession());
+   assert.equal(await b.evaluate(async()=> (await navigator.locks.query()).held.filter(l=>l.name.endsWith(':index-maintenance')).length),0);
+   console.log('V3_INDEX_MAINTENANCE_COORDINATION_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(r=>server.close(r))}
 });

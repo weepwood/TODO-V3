@@ -10,13 +10,13 @@ import {createV3Repository} from './repository.ts';
 import {createSyncEngine} from './sync-engine.ts';
 // Application-facing composition boundary. The host chooses its storage and
 // credentials; a returning device can open offline without a network probe.
-export type WebCoordination={exclusive:<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>Promise<T>;changed:()=>void};
+export type WebCoordination={exclusive:<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>Promise<T>;changed:()=>void;deferIndexes?:boolean};
 export async function openV3Application(store:RecordStore,scope:Scope,transport:Transport,clock=()=>new Date().toISOString(),coordination?:WebCoordination){
  const repository=createV3Repository(store,scope);
  if(!await repository.openLocalFormat()){if(transport.bootstrapInto)await transport.bootstrapInto(repository,counter('0','cursor'));else await repository.bootstrap(await transport.bootstrap())}
  await repository.maintainLocalImages();
  const maintainSearch=async()=>{try{await repository.maintainSearchIndex()}catch{/* legacy full scan remains available */}try{await repository.maintainBrowseIndex()}catch{/* legacy browse remains available */}try{await repository.maintainPlanningIndex()}catch{/* legacy planning remains available */}try{await repository.maintainStatisticsIndex()}catch{/* legacy statistics remains available */}try{await repository.maintainReviewIndex()}catch{/* full review task scan remains available */}try{await repository.maintainTaskFocusIndex()}catch{/* full focus scan remains available */}try{await repository.maintainSessionIndex()}catch{/* full session scan remains available */}};
- await maintainSearch();
+ if(!coordination?.deferIndexes)await maintainSearch();
  const engine=createSyncEngine(repository,transport);
  const listeners=new Set<()=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();
@@ -29,6 +29,8 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  const exclusive=<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>coordination?coordination.exclusive(kind,async()=>{assertOpen();return work()}):work();
  return {
   refreshFromPeer(){notify(false)},
+  indexMaintenanceStatus:run(repository.indexMaintenanceStatus),
+  indexMaintenanceBusy:()=>active.size>0,
   catalogVersion:run(repository.catalogVersion),focusClockState:run(repository.focusClockState),find:run(repository.find),findConfirmed:run(repository.findConfirmed),listTasks:run(repository.listTasks),listCatalog:run(repository.listCatalog),listChildren:run(repository.listChildren),listCheckins:run(repository.listCheckins),listActiveTasks:run(repository.listActiveTasks),listTrash:run(repository.listTrash),taskPage:run(repository.taskPage),nextActionPage:run(repository.nextActionPage),focusTaskPicker:run(repository.focusTaskPicker),planningAgenda:run(repository.planningAgenda),taskWorkspace:run(repository.taskWorkspace),searchCommands:run(repository.searchCommands),resolveSearchHit:run(repository.resolveSearchHit),goalProgress:run(repository.goalProgress),projectGoalModel:run(repository.projectGoalModel),bundleTemplateModel:run(repository.bundleTemplateModel),previewBundle:run(repository.previewBundle),reviewModel:run(repository.reviewModel),statisticsWorkspace:run(repository.statisticsWorkspace),focusQueueModel:run(repository.focusQueueModel),taskFocusModel:run(repository.taskFocusModel),focusSessionHistory:run(repository.focusSessionHistory),focusRecoveryModel:run(repository.focusRecoveryModel),contentImage:run(repository.contentImage),archiveRestoreStatus:run(repository.archiveRestoreStatus),projectArchiveCatalog:run(repository.projectArchiveCatalog),readProjectArchive:run(repository.readProjectArchive),projectForecast:run(repository.projectForecast),weeklyPlanning:run(repository.weeklyPlanning),smartPlanning:run(repository.smartPlanning),workflowWorkspace:run(repository.workflowWorkspace),previewWorkflow:run(repository.previewWorkflow),planningPage:run(repository.planningPage),boardWindow:run(repository.boardWindow),calendarSupplement:run(repository.calendarSupplement),calendarYear:run(repository.calendarYear),timelineWorkspace:run(repository.timelineWorkspace),smartLists:run(repository.smartLists),statusMigration:run(repository.statusMigration),sectionMigration:run(repository.sectionMigration),taskDetail:run(repository.taskDetail),prepareChecklistAppend:run(repository.prepareChecklistAppend),prepareChecklistOrder:run(repository.prepareChecklistOrder),taskChildrenPage:run(repository.taskChildrenPage),taskActivityPage:run(repository.taskActivityPage),taskOrganization:run(repository.taskOrganization),taskGroupPage:run(repository.taskGroupPage),taskSchedule:run(repository.taskSchedule),taskResources:run(repository.taskResources),taskExtensions:run(repository.taskExtensions),modulePage:run(repository.modulePage),focusHabitOptions:run(repository.focusHabitOptions),habitMonth:run(repository.habitMonth),plannedHabits:run(repository.plannedHabits),habitStatistics:run(repository.habitStatistics),reorderContext:run(repository.reorderContext),history:run(repository.history),pointsBalance:run(repository.pointsBalance),status:run(repository.status),syncState:run(repository.syncState),conflicts:run(repository.conflicts),
   importArchiveTasks:run(async(archive:ContentArchive,selection:EntityId[],target:EntityId,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const chosen=structuredClone(selection),verified=await inspectContentArchive(canonical(archive));assertOpen();
@@ -102,7 +104,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   captureStatus:run(repository.captureStatus),
   sync:run(async()=>exclusive('sync',async()=>{
    const before=coordination?await repository.catalogVersion():null;
-   try{await maintainSearch();await engine.sync()}finally{
+   try{if(!coordination?.deferIndexes)await maintainSearch();await engine.sync()}finally{
     // An idle sync must not wake other tabs into an endless ping-pong.
     const changed=coordination?await repository.catalogVersion().then(v=>v!==before,()=>true):true;
     notify(changed);

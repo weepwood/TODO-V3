@@ -1,3 +1,4 @@
+import {scheduleIndexMaintenance} from './index-maintenance.ts';
 import {canonical,uuid} from '../../core/v3/contracts.ts';
 import {openV3Application} from './application.ts';
 import {openV3IndexedDB} from './indexeddb.ts';
@@ -20,25 +21,28 @@ export async function openV3WebSession(owner:string,scope:Scope,transport:Transp
  const request=locks.request(name,{mode:'shared',ifAvailable:true},async lock=>{
   if(!lock)throw Error('V3 workspace already open');
   const store=await openV3IndexedDB(owner);
-  let channel:BroadcastChannel|undefined,unlisten=()=>{};
+  let channel:BroadcastChannel|undefined,unlisten=()=>{},maintenance:ReturnType<typeof scheduleIndexMaintenance>|undefined;
   try{
    channel=new BroadcastChannel(name+':'+scope.generation);
    const signal=channel;
    const exclusive=async<T>(kind:'sync'|'delivery',work:()=>Promise<T>):Promise<T>=>await locks.request(name+':'+kind,{mode:'exclusive'},work);
-   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed')}));
-   let seen=await app.catalogVersion();
+   const app=await exclusive('sync',()=>openV3Application(store,scope,transport,undefined,{exclusive,changed:()=>signal.postMessage('changed'),deferIndexes:true}));
+   let seen=await app.catalogVersion(),seenIndexes=JSON.stringify(await app.indexMaintenanceStatus());
    const inspect=()=>{void app.catalogVersion().then(v=>{if(BigInt(v)>BigInt(seen)){seen=v;app.refreshFromPeer()}},()=>{})};
    // Always read the database rather than trusting message payloads. The
    // focus check covers suspended tabs and messages missed during startup.
-   signal.onmessage=e=>{if(e.data==='changed')inspect()};
-   globalThis.addEventListener('focus',inspect);
-   globalThis.document?.addEventListener('visibilitychange',inspect);
-   unlisten=()=>{globalThis.removeEventListener('focus',inspect);globalThis.document?.removeEventListener('visibilitychange',inspect)};
+   const inspectIndexes=()=>{void app.indexMaintenanceStatus().then(status=>{const key=JSON.stringify(status);if(key!==seenIndexes){seenIndexes=key;app.refreshFromPeer()}},()=>{})};
+   maintenance=scheduleIndexMaintenance({status:app.indexMaintenanceStatus,steps:[app.maintainSearchIndex,app.maintainBrowseIndex,app.maintainPlanningIndex,app.maintainStatisticsIndex,app.maintainReviewIndex,app.maintainTaskFocusIndex,app.maintainSessionIndex],busy:app.indexMaintenanceBusy,lease:async work=>await locks.request(name+':'+scope.generation+':index-maintenance',{mode:'exclusive',ifAvailable:true},async lock=>{if(!lock)return false;await work();return true}),changed:()=>{inspectIndexes();signal.postMessage('indexes')}});
+   signal.onmessage=e=>{if(e.data==='changed'){inspect();maintenance?.wake()}else if(e.data==='indexes')inspectIndexes()};
+   const onFocus=()=>{inspect();inspectIndexes();maintenance?.wake()};
+   globalThis.addEventListener('focus',onFocus);
+   globalThis.document?.addEventListener('visibilitychange',onFocus);
+   unlisten=()=>{globalThis.removeEventListener('focus',onFocus);globalThis.document?.removeEventListener('visibilitychange',onFocus)};
    inspect();
    let closing:Promise<void>|undefined;
-   resolveSession({app,close:()=>closing??=(async()=>{try{unlisten();signal.onmessage=null;await app.dispose()}finally{release()}await request})()});
+   resolveSession({app,close:()=>closing??=(async()=>{try{unlisten();signal.onmessage=null;await maintenance?.stop();await app.dispose()}finally{release()}await request})()});
    await held;
-  }finally{unlisten();channel?.close();store.close()}
+  }finally{unlisten();await maintenance?.stop();channel?.close();store.close()}
  });
  void request.catch(rejectSession);
  return ready;
