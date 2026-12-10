@@ -43,6 +43,16 @@ window.lockMaintenance=async()=>{let entered;const ready=new Promise(r=>entered=
 window.holdForeground=async()=>{let entered;const ready=new Promise(r=>entered=r);window.foregroundDone=navigator.locks.request('todo-v3-session:'+JSON.stringify(['guest',w,d])+':1:foreground',{mode:'shared'},async()=>{await new Promise(r=>{window.releaseForeground=r;entered()})});await ready};
 window.frontRead=()=>session.app.listTasks(list.id,20);
 window.frontEdit=async()=>{const row=await session.app.find(tasks[4].id);return session.app.execute({type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'Foreground edit'}},id(9999))};
+window.checkTiming=async()=>{
+ const samples=[],diagnostic=await openV3IndexedDB('guest',indexedDB,t=>{samples.push(t);throw Error('observer failure')});
+ const isolated=ns+':diagnostic';
+ try{
+  await diagnostic.transact(isolated,'readwrite',async t=>{await t.get('missing');await t.put('row','1');await t.scan('row');await t.remove('row')});
+  await diagnostic.transact(isolated,'readwrite',async t=>{await t.put('rollback','1');throw Error('abort fixture')}).catch(()=>{});
+  const value=await diagnostic.transact(isolated,'readonly',t=>t.get('rollback'));
+  return {samples,value};
+ }finally{diagnostic.close()}
+};
 window.ready=true;
 `;
 test('real IndexedDB legacy index backfill, old writer and cross-tab paginated fences',async()=>{
@@ -54,7 +64,13 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
   try{
    const context=await browser.newContext({timezoneId:'UTC'}),a=await context.newPage(),b=await context.newPage();
    const open=async p=>{await p.goto('http://127.0.0.1:'+server.address().port);await p.waitForFunction(()=>window.ready)};
-   await open(a);const initial=await a.evaluate(()=>window.seed());
+   await open(a);
+   const timing=await a.evaluate(()=>window.checkTiming());
+   assert.equal(timing.value,undefined);assert.equal(timing.samples.length,2);
+   const t=timing.samples[0];assert.equal(t.mode,'readwrite');assert.equal(t.firstKind,'get');
+   for(const k of ['put','getAll','delete']){assert.equal(t.requests[k].count,1);assert.ok(t.requests[k].ms>=0)}
+   assert.ok(t.totalMs>=0&&t.firstResponseMs>=0&&t.completionMs>=0);
+   const initial=await a.evaluate(()=>window.seed());
    assert.deepEqual(await a.evaluate(()=>window.openLegacy()),initial);
    const partial=await a.evaluate(()=>window.inspect());assert.equal(partial.stat,undefined);assert.equal(partial.review,undefined);assert.ok(partial.sp&&partial.rp);
    await a.reload();await a.waitForFunction(()=>window.ready);await open(b);

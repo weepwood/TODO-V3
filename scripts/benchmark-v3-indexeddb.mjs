@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import {openSync,writeSync,fsyncSync,closeSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const fixed=process.argv.includes('--fixed'),repeat=process.argv.includes('--repeat');
+// Optional durable per-round JSONL checkpoint. Use a new output file for
+// every experiment; a restarted browser is not the same storage history.
+const output=process.argv.find(x=>x.startsWith('--output='))?.slice('--output='.length);
+const fixed=process.argv.includes('--fixed'),repeat=process.argv.includes('--repeat'),diagnostic=process.argv.includes('--diagnostic');
+const rounds=Number(process.argv.find(x=>x.startsWith('--rounds='))?.split('=')[1]??(repeat?2:1));
+if(!Number.isSafeInteger(rounds)||rounds<1||rounds>20)throw Error('invalid rounds');
 const sizes=process.argv.slice(2).filter(x=>!x.startsWith('--')).map(Number);if(!sizes.length)sizes.push(10000,50000,100000);
 const fixture=`
 import {adaptiveIndexBatch} from './src/services/v3/index-batch.ts';
@@ -15,7 +21,26 @@ import {reviewRecord} from './src/services/v3/review-index.ts';
 import {viewIndex,lifecycleIndex} from './src/services/v3/view-projection.ts';
 const w='10000000-0000-4000-8000-000000000001',d='20000000-0000-4000-8000-000000000001',scope={workspaceId:w,deviceId:d,generation:'1'},ns=JSON.stringify([w,d,'1']),at='2026-12-05T00:00:00.000Z',today='2026-12-06',zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
-const store=await openV3IndexedDB('guest'),repo=createV3Repository(store,scope);
+let capture=null;
+const timingEnabled=new URL(location.href).searchParams.has('diagnostic');
+const store=await openV3IndexedDB('guest',indexedDB,timingEnabled?t=>{if(capture)capture.push(t)}:undefined),repo=createV3Repository(store,scope);
+const priority='todo-v3-session:'+JSON.stringify(['guest',w,d])+':1:foreground';
+const channel=new BroadcastChannel('idb-benchmark-probes');
+let probeResults=[];
+const measureForeground=async({round,batch,kind})=>{
+ const start=performance.now(),requestedAt=performance.timeOrigin+start;let wait;
+ await navigator.locks.request(priority,{mode:'shared'},async()=>{
+  wait=performance.now()-start;
+  if(kind==='query'){const rows=await repo.listTasks(list.id,20);if(rows.length!==20)throw Error('bad foreground page')}
+  else {const row=await repo.find(id(2));await repo.execute(id(900000+round*100000+batch),{type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'Edited '+batch}},at)}
+ });
+ return {round,batch,kind,requestedAt,wait,total:performance.now()-start};
+};
+if(new URL(location.href).searchParams.has('peer'))channel.onmessage=async e=>{
+ if(e.data.type!=='probe')return;
+ try{channel.postMessage({type:'result',...await measureForeground(e.data)})}catch(e){channel.postMessage({type:'error',error:String(e)})}
+};
+else channel.onmessage=e=>{if(e.data.type==='result')probeResults.push(e.data);if(e.data.type==='error')probeResults.push(e.data)};
 const list={kind:'list',id:id(1),workspaceId:w,revision:'1',name:'Inbox',folderId:null};
 const task=i=>({kind:'task',id:id(i+2),workspaceId:w,listId:list.id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:null,deadline:null,durationMinutes:30,points:0,occurrence:null,title:'Task '+i,notes:'',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
 const enc=new TextEncoder(),bytes=(k,v)=>enc.encode(k).length+enc.encode(v).length;
@@ -38,31 +63,50 @@ window.seed=async count=>{
  return {logical,usage:await estimate()};
 };
 window.invalidate=()=>store.transact(ns,'readwrite',async t=>{const m=JSON.parse(await t.get('meta'));m.viewVersion=String(BigInt(m.viewVersion)+1n);await t.put('meta',JSON.stringify(m))});
-window.measure=async ({count,fixed,round})=>{
+window.measure=async ({count,fixed,round,diagnostic})=>{
+ const traces=[],probeWindows=[];probeResults=[];
  const durations=[],reads=[],writes=[];let cleanup=0,backfill=0,batches=0,peakStart=mem();peak=peakStart;
  const observer=setInterval(sample,10);
  try{
   for(const [name,maintain] of [['stat',repo.maintainStatisticsIndex],['review',repo.maintainReviewIndex]]){
    let done=false,clearing=true;const controller=adaptiveIndexBatch();
    while(!done){
-    const start=performance.now();
-    const work=maintain(fixed?100:controller.size());
-    if(batches%50===0){
+    const size=fixed?100:controller.size(),start=performance.now();
+    if(diagnostic)capture=[];
+    const work=diagnostic?navigator.locks.request(priority,{mode:'exclusive'},async()=>{
+     const lockAt=performance.timeOrigin+performance.now();
+     const pending=maintain(size);
+     if(batches%50===0){
+      channel.postMessage({type:'probe',round,batch:batches,kind:batches%200===0?'edit':'query'});
+     }
+     const done=await pending;
+     if(batches%50===0)probeWindows.push({batch:batches,lockAt,releaseAt:performance.timeOrigin+performance.now()});
+     return done;
+    }):maintain(size);
+    if(!diagnostic&&batches%50===0){
      const t=performance.now(),rows=await repo.listTasks(list.id,20);reads.push(performance.now()-t);if(rows.length!==20)throw Error('bad page');
      if(batches%200===0){const row=await repo.find(id(2)),s=performance.now();await repo.execute(id(900000+round*100000+batches),{type:'task.edit',id:row.id,baseRevision:row.revision,patch:{title:'Edited '+batches}},at);writes.push(performance.now()-s)}
     }
-    done=await work;const elapsed=performance.now()-start;durations.push(elapsed);controller.observe(elapsed);batches++;sample();
+    done=await work;const elapsed=performance.now()-start;
+    if(diagnostic){const timings=capture;capture=null;const tx=timings.find(t=>t.mode==='readwrite');if(tx)traces.push({round,batch:batches,index:name,phase:clearing?'cleanup':'backfill',size,elapsed,...tx});}
+    durations.push(elapsed);controller.observe(elapsed);batches++;sample();
     const marker=await store.transact(ns,'readonly',t=>t.get('view-'+name+'-ready-cleanup'));
     if(clearing&&marker!==undefined)cleanup+=elapsed;else{clearing=false;backfill+=elapsed}
     if(batches%100===0)await new Promise(r=>setTimeout(r,0));
    }
+  }
+  if(diagnostic){
+   const expected=Math.ceil(batches/50);
+   const until=performance.now()+10000;
+   while(probeResults.length<expected&&performance.now()<until)await new Promise(r=>setTimeout(r,10));
+   if(probeResults.length!==expected||probeResults.some(r=>r.type==='error'))throw Error('foreground probe mismatch '+JSON.stringify(probeResults));
   }
   const v=await repo.catalogVersion(),r=await repo.find(id(2));
   const facts=await store.transact(ns,'readonly',async t=>{let n=0,b=0;for(const p of ['view-stat:','view-review:task:']){let after;for(;;){const page=await t.scan(p,501,after);for(const [k,v] of page.slice(0,500)){n++;b+=bytes(k,v)}if(page.length<=500)break;after=page[499][0]}}return {n,b}});
   if(facts.n!==count*2)throw Error('bad fact count '+facts.n);
   const report=async()=>{const result={};for(const [key,fn] of [['stats',()=>repo.statisticsWorkspace(today,zone,v)],['review',()=>repo.reviewModel({since:today,until:today},{since:'2026-12-05',until:'2026-12-05'},today,zone,v)]]){const s=performance.now();try{await fn();result[key]={status:'ok',ms:performance.now()-s}}catch(e){if(!/安全.*上限/.test(String(e)))throw e;result[key]={status:'budget-rejected',ms:performance.now()-s}}}return result};
   const indexed=await report();sample();
-  return {count,batches,cleanup,backfill,durations,reads,writes,facts,usage:await estimate(),heapStart:peakStart,heapPeakSample:peak,indexed,edited:r.title};
+  return {count,batches,cleanup,backfill,durations,reads,writes,facts,usage:await estimate(),heapStart:peakStart,heapPeakSample:peak,indexed,edited:r.title,traces,probes:probeResults.map(p=>{const w=probeWindows.find(w=>w.batch===p.batch);return {...p,overlap:!!w&&p.requestedAt>=w.lockAt&&p.requestedAt<=w.releaseAt}})};
  }finally{clearInterval(observer)}
 };
 window.ready=true;
@@ -71,5 +115,13 @@ const bundle=await build({stdin:{contents:fixture,loader:'ts',resolveDir:root},b
 const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else{res.setHeader('Content-Type','text/html');res.end('<!doctype html><script type="module" src="/fixture.js"></script>')}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true,args:['--enable-precise-memory-info']});
-const summary=a=>{const b=[...a].sort((x,y)=>x-y);return {n:b.length,p50:b[Math.floor(b.length*.5)],p95:b[Math.floor(b.length*.95)],p99:b[Math.floor(b.length*.99)],max:b.at(-1)}};
-try{for(const count of sizes){const context=await browser.newContext({timezoneId:'UTC'});try{const page=await context.newPage();await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.ready);const seeded=await page.evaluate(n=>window.seed(n),count);console.log('SEEDED '+JSON.stringify({count,...seeded}));for(let round=0;round<(repeat?2:1);round++){if(round)await page.evaluate(()=>window.invalidate());const r=await page.evaluate(x=>window.measure(x),{count,fixed,round});assert.equal(r.facts.n,count*2);console.log('IDB_CAPACITY '+JSON.stringify({...r,round,fixed,durations:summary(r.durations),reads:summary(r.reads),writes:summary(r.writes),seeded}));}}finally{await context.close()}}}finally{await browser.close();await new Promise(r=>server.close(r))}
+const fd=output?openSync(output,'wx'):undefined;
+const checkpoint=(type,data)=>{
+ const line=JSON.stringify({type,...data})+'\n';
+ if(fd!==undefined){writeSync(fd,line);fsyncSync(fd)}
+};
+const summary=a=>{if(!a.length)return {n:0};const b=[...a].sort((x,y)=>x-y);return {n:b.length,p50:b[Math.floor(b.length*.5)],p95:b[Math.floor(b.length*.95)],p99:b[Math.floor(b.length*.99)],max:b.at(-1)}};
+try{for(const count of sizes){const context=await browser.newContext({timezoneId:'UTC'});try{const page=await context.newPage();const url='http://127.0.0.1:'+server.address().port;await page.goto(url+(diagnostic?'?diagnostic':''));await page.waitForFunction(()=>window.ready);const seeded=await page.evaluate(n=>window.seed(n),count);console.log('SEEDED '+JSON.stringify({count,...seeded}));checkpoint('seeded',{count,...seeded});if(diagnostic){const peer=await context.newPage();await peer.goto(url+'?peer');await peer.waitForFunction(()=>window.ready)}for(let round=0;round<rounds;round++){if(round)await page.evaluate(()=>window.invalidate());const r=await page.evaluate(x=>window.measure(x),{count,fixed,round,diagnostic});assert.equal(r.facts.n,count*2);const {traces,probes,...rest}=r;
+const result={...rest,round,fixed,durations:summary(r.durations),reads:summary(r.reads),writes:summary(r.writes),seeded};
+checkpoint('round',result);console.log('IDB_CAPACITY '+JSON.stringify(result));
+if(diagnostic){for(const t of traces)console.log('IDB_TX '+JSON.stringify(t));for(const p of probes)console.log('IDB_FOREGROUND '+JSON.stringify(p));}}}finally{await context.close()}}}finally{if(fd!==undefined)closeSync(fd);await browser.close();await new Promise(r=>server.close(r))}
