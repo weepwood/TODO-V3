@@ -51,25 +51,25 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
  const save=async(goal:ProjectGoal|null,id:EntityId)=>{
   if(!ready||version===undefined||saving||draft&&(!valid||locked))return;
   setSaving(true);setSaveError('');
-  try{await app.saveProjectGoal(id,goal,version);if(current.current.app===app){setDraft(null);setResult(null);retry(n=>n+1)}}catch(e){if(current.current.app===app)setSaveError(String(e))}finally{setSaving(false)}
+  try{await app.saveProjectGoal(id,goal,version);if(current.current.app===app){setDraft(null);retry(n=>n+1)}}catch(e){if(current.current.app===app)setSaveError(String(e))}finally{setSaving(false)}
  };
  return <details className="review-section" open={expanded} onToggle={e=>{if(!e.currentTarget.open&&draft){e.currentTarget.open=true;return}setExpanded(e.currentTarget.open)}}>
   <summary>项目关联目标</summary>
   <p className="muted small">按当前清单成员与单独指定的任务并集统计，重复关联只计一次。专注仅计本周期已保存、绑定有效任务的专注（按开始日期归属）；不同目标可共享贡献，不可相加为总量。仅本机工作区，不回填历史归属。</p>
   <div className="workspace-actions"><V3Select aria-label="项目目标周期" value={kind} disabled={!!draft||saving} onValueChange={v=>setKind(v as 'month'|'year')}><V3Option value="month">月度</V3Option><V3Option value="year">年度</V3Option></V3Select><span>{period}</span><button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>start()}>新建项目目标</button></div>
-  {!ready&&expanded&&<p role={error?'alert':'status'}>{error||'正在读取项目目标…'}{error&&<button type="button" className="text-link" onClick={()=>retry(n=>n+1)}>重试</button>}</p>}
-  {ready&&data.pendingCount>0&&<p className="muted small">当前统计包含 {data.pendingCount} 项待同步操作，可能变化。</p>}
+  {!ready&&expanded&&<p role={error?'alert':'status'}>{error?(error+(data?' · 保留上次结果，暂不可操作':'')):(data?'正在更新项目目标，暂不可操作…':'正在读取项目目标…')}{error&&<button type="button" className="text-link" onClick={()=>retry(n=>n+1)}>重试</button>}</p>}
+  {data&&data.pendingCount>0&&<p className="muted small">当前统计包含 {data.pendingCount} 项待同步操作，可能变化。</p>}
   {ready&&!data.rows.length&&!draft&&<p className="muted small">该周期没有项目关联目标。</p>}
-  {ready&&data.rows.map(r=><div key={r.goal.id} className="review-section">
-   <div className="record-row"><strong>{r.goal.title}</strong><div className="workspace-actions"><button type="button" className="secondary compact" disabled={!!draft||saving} onClick={()=>start(r.goal)}>编辑项目目标</button><button type="button" className="secondary compact" disabled={!!draft||saving} onClick={()=>{if(confirm('删除该项目目标？任务和专注记录不受影响。'))void save(null,r.goal.id)}}>删除</button></div></div>
+  {data&&data.rows.map(r=><div key={r.goal.id} className="review-section">
+   <div className="record-row"><strong>{r.goal.title}</strong><div className="workspace-actions"><button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>start(r.goal)}>编辑项目目标</button><button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>{if(ready&&confirm('删除该项目目标？任务和专注记录不受影响。'))void save(null,r.goal.id)}}>删除</button></div></div>
    <small>关联清单：{r.goal.listIds.map(id=>data.labels[id]??'不可用清单').join('、')||'无'} · 当前成员 {r.active} 项 · 待办 {r.pending} 项 · 有贡献 {r.contributors} 项</small>
-   {r.goal.taskIds.length>0&&<div className="workspace-actions">{r.goal.taskIds.map(id=>data.labels[id]?<button type="button" className="text-link" key={id} disabled={!!draft||saving} onClick={()=>select(id)}>{data.labels[id]}</button>:<small key={id}>不可用任务</small>)}</div>}
+   {r.goal.taskIds.length>0&&<div className="workspace-actions">{r.goal.taskIds.map(id=>data.labels[id]?<button type="button" className="text-link" key={id} disabled={!ready||!!draft||saving} onClick={()=>{if(ready)select(id)}}>{data.labels[id]}</button>:<small key={id}>不可用任务</small>)}</div>}
    <div className="insight-goals">{([['completed','完成任务','项'],['focusMinutes','绑定专注','分钟']] as const).map(([k,label,unit])=><div key={k}><div className="record-row"><strong>{label}</strong><span>{r[k]}{r.goal[k]>0?' / '+r.goal[k]:''} {unit}</span></div>{r.goal[k]>0&&<progress aria-label={r.goal.title+' '+label} value={Math.min(r[k],r.goal[k])} max={r.goal[k]}/>}</div>)}</div>
    <details><summary>贡献明细 · {r.contributors} 项任务</summary>
     <small className="muted">按任务当前所属清单分组；同一目标内不重复统计。专注按分钟四舍五入，分组显示之和可能与总量略有差异。</small>
     {r.groups.map(g=><div key={g.listId} className="record-row"><span>{data.labels[g.listId]??'不可用清单'}</span><small>{g.members} 项 · 本期完成 {g.completed} 项 · 专注 {g.focusMinutes} 分钟</small></div>)}
-    {r.topContributors.length>0&&<p className="muted small">按记录专注从多到少显示前20项贡献任务（同等专注时已完成优先）：</p>}
-    {r.topContributors.map(t=><div key={t.id} className="record-row"><button type="button" className="text-link" disabled={!!draft||saving} onClick={()=>select(t.id)}>{t.title}</button><small>{t.completed?'本期完成 · ':''}{t.focusMinutes} 分钟</small></div>)}
+    {r.topContributors.length>0&&<p className="muted small">显示 {r.topContributors.length}/{r.contributors} 项贡献任务，按有效专注从多到少排序（同等专注时已完成优先）：</p>}
+    {r.topContributors.map(t=><div key={t.id} className="record-row"><button type="button" className="text-link" disabled={!ready||!!draft||saving} onClick={()=>{if(ready)select(t.id)}}>{t.title}</button><small>{t.completed?'本期完成 · ':''}{t.focusMinutes} 分钟 · {t.focusCount} 项专注</small></div>)}
    </details>
   </div>)}
   {draft&&<form className="v3-form" onSubmit={e=>{e.preventDefault();if(valid&&!locked)void save(draft.goal,draft.goal.id)}}>

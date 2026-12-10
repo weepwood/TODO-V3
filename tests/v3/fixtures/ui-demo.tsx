@@ -41,13 +41,24 @@ if(new URLSearchParams(location.search).has('multipage')){
  const paged:ListRow={kind:'list',id:id(900),workspaceId:w,revision,name:'分页测试清单',folderId:null};lists.push(paged);
  for(let i=1;i<=125;i++)tasks.push({...tasks[0],id:id(1000+i),listId:paged.id,title:'分页任务 '+String(i).padStart(3,'0'),sortKey:(0x2000000000000000n+BigInt(i)*0x100000000n).toString(16).padStart(16,'0'),tagIds:[],start:null,priority:0});
 }
-const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每日阅读',mode:'quantity' as const,target:30,unit:'分钟',archived:false};
+const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每日阅读',mode:'quantity' as const,target:30,unit:'分钟',archived:false,...(loopback&&!hosted&&new URLSearchParams(location.search).has('r54-trend')?{rhythm:[{from:localDay(-27),days:[0,1,2,3,4,5,6],goal:4}],lifecycle:{initial:'active' as const,changes:[{from:localDay(-5),status:'paused' as const},{from:localDay(-3),status:'active' as const}]}}:{})};
 const checks=Array.from({length:7},(_,i)=>({kind:'checkin' as const,id:id(310+i),workspaceId:w,revision,habitId:habit.id,day:localDay(-i),amount:i%3?30:15}));
 const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),workspaceId:w,revision,taskId:tasks[i%tasks.length].id,ownerDeviceId:d,startedAt:new Date(now.getTime()-86400000*(i+1)).toISOString(),endedAt:new Date(now.getTime()-86400000*(i+1)+1500000).toISOString(),status:'finished' as const,targetMinutes:25}));
 const recoveryFixture:EntityRow[]=[];
 if(loopback&&!hosted&&new URLSearchParams(location.search).has('r3-recovery')){
  const active=new URLSearchParams(location.search).get('r3-recovery')==='running',sessionId=id(480),startedAt=new Date(now.getTime()-120000).toISOString();
  recoveryFixture.push({kind:'focus',id:sessionId,workspaceId:w,revision,taskId:tasks[7].id,ownerDeviceId:d,startedAt,endedAt:active?null:now.toISOString(),status:active?'running':'finished',targetMinutes:10,cycle:{focusMinutes:10,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},queuePlan:{sessionId,members:[{taskId:tasks[7].id,revision,minutes:10},{taskId:tasks[8].id,revision,minutes:10}]}});
+}
+// Opt-in confirmed habit-credit fixtures; never seed the public demo.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('r5-habit')){
+ const mode=new URLSearchParams(location.search).get('r5-habit'),startedAt=new Date(now.getTime()-125000).toISOString(),day=(()=>{const d=new Date(startedAt);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')})(),habitId=id(490);
+ recoveryFixture.push({kind:'habit',id:habitId,workspaceId:w,revision,name:'R5 Capacity fixture',mode:'quantity',target:20,unit:'分钟',archived:false});
+ if(mode==='full'){
+  recoveryFixture.push({kind:'checkin',id:id(491),workspaceId:w,revision:counter('256','revision'),habitId,day,amount:256,targetAtRecord:20,targetRevision:revision,journal:{base:0,entries:Array.from({length:256},(_,i)=>({revision:counter(String(i+1),'revision'),kind:'manual',delta:1}))}});
+ }
+ if(mode==='full'||mode==='finish'){
+  recoveryFixture.push({kind:'focus',id:id(492),workspaceId:w,revision,taskId:tasks[0].id,ownerDeviceId:d,startedAt,endedAt:null,status:'running',...(mode==='full'?{habitBinding:{habitId,day}}:{})});
+ }
 }
 const events:EntityRow[]=[{kind:'calendar',id:id(500),workspaceId:w,revision,title:'本周项目回顾',start:{kind:'date',date:localDay(1)},end:{kind:'date',date:localDay(2)},archived:false}];
 const checklist=['检查任务记录','验证索引一致性','记录测试结论'].map((text,i)=>({kind:'checklist' as const,id:id(600+i),workspaceId:w,revision,taskId:tasks[1].id,text,done:i===0,sortKey:(0x1000000000000000n+BigInt(i)*100n).toString(16).padStart(16,'0')}));

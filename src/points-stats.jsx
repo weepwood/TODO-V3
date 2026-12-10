@@ -12,9 +12,9 @@ export function PointsStats({tasks,lists,days,today,list,data,edit,blocked,sourc
  const labels=useMemo(()=>new Map(lists.map(l=>[l.id,l.name])),[lists]);
  const label=id=>labels.get(id)||'收集箱';
  const q=query.trim().toLocaleLowerCase();
- const entries=stats.entries.filter(e=>(kind==='all'||(kind==='positive'?e.points>0:e.points<0))&&(!selectedDay||e.day===selectedDay)&&(!q||(e.title+' '+label(e.listId)+' '+e.day).toLocaleLowerCase().includes(q))),size=20,last=Math.max(0,Math.ceil(entries.length/size)-1),current=Math.min(page,last);
- const max=Math.max(1,...Array.from(stats.daily.values(),x=>Math.max(x.positive,-x.negative)));
- const curve=cumulativePoints(stats,days);const lo=Math.min(0,...curve.map(p=>p.net)),hi=Math.max(0,...curve.map(p=>p.net)),span=Math.max(1,hi-lo);const left=Math.max(36,Math.max(String(lo).length,String(hi).length)*6+8),x=i=>left+i*(560-left)/(curve.length-1),y=n=>14+(hi-n)*112/span;const path=curve.map((p,i)=>(i?"L":"M")+x(i)+" "+y(p.net)).join(" ");
+ const entries=useMemo(()=>stats.entries.filter(e=>(kind==='all'||(kind==='positive'?e.points>0:e.points<0))&&(!selectedDay||e.day===selectedDay)&&(!q||(e.title+' '+label(e.listId)+' '+e.day).toLocaleLowerCase().includes(q))),[stats,kind,selectedDay,q,labels]),size=20,last=Math.max(0,Math.ceil(entries.length/size)-1),current=Math.min(page,last);
+ const max=useMemo(()=>Array.from(stats.daily.values()).reduce((m,x)=>Math.max(m,x.positive,-x.negative),1),[stats]);
+ const curve=useMemo(()=>cumulativePoints(stats,days),[stats,days]);const lo=Math.min(0,...curve.map(p=>p.net)),hi=Math.max(0,...curve.map(p=>p.net)),span=Math.max(1,hi-lo);const left=Math.max(36,Math.max(String(lo).length,String(hi).length)*6+8),x=i=>left+i*(560-left)/(curve.length-1),y=n=>14+(hi-n)*112/span;const path=curve.map((p,i)=>(i?"L":"M")+x(i)+" "+y(p.net)).join(" ");
  useEffect(()=>{setSelectedDay('');setPage(0)},[days[0],today,list]);
  return <section className="points-dashboard" aria-label="积分统计" hidden={hidden}>
  <header className="points-header"><div><h2 tabIndex={-1}>任务积分</h2><p className="muted small">按完成日期统计；撤销完成或删除任务将移除对应积分。</p></div><span className="points-total">累计净积分 <strong><Tone value={stats.total.net}/></strong></span></header>

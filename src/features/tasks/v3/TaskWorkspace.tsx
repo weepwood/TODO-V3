@@ -1,4 +1,3 @@
-import {ProjectGoals} from './ProjectGoals.tsx';
 import {SharedAction as Button,SharedCheck as Checkbox} from '../../../components/TypedControls.ts';
 import {V3Select as SharedSelect,V3Option as Option} from '../../../components/TypedSelect.ts';
 import {deferredWorkspace} from './deferred-workspace.ts';
@@ -27,6 +26,7 @@ const StatisticsWorkspaceLoad=deferredWorkspace(()=>import('./StatisticsWorkspac
 import type {ActivityPort} from './ActivityWorkspace.tsx';
 const ActivityWorkspaceLoad=deferredWorkspace(()=>import('./ActivityWorkspace.tsx').then(m=>({default:m.ActivityWorkspace}))),ActivityWorkspace=ActivityWorkspaceLoad.Component;
 const TimelineWorkspaceLoad=deferredWorkspace(()=>import('./TimelineWorkspace.tsx').then(m=>({default:m.TimelineWorkspace}))),TimelineWorkspace=TimelineWorkspaceLoad.Component;
+import {TaskFocusDetails} from './TaskFocusDetails.tsx';
 import {TaskPlanEditor} from './TaskPlanEditor.tsx';
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import {statusOptions,effectiveStatus} from '../../../core/v3/task-status.ts';
@@ -47,8 +47,8 @@ import {TaskRow as OriginalTaskRow} from '../TaskRow.jsx';
 import {desktopSelection} from '../../../core/task-list-interaction.js';
 import {defaults as shortcutDefaults,shortcutAction} from '../../../core/shortcuts.js';
 import {rowPresentation,rowScheduleCommand,scheduleUndoReceipt,undoRowSchedule,canScheduleRow,canReorderRows,rowReorderCommand,canDragSectionRows,sectionDropCommand} from './row-presentation.ts';
-import {GoalWorkspace} from '../../workspaces/GoalWorkspace.jsx';
-import {TaskReview} from '../../workspaces/TaskReview.jsx';
+const GoalsWorkspace=deferredWorkspace(()=>import('./GoalsWorkspace.tsx').then(m=>({default:m.GoalsWorkspace}))).Component;
+const TaskReview=deferredWorkspace(()=>import('./ReviewWorkspace.tsx').then(m=>({default:m.ReviewWorkspace}))).Component;
 const WorkflowWorkspaceLoad=deferredWorkspace(()=>import('./WorkflowWorkspace.tsx').then(m=>({default:m.WorkflowWorkspace}))),WorkflowWorkspace=WorkflowWorkspaceLoad.Component;
 import {CommandPalette} from '../../../command-palette.jsx';
 import type {SearchHit,SearchScope} from '../../../core/v3/command-search.ts';
@@ -273,6 +273,7 @@ function TaskEditor({app,detail,lists,busy,closing,run,onClose,closeRequest,leav
     <OriginalDuration duration={timing.durationMinutes} locked={blocked} max={10080} onChange={durationMinutes=>setTiming(t=>({...t,durationMinutes}))}/>
    </PropertyGrid>
 
+   <TaskFocusDetails key={task.id} app={app} task={task} version={detail.viewVersion} visible={density('plan')==='full'}/>
    <OriginalAdvancedPlan open={advancedOpen} onToggle={setAdvancedOpen} summary={[...(task.taskPeriod?['已设周期']:[]),...(Number(points)?['积分 '+points+' 分']:[])]} after={<><div className="v3-actions"><Button disabled={blocked||unsaved} onClick={()=>setPlanEdit({task,version:detail.viewVersion})}>编辑规划时间块</Button></div>{planPresence.value&&<TaskPlanEditor key={planPresence.session} open={planPresence.open} onExited={planPresence.onExited} onPresented={planPresence.onPresented} app={app} task={planPresence.value.task} version={planPresence.value.version} currentVersion={detail.viewVersion} disabled={busy||waiting} run={run} onClose={()=>setPlanEdit(null)}/>}</>}>
     <div className="editable-property"><span className="property-label">任务周期</span><div className="property-value">{!blocked&&!unsaved?<TaskPeriod task={{taskPeriod:task.taskPeriod,date:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.start)??'',deadline:dayProjector(Intl.DateTimeFormat().resolvedOptions().timeZone)(task.deadline)??''}} compact={compact} onChange={(period:import('../../../core/v3/contracts.ts').ExecutionPeriod|undefined,expected:import('../../../core/v3/contracts.ts').ExecutionPeriod|null)=>{if(canonical(task.taskPeriod??null)!==canonical(expected))return;void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{taskPeriod:period??null}}))}}/>:<span>{task.taskPeriod?task.taskPeriod.start+' → '+task.taskPeriod.end:'未设置'}</span>}</div></div>
     <div className="editable-property"><span className="property-label">规划占位</span><div className="property-value">{task.plan?.minutes??task.durationMinutes} 分钟 · {task.plan?.segments.length??0} 个补充段{task.plan?.locked?' · 已锁定':''}</div></div>
@@ -400,7 +401,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const goalSource=useMemo(()=>(dates:string[],version:string)=>app.goalProgress(dates,goalZone,version as Cursor),[app,goalZone]);
  const currentDetail=detail?.task.id===selected?detail:null,detailPending=detailTarget!==selected;
  const detailReadEpoch=useRef(0);
- const reviewSource=useMemo(()=>(q:{period:ReviewRange;previous:ReviewRange;today:string},version:string)=>app.reviewModel(q.period,q.previous,q.today,goalZone,version as Cursor),[app,goalZone]);
+ const reviewSource=useMemo(()=>(q:{period:ReviewRange;previous:ReviewRange;today:string},version:string,signal?:AbortSignal)=>app.reviewModel(q.period,q.previous,q.today,goalZone,version as Cursor,signal),[app,goalZone]);
  const railModule=activity?'activity':workflow?'workflow':report?'report':goals?'goals':planning?'planning:'+planning:module?'module:'+module:smart?'smart':'tasks';
  const layout=usePanelLayout(preferences,{module:'tasks',detailVisible:!!currentDetail,sidebarVisible:!sidebarPrefs.hidden});
  const detailMotion=useDetailMotion(contentRef,{id:selected,visible:!!currentDetail,closing:detailClosing,compact,scope:canonical(query)});
@@ -776,12 +777,12 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {(module||planning||smart||goals||report||workflow||activity)&&<WorkspaceLoadBoundary key={visualModule} title={toolbarTitle} onBack={()=>navigate('tasks')}>
     <Suspense fallback={<WorkspaceState kind="loading" title={'正在加载'+toolbarTitle}/>}>
     {activity&&<ActivityWorkspace scope={activityScope} port={activityPort} today={localDay()} onOpenReview={date=>navigate('report',date)}/>}
-    {module==='stats'&&snapshot&&<StatisticsWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} busy={busy||reading||!!readError} onOpen={open} navigate={navigate}/>}
-    {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} preferences={preferences} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
+    {module==='stats'&&snapshot&&<StatisticsWorkspace app={app} lists={snapshot.lists} version={snapshot.viewVersion} today={localDay()} zone={goalZone} busy={busy||reading||!!readError} onOpen={open} navigate={navigate}/>}
+    {module&&module!=='stats'&&snapshot&&<BusinessWorkspace key={module} kind={module} app={app} preferences={preferences} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onOpen={open} taskId={currentDetail?.task.status!=='deleted'?currentDetail?.task.id??null:null}/>}
     {planning==='timeline'&&snapshot&&<TimelineWorkspace app={app} version={snapshot.viewVersion} today={localDay()} zone={goalZone} lists={snapshot.lists} busy={busy||reading||!!readError} onOpen={open} preferences={preferences} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)}/>}
     {planning&&planning!=='timeline'&&snapshot&&<PlanningWorkspace key={planning} app={app} mode={planning} preferences={preferences} version={snapshot.viewVersion} lists={snapshot.lists} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onOpen={open} onDirty={onModuleDirty}/>}
     {smart&&snapshot&&<SmartLists createRequested={smartCreateRequested} onCreateConsumed={()=>setSmartCreateRequested(false)} app={app} version={snapshot.viewVersion} busy={busy||reading||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onChoose={row=>{const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}/>}
-    {goals&&<GoalWorkspace data={undefined} today={localDay()} storage={preferences} onClose={()=>navigate("tasks")} onOpenReport={(date:string)=>navigate("report",date)} onEditingChange={onModuleDirty} progressSource={goalSource} progressVersion={reading||readError?undefined:snapshot?.viewVersion} renderProjectGoals={(cutoff,onDirty)=><ProjectGoals key={cutoff} app={app} version={reading||readError?undefined:snapshot?.viewVersion} cutoff={cutoff} zone={goalZone} lists={snapshot?.lists??[]} onDirty={onDirty} select={open}/>}/> }
+    {goals&&<GoalsWorkspace app={app} version={reading||readError?undefined:snapshot?.viewVersion} zone={goalZone} lists={snapshot?.lists??[]} select={open} data={undefined} today={localDay()} storage={preferences} onClose={()=>navigate("tasks")} onOpenReport={(date:string)=>navigate("report",date)} onEditingChange={onModuleDirty} progressSource={goalSource} progressVersion={reading||readError?undefined:snapshot?.viewVersion}/> }
     {report&&<TaskReview key={reportDate??"today"} storage={preferences} open page data={undefined} today={localDay()} initialDate={reportDate} onClose={()=>navigate("tasks")} select={open} schedule={undefined} closeout={undefined} blocked={busy||reading||!!readError} onEditingChange={onModuleDirty} reviewSource={reviewSource} progressSource={goalSource} progressVersion={reading||readError?undefined:snapshot?.viewVersion} onFreezePlan={(date:string,viewVersion:Cursor)=>run(()=>{if(draftDirty.current||inlineId)throw Error('请先保存或放弃任务草稿');return app.freezePlanBaseline(date,goalZone,viewVersion)},()=>setNotice('已冻结当天计划基线'))} onApplyCommands={(commands:ReviewModel['commands'],viewVersion:Cursor)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃任务详情草稿');return commands.length===1?app.executeFromView(commands[0],viewVersion):app.executeTransaction(commands,viewVersion)})}/>}
     {workflow&&<WorkflowWorkspace app={app} version={reading||readError?undefined:snapshot?.viewVersion} busy={busy||!!readError} run={(work,done)=>run(()=>{if(draftDirty.current)throw Error('请先保存或放弃详情草稿');return work()},done)} onDirty={onModuleDirty} onClose={()=>navigate('tasks')} today={localDay()} timeZone={goalZone}/>}
     </Suspense></WorkspaceLoadBoundary>}

@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {resolve,sep,extname} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
+import {performance} from 'node:perf_hooks';
 import {chromium,webkit} from 'playwright';
 
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.woff2':'font/woff2'};
@@ -55,9 +56,9 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
  const root='index.html',account=Object.keys(m).find(k=>m[k].name==='AccountRoot'&&m[k].file.endsWith('.js')),host=Object.keys(m).find(k=>m[k].name==='AuthenticatedHost'&&m[k].file.endsWith('.js'));
  assert.ok(m[root]?.isEntry&&account&&host);
  const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host]);
- const optional=Object.fromEntries(['PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
+ const optional=Object.fromEntries(['PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings','GoalsWorkspace','ReviewWorkspace','TaskReview','markdown-preview'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
  for(const [name,file] of Object.entries(optional)){assert.ok(file,name);assert.ok(!workspace.files.includes(file),name+' loaded eagerly')}
- assert.ok(workspace.bytes<=1950000&&workspace.gzip<=610000,JSON.stringify(workspace));
+ assert.ok(workspace.bytes<=1750000&&workspace.gzip<=540000,JSON.stringify(workspace));
  console.log('V3_AUTHENTICATED_BUDGET_OK',JSON.stringify({bytes:workspace.bytes,gzip:workspace.gzip}));
  assert.ok(!gate.files.includes(m[host].file),'authenticated host is a static dependency of login');
  assert.ok(entry.bytes<=350000&&entry.gzip<=110000,JSON.stringify(entry));
@@ -71,11 +72,14 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const p=await context.newPage();p.setDefaultTimeout(15000);const requests=new Set();p.on('request',r=>requests.add(new URL(r.url()).pathname.slice(1)));
   calls=[];
+  const timings={};let start=performance.now();
   await p.goto(origin);await p.getByRole('heading',{name:'V3 数据工作空间',exact:true}).waitFor();await p.getByLabel('邮箱',{exact:true}).waitFor();
+  timings.loginFormMs=+(performance.now()-start).toFixed(2);
   assert.equal(requests.has(m[host].file),false);assert.equal(calls.length,0);
-  await p.getByLabel('邮箱',{exact:true}).fill(user.email);await p.getByLabel('密码',{exact:true}).fill('isolated-entry-password');await p.getByRole('button',{name:'登录',exact:true}).click();
+  await p.getByLabel('邮箱',{exact:true}).fill(user.email);await p.getByLabel('密码',{exact:true}).fill('isolated-entry-password');start=performance.now();await p.getByRole('button',{name:'登录',exact:true}).click();
   await p.getByRole('button',{name:'账号与同步',exact:true}).waitFor();
   await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).waitFor();
+  timings.loginToWorkspaceMs=+(performance.now()-start).toFixed(2);
   assert.ok(requests.has(m[host].file));assert.ok(calls.includes('epoch2-connect-account')&&calls.includes('epoch2-bootstrap-page'));
   assert.equal(await p.locator('.app.v2').count(),0);
   for(const file of Object.values(optional))assert.equal(requests.has(file),false,file);
@@ -100,6 +104,24 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await side.getByRole('button',{name:'项目时间线',exact:true}).click();
   await p.getByText('项目时间线暂不可用',{exact:true}).waitFor();
   await p.getByRole('button',{name:'返回任务列表',exact:true}).click();await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  // Statistics and goal management must not pull in the report renderer.
+  const business=side.getByRole('button',{name:'业务模块',exact:true});if(await business.getAttribute('aria-expanded')==='false')await business.click();
+  start=performance.now();await side.getByRole('button',{name:'统计',exact:true}).click();
+  const stats=p.getByRole('region',{name:'统计',exact:true});await stats.getByRole('group',{name:'统计视图',exact:true}).waitFor();
+  timings.statisticsMs=+(performance.now()-start).toFixed(2);
+  assert.ok(requests.has(optional.StatisticsWorkspace));assert.equal(requests.has(optional.TaskReview),false);assert.equal(requests.has(optional['markdown-preview']),false);
+  start=performance.now();await stats.getByRole('button',{name:'目标管理',exact:true}).click();
+  await p.getByRole('region',{name:'目标管理',exact:true}).locator('.goal-panel-standalone').waitFor();
+  timings.goalsMs=+(performance.now()-start).toFixed(2);
+  assert.ok(requests.has(optional.GoalsWorkspace));assert.equal(requests.has(optional.TaskReview),false);assert.equal(requests.has(optional['markdown-preview']),false);
+  const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
+  start=performance.now();await side.getByRole('button',{name:'任务回顾',exact:true}).click();
+  await p.getByRole('region',{name:'任务回顾',exact:true}).locator('.review-metrics').waitFor();
+  timings.reviewMs=+(performance.now()-start).toFixed(2);
+  assert.ok(requests.has(optional.ReviewWorkspace));assert.ok(requests.has(optional.TaskReview));assert.ok(requests.has(optional['markdown-preview']));
+  assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  console.log('V3_ENTRY_TIMINGS '+JSON.stringify({engine:engine.name(),...timings}));
+  console.log('V3_ANALYSIS_CHUNK_BOUNDARY_OK',engine.name());
   await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('region',{name:'习惯',exact:true}).waitFor();assert.ok(requests.has(optional.BusinessWorkspace));
   let releaseSettings,settingsRequested;
   const settingsHeld=new Promise(r=>releaseSettings=r),settingsStarted=new Promise(r=>settingsRequested=r);

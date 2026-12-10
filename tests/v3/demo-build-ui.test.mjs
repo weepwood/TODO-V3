@@ -73,6 +73,32 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await task.waitFor();
      const nav=await today.evaluate(el=>({height:el.getBoundingClientRect().height,radius:getComputedStyle(el).borderRadius,iconDelta:Math.abs(el.querySelector('.sidebar-row-icon').getBoundingClientRect().y+el.querySelector('.sidebar-row-icon').getBoundingClientRect().height/2-el.getBoundingClientRect().y-el.getBoundingClientRect().height/2)}));
      assert.equal(nav.height,32);assert.equal(nav.radius,'6px');assert.ok(nav.iconDelta<1,JSON.stringify(nav));
+     const headingGeometry=async(locator,expectedTop=20)=>{
+      const g=await locator.evaluate(el=>{
+       const area=el.closest('.task-content'),r=el.getBoundingClientRect(),a=area.getBoundingClientRect(),title=el.querySelector('h1,h2'),ts=getComputedStyle(title);
+       return {top:r.top-a.top,font:ts.fontSize,line:ts.lineHeight,overflow:area.scrollWidth-area.clientWidth,viewport:innerWidth};
+      });
+      assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.viewport<=860?'22px':'25px')&&g.overflow<=1,JSON.stringify(g));
+      return g;
+     };
+     const taskHeading=p.locator('.heading[data-task-heading=true]');
+     await headingGeometry(taskHeading);
+     // Group headers retain the sidebar owner's compact rhythm.
+     const sectionInsets=await side.locator('.sidebar-section-heading').evaluateAll(els=>els.map(el=>parseFloat(getComputedStyle(el).paddingTop)));
+     assert.ok(sectionInsets.length>0&&sectionInsets.every(n=>n===14||n===0),JSON.stringify(sectionInsets));
+
+     const headingTools=await (await p.waitForFunction(()=>{
+      const els=[...document.querySelectorAll('.heading[data-task-heading=true] .view-toolbar>.icon-button')];
+      if(els.length<2||els.some(el=>!el.isConnected||!el.getBoundingClientRect().width||!el.querySelector('svg')))return false;
+      return els.map(el=>{const r=el.getBoundingClientRect(),svg=el.querySelector('svg').getBoundingClientRect();return {w:r.width,h:r.height,icon:svg.width,dx:Math.abs((r.left+r.right-svg.left-svg.right)/2),dy:Math.abs((r.top+r.bottom-svg.top-svg.bottom)/2)}});
+     })).jsonValue();
+     assert.ok(headingTools.length>=2&&headingTools.every(g=>g.w===32&&g.h===32&&g.icon===16&&g.dx<=1&&g.dy<=1),JSON.stringify(headingTools));
+     const capture=await p.locator('.task-capture-toolbar').evaluate(el=>{
+      const form=el.querySelector('.quick-add'),icon=form.querySelector('svg'),button=form.querySelector('button'),s=getComputedStyle(form);
+      const center=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2};
+      return {gap:parseFloat(s.gap),token:parseFloat(s.getPropertyValue('--control-gap')),align:Math.abs(center(icon)-center(button)),overflow:el.scrollWidth-el.clientWidth,buttonFont:getComputedStyle(button).fontSize};
+     });
+     assert.ok(capture.gap===capture.token&&capture.align<=1&&capture.overflow<=1&&capture.buttonFont==='13px',JSON.stringify(capture));
      const row=task.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," task-row ")][1]');
      // Measure a connected row atomically; WebKit can replace it during the
      // asynchronously refreshed task projection between locator calls.
@@ -83,12 +109,28 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       return {height:el.getBoundingClientRect().height,min:parseFloat(style.minHeight),token:parseFloat(style.getPropertyValue('--task-row-height'))};
      })).jsonValue();
      const rowHeight=rowGeometry.height;
+     const group=await (await p.waitForFunction(()=>{
+      const row=[...document.querySelectorAll('.task-row')].find(e=>e.textContent.includes('整理今天的任务')),el=row?.closest('.task-group')?.querySelector('.group-collapse');
+      if(!el?.isConnected||!el.getBoundingClientRect().width)return false;
+      const title=el.querySelector('span').getBoundingClientRect(),count=el.querySelector('small'),c=count.getBoundingClientRect();
+      return {gap:c.left-title.right,token:parseFloat(getComputedStyle(el).getPropertyValue('--task-group-label-gap')),background:getComputedStyle(count).backgroundColor,expanded:el.getAttribute('aria-expanded')};
+     })).jsonValue();
+     assert.ok(Math.abs(group.gap-group.token)<=1&&group.background==='rgba(0, 0, 0, 0)'&&group.expanded==='true',JSON.stringify(group));
+     const rowAction=await (await p.waitForFunction(()=>{const row=[...document.querySelectorAll('.task-row')].find(e=>e.textContent.includes('整理今天的任务')),el=row?.querySelector('.task-more');if(!el?.isConnected||!el.getBoundingClientRect().width)return false;const r=el.getBoundingClientRect(),svg=el.querySelector('svg').getBoundingClientRect();return {w:r.width,h:r.height,icon:svg.width,dx:Math.abs((r.left+r.right-svg.left-svg.right)/2),dy:Math.abs((r.top+r.bottom-svg.top-svg.bottom)/2)}})).jsonValue();
+     assert.ok(rowAction.w===32&&rowAction.h===32&&rowAction.icon===16&&rowAction.dx<=1&&rowAction.dy<=1,JSON.stringify(rowAction));
+
      assert.ok(rowHeight+0.5>=rowGeometry.min&&rowGeometry.token===48,JSON.stringify(rowGeometry));
      await task.click();
      await p.locator('.detail-content[data-inspector=true]').waitFor();
      await p.locator('.detail-section-card').first().waitFor();
      const detail=await p.locator('.detail-section-stack').first().evaluate(el=>({gap:getComputedStyle(el).gap,overflow:el.scrollWidth-el.clientWidth}));
      assert.equal(detail.gap,'6px');assert.ok(detail.overflow<=1,JSON.stringify(detail));
+     const properties=await p.locator('.v3-detail-quick').evaluate(el=>{
+      const fields=[...el.querySelectorAll('.editable-property')],s=getComputedStyle(el);
+      return {columns:s.gridTemplateColumns.split(' ').map(parseFloat),gap:parseFloat(s.columnGap),overflow:el.scrollWidth-el.clientWidth,fields:fields.map(f=>{const label=f.querySelector('.property-label'),value=f.querySelector('.property-value');return {labelInset:parseFloat(getComputedStyle(label).paddingLeft),valueWidth:value.getBoundingClientRect().width,overflow:value.scrollWidth-value.clientWidth}})};
+     });
+     assert.ok(properties.columns.length===2&&Math.abs(properties.columns[0]-properties.columns[1])<=1&&properties.gap===12&&properties.overflow<=1&&properties.fields.length>=3&&properties.fields.every(f=>f.labelInset===4&&f.valueWidth>0&&f.overflow<=1),JSON.stringify(properties));
+
      assert.equal(await row.evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgba(0, 0, 0, 0)');
      assert.ok(Math.abs(await row.evaluate(el=>el.getBoundingClientRect().height)-rowHeight)<1);
      await p.getByRole('button',{name:'关闭详情',exact:true}).click();await p.locator('.detail-content[data-inspector=true]').waitFor({state:'detached'});
@@ -98,21 +140,30 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       await side.getByRole('button',{name,exact:true}).click();
       const region=p.getByRole('region',{name,exact:true});
       await region.waitFor();
+      await headingGeometry(region.locator('.v3-planning-heading'));
       if(name==='月历'||name==='周历'){
        const header=region.locator('.v3-calendar-header').first();await header.waitFor();
        assert.equal(await header.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 247, 248)');
        const surface=region.locator('.v3-calendar-surface');
        assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'10px');
+       const calendar=await surface.evaluate(el=>{const s=getComputedStyle(el,'::after');return {frame:s.pointerEvents,tint:getComputedStyle(el).getPropertyValue('--calendar-event-tint').trim()}});
+       assert.equal(calendar.frame,'none');assert.equal(calendar.tint,'15%');
+
       }else if(name==='看板'||name==='四象限'){
        const column=region.locator('.board-column').first();await column.waitFor();
        assert.equal(await column.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
        const card=region.locator('.board-task-card').first();await card.waitFor();
        assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'6px');
        assert.equal(await card.evaluate(el=>getComputedStyle(el).paddingTop),'8px');
+       const lane=await column.locator('h3>.lane-heading').evaluate(el=>{const s=getComputedStyle(el);return {background:s.backgroundColor,padding:s.paddingLeft,gap:s.gap,grid:getComputedStyle(el.closest('.board-grid')).gap}});
+       assert.equal(lane.background,'rgba(0, 0, 0, 0)');assert.equal(lane.padding,'0px');assert.equal(lane.gap,'8px');assert.equal(lane.grid,'12px');
+
       }else{
        await region.locator('.v3-timeline-tools').waitFor();
        await region.getByRole('button',{name:'列表模式',exact:true}).click();
        await region.getByRole('button',{name:'时间块模式',exact:true}).click();
+       assert.equal(await region.locator('.v3-timeline-tools').evaluate(el=>getComputedStyle(el).gap),'6px');
+
       }
      }
      const businessNav=side.getByRole('button',{name:'业务模块',exact:true});
@@ -121,21 +172,38 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       const navigation=side.getByRole('button',{name,exact:true});
       await navigation.click();
       const region=p.getByRole('region',{name,exact:true});await region.waitFor();
+      await headingGeometry(region.locator(':is(.v3-analysis-heading,.v3-life-heading)').first());
       if(name==='统计'){
        const card=region.locator('.stat-card').first();await card.waitFor();
        assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
        const metric=region.locator('.stats-overview-metrics.metric-cards>div>strong').first();
        await metric.waitFor();assert.equal(await metric.evaluate(el=>getComputedStyle(el).fontWeight),'600');
+       const numeric=await metric.evaluate(el=>{const s=getComputedStyle(el);return {digits:s.fontVariantNumeric,leading:parseFloat(s.lineHeight)/parseFloat(s.fontSize),label:getComputedStyle(el.previousElementSibling).lineHeight}});
+       assert.equal(numeric.digits,'tabular-nums');assert.ok(Math.abs(numeric.leading-1.2)<.01,JSON.stringify(numeric));
+       await region.getByRole('button',{name:'活动分析',exact:true}).click();
+       const heat=region.locator('.activity-heatmap-layout').first();
+       await heat.waitFor();
+       const geometry=await heat.evaluate(el=>{const cell=el.querySelector('.heatmap button'),legend=el.parentElement.nextElementSibling.querySelector('.heatmap-key i'),r=cell.getBoundingClientRect(),l=legend.getBoundingClientRect();return {cell:r.width,legend:l.width,radius:getComputedStyle(cell).borderRadius,legendRadius:getComputedStyle(legend).borderRadius,levels:new Set([...el.querySelectorAll('[data-level]')].map(x=>x.dataset.level)).size}});
+       assert.equal(geometry.cell,11);assert.equal(geometry.legend,11);assert.equal(geometry.radius,'3px');assert.equal(geometry.legendRadius,'3px');assert.ok(geometry.levels>=1);
+       await region.getByRole('button',{name:'任务概览',exact:true}).click();
+
+
       }else if(name==='专注'){
        const timer=region.locator('.focus-card');await timer.waitFor();
        assert.equal(await timer.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
        await timer.locator('.timer-ring').waitFor();
+       const ring=await timer.locator('.timer-ring').evaluate(el=>{const r=el.getBoundingClientRect(),inner=el.firstElementChild.getBoundingClientRect(),digits=getComputedStyle(el.querySelector('strong'));return {ratio:inner.width/r.width,square:Math.abs(r.width-r.height),digits:digits.fontVariantNumeric,leading:parseFloat(digits.lineHeight)/parseFloat(digits.fontSize)}});
+       assert.ok(Math.abs(ring.ratio-.96)<.01&&ring.square<=1&&ring.digits==='tabular-nums'&&Math.abs(ring.leading-1.2)<.01,JSON.stringify(ring));
+
       }else{
        const habit=region.locator('.habit-row').first();await habit.waitFor();
        const title=habit.locator('.habit-info h3');await title.waitFor();
        assert.equal(await title.evaluate(el=>getComputedStyle(el).fontSize),'14px');
        const day=habit.locator('.habit-days button').first();await day.waitFor();
        assert.ok(await day.evaluate(el=>el.getBoundingClientRect().height)>=36);
+       const days=await habit.locator('.habit-progress>.habit-days').evaluate(el=>[...el.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect(),icon=b.querySelector('svg,span'),ir=icon.getBoundingClientRect();return {h:r.height,w:r.width,glyph:ir.height,dx:Math.abs((r.left+r.right-ir.left-ir.right)/2)}}));
+       assert.ok(days.length===7&&days.every(d=>d.h>=36&&Math.abs(d.h-days[0].h)<=1&&d.glyph===16&&d.dx<=1),JSON.stringify(days));
+
       }
      }
      await p.getByRole('button',{name:'设置',exact:true}).click();await settings.getByRole('navigation',{name:'设置分类'}).waitFor();
@@ -151,11 +219,43 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await p.waitForFunction(()=>document.documentElement.dataset.visualProfile==='studio');
      await p.reload();await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      await p.waitForFunction(()=>document.documentElement.dataset.visualProfile==='studio');
+     // Exercise the actual Studio workspace at a phone viewport, not just the gallery.
+     await p.setViewportSize({width:390,height:844});
+     if(await settings.isVisible()){await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
+     const taskNav=p.locator('.mobile-nav').getByRole('button',{name:'任务',exact:true});
+     await taskNav.click();
+     await p.locator('.heading[data-task-heading=true] h1').waitFor();
+     await headingGeometry(p.locator('.heading[data-task-heading=true]'),12);
+     const mobileRow=p.locator('.task-row').filter({hasText:'整理今天的任务'}).first();
+     await mobileRow.waitFor();
+     const mobileGeometry=await mobileRow.evaluate(el=>{const r=el.getBoundingClientRect(),meta=el.querySelector('.task-row-meta'),m=meta.getBoundingClientRect(),a=el.querySelector('.task-more').getBoundingClientRect(),check=el.querySelector('.task-check').getBoundingClientRect();return {row:r.width,overflow:meta.scrollWidth-meta.clientWidth,metaRight:m.right,actionLeft:a.left,actionW:a.width,actionH:a.height,checkW:check.width,checkH:check.height}});
+     assert.ok(mobileGeometry.overflow<=1&&mobileGeometry.metaRight<=mobileGeometry.actionLeft+1&&mobileGeometry.actionW>=44&&mobileGeometry.actionH>=44&&mobileGeometry.checkW>=44&&mobileGeometry.checkH>=44,JSON.stringify(mobileGeometry));
+
+     const touchTools=await p.locator('.heading .view-toolbar>.icon-button').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,left:r.left,right:r.right}}));
+     assert.ok(touchTools.length>=2&&touchTools.every(g=>g.w>=44&&g.h>=44&&g.left>=0&&g.right<=391),JSON.stringify(touchTools));
+     const mobileNav=p.locator('.mobile-nav');
+     const habitNav=mobileNav.getByRole('button',{name:'习惯',exact:true});
+     if(await habitNav.isVisible())await habitNav.click();
+     else{await mobileNav.getByRole('button',{name:'更多',exact:true}).click();await p.getByRole('dialog',{name:'工作空间',exact:true}).getByRole('button',{name:'习惯',exact:true}).click()}
+     const mobileHabit=p.getByRole('region',{name:'习惯',exact:true}).locator('.habit-progress>.habit-days').first();await mobileHabit.waitFor();
+     const habitTouch=await mobileHabit.evaluate(el=>({doc:document.documentElement.scrollWidth,width:innerWidth,cells:[...el.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect();return {w:r.width,h:r.height}})}));
+     assert.ok(habitTouch.doc<=habitTouch.width+1&&habitTouch.cells.length===7&&habitTouch.cells.every(c=>c.w>=44&&c.h>=44),JSON.stringify(habitTouch));
+     await p.setViewportSize({width:1440,height:1000});
      assert.deepEqual(errors,[]);
      const gallery=await context.newPage();gallery.on('pageerror',e=>errors.push(e.message));
      const galleryUrl=isHosted?hostOrigin+hostBase+'components.html':origin+'/components.html';
      await gallery.goto(galleryUrl);await gallery.getByRole('heading',{name:'组件展厅',exact:true}).waitFor();
      await gallery.waitForFunction(()=>document.documentElement.dataset.visualProfile==='studio');
+     const directory=gallery.getByRole('navigation',{name:'组件目录'});
+     await directory.getByRole('link',{name:'表单反馈',exact:true}).click();
+     await gallery.waitForFunction(()=>document.querySelector('.gallery-page-sidebar a[aria-current=location]')?.hash==='#forms');
+     assert.equal(await directory.locator('[aria-current=location]').count(),1);
+     await gallery.evaluate(()=>window.scrollTo(0,0));
+     await gallery.waitForFunction(()=>document.querySelector('.gallery-page-sidebar a[aria-current=location]')?.hash==='#sizes');
+     assert.equal(new URL(gallery.url()).hash,'#forms'); // scroll does not mutate history
+     await directory.getByRole('link',{name:'反馈与空状态',exact:true}).click();
+     await gallery.waitForFunction(()=>document.querySelector('.gallery-page-sidebar a[aria-current=location]')?.hash==='#feedback');
+     await gallery.evaluate(()=>window.scrollTo(0,0));
      const primary=gallery.getByRole('button',{name:'主要操作',exact:true});
      const height=()=>primary.evaluate(el=>el.getBoundingClientRect().height);
      assert.equal(await height(),32);
@@ -170,10 +270,43 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await gallery.getByRole('group',{name:'展厅视觉规范'}).getByRole('button',{name:'TODO Studio',exact:true}).click();
      await gallery.waitForFunction(()=>document.documentElement.dataset.visualProfile==='studio');
      const originalStorage=await gallery.evaluate(()=>JSON.stringify({...localStorage}));
+     await gallery.emulateMedia({reducedMotion:'no-preference'});
+     const segment=gallery.locator('[aria-label="演示连续分段"]');
+     await segment.scrollIntoViewIfNeeded();
+     await segment.evaluate(el=>{window.segmentProbe={node:el.querySelector('.continuous-segment-indicator')};el.querySelectorAll('button')[1].click()});
+     await gallery.waitForFunction(()=>{const el=document.querySelector('[aria-label="演示连续分段"]'),i=el.querySelector('.continuous-segment-indicator');return i===window.segmentProbe.node&&i.getAnimations().some(a=>a.playState==='running')});
+     await segment.evaluate(el=>el.querySelectorAll('button')[2].click());
+     await gallery.waitForFunction(()=>{const el=document.querySelector('[aria-label="演示连续分段"]'),i=el.querySelector('.continuous-segment-indicator'),b=el.querySelector('[aria-pressed=true]'),r=i.getBoundingClientRect(),t=b.getBoundingClientRect();return i===window.segmentProbe.node&&Math.abs(r.x-t.x)<1&&Math.abs(r.width-t.width)<1&&!i.getAnimations().some(a=>a.playState==='running')});
+     // Change selection while hidden; recovery must snap instead of sliding
+     // from an obsolete coordinate left by the previous visible selection.
+     await segment.evaluate(el=>{el.hidden=true;el.style.display='none'});
+     await gallery.waitForFunction(()=>!document.querySelector('[aria-label="演示连续分段"]').dataset.selectionReady);
+     await segment.evaluate(el=>{el.querySelectorAll('button')[0].click();el.style.display='';el.hidden=false});
+     await gallery.waitForFunction(()=>{const el=document.querySelector('[aria-label="演示连续分段"]'),i=el.querySelector('.continuous-segment-indicator'),b=el.querySelector('[aria-pressed=true]'),r=i.getBoundingClientRect(),t=b.getBoundingClientRect();return el.dataset.selectionReady==='true'&&Math.abs(r.x-t.x)<1&&Math.abs(r.width-t.width)<1&&!i.getAnimations().some(a=>a.playState==='running')});
+     await gallery.emulateMedia({reducedMotion:'reduce'});
+     assert.equal(await segment.locator('.continuous-segment-indicator').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+     await gallery.emulateMedia({reducedMotion:'no-preference'});
+
      await gallery.getByRole('switch',{name:'演示开关'}).click();
      assert.equal(await gallery.getByRole('switch',{name:'演示开关'}).getAttribute('aria-checked'),'true');
      await gallery.getByRole('button',{name:'深色',exact:true}).click();
      assert.equal(await gallery.locator('html').getAttribute('data-theme'),'dark');
+     // Semantic contrast from the actual gallery root, including system dark.
+     const themeContrast=()=>gallery.evaluate(()=>{
+      const s=getComputedStyle(document.documentElement),lum=c=>{const h=c.trim().slice(1),rgb=(h.length===3?[...h].map(v=>v+v).join(''):h).match(/../g).slice(0,3).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return rgb.reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)};
+      return [['--text','--bg',4.5],['--muted','--detail',4.5],['--accent-text','--active',4.5],['--accent-contrast','--accent',4.5],['--input-border','--bg',3],['--priority-low','--bg',3],['--priority-medium','--bg',3],['--priority-high','--bg',3]].map(([fg,bg,min])=>{const a=lum(s.getPropertyValue(fg)),b=lum(s.getPropertyValue(bg));return {fg,bg,min,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)}});
+     });
+     for(const accent of ['晴空','松石','鸢尾','蔷薇','石墨']){
+      await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:accent,exact:true}).click();
+      const contrast=await themeContrast();assert.ok(contrast.every(c=>c.ratio>=c.min),JSON.stringify({accent,contrast}));
+     }
+     await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:'晴空',exact:true}).click();
+     await gallery.emulateMedia({colorScheme:'dark'});
+     await gallery.getByRole('group',{name:'展厅主题'}).getByRole('button',{name:'系统',exact:true}).click();
+     await gallery.waitForFunction(()=>document.documentElement.dataset.theme==='system');
+     assert.ok((await themeContrast()).every(c=>c.ratio>=c.min));
+     await gallery.getByRole('group',{name:'展厅主题'}).getByRole('button',{name:'深色',exact:true}).click();
+
      await gallery.getByRole('button',{name:'完成 整理组件设计',exact:true}).click();
      await gallery.getByRole('button',{name:'取消完成 整理组件设计',exact:true}).waitFor();
      await gallery.getByRole('button',{name:'打开示例弹窗',exact:true}).click();
@@ -186,11 +319,17 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const geometry=await footer.evaluate(el=>{const f=el.getBoundingClientRect(),d=el.closest('.dialog').getBoundingClientRect();return {left:f.left-d.left,right:d.right-f.right}});
      assert.ok(geometry.left<=2&&geometry.right<=2,JSON.stringify(geometry));
      await structured.getByRole('combobox',{name:'组合任务优先级'}).click();
+     const selectPopup=gallery.locator('.smart-select-content[data-state=open]');
+     const selectGeometry=await selectPopup.evaluate(el=>{const options=[...el.querySelectorAll('.smart-select-option')],a=options[0].getBoundingClientRect(),b=options[1].getBoundingClientRect();return {gap:b.top-a.bottom,selected:getComputedStyle(options[0]).backgroundColor,active:getComputedStyle(el).getPropertyValue('--active').trim(),width:el.getBoundingClientRect().width,trigger:parseFloat(getComputedStyle(el).getPropertyValue('--radix-select-trigger-width'))}});
+     assert.ok(Math.abs(selectGeometry.gap-2)<=1&&selectGeometry.width+1>=Math.min(selectGeometry.trigger,1440-24)&&selectGeometry.selected!=='rgba(0, 0, 0, 0)',JSON.stringify(selectGeometry));
      await gallery.getByRole('option',{name:'高优先级'}).click();
      await structured.getByRole('button',{name:'保存示例'}).click();
      await structured.waitFor({state:'hidden'});
      await gallery.getByRole('button',{name:'组合操作菜单'}).click();
      await gallery.getByRole('menuitem',{name:'编辑任务'}).waitFor();
+     const menuGeometry=await gallery.getByRole('menu').evaluate(el=>{const checked=el.querySelector('[data-checked=true]'),item=el.querySelector('.menu-action'),r=item.getBoundingClientRect(),i=item.querySelector('svg').getBoundingClientRect();return {checked:checked?.getAttribute('data-checked'),background:getComputedStyle(checked).backgroundColor,align:Math.abs((r.top+r.bottom-i.top-i.bottom)/2),radius:getComputedStyle(el).borderRadius}});
+     assert.ok(menuGeometry.checked==='true'&&menuGeometry.background!=='rgba(0, 0, 0, 0)'&&menuGeometry.align<=1&&menuGeometry.radius==='8px',JSON.stringify(menuGeometry));
+
      await gallery.keyboard.press('Escape');
      await gallery.getByRole('menu').waitFor({state:'hidden'});
      await gallery.getByRole('button',{name:'重置演示',exact:true}).click();
@@ -199,6 +338,22 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await gallery.setViewportSize({width:390,height:844});
      assert.ok(await height()>=44);
      assert.equal(await gallery.evaluate(()=>document.documentElement.scrollWidth),390);
+     const switchTarget=await gallery.getByRole('switch',{name:'演示开关'}).evaluate(el=>{const r=el.getBoundingClientRect(),track=getComputedStyle(el,'::before'),thumb=el.querySelector('span').getBoundingClientRect();return {w:r.width,h:r.height,inset:parseFloat(track.left),thumb:thumb.width}});
+     assert.ok(switchTarget.w>=44&&switchTarget.h>=44&&switchTarget.inset===4&&switchTarget.thumb===18,JSON.stringify(switchTarget));
+     for(const width of [390,320]){
+      await gallery.setViewportSize({width,height:720});
+      await gallery.getByRole('button',{name:'打开组合弹窗'}).click();
+      const narrow=gallery.getByRole('dialog',{name:'组合控件示例'});await narrow.waitFor();
+      const bounds=await narrow.evaluate(el=>{const r=el.getBoundingClientRect(),body=el.querySelector('.dialog-body'),actions=el.querySelector('.dialog-actions');return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,doc:document.documentElement.scrollWidth,w:innerWidth,h:innerHeight,bodyOverflow:body.scrollWidth-body.clientWidth,buttons:[...actions.querySelectorAll('button')].map(b=>b.getBoundingClientRect().height)}});
+      assert.ok(bounds.left>=-1&&bounds.right<=width+1&&bounds.top>=-1&&bounds.bottom<=bounds.h+1&&bounds.doc<=width+1&&bounds.bodyOverflow<=1&&bounds.buttons.every(h=>h>=44),JSON.stringify(bounds));
+      await narrow.getByRole('combobox',{name:'组合任务优先级'}).click();
+      const pop=gallery.locator('.smart-select-content[data-state=open]');await pop.waitFor();
+      const g=await pop.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,h:innerHeight,options:[...el.querySelectorAll('.smart-select-option')].map(o=>o.getBoundingClientRect().height)}});
+      assert.ok(g.left>=-1&&g.right<=width+1&&g.top>=-1&&g.bottom<=g.h+1&&g.options.every(h=>h>=44),JSON.stringify(g));
+      await gallery.getByRole('option',{name:'高优先级'}).click();
+      await narrow.getByRole('button',{name:'保存示例'}).click();await narrow.waitFor({state:'hidden'});
+     }
+
      await gallery.close();assert.deepEqual(errors,[]);
      console.log('V3_DEMO_BUILD_OK',engine.name(),isHosted?'hosted':'local',JSON.stringify({initialRaw:raw,initialGzip:gzip,initialFiles:initial.length}));
      await context.close();

@@ -49,7 +49,29 @@ test('R4 project goal create, association, version fence and reopen in real Inde
     await contribution.locator('summary').click();
     await contribution.getByText('工作项目',{exact:true}).waitFor();
     assert.ok((await contribution.locator('.record-row').count())>=1);
+    // Keep the exact card and its expanded sources on a version refresh.
+    await p.evaluate(()=>{const app=window.fixture.app,original=app.projectGoalModel;let release;const gate=new Promise(r=>release=r);window.goalProbe={entered:false,release,original};app.projectGoalModel=async(...args)=>{window.goalProbe.entered=true;await gate;return original(...args)};});
+    await p.evaluate(()=>window.fixture.app.execute({type:'list.create',id:crypto.randomUUID(),name:'Goal refresh fixture'}));
+    await p.waitForFunction(()=>window.goalProbe.entered);
+    assert.equal(await contribution.getAttribute('open'),'');assert.equal(await panel.getByRole('button',{name:'编辑项目目标',exact:true}).isDisabled(),true);
+    await p.evaluate(()=>{window.fixture.app.projectGoalModel=window.goalProbe.original;window.goalProbe.release()});
+    await p.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='编辑项目目标'&&!b.disabled));
+    assert.equal(await contribution.getAttribute('open'),'');
+    await p.evaluate(()=>{const app=window.fixture.app,original=app.projectGoalModel;let fail=true;app.projectGoalModel=(...args)=>{if(fail){fail=false;return Promise.reject(Error('fixture project goal read failure'))}return original(...args)};});
+    await p.evaluate(()=>window.fixture.app.execute({type:'list.create',id:crypto.randomUUID(),name:'Goal retry fixture'}));
+    await panel.getByRole('alert').filter({hasText:'fixture project goal read failure'}).waitFor();
+    assert.equal(await contribution.getAttribute('open'),'');assert.equal(await panel.getByRole('button',{name:'编辑项目目标',exact:true}).isDisabled(),true);
+    await panel.getByRole('button',{name:'重试',exact:true}).click();
+    await p.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='编辑项目目标'&&!b.disabled));
+    assert.equal(await contribution.getAttribute('open'),'');
+    // Existing explicit task link opens the original inspector, not a duplicate route.
+    await panel.getByRole('button',{name:'检查 V3 索引性能',exact:true}).first().click();
+    const inspector=p.locator('.details');await inspector.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+    assert.equal(await inspector.getByRole('textbox',{name:'任务标题',exact:true}).inputValue(),'检查 V3 索引性能');
+    await inspector.getByRole('button',{name:'关闭详情',exact:true}).click();await inspector.waitFor({state:'hidden'});
+    assert.equal(await contribution.getAttribute('open'),'');
     await contribution.locator('summary').click();
+    console.log('V3_PROJECT_GOAL_REFRESH_SOURCE_OK',engine.name(),viewport.width);
     const geometry=await p.evaluate(()=>{const el=document.querySelector('.task-content');return {width:innerWidth,document:document.documentElement.scrollWidth,client:el.clientWidth,scroll:el.scrollWidth}});
     assert.ok(geometry.document<=geometry.width+1&&geometry.scroll<=geometry.client+1,JSON.stringify(geometry));
     await panel.getByRole('button',{name:'编辑项目目标',exact:true}).click();

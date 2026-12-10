@@ -86,6 +86,33 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    for(const name of ['时间、提醒与计划','组织与状态','子任务','关联任务','链接与附件','活动与系列历史'])assert.equal(await detail.getByRole('button',{name:'展开'+name,exact:true}).getAttribute('aria-expanded'),'false');
    assert.deepEqual(await page.evaluate(()=>window.fixture.detailReads),{children:0,activity:0});
    await quick.getByRole('button',{name:'计划日期',exact:true}).click();await page.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor({state:'hidden'});
+   // The task investment scan is opt-in and preserves source detail through
+   // a delayed version refresh and failure, using the real IndexedDB model.
+   await page.evaluate(()=>{const a=window.fixture.app,original=a.taskFocusModel;window.fixture.focusProbe={calls:0,original};a.taskFocusModel=(...args)=>{window.fixture.focusProbe.calls++;return original(...args)}});
+   await detail.getByRole('button',{name:'展开时间、提醒与计划',exact:true}).click();
+   const focusDisclosure=detail.locator('.v3-task-focus-details');
+   await focusDisclosure.locator(':scope > summary').waitFor();
+   assert.equal(await page.evaluate(()=>window.fixture.focusProbe.calls),0);
+   await focusDisclosure.locator(':scope > summary').click();
+   const investment=focusDisclosure.getByLabel('任务专注投入',{exact:true});
+   await investment.getByText('实际投入 · 1 项',{exact:true}).waitFor();
+   assert.equal(await investment.locator('.record-row').filter({hasText:'实际投入'}).locator('strong').innerText(),'25 分钟');
+   assert.equal(await investment.locator('.record-row').filter({hasText:'剩余预算'}).locator('strong').innerText(),'5 分钟');
+   const source=investment.locator('details');await source.locator('summary').click();
+   await page.evaluate(()=>{const a=window.fixture.app,original=window.fixture.focusProbe.original;let release;const gate=new Promise(r=>release=r);window.fixture.focusProbe.release=release;window.fixture.focusProbe.entered=false;a.taskFocusModel=async(...args)=>{window.fixture.focusProbe.entered=true;await gate;return original(...args)};});
+   await page.evaluate(()=>window.fixture.app.execute({type:'list.create',id:crypto.randomUUID(),name:'Investment refresh fixture'}));
+   await page.waitForFunction(()=>window.fixture.focusProbe.entered);
+   await investment.getByText('正在更新专注投入…',{exact:true}).waitFor();assert.equal(await source.getAttribute('open'),'');assert.equal(await investment.getByText('实际投入 · 1 项',{exact:true}).isVisible(),true);
+   await page.evaluate(()=>{window.fixture.app.taskFocusModel=window.fixture.focusProbe.original;window.fixture.focusProbe.release()});
+   await investment.getByText('正在更新专注投入…',{exact:true}).waitFor({state:'hidden'});
+   await page.evaluate(()=>{const a=window.fixture.app,original=window.fixture.focusProbe.original;let fail=true;a.taskFocusModel=(...args)=>{if(fail){fail=false;return Promise.reject(Error('fixture investment read failure'))}return original(...args)};});
+   await page.evaluate(()=>window.fixture.app.execute({type:'list.create',id:crypto.randomUUID(),name:'Investment retry fixture'}));
+   await investment.getByRole('alert').filter({hasText:'fixture investment read failure'}).waitFor();assert.equal(await source.getAttribute('open'),'');
+   await investment.getByRole('button',{name:'重新读取专注投入',exact:true}).click();
+   await investment.getByRole('alert').waitFor({state:'hidden'});await investment.getByText('正在更新专注投入…',{exact:true}).waitFor({state:'hidden'});
+   assert.equal(await source.getAttribute('open'),'');
+   await focusDisclosure.locator(':scope > summary').click();await detail.getByRole('button',{name:'折叠时间、提醒与计划',exact:true}).click();
+   console.log('V3_TASK_FOCUS_DETAIL_OK '+engine.name());
    await detail.getByRole('button',{name:'展开子任务',exact:true}).click();
    const child=detail.getByRole('textbox',{name:'新建子任务',exact:true});await child.fill('Child draft');
    assert.ok((await page.evaluate(()=>window.fixture.detailReads)).children>=1);
