@@ -25,29 +25,46 @@
 .v3-shell .sidebar .sidebar-section-heading:hover .icon-button,.v3-shell .sidebar .sidebar-section-heading:focus-within .icon-button{opacity:1}
 .v3-shell .v3-catalog-pages:empty{display:none}
 .v3-shell .v3-host-tools:not(:has(>a)){display:contents}
-.v3-shell .task-content[data-workspace-module=tasks]{padding-top:18px}
+.v3-shell .task-content[data-workspace-module=tasks]{padding-top:var(--workspace-task-top)}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-workspace-module=tasks]{padding-block-start:var(--workspace-task-top)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:0;padding:0;margin:0 0 16px;min-width:0}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .workspace-title{min-width:0}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:4px}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:var(--workspace-heading-meta-gap)}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:var(--toolbar-gap)}
 .v3-shell .v3-view-tool[data-active=true]{background:var(--active);color:var(--accent-text)}
+:root[data-visual-profile=studio] .v3-shell .heading .view-toolbar>.icon-button{width:var(--control-height);height:var(--control-height);border-radius:var(--radius-control);flex:none}
+:root[data-visual-profile=studio] .v3-shell .heading .view-toolbar>.icon-button>svg{width:var(--icon-control);height:var(--icon-control);display:block}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .heading .view-toolbar>.icon-button{width:var(--control-touch-height);height:var(--control-touch-height);min-width:var(--control-touch-height);min-height:var(--control-touch-height)}}
+
 .v3-shell .task-capture-toolbar{margin-bottom:12px;gap:0}
 .v3-shell .task-capture-toolbar .quick-add{box-shadow:none;border:1px solid var(--line);background:var(--surface-subtle);border-radius:var(--radius-control)}
 .v3-shell .task-capture-toolbar .quick-add:focus-within{border-color:var(--accent);background:var(--bg)}
 .v3-shell .task-capture-toolbar .quick-add button{font-size:12px;min-width:max-content}
+:root[data-visual-profile=studio] .v3-shell .task-capture-toolbar>.quick-add{background:var(--input-surface);border-color:var(--input-border);gap:var(--control-gap)}
+:root[data-visual-profile=studio] .v3-shell .task-capture-toolbar>.quick-add:focus-within{border-color:var(--accent);box-shadow:var(--focus-halo)}
+:root[data-visual-profile=studio] .v3-shell .task-capture-toolbar>.quick-add>button{font-size:var(--control-font);border-radius:var(--radius-small)}
+:root[data-visual-profile=studio] .v3-shell .task-capture-toolbar>.quick-add>svg{width:var(--icon-control);height:var(--icon-control)}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .task-capture-toolbar>.quick-add>button{font-size:max(14px,var(--control-font))}}
 .v3-shell .v3-page-hint{margin:4px 0 8px;font-size:11px}
 .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin:12px 0 3px;padding:0 2px}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--task-list-radius)}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:var(--task-list-meta-gap)}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--task-list-title-size)}
+/* Group captions use the existing disclosure button, with a quiet inline
+   count rather than a second filled badge on every group. */
+:root[data-visual-profile=studio] .v3-shell .task-group{margin-bottom:var(--task-group-gap)}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin-block:0 var(--space-1);padding:0}
+:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse{gap:var(--task-group-label-gap);padding-inline:var(--task-group-label-inset);font-weight:600}
+:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse>span{flex:0 1 auto}
+:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse>small{margin-inline-start:0;padding:0;background:transparent;font-weight:400;flex:none}
+
 .v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
 .v3-shell .v3-statusbar>span:first-child{flex:none}
 .v3-shell .v3-status-notice{margin-inline-start:auto;min-width:0;overflow-wrap:anywhere}
 .v3-shell .toolbar .v3-sync-label{font-size:11px;color:var(--muted);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 72px;width:72px;min-width:0}
 .v3-shell .detail-content[data-inspector=true] .detail-mode-summary{display:none}
 @media(max-width:860px){
- .v3-shell .task-content[data-workspace-module=tasks]{padding-top:10px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading{gap:8px;margin-bottom:12px}
  .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{gap:0;flex-wrap:nowrap}
  .v3-shell .toolbar .v3-sync-label{max-width:64px}

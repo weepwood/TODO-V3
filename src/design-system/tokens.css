@@ -177,6 +177,7 @@
  --planning-card-border:var(--surface-border);
  --planning-card-meta-gap:5px 10px;
  --planning-lane-heading-gap:10px;
+ --calendar-selected-outline-tint:45%;
  --calendar-frame-radius:var(--radius-surface);
  --calendar-header-surface:var(--surface-subtle);
  --calendar-today-tint:55%;
@@ -190,6 +191,11 @@
  --timeline-block-tint:18%;
  --timeline-block-hover-tint:25%;
  --agenda-row-gap:var(--space-2);
+ /* Page geometry: one vertical origin, explicit legacy task inset. */
+ --workspace-top:28px;
+ --workspace-task-top:18px;
+ --workspace-heading-gap:var(--space-3);
+ --workspace-heading-meta-gap:4px;
  --toolbar-gap:8px;
  --toolbar-icon-size:36px;
  --toolbar-add-height:34px;
@@ -232,6 +238,14 @@
  --nav-row-gap:8px;
  --nav-row-inset:12px;
  --task-row-gap:8px;
+ --task-group-gap:var(--space-4);
+ --task-group-label-gap:var(--space-2);
+ --task-group-label-inset:12px;
+ --task-meta-line-gap:var(--space-1);
+ --task-action-size:var(--control-height);
+ --inspector-property-gap:var(--space-3);
+ --inspector-property-label-inset:4px;
+ --inspector-property-label-gap:var(--space-1);
  --task-row-end:8px;
  --task-meta-gap:8px;
  --task-meta-max:52%;
@@ -265,6 +279,15 @@
  --analytics-metric-surface:var(--panel);
  --analytics-metric-border:1px solid var(--quiet-separator);
  --analytics-metric-weight:600;
+ --analytics-metric-label-gap:var(--space-1);
+ --analytics-metric-value-leading:1.2;
+ --analytics-metric-label-leading:1.5;
+ --analytics-heat-cell:11px;
+ --analytics-heat-gap:3px;
+ --analytics-heat-radius:3px;
+ --focus-ring-inset:96%;
+ --habit-day-glyph:16px;
+ --habit-day-content-gap:var(--space-1);
  --analytics-toolbar-gap:6px;
  --analytics-disclosure-padding:12px 16px;
  --focus-surface:var(--bg);
@@ -286,6 +309,13 @@
  --planning-card-border:var(--control-border);
  --planning-card-meta-gap:4px 8px;
  --planning-lane-heading-gap:8px;
+ --planning-grid-gap:var(--space-3);
+ --planning-lane-label-gap:var(--space-2);
+ --planning-lane-divider:var(--quiet-separator);
+ --planning-card-title-inset:var(--space-1);
+ --calendar-selected-outline-tint:32%;
+ --calendar-event-tint:var(--timeline-block-tint);
+ --timeline-preview-radius:var(--timeline-block-radius);
  --calendar-frame-radius:var(--radius-surface);
  --calendar-header-surface:var(--panel);
  --calendar-today-tint:40%;
@@ -299,6 +329,9 @@
  --timeline-block-tint:15%;
  --timeline-block-hover-tint:22%;
  --agenda-row-gap:var(--space-1);
+ --workspace-top:20px;
+ --workspace-task-top:var(--workspace-top);
+ --workspace-heading-gap:var(--space-4);
  --toolbar-gap:6px;
  --toolbar-icon-size:var(--control-height);
  --toolbar-add-height:var(--control-height);
@@ -308,6 +341,12 @@
  --popup-item-padding-x:8px;
  --popup-item-height:var(--control-height);
  --popup-item-font:var(--control-font);
+ --popup-row-gap:2px;
+ --popup-menu-min-width:148px;
+ --popup-select-min-width:144px;
+ --popup-select-max-width:360px;
+ --dialog-footer-top:var(--space-3);
+ --tooltip-padding:var(--space-2) var(--space-3);
  --dialog-title-size:16px;
  --dialog-title-weight:600;
  --dialog-section-gap:var(--space-4);
@@ -335,10 +374,10 @@
  --panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d;
 }
 :root[data-visual-profile=studio][data-theme=dark]{
- --panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;
+ --panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;--input-border:#686b75;--input-hover-border:#858995;--priority-low:#8ba6f4;--priority-medium:#e3b16a;--priority-high:#f18d95;
 }
 @media(prefers-color-scheme:light){:root[data-visual-profile=studio][data-theme=system]{--panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d}}
-@media(prefers-color-scheme:dark){:root[data-visual-profile=studio][data-theme=system]{--panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004}}
+@media(prefers-color-scheme:dark){:root[data-visual-profile=studio][data-theme=system]{--panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;--input-border:#686b75;--input-hover-border:#858995;--priority-low:#8ba6f4;--priority-medium:#e3b16a;--priority-high:#f18d95}}
 
 /* Workspace density is independent of control density: preserve the list's measured row geometry. */
 :root[data-density=compact]{--nav-row-height:29px}
@@ -347,3 +386,12 @@
 :root[data-font=large]{--nav-row-font:15px;--task-title-font:15px}
 :root[data-visual-profile=studio][data-density=compact]{--nav-row-height:28px}
 :root[data-visual-profile=studio][data-density=relaxed]{--nav-row-height:36px}
+
+/* Heatmap cells retain the same geometry as their legend on touch. */
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio]{--analytics-heat-cell:12px}}
+
+/* Narrow viewports retain touch targets while reducing page whitespace. */
+@media(max-width:860px){
+ :root{--workspace-top:14px;--workspace-task-top:10px}
+ :root[data-visual-profile=studio]{--workspace-top:12px;--workspace-task-top:var(--workspace-top);--workspace-heading-gap:var(--space-3)}
+}

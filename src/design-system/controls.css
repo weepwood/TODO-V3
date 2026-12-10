@@ -367,6 +367,11 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 @media(max-width:860px),(pointer:coarse){
  :root[data-visual-profile=studio] :is(.primary,.secondary,.ghost,.outline-action):not(.todo-glass-action){min-height:var(--control-touch-height)}
  :root[data-visual-profile=studio] .shared-search>input{font-size:16px}
+ /* A 44px target around the unchanged 36px Studio track. */
+ :root[data-visual-profile=studio] .shared-switch{width:max(var(--control-touch-height),var(--switch-width));min-width:max(var(--control-touch-height),var(--switch-width))}
+ :root[data-visual-profile=studio] .shared-switch::before{inset-inline:calc((100% - var(--switch-width))/2)}
+ :root[data-visual-profile=studio] .shared-switch>span{left:calc((100% - var(--switch-width))/2 + 2px)}
+
 }
 @media(forced-colors:active){
  :root[data-visual-profile=studio] :is(.shared-search,.number-control,.time-control,.date-control,.smart-select-trigger,.date-trigger,.datetime-trigger,.color-picker-trigger){border-color:ButtonText}
@@ -385,3 +390,9 @@ html[data-focus-mode=enhanced] .shared-search:focus-within{box-shadow:0 0 0 2px 
 .gallery-toolbar-preview .toolbar{flex-wrap:wrap;height:auto;min-height:52px;padding-block:6px}
 .gallery-toolbar-preview .toolbar .mobile-menu{display:none}
 @media(max-width:860px){.gallery-toolbar-preview .toolbar .breadcrumb{display:none}.gallery-toolbar-preview .toolbar>.icon-button{width:44px;height:44px}}
+
+/* Searchable selectors share selected/highlighted treatment with SmartSelect. */
+:root[data-visual-profile=studio] .search-select-input{gap:var(--control-gap);border-bottom-color:var(--quiet-separator)}
+:root[data-visual-profile=studio] .search-select-options .smart-select-option[aria-selected=true]{background:var(--active);color:var(--accent-text);font-weight:550}
+:root[data-visual-profile=studio][data-input-modality=keyboard] .search-select-options .smart-select-option[data-active=true]:not([aria-disabled=true]){outline:1px solid var(--accent);outline-offset:-1px}
+:root[data-visual-profile=studio] .info-tip-content{padding:var(--tooltip-padding);border:var(--control-border);box-shadow:var(--menu-shadow)}

@@ -1,12 +1,17 @@
 /* Workspace primitives, basic layout, filter and action geometry. */
 /* Existing workspace, typography and control tokens are shared with V2. */
 .v3-workspace{min-height:0}
-.v3-shell{--v3-heading-size:25px;--v3-heading-gap:var(--space-3)}
+.v3-shell{--v3-heading-size:25px;--v3-heading-gap:var(--workspace-heading-gap)}
 .v3-shell.compact-mobile{--v3-heading-size:22px}
 :root[data-font=large] .v3-shell{--v3-heading-size:27px}
 :root[data-font=large] .v3-shell.compact-mobile{--v3-heading-size:24px}
 :root[data-font=small] .v3-shell{--v3-heading-size:23px}
 :root[data-font=small] .v3-shell.compact-mobile{--v3-heading-size:20px}
+/* Shared page title rhythm; calendar owns its sticky-scrollport exception. */
+:root[data-visual-profile=studio] .v3-shell .task-content:not(:is([data-workspace-module=calendar],[data-workspace-module=tasks])){padding-block-start:var(--workspace-top)}
+:root[data-visual-profile=studio] .v3-shell :is(.v3-life-heading,.v3-planning-heading){min-width:0}
+:root[data-visual-profile=studio] .v3-shell :is(.v3-analysis-heading,.v3-planning-heading)>div{min-width:0;overflow-wrap:anywhere}
+
 
 
 

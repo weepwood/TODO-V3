@@ -37,3 +37,20 @@ export function disclosureFrames(from,to,chrome=0){
  return [{height:Math.max(0,from-chrome)+'px'},{height:Math.max(0,to-chrome)+'px'}];
 }
 export function disclosureDuration(open,compact){return open?(compact?disclosureMotion.openMobile:disclosureMotion.open):(compact?disclosureMotion.closeMobile:disclosureMotion.close)}
+
+// A recovered indicator has no visible starting point. Snap once before
+// revealing it, then let CSS interpolate only between valid visible targets.
+// This is deliberately synchronous: a hidden ancestor can reopen mid-frame.
+export function placeSelectionIndicator(root,indicator,readyKey,{x,y,w,h}){
+ const recover=root.dataset[readyKey]!=='true';
+ const previousTransition=indicator.style.transitionProperty;
+ if(recover)indicator.style.transitionProperty='none';
+ indicator.style.transform='translate3d('+x+'px,'+y+'px,0)';
+ indicator.style.width=w+'px';indicator.style.height=h+'px';
+ root.dataset[readyKey]='true';
+ if(recover){
+  // Commit the snapped geometry before restoring the normal transition.
+  indicator.getBoundingClientRect();
+  indicator.style.transitionProperty=previousTransition;
+ }
+}

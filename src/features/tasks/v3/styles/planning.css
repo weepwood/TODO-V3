@@ -2,8 +2,8 @@
 /* Planning surfaces: one title, one date/filter toolbar, content-first grids. */
 .v3-shell .v3-planning-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap)}
 .v3-shell .v3-planning-heading h1{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
-.v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:5px}
-.v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.v3-shell .v3-planning-heading small{display:block;color:var(--muted);font-size:12px;margin-top:var(--workspace-heading-meta-gap);line-height:1.6}
+.v3-shell .v3-planning-heading>.primary{display:inline-flex;align-items:center;gap:var(--control-gap);white-space:nowrap}
 .v3-shell .v3-planning-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--planning-toolbar-gap);margin:0 0 var(--planning-toolbar-bottom);min-width:0}
 .v3-shell .v3-planning-date-nav,.v3-shell .v3-planning-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-width:0}
 .v3-shell .v3-planning-date-nav>.date-control{flex:0 1 auto}
@@ -72,7 +72,7 @@
 .v3-shell .v3-calendar-surface .v3-calendar-day.todo-selected-day{
  background-color:color-mix(in srgb,var(--active) var(--calendar-selection-tint),var(--bg));
  border-radius:var(--radius-small);
- box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent);
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) var(--calendar-selected-outline-tint),transparent);
 }
 .v3-shell .v3-calendar-surface .v3-calendar-header.todo-selected-day{
  background:var(--active);
@@ -125,9 +125,9 @@
    Keep the initial page spacing inside the scrolling content instead. */
 .v3-shell .task-content[data-workspace-module=calendar],
 .v3-shell.compact-mobile .task-content[data-workspace-module=calendar]{padding-block-start:0}
-.v3-shell .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:28px}
+.v3-shell .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:var(--workspace-top)}
 @media(max-width:860px){
- .v3-shell.compact-mobile .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:14px}
+ .v3-shell.compact-mobile .task-content[data-workspace-module=calendar]>.v3-planning{padding-block-start:var(--workspace-top)}
 }
 
 .planner-hours-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);width:100%;min-width:0}
@@ -137,4 +137,12 @@
 :root[data-visual-profile=studio] .v3-shell .v3-planning .board-grid .board-column[data-drag-over=true]{outline:1px solid var(--accent);outline-offset:-1px}
 :root[data-visual-profile=studio] .v3-shell .v3-planning .board-task-card .view-task>span:last-child{font-size:var(--font-body);line-height:1.45}
 :root[data-visual-profile=studio] .v3-shell .v3-planning .board-card-meta svg{display:block;flex:none}
+/* A lane is a single quiet surface: title and count are not nested pills. */
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-grid{gap:var(--planning-grid-gap)}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-column>h3{gap:var(--planning-lane-label-gap);border-bottom-color:var(--planning-lane-divider);padding-inline:var(--space-1);min-width:0}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-column>h3>.lane-heading{padding:0;background:transparent;gap:var(--planning-lane-label-gap);min-width:0;overflow-wrap:anywhere}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-task-card .view-task{padding:var(--planning-card-title-inset);border-radius:var(--radius-small);margin-bottom:var(--space-1)}
+:root[data-visual-profile=studio] .v3-shell .v3-planning .board-card-meta{font-variant-numeric:tabular-nums;line-height:1.45}
+:root[data-visual-profile=studio] :is(.v3-shell .v3-calendar-surface,.v3-calendar-popover) .workspace-event:not(:hover){background-color:color-mix(in srgb,var(--block-color,var(--accent)) var(--calendar-event-tint),var(--bg))}
+
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .v3-planning .board-task-card .view-task{min-height:44px}}

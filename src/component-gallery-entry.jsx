@@ -1,4 +1,4 @@
-import React,{useState,useMemo,useLayoutEffect} from 'react';
+import React,{useState,useMemo,useLayoutEffect,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ArrowLeft,Boxes} from 'lucide-react';
 import 'react-day-picker/style.css';
@@ -17,6 +17,34 @@ function GalleryPage(){
  const storage=useMemo(()=>({getItem:()=>JSON.stringify({visualProfile:'studio'}),setItem:()=>{}}),[]);
  const appearance=useAppearance(storage);
  const [theme,setTheme]=useState('light');
+ const [activeSection,setActiveSection]=useState(gallerySections[0][0]);
+ // Follow the actual document scroll, including deep links and browser history.
+ // Scrolling never changes the URL or transfers keyboard focus.
+ useEffect(()=>{
+  let frame=0;
+  const update=()=>{
+   frame=0;
+   const bar=document.querySelector('.gallery-page-bar');
+   const boundary=(bar?.getBoundingClientRect().bottom??0)+32;
+   let next=gallerySections[0][0];
+   for(const [id] of gallerySections){
+    const section=document.getElementById(id);
+    if(section&&section.getBoundingClientRect().top<=boundary)next=id;
+   }
+   const scrolling=document.scrollingElement;
+   if(scrolling&&scrolling.scrollHeight>scrolling.clientHeight&&scrolling.scrollHeight-scrolling.scrollTop-scrolling.clientHeight<=2)next=gallerySections.at(-1)[0];
+   setActiveSection(next);
+  };
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update)};
+  update();
+  window.addEventListener('scroll',schedule,{passive:true});
+  window.addEventListener('resize',schedule);
+  window.addEventListener('hashchange',schedule);
+  const observer=new ResizeObserver(schedule);
+  const main=document.querySelector('.gallery-page-main');
+  if(main)observer.observe(main);
+  return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('hashchange',schedule)};
+ },[]);
  const compact=useCompactLayout();
  const runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  useLayoutEffect(()=>{document.documentElement.dataset.theme=theme},[theme]);
@@ -25,7 +53,7 @@ function GalleryPage(){
  <div className="gallery-page">
   <header className="gallery-page-bar"><div className="gallery-page-brand"><Boxes size={20}/><strong>TODO V3</strong><span>组件展厅</span></div><a className="gallery-back" href="./"><ArrowLeft size={15}/>返回工作台</a></header>
   <div className="gallery-page-layout">
-   <aside className="gallery-page-sidebar"><nav aria-label="组件目录"><p>组件目录</p>{gallerySections.map(([id,title])=><a key={id} href={'#'+id}>{title}</a>)}</nav></aside>
+   <aside className="gallery-page-sidebar"><nav aria-label="组件目录"><p>组件目录</p>{gallerySections.map(([id,title])=><a key={id} href={'#'+id} aria-current={activeSection===id?'location':undefined}>{title}</a>)}</nav></aside>
    <main className="gallery-page-main">
     <div className="gallery-intro"><h1>组件展厅</h1><p>查看 TODO V3 中实际使用的组件、交互状态与设计令牌。所有示例仅在本页生效。</p>{import.meta.env?.DEV&&<p><a className="text-link" href="./comparison.html">打开四套 UI 组件对比实验 →</a></p>}</div>
     <div className="gallery-page-preferences">

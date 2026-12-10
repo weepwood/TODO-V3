@@ -1,5 +1,6 @@
 import {useGlisse} from './glisse-runtime.jsx';
 import {useFieldControl} from './FieldFeedback.jsx';
+import {placeSelectionIndicator} from './motion.js';
 import React,{useLayoutEffect,useRef} from 'react';
 import {Search,X,Minus,Plus,Flag,Inbox,Layers,FolderOpen,Circle,Clock,CheckCircle2,SkipForward,Trash2} from 'lucide-react';
 
@@ -25,11 +26,9 @@ function ContinuousSegment({options,value,onValueChange,className,label,...props
   const el=root.current,lens=indicator.current;
   const measure=()=>{
    const button=el.querySelector(':scope > button[aria-pressed=true]');
-   if(!button||!el.clientWidth||!button.clientWidth){delete el.dataset.selectionReady;return}
+   if(!button||!el.clientWidth||!el.clientHeight||!button.clientWidth||!button.clientHeight||el.closest('[hidden],[inert]')||getComputedStyle(el).visibility==='hidden'){delete el.dataset.selectionReady;return}
    const r=el.getBoundingClientRect(),b=button.getBoundingClientRect();
-   lens.style.transform='translate3d('+(b.left-r.left-el.clientLeft+el.scrollLeft)+'px,'+(b.top-r.top-el.clientTop+el.scrollTop)+'px,0)';
-   lens.style.width=b.width+'px';lens.style.height=b.height+'px';
-   el.dataset.selectionReady='true';
+   placeSelectionIndicator(el,lens,'selectionReady',{x:b.left-r.left-el.clientLeft+el.scrollLeft,y:b.top-r.top-el.clientTop+el.scrollTop,w:b.width,h:b.height});
   };
   measure();
   const observer=new ResizeObserver(measure);observer.observe(el);

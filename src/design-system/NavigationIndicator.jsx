@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef} from 'react';
+import {placeSelectionIndicator} from './motion.js';
 
 // One decorative indicator per navigation surface. The actual button
 // remains the source of truth. Fall back to its own selected style during
@@ -23,9 +24,7 @@ export function NavigationIndicator({kind}){
     x+=getComputedStyle(b).direction==='rtl'?rect.width-inset-w:inset;
     y+=(rect.height-h)/2;
    }
-   indicator.style.transform='translate3d('+x+'px,'+y+'px,0)';
-   indicator.style.width=w+'px';indicator.style.height=h+'px';
-   root.dataset.navigationReady='true';
+   placeSelectionIndicator(root,indicator,'navigationReady',{x,y,w,h});
   };
   const observer=new ResizeObserver(measure);
   const observe=()=>{observer.disconnect();observer.observe(root);for(const node of root.querySelectorAll(kind==='sidebar'?'.sidebar-sections,.sidebar-sort-section,.sidebar-bottom,.sidebar-row':':scope > button'))observer.observe(node)};

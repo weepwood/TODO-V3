@@ -294,5 +294,13 @@ button.custom-field-value{padding:6px 8px;border:var(--control-border);border-ra
 /* Studio row surface: preserve drag/selection markers and layout while avoiding double edges. */
 :root[data-visual-profile=studio] :is(.v2,.v3-shell) .task-row:is(.selected,.checked,:hover)::after{background:transparent}
 :root[data-visual-profile=studio] :is(.v2,.v3-shell) .task-row .task-row-meta>svg{display:block;flex:none}
+/* Keep the title and trailing metadata independent: wrap rich metadata rather
+   than letting fixed-size badges intrude into the action hit area. */
+:root[data-visual-profile=studio] .v3-shell .task-row .task-row-meta{flex-wrap:wrap;row-gap:var(--task-meta-line-gap);font-variant-numeric:tabular-nums}
+:root[data-visual-profile=studio] .v3-shell .task-row .task-row-meta>:is(.task-date,.task-period-chip,.advanced-column-value,.muted.small){min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+:root[data-visual-profile=studio] .v3-shell .task-row .task-more{width:var(--task-action-size);height:var(--task-action-size);border-radius:var(--radius-control)}
+:root[data-visual-profile=studio] .v3-shell .task-row .task-more>svg{width:var(--icon-control);height:var(--icon-control);display:block}
+@media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .task-row .task-more{width:var(--control-touch-height);height:var(--control-touch-height);min-width:var(--control-touch-height);min-height:var(--control-touch-height)}}
+
 :root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]:not(:hover):not(:focus-within):not(:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:none}
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]>.sidebar-row-actions{pointer-events:auto}}

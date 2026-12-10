@@ -2,7 +2,7 @@
 /* V3 analytical workspaces: separate intent, keep controls and data stable. */
 .v3-shell .v3-analysis-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--v3-heading-gap);min-width:0}
 .v3-shell .v3-analysis-heading h1{margin:0;font-size:var(--v3-heading-size);font-weight:650;line-height:1.25;letter-spacing:-.025em}
-.v3-shell .v3-analysis-heading p{font-size:12px;color:var(--muted);margin:5px 0 0}
+.v3-shell .v3-analysis-heading p{font-size:12px;color:var(--muted);margin:var(--workspace-heading-meta-gap) 0 0;line-height:1.6}
 .v3-shell .v3-analysis-notes{color:var(--muted);font-size:12px;min-width:0}
 .v3-shell .v3-analysis-notes summary{cursor:pointer;line-height:1.7}
 .v3-shell .v3-analysis-heading>.v3-analysis-notes{max-width:min(65%,540px);text-align:start}
@@ -41,3 +41,14 @@
  .v3-shell .v3-analysis-tabs>button{flex:1;min-width:0;min-height:44px}
  .v3-shell .workspace-surface.task-review-dialog .snapshot-switch .smart-select-trigger{flex:1 1 150px}
 }
+
+/* Studio: one numeric hierarchy for overview, review and focus metrics. */
+:root[data-visual-profile=studio] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div{gap:var(--analytics-metric-label-gap)}
+:root[data-visual-profile=studio] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>small{line-height:var(--analytics-metric-label-leading)}
+:root[data-visual-profile=studio] .v3-shell :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{line-height:var(--analytics-metric-value-leading)}
+:root[data-visual-profile=studio] .v3-shell .v3-statistics-workspace .stat-card-heading{gap:var(--toolbar-gap);margin-bottom:var(--space-3)}
+/* Preserve the heatmap's five semantic intensity levels and keyboard model.
+   The legend uses the same cell dimensions and radius as the plot. */
+:root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) .activity-heatmap-layout{--heat-cell:var(--analytics-heat-cell);--heat-gap:var(--analytics-heat-gap)}
+:root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) :is(.heatmap button,.heatmap i,.heatmap-key i){border-radius:var(--analytics-heat-radius)}
+:root[data-visual-profile=studio] .v3-shell :is(.v3-statistics-workspace,.task-review-dialog) .heatmap-key i{width:var(--analytics-heat-cell);height:var(--analytics-heat-cell)}

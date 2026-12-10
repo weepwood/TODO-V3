@@ -2,8 +2,8 @@
 /* Life workspaces: one primary action per section. */
 .v3-shell .v3-life-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--v3-heading-gap)}
 .v3-shell .v3-life-heading h2{margin:0;font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em}
-.v3-shell .v3-life-heading>.primary{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.v3-shell .v3-habit-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-3)}
+.v3-shell .v3-life-heading>.primary{display:inline-flex;align-items:center;gap:var(--control-gap);white-space:nowrap}
+.v3-shell .v3-habit-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--toolbar-gap);margin:0 0 var(--space-3)}
 .focus-task-search-footer{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;color:var(--muted);border-top:1px solid var(--line)}
 .focus-task-search-footer small{flex:1 1 120px;min-width:0;overflow-wrap:anywhere}
 .v3-shell .v3-habit-toolbar .date-control{min-width:0;width:min(168px,100%)}
@@ -45,3 +45,17 @@
 }
 
 @media(pointer:coarse){.v3-shell .habits-view .v3-habit-quantity-form>:is(button,input){min-height:var(--control-touch-height)}}
+
+/* Studio: the check state and timer remain native interactive surfaces. */
+:root[data-visual-profile=studio] .v3-shell .habits-view .habit-row .habit-progress>small{font-size:var(--font-caption);line-height:1.5;font-variant-numeric:tabular-nums;color:var(--muted)}
+:root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days button{gap:var(--habit-day-content-gap);border-radius:var(--radius-control);font-variant-numeric:tabular-nums}
+:root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days button>svg{display:block;width:var(--habit-day-glyph);height:var(--habit-day-glyph);flex:none}
+:root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days button>span{display:grid;place-items:center;height:var(--habit-day-glyph);line-height:1}
+:root[data-visual-profile=studio] .v3-shell .focus-view .timer-ring>div{width:var(--focus-ring-inset);height:var(--focus-ring-inset);gap:var(--space-2)}
+:root[data-visual-profile=studio] .v3-shell .focus-view .timer-ring strong{font-variant-numeric:tabular-nums;line-height:1.2;font-weight:550}
+:root[data-visual-profile=studio] .v3-shell .focus-view .timer-ring small{font-size:var(--font-caption);line-height:1.5}
+:root[data-visual-profile=studio] .v3-shell .focus-view .focus-history-day{border-top-color:var(--quiet-separator)}
+@media(max-width:860px),(pointer:coarse){
+ :root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days{grid-template-columns:repeat(7,minmax(var(--control-touch-height),1fr));overflow-x:auto;scrollbar-width:thin}
+ :root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days button{min-width:var(--control-touch-height);min-height:var(--control-touch-height)}
+}

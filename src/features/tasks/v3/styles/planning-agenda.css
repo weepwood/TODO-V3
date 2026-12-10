@@ -17,3 +17,10 @@
 .v3-shell .v3-agenda-drag:active{cursor:grabbing}
 .v3-shell .v3-agenda-drag:disabled{cursor:default;opacity:.45}
 @media(pointer:coarse){.v3-shell .calendar-agenda .v3-agenda-drag{width:44px;min-height:44px}}
+
+/* Time blocks and their in-flight previews use the same corner geometry.
+   Keep positioning, pointer targets and conflict outlines unchanged. */
+:root[data-visual-profile=studio] .v3-shell .planner .time-move-preview{border-radius:var(--timeline-preview-radius)}
+:root[data-visual-profile=studio] .v3-shell .planner .time-labels span{font-variant-numeric:tabular-nums;line-height:1.4}
+:root[data-visual-profile=studio] .v3-shell .planner .unscheduled{border:var(--planning-column-border);border-radius:var(--radius-surface);padding:var(--card-compact-padding)}
+:root[data-visual-profile=studio] .v3-shell .v3-timeline-tools{gap:var(--toolbar-gap)}
