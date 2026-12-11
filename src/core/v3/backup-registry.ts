@@ -36,13 +36,21 @@ export function classifyBackupRecord(key:string){
 export const backupSections=['confirmed','visible','metadata','pending','identity','receipt','tail-evidence','batch-evidence','history','conflict','prediction','goals','bundles','workflow','workflow-run','baseline','baseline-count','project-archive','observed','notification-history','delivery','habit-delivery','followup-delivery','preferences','attachment-metadata'] as const;
 export const legacyFullBackupSections=[...backupSections,'attachment-binary'] as const;
 export const fullBackupSections=[...legacyFullBackupSections,'conflict-resolution','conflict-audit'] as const;
-export type BackupSection=typeof fullBackupSections[number];
+export const isolatedFullBackupSections=[...fullBackupSections,'isolated-decision'] as const;
+export type BackupSection=typeof isolatedFullBackupSections[number];
 export type BackupRecord={key:string;kind:string;payload:unknown};
 export type BackupSource={workspaceId:WorkspaceId;deviceId:string;generation:string};
 function object(v:unknown):asserts v is Record<string,unknown>{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid backup object')}
 export function validateBackupRecord(section:BackupSection,r:BackupRecord,source:BackupSource){
  if(!exact(r,['key','kind','payload'])||typeof r.key!=='string'||!/^[a-zA-Z0-9:_-]{1,512}$/.test(r.key)||typeof r.kind!=='string')throw Error('invalid backup record');
  const v=r.payload;
+ if(section==='isolated-decision'){
+  if(r.kind!==section||!exact(v,['version','eventId','operationId','actorDeviceId','workspaceId','at','basis','from','to','viewVersion','resultVersion','evidenceSha256','choice','commands','before','after'])||v.version!==1||v.from!=='unresolved'||!instant(v.at)||!Array.isArray(v.commands)||v.commands.length>3||typeof v.evidenceSha256!=='string'||!(/^[0-9a-f]{64}$/).test(v.evidenceSha256))throw Error('invalid isolated decision');
+  uuid(v.eventId,'decision');uuid(v.operationId,'operation');uuid(v.actorDeviceId,'device');const space=uuid(v.workspaceId,'workspace');counter(v.viewVersion,'cursor');counter(v.resultVersion,'cursor');
+  if(r.key!==String(v.resultVersion).padStart(19,'0')+':'+v.eventId)throw Error('isolated decision key mismatch');
+  validateRow(v.before,space);validateRow(v.after,space);if(v.before.kind!=='task'||v.after.kind!=='task'||v.before.id!==v.after.id)throw Error('invalid isolated decision rows');
+  return;
+ }
  if(section==='preferences'){
   if(r.kind!=='preference'||!isBackupPreference(r.key)||typeof v!=='string')throw Error('invalid backup preference');
   return;

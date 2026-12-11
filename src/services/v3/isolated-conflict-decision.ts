@@ -20,7 +20,7 @@ type Side='local'|'remote';
 type Choice={kind:'local'|'remote'|'ignore'}|{kind:'merge';fields:Record<Field,Side>};
 type LocalStatus='adopted-local'|'adopted-remote'|'merged'|'ignored';
 type Request={eventId:string;operationId:OperationId;expectedView:Cursor;choice:Choice;basis:string;at:string};
-type LocalAudit={version:1;eventId:string;operationId:OperationId;actorDeviceId:DeviceId;workspaceId:WorkspaceId;at:string;basis:string;from:'unresolved';to:LocalStatus;viewVersion:Cursor;resultVersion:Cursor;evidenceSha256:string;choice:Choice;commands:Command[];before:TaskRow;after:TaskRow};
+export type LocalAudit={version:1;eventId:string;operationId:OperationId;actorDeviceId:DeviceId;workspaceId:WorkspaceId;at:string;basis:string;from:'unresolved';to:LocalStatus;viewVersion:Cursor;resultVersion:Cursor;evidenceSha256:string;choice:Choice;commands:Command[];before:TaskRow;after:TaskRow};
 const stateKey=(id:string)=>'decision:state:'+id,auditKey=(id:string)=>'decision:audit:'+id;
 const statusFor=(c:Choice):LocalStatus=>c.kind==='local'?'adopted-local':c.kind==='remote'?'adopted-remote':c.kind==='merge'?'merged':'ignored';
 const sourceKey=(s:string,k:string)=>'source:'+s+':'+k;
@@ -32,6 +32,30 @@ function validateChoice(c:unknown):asserts c is Choice{
  if(exact(c,['kind'])&&['local','remote','ignore'].includes(String(c.kind)))return;
  if(!exact(c,['kind','fields'])||c.kind!=='merge'||!exact(c.fields,fields))throw Error('invalid conflict field selection');
  const selection=c.fields;if(fields.some(k=>selection[k]!=='local'&&selection[k]!=='remote'))throw Error('invalid conflict field selection');
+}
+export function calculateDecision(before:TaskRow,local:TaskRow,remote:TaskRow,choice:Choice,at:string,identity:Identity){
+ validateChoice(choice);
+   const choices:Record<Field,Side>=choice.kind==='merge'?choice.fields:Object.fromEntries(fields.map(f=>[f,choice.kind==='local'?'local':'remote'])) as Record<Field,Side>;
+   const selected=(f:Field)=>choices[f]==='local'?local:remote;
+   let current=before;const commands:Command[]=[];
+   const apply=(c:Command)=>{
+    const d=decide(c,identity.workspaceId,id=>id===current.id?current:undefined,at,identity.deviceId,()=>undefined,0);
+    if(d.status!=='accepted'||d.rows.length>1||d.rows.some(row=>row.kind!=='task'||row.id!==current.id))throw Error(d.status==='accepted'?'unsupported decision effect':d.reason);
+    commands.push(c);if(d.rows.length)current=d.rows[0] as TaskRow;
+   };
+   if(choice.kind!=='ignore'){
+    const desired=selected('lifecycle').status;
+    const patch={title:selected('title').title,notes:selected('notes').notes,priority:selected('priority').priority};
+    // A soft-deleted task can be restored before editing. Hard tombstones
+    // and non-task/multi-entity effects are intentionally unsupported.
+    if(current.status==='deleted'&&(desired!=='deleted'||canonical(patch)!==canonical({title:current.title,notes:current.notes,priority:current.priority})))apply({type:'task.restore',id:current.id,baseRevision:current.revision});
+    if(current.status!=='deleted')apply({type:'task.edit',id:current.id,baseRevision:current.revision,patch});
+    if(desired==='deleted'&&current.status!=='deleted')apply({type:'task.delete',id:current.id,baseRevision:current.revision});
+    // Completion transitions can have dependent/recurrence side effects.
+    // Do not invent their results in this narrowly scoped prototype.
+    if(current.status!==desired)throw Error('unsupported lifecycle transition; preserve evidence');
+   }
+ return {current,commands};
 }
 async function metadata(t:RecordTransaction){
  const m=await get<Meta>(t,rt('meta'));
@@ -51,10 +75,10 @@ async function state(t:RecordTransaction,id:OperationId,source:Identity,identity
  const original=await originalStatus(t,id,source),local=await get<{eventId:string;status:LocalStatus}>(t,stateKey(id));
  if(!local)return {status:original,audit:null,original};
  const audit=await get<LocalAudit>(t,auditKey(uuid(local.eventId,'decision')));
- if(original!=='unresolved'||!audit||audit.version!==1||audit.eventId!==local.eventId||audit.operationId!==id||audit.to!==local.status||audit.actorDeviceId!==identity.deviceId||audit.workspaceId!==identity.workspaceId)throw Error('isolated decision audit mismatch');
+ if(original!=='unresolved'||!audit||audit.version!==1||audit.eventId!==local.eventId||audit.operationId!==id||audit.to!==local.status)throw Error('isolated decision audit mismatch');
  if(audit.evidenceSha256!==digest||audit.from!=='unresolved'||!instant(audit.at)||!validText(audit.basis,2000,true))throw Error('isolated decision evidence mismatch');
  validateChoice(audit.choice);if(statusFor(audit.choice)!==audit.to||nextCounter(counter(audit.viewVersion,'cursor'),'cursor')!==audit.resultVersion)throw Error('isolated decision state mismatch');
- validateRow(audit.before,identity.workspaceId);validateRow(audit.after,identity.workspaceId);
+ uuid(audit.actorDeviceId,'device');uuid(audit.workspaceId,'workspace');validateRow(audit.before,audit.workspaceId);validateRow(audit.after,audit.workspaceId);
  if(audit.before.kind!=='task'||audit.after.kind!=='task'||audit.before.id!==audit.after.id||!Array.isArray(audit.commands)||audit.commands.length>3)throw Error('isolated decision result mismatch');
  for(const command of audit.commands){validateCommand(command);if(command.id!==audit.before.id||!['task.edit','task.restore','task.delete'].includes(command.type))throw Error('isolated decision command mismatch')}
  return {status:local.status,audit,original};
@@ -94,7 +118,7 @@ export function isolatedConflictPort(transact:<T>(mode:'readonly'|'readwrite',fn
    return {items,next:page.length===limit?uuid(page.at(-1)![0].slice(prefix.length),'operation'):null};
   });
  }
- async function resolve(request:Request){
+ async function resolve(request:Request,imported?:LocalAudit){
   const r=structuredClone(request);if(!exact(r,['eventId','operationId','expectedView','choice','basis','at'])||!instant(r.at)||!validText(r.basis,2000,true))throw Error('invalid local decision');
   uuid(r.eventId,'decision');uuid(r.operationId,'operation');counter(r.expectedView,'cursor');validateChoice(r.choice);
   return transact('readwrite',async raw=>{
@@ -105,33 +129,20 @@ export function isolatedConflictPort(transact:<T>(mode:'readonly'|'readwrite',fn
    if(!e.supported||!e.local||!e.remote||!e.current)throw Error('unsupported conflict shape; preserve evidence for manual handling');
    const t=await guardDerivedWrite(runtime(raw)),before=e.current;
    if(canonical(await get(t,'confirmed:'+before.id))!==canonical(before))throw Error('isolated mirrors diverged');
-   const choices:Record<Field,Side>=r.choice.kind==='merge'?r.choice.fields:Object.fromEntries(fields.map(f=>[f,r.choice.kind==='local'?'local':'remote'])) as Record<Field,Side>;
-   const selected=(f:Field)=>choices[f]==='local'?e.local!:e.remote!;
-   let current=before;const commands:Command[]=[];
-   const apply=(c:Command)=>{
-    const d=decide(c,identity.workspaceId,id=>id===current.id?current:undefined,r.at,identity.deviceId,()=>undefined,0);
-    if(d.status!=='accepted'||d.rows.length>1||d.rows.some(row=>row.kind!=='task'||row.id!==current.id))throw Error(d.status==='accepted'?'unsupported decision effect':d.reason);
-    commands.push(c);if(d.rows.length)current=d.rows[0] as TaskRow;
-   };
-   if(r.choice.kind!=='ignore'){
-    const desired=selected('lifecycle').status;
-    const patch={title:selected('title').title,notes:selected('notes').notes,priority:selected('priority').priority};
-    // A soft-deleted task can be restored before editing. Hard tombstones
-    // and non-task/multi-entity effects are intentionally unsupported.
-    if(current.status==='deleted'&&(desired!=='deleted'||canonical(patch)!==canonical({title:current.title,notes:current.notes,priority:current.priority})))apply({type:'task.restore',id:current.id,baseRevision:current.revision});
-    if(current.status!=='deleted')apply({type:'task.edit',id:current.id,baseRevision:current.revision,patch});
-    if(desired==='deleted'&&current.status!=='deleted')apply({type:'task.delete',id:current.id,baseRevision:current.revision});
-    // Completion transitions can have dependent/recurrence side effects.
-    // Do not invent their results in this narrowly scoped prototype.
-    if(current.status!==desired)throw Error('unsupported lifecycle transition; preserve evidence');
-   }
+   const {current,commands}=calculateDecision(before,e.local,e.remote,r.choice,r.at,identity);
    if(canonical(current)!==canonical(before)){await updateBusiness(t,'confirmed-business:',before,current);await put(t,'confirmed:'+current.id,current);await writeView(t,current)}
    const resultVersion=nextCounter(m.viewVersion,'cursor'),to=statusFor(r.choice);
    const audit:LocalAudit={version:1,eventId:r.eventId,operationId:r.operationId,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,at:r.at,basis:r.basis,from:'unresolved',to,viewVersion:m.viewVersion,resultVersion,evidenceSha256:e.digest,choice:r.choice,commands,before,after:current};
-   await put(raw,auditKey(r.eventId),audit);await put(raw,stateKey(r.operationId),{eventId:r.eventId,status:to});
+   if(imported){
+    // Restore replay executes only new local domain calculations against the
+    // candidate. Original audit bytes and actor provenance remain immutable.
+    const normalize=(a:LocalAudit)=>({...a,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,before:{...a.before,workspaceId:identity.workspaceId},after:{...a.after,workspaceId:identity.workspaceId}});
+    if(canonical(normalize(imported))!==canonical(audit))throw Error('restored decision replay mismatch');
+   }
+   await put(raw,auditKey(r.eventId),imported??audit);await put(raw,stateKey(r.operationId),{eventId:r.eventId,status:to});
    await put(t,'meta',{...m,viewVersion:resultVersion});
-   return audit;
+   return imported??audit;
   });
  }
- return {list,detail,resolve};
+ return {list,detail,resolve:(r:Request)=>resolve(r),restoreAudit:(audit:LocalAudit)=>resolve({eventId:audit.eventId,operationId:audit.operationId,expectedView:audit.viewVersion,choice:audit.choice,basis:audit.basis,at:audit.at},audit)};
 }

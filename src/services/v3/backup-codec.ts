@@ -1,21 +1,21 @@
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,exact,instant,uuid,counter} from '../../core/v3/contracts.ts';
-import {backupSections,legacyFullBackupSections,fullBackupSections,validateBackupRecord} from '../../core/v3/backup-registry.ts';
+import {backupSections,legacyFullBackupSections,fullBackupSections,isolatedFullBackupSections,validateBackupRecord} from '../../core/v3/backup-registry.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export const BACKUP_FRAME_LIMIT=32*1024*1024,BACKUP_BYTES_LIMIT=2*1024**3,BACKUP_RECORD_LIMIT=2_000_000;
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
 const line=(v:unknown)=>{const bytes=encoder.encode(canonical(v)+'\n');if(bytes.length>BACKUP_FRAME_LIMIT)throw Error('backup frame exceeds budget');return bytes};
-const profileSections=(profile:BackupHeader['profile'])=>profile==='full-local-v2'?fullBackupSections:profile==='full-local-v1'?legacyFullBackupSections:backupSections;
+const profileSections=(profile:BackupHeader['profile'])=>profile==='isolated-local-v1'?isolatedFullBackupSections:profile==='full-local-v2'?fullBackupSections:profile==='full-local-v1'?legacyFullBackupSections:backupSections;
 const versionMap=(profile:BackupHeader['profile'])=>Object.fromEntries(profileSections(profile).map(s=>[s,1]));
-export type BackupHeader={type:'header';format:'todo-v3-workspace-backup';version:1;profile:'logical-metadata-v1'|'full-local-v1'|'full-local-v2';backupId:string;createdAt:string;source:BackupSource;sections:Record<string,number>;capture?:{writes:'excluded-by-exclusive-lease';preferences:'account-local'}};
+export type BackupHeader={type:'header';format:'todo-v3-workspace-backup';version:1;profile:'logical-metadata-v1'|'full-local-v1'|'full-local-v2'|'isolated-local-v1';backupId:string;createdAt:string;source:BackupSource;sections:Record<string,number>;capture?:{writes:'excluded-by-exclusive-lease';preferences:'account-local'}};
 export function backupHeader(source:BackupSource,backupId:string,createdAt:string,profile:BackupHeader['profile']='logical-metadata-v1'):BackupHeader{
  const h:BackupHeader={type:'header',format:'todo-v3-workspace-backup',version:1,profile,backupId,createdAt,source,sections:versionMap(profile),...(profile!=='logical-metadata-v1'?{capture:{writes:'excluded-by-exclusive-lease',preferences:'account-local'} as const}:{})};checkHeader(h);return h;
 }
 function checkHeader(v:unknown):asserts v is BackupHeader{
- const full=!!v&&typeof v==='object'&&['full-local-v1','full-local-v2'].includes(String((v as {profile?:unknown}).profile));
- if(!exact(v,['type','format','version','profile','backupId','createdAt','source','sections',...(full?['capture']:[])])||v.type!=='header'||v.format!=='todo-v3-workspace-backup'||v.version!==1||(v.profile!=='logical-metadata-v1'&&v.profile!=='full-local-v1'&&v.profile!=='full-local-v2')||!instant(v.createdAt)||canonical(v.sections)!==canonical(versionMap(v.profile))||!exact(v.source,['workspaceId','deviceId','generation']))throw Error('unsupported backup header');
+ const full=!!v&&typeof v==='object'&&['full-local-v1','full-local-v2','isolated-local-v1'].includes(String((v as {profile?:unknown}).profile));
+ if(!exact(v,['type','format','version','profile','backupId','createdAt','source','sections',...(full?['capture']:[])])||v.type!=='header'||v.format!=='todo-v3-workspace-backup'||v.version!==1||(v.profile!=='logical-metadata-v1'&&v.profile!=='full-local-v1'&&v.profile!=='full-local-v2'&&v.profile!=='isolated-local-v1')||!instant(v.createdAt)||canonical(v.sections)!==canonical(versionMap(v.profile))||!exact(v.source,['workspaceId','deviceId','generation']))throw Error('unsupported backup header');
  if(full&&canonical(v.capture)!==canonical({writes:'excluded-by-exclusive-lease',preferences:'account-local'}))throw Error('invalid capture policy');
  uuid(v.backupId,'backup');uuid(v.source.workspaceId,'workspace');uuid(v.source.deviceId,'device');counter(v.source.generation,'revision');
 }

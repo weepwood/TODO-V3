@@ -1,3 +1,4 @@
+import type {LocalAudit} from './isolated-conflict-decision.ts';
 import {isolatedConflictPort} from './isolated-conflict-decision.ts';
 import {validateConflictResolution,validateConflictAudit,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictResolution,ConflictAudit} from '../../core/v3/conflict-resolution.ts';
@@ -5,14 +6,14 @@ import type {OperationId} from '../../core/v3/contracts.ts';
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,counter,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {EntityRow,AttachmentRow,EntityId,WorkspaceId,DeviceId} from '../../core/v3/contracts.ts';
-import {fullBackupSections,isBackupPreference} from '../../core/v3/backup-registry.ts';
+import {fullBackupSections,isolatedFullBackupSections,isBackupPreference} from '../../core/v3/backup-registry.ts';
 import type {BackupRecord,BackupSection} from '../../core/v3/backup-registry.ts';
-import {inspectBackup,exportBackup} from './backup-codec.ts';
+import {inspectBackup,exportBackup,backupHeader} from './backup-codec.ts';
 import type {BackupHeader} from './backup-codec.ts';
 import {createBackupValidationStage,chunkBytes} from './backup-validation.ts';
 import {createV3Repository} from './repository.ts';
 import {writeView,updateBusiness} from './view-projection.ts';
-import {put} from './record-json.ts';
+import {get,put} from './record-json.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 
 // Isolated recovery prototype. General execution stays read-only; only
@@ -22,7 +23,7 @@ const catalog='backup-restore-catalog:v1',marker='restore:state',archivePrefix='
 const physical=(id:string)=>'backup-restore-generation:'+uuid(id,'restore');
 const entryKey=(id:string)=>'entry:'+uuid(id,'restore');
 type Identity={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
-type Root={format:1;id:string;identity:Identity;profile:'isolated-readonly';source:BackupHeader;sha256:string;records:number;visible:number;frozenAt:string};
+type Root={format:1;id:string;identity:Identity;profile:'isolated-readonly';source:BackupHeader;sha256:string;records:number;visible:number;frozenAt:string;restoredVersion?:string};
 type Entry={id:string;identity:Identity;state:'reserved'|'building'|'cleaning'|'aborted'}|{id:string;identity:Identity;state:'published';root:Root};
 export type RestoreCheckpoint='batch'|'verified'|'projected'|'indexes-ready'|'sealed'|'before-root'|'root-transaction'|'after-root';
 type Options={signal?:AbortSignal;checkpoint?:(phase:RestoreCheckpoint)=>void};
@@ -37,7 +38,7 @@ function readEntry(raw:string|undefined,id:string):Entry|undefined{
  const e=JSON.parse(raw) as Entry;
  if(e.id!==id||!['reserved','building','cleaning','aborted','published'].includes(e.state))throw Error('invalid restore journal');
  uuid(e.identity.workspaceId,'workspace');uuid(e.identity.deviceId,'device');counter(e.identity.generation,'revision');
- if(e.state==='published'&&(e.root.id!==id||e.root.format!==1||e.root.profile!=='isolated-readonly'||canonical(e.root.identity)!==canonical(e.identity)||!['full-local-v1','full-local-v2'].includes(e.root.source.profile)||!/^[0-9a-f]{64}$/.test(e.root.sha256)))throw Error('invalid restore root');
+ if(e.state==='published'&&(e.root.id!==id||e.root.format!==1||e.root.profile!=='isolated-readonly'||canonical(e.root.identity)!==canonical(e.identity)||!['full-local-v1','full-local-v2','isolated-local-v1'].includes(e.root.source.profile)||!/^[0-9a-f]{64}$/.test(e.root.sha256)))throw Error('invalid restore root');
  return e;
 }
 const readMarker=async(t:RecordTransaction)=>JSON.parse(await t.get(marker)??'null') as unknown;
@@ -150,8 +151,15 @@ export function createIsolatedRecovery(store:RecordStore){
    if(!done)throw Error('restore index rebuild budget exceeded');
   }
   if(!(await repo.indexMaintenanceStatus()).every(Boolean))throw Error('restore index rebuild incomplete');
+  if(result.header.profile==='isolated-local-v1'){
+   const decisions=isolatedConflictPort((mode,fn)=>store.transact(physical(id),mode,async t=>{
+    if(canonical(await readMarker(t))!==canonical({state:'building',id}))throw Error('restore generation fence changed');return fn(t);
+   }),{...result.header.source,deviceId:uuid(result.header.source.deviceId,'device')},identity);
+   for await(const r of stage.records('isolated-decision')){options.signal?.throwIfAborted();await decisions.restoreAudit(r.payload as LocalAudit)}
+   if(!(await repo.indexMaintenanceStatus()).every(Boolean)||await repo.nextPush()!==null)throw Error('restored decision indexes or queue invalid');
+  }
   check('indexes-ready');
-  const root:Root={format:1,id,identity,profile:'isolated-readonly',source:result.header,sha256:result.sha256,records:result.count,visible,frozenAt:result.header.createdAt};
+  const root:Root={format:1,id,identity,profile:'isolated-readonly',source:result.header,sha256:result.sha256,records:result.count,visible,frozenAt:result.header.createdAt,restoredVersion:await repo.catalogVersion()};
   await store.transact(physical(id),'readwrite',async t=>{
    if(canonical(await readMarker(t))!==canonical({state:'building',id}))throw Error('restore generation fence changed');
    await put(t,marker,{state:'sealed',root});
@@ -173,7 +181,7 @@ export function createIsolatedRecovery(store:RecordStore){
   // No runtime writes, transport injection or raw store access on this port.
   const runtime=candidateStore(store,id,e.identity,false,root),archive=sourceStage(store,id,e.identity,root),repo=createV3Repository(runtime,e.identity);
   await runtime.transact(canonical([e.identity.workspaceId,e.identity.deviceId,e.identity.generation]),'readonly',async()=>{});
-  const records=(section:BackupSection)=>{if(!fullBackupSections.includes(section))throw Error('unknown source section');return archive.records(section)};
+  const records=(section:BackupSection)=>{if(!isolatedFullBackupSections.includes(section))throw Error('unknown source section');return archive.records(section)};
   async function* attachment(id:EntityId){
    uuid(id,'entity');
    const physicalScope=physical(root.id);
@@ -214,11 +222,74 @@ export function createIsolatedRecovery(store:RecordStore){
   };
   const decisions=isolatedConflictPort((mode,fn)=>store.transact(physical(id),mode,async t=>{
    if(canonical(await readMarker(t))!==canonical({state:'sealed',root}))throw Error('restore generation fence changed');
+   if(mode==='readwrite'&&await t.get('restore:freeze')!==undefined)throw Error('isolated generation is protected');
    return fn(t);
   }),{...root.source.source,deviceId:uuid(root.source.source.deviceId,'device')},e.identity);
-  return {root,records,attachment,preference,sourceConflictResolution,decisions,find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listTrash:repo.listTrash,searchCommands:repo.searchCommands,statisticsOverview:repo.statisticsOverview,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
+  return {root,records,attachment,preference,sourceConflictResolution,decisions:{list:decisions.list,detail:decisions.detail,resolve:decisions.resolve},find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listTrash:repo.listTrash,searchCommands:repo.searchCommands,statisticsOverview:repo.statisticsOverview,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
    async sync(){throw Error('isolated restored workspace has no transport')},
    async execute(){throw Error('isolated restored workspace is read-only')}};
+ }
+ // Internal isolated-slot coordination only. Pin is a durable physical
+ // generation fence: old handles cannot change a protected generation.
+ async function assertUnprotected(id:string){
+  const e=await journal(id);if(e?.state!=='published')throw Error('restore root unavailable');
+  await store.transact(physical(id),'readonly',async t=>{
+   if(canonical(await readMarker(t))!==canonical({state:'sealed',root:e.root})||await t.get('restore:freeze')!==undefined)throw Error('isolated generation already protected');
+  });
+ }
+ async function pin(id:string,token:string){
+  uuid(token,'pin');const e=await journal(id);if(e?.state!=='published')throw Error('restore root unavailable');
+  return store.transact(physical(id),'readwrite',async t=>{
+   if(canonical(await readMarker(t))!==canonical({state:'sealed',root:e.root}))throw Error('restore generation fence changed');
+   const held=await get<string>(t,'restore:freeze');if(held!==undefined&&held!==token)throw Error('isolated generation already protected');
+   const m=await get<{viewVersion:string;pendingCount:number}>(t,'runtime:meta');if(!m||m.pendingCount!==0)throw Error('invalid isolated generation metadata');
+   await put(t,'restore:freeze',token);return m.viewVersion;
+  });
+ }
+ async function release(id:string,token:string){
+  uuid(token,'pin');await store.transact(physical(id),'readwrite',async t=>{
+   if(await get<string>(t,'restore:freeze')===token)await t.remove('restore:freeze');
+  });
+ }
+ async function exportIsolated(id:string,token:string,backupId:string,at:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal,stageId:string=crypto.randomUUID()){
+  const e=await journal(id);if(e?.state!=='published')throw Error('restore root unavailable');const root=e.root;
+  const read=async<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(physical(id),'readonly',async t=>{
+   if(canonical(await readMarker(t))!==canonical({state:'sealed',root})||await get<string>(t,'restore:freeze')!==token)throw Error('isolated capture fence changed');
+   return fn(t);
+  });
+  const initial=await read(t=>get<{viewVersion:string;cursor:string;sequence:string;pendingCount:number}>(t,'runtime:meta'));
+  if(!initial||initial.cursor!=='0'||initial.sequence!=='0'||initial.pendingCount!==0)throw Error('invalid isolated capture metadata');
+  const scratch=createBackupValidationStage(store,stageId),header=backupHeader(root.source.source,backupId,at,'isolated-local-v1');
+  try{
+   const archive=sourceStage(store,id,e.identity,root);
+   for(const section of fullBackupSections)for await(const r of archive.records(section)){signal?.throwIfAborted();await scratch.stage(section,r)}
+   let after:string|undefined,count=0;
+   for(;;){
+    signal?.throwIfAborted();const page=await read(t=>t.scan('decision:audit:',1,after));if(!page.length)break;
+    const [key,raw]=page[0],a=JSON.parse(raw) as LocalAudit;
+    if(key!=='decision:audit:'+a.eventId||canonical(await read(t=>get(t,'decision:state:'+a.operationId)))!==canonical({eventId:a.eventId,status:a.to}))throw Error('isolated decision audit/state mismatch');
+    await scratch.stage('isolated-decision',{key:String(a.resultVersion).padStart(19,'0')+':'+a.eventId,kind:'isolated-decision',payload:a});after=key;count++;
+   }
+   let states=0;after=undefined;
+   for(;;){const page=await read(t=>t.scan('decision:state:',1,after));if(!page.length)break;const [key,raw]=page[0],s=JSON.parse(raw);
+    const a=await read(t=>get<LocalAudit>(t,'decision:audit:'+s.eventId));if(!a||key!=='decision:state:'+a.operationId||s.status!==a.to)throw Error('orphan isolated decision state');states++;after=key}
+   if(states!==count||BigInt(initial.viewVersion)!==BigInt(count)+1n)throw Error('isolated decision count mismatch');
+   await scratch.verify(header.source);
+   let visible=0;
+   for await(const row of scratch.projectedRows()){
+    signal?.throwIfAborted();const expected=canonical({...row,workspaceId:e.identity.workspaceId});
+    await read(async t=>{if(await t.get('runtime:view:'+row.id)!==expected||await t.get('runtime:confirmed:'+row.id)!==expected)throw Error('isolated capture entity mismatch: '+row.id)});visible++;
+   }
+   for(const prefix of ['runtime:view:','runtime:confirmed:']){
+    let n=0,after:string|undefined;for(;;){const page=await read(t=>t.scan(prefix,1,after));if(!page.length)break;n++;after=page[0][0]}
+    if(n!==visible)throw Error('isolated capture entity count mismatch');
+   }
+   for(const section of projectedLocalSections)for await(const r of scratch.records(section))await read(async t=>{if(await t.get('runtime:'+r.key)!==canonical(r.payload))throw Error('isolated capture local record mismatch')});
+   const result=await exportBackup(header,scratch.records,sink,async()=>{await read(async t=>{
+    if(canonical(await get(t,'runtime:meta'))!==canonical(initial)||(await t.scan('runtime:outbox:',1)).length)throw Error('isolated capture changed');
+   })},signal);
+   return {...result,viewVersion:initial.viewVersion,visible,decisions:count};
+  }finally{await scratch.clear()}
  }
  async function cleanup(id:string){
   const acquired=await store.transact(catalog,'readwrite',async t=>{
@@ -237,5 +308,5 @@ export function createIsolatedRecovery(store:RecordStore){
   await store.transact(physical(id),'readwrite',t=>put(t,marker,{state:'aborted',id}));
   await store.transact(catalog,'readwrite',async t=>{const e=readEntry(await t.get(entryKey(id)),id);if(e?.state==='cleaning')await put(t,entryKey(id),{id,identity:e.identity,state:'aborted'} satisfies Entry)});
  }
- return {reserve,restore,list,listPending,open,cleanup};
+ return {reserve,restore,list,listPending,open,cleanup,assertUnprotected,pin,release,exportIsolated};
 }

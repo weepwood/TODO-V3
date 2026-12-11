@@ -24,7 +24,7 @@ test('R7-04 isolated conflict UI, real IndexedDB decisions and restart at deskto
      await page.getByLabel('处理依据').fill('隔离验收 '+i);
      await page.getByRole('button',{name:action,exact:true}).click();
      await page.waitForFunction(({i,result})=>document.querySelectorAll('aside button')[i]?.textContent.includes(result),{i,result});
-     assert.ok(await page.locator('section').getByText('本机决策',{exact:false}).count());
+     await page.locator('section').getByText('本机决策',{exact:false}).waitFor({state:'visible'});
      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     }
     const before=await page.evaluate(()=>window.decisionFixture.inspect());assert.ok(before.sourceUnchanged&&before.evidenceUnchanged);assert.equal(before.pending,0);assert.equal(before.nextPush,null);assert.deepEqual(before.indexes,Array(12).fill(true));

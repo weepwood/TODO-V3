@@ -1,9 +1,11 @@
+import {calculateDecision} from './isolated-conflict-decision.ts';
+import type {LocalAudit} from './isolated-conflict-decision.ts';
 import {conflictEvidenceDigest} from './conflict-resolution.ts';
 import {validateConflictResolution,validateConflictAudit,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictResolution,ConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import {sha256} from '@noble/hashes/sha2.js';
-import {canonical,validateRow,uuid,validateOperation,counter,exact} from '../../core/v3/contracts.ts';
-import type {EntityId,EntityRow,AttachmentRow,Command} from '../../core/v3/contracts.ts';
+import {canonical,validateRow,uuid,validateOperation,counter,exact,instant,validText,nextCounter} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow,AttachmentRow,Command,TaskRow} from '../../core/v3/contracts.ts';
 import {directRelationshipError,entityReferences,commandTargets} from '../../core/v3/task-domain.ts';
 import {businessKey} from '../../core/v3/life-domain.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
@@ -196,6 +198,26 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
    const state=await get<ConflictResolution>('conflict-resolution:conflict-resolution:'+audit.operationId);
    if(!state||state.eventId!==audit.eventId||key!=='conflict-audit:conflict-audit:'+audit.eventId)fail('conflict-audit',key,'orphan audit event');
   }
+  // Replay local-only audit calculations on a disposable, disk-backed
+  // per-target overlay. Never create an outbox or rewrite the source records.
+  let decisionVersion=counter('1','cursor');
+  for await(const [key,a] of scan<LocalAudit>('isolated-decision:')){
+   if(a.viewVersion!==decisionVersion||a.resultVersion!==nextCounter(decisionVersion,'cursor')||key!=='isolated-decision:'+String(a.resultVersion).padStart(19,'0')+':'+a.eventId||!instant(a.at)||!validText(a.basis,2000,true))throw Error('isolated decision sequence mismatch');
+   if(a.workspaceId===source.workspaceId||a.actorDeviceId===source.deviceId||a.eventId===a.operationId||await get('decision-seen:'+a.operationId)||await get('decision-event:'+a.eventId)||await get('identity:identity:'+a.eventId)!==undefined||await get('conflict-audit:conflict-audit:'+a.eventId)!==undefined||await get('conflict-resolution:conflict-resolution:'+a.operationId))throw Error('isolated decision identity conflict');
+   const p=await get<{operation:unknown;predicted:{id:EntityId;kind:string;revision:string}[]}>('conflict:conflict:'+a.operationId);
+   if(!p)throw Error('isolated decision evidence missing');validateOperation(p.operation);
+   const op=p.operation;
+   if(p.predicted.length!==1||op.command.id!==a.before.id||!['task.edit','task.delete','task.restore'].includes(op.command.type))throw Error('unsupported isolated decision evidence');
+   const local=await get<TaskRow>('prediction:prediction:'+a.operationId+':'+op.command.id),remote=await entity('confirmed',op.command.id);
+   const prior=await get<TaskRow>('decision-result:'+op.command.id)??await entity('visible',op.command.id);
+   if(!local||local.kind!=='task'||remote?.kind!=='task'||prior?.kind!=='task'||conflictEvidenceDigest(p,[local])!==a.evidenceSha256)throw Error('isolated decision evidence mismatch');
+   const before={...prior,workspaceId:a.workspaceId};
+   if(canonical(before)!==canonical(a.before))throw Error('isolated decision before mismatch');
+   const calculated=calculateDecision(before,local,remote,a.choice,a.at,{workspaceId:a.workspaceId,deviceId:a.actorDeviceId,generation:'1'});
+   const status=a.choice.kind==='local'?'adopted-local':a.choice.kind==='remote'?'adopted-remote':a.choice.kind==='merge'?'merged':'ignored';
+   if(status!==a.to||canonical(calculated.current)!==canonical(a.after)||canonical(calculated.commands)!==canonical(a.commands))throw Error('isolated decision result mismatch');
+   await put('decision-result:'+op.command.id,a.after);await put('decision-seen:'+a.operationId,true);await put('decision-event:'+a.eventId,true);decisionVersion=a.resultVersion;
+  }
   if(meta.pendingCount!==pending)throw Error('backup pending count mismatch');
   for await(const [key,r] of scan<{operationId:string;entityRevision:string}>('tail-evidence:')){
    const op=await get<ReturnType<typeof checkScope>>('active-operation:'+r.operationId);
@@ -233,7 +255,10 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   for await(const [,r] of scan<AttachmentRow>('attachment-metadata:'))if(!await get('manifest:'+r.id))throw Error('orphan attachment manifest: '+r.id);
   for await(const [,r] of scan<Chunk>('attachment-binary:'))if(!await get('manifest:'+r.attachmentId))throw Error('orphan attachment chunk: '+r.attachmentId);
  }
+ async function* projectedRows(){
+  for await(const [,r] of scan<EntityRow>('visible:'))yield await get<EntityRow>('decision-result:'+r.id)??r;
+ }
  async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',1);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
- return {stage,stageBatch,records,manifests,verify,clear};
+ return {stage,stageBatch,records,manifests,verify,projectedRows,clear};
 }
 export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;
