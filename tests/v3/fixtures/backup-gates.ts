@@ -18,6 +18,7 @@ const checkin={...row('checkin',14),habitId:habit.id,day:'2026-12-05',amount:20}
 const focus={...row('focus',15),taskId:task.id,ownerDeviceId:device,startedAt:at,endedAt:'2026-12-05T00:10:00.000Z',status:'finished'};
 const attachments:AttachmentRow[]=[];
 const controls=window as unknown as {fixture:unknown;fixtureError?:string};
+let reportedQuota:number|undefined;
 let sink:Awaited<ReturnType<typeof createBackupDownloadSink>>|undefined,releasePause:(()=>void)|undefined;
 const result=document.getElementById('result')!;
 const fail=(e:unknown)=>{result.textContent='ERROR '+String(e)};
@@ -72,7 +73,7 @@ document.getElementById('export')!.onclick=async()=>{
   const info=await exportBrowserBackup(owner,source,crypto.randomUUID(),at,async b=>{
    if(pause&&frames===0){result.textContent='paused';await new Promise<void>(r=>{releasePause=r})}
    await sink!.write(b);frames++;const m=memory();if(m!==null)peak=Math.max(peak??0,m);
-  });
+  },undefined,reportedQuota===undefined?undefined:async()=>({usage:1000,quota:1000+reportedQuota!}));
   const file=await sink.seal();const a=document.createElement('a');a.href=file.url;a.download='backup.todov3backup';a.click();
   result.textContent=JSON.stringify({mode:file.mode,bytes:file.size,count:info.count,frames,elapsedMs:Math.round(performance.now()-start),heapBefore:before,heapPeak:peak});
  }catch(e){await sink?.dispose();fail(e)}
@@ -81,4 +82,4 @@ document.getElementById('export')!.onclick=async()=>{
  const file=(e.target as HTMLInputElement).files?.[0];if(!file)return;
  try{const start=performance.now(),r=await inspectBrowserBackup(owner,file);result.textContent=JSON.stringify({parsed:r.count,profile:r.header.profile,elapsedMs:Math.round(performance.now()-start)})}catch(e){fail(e)}
 };
-controls.fixture={seed,attemptWriter,change,addLargeAttachment,async holdWriter(){heldWriter=await openBackupWriter(owner)},async releaseWriter(){await heldWriter?.close();heldWriter=undefined},async repairAttachments(){const writer=await openBackupWriter(owner),cache=await openV3AttachmentCache(owner,w);try{await cache.put({...attachments[0],archived:false},new Blob([Uint8Array.from({length:attachments[0].size},(_,j)=>(j*31)%251)]))}finally{cache.close();await writer.close()}},setPause(v:boolean){pause=v},resume(){releasePause?.()},get attachments(){return attachments},async cleanup(){await sink?.dispose()}};
+controls.fixture={setReportedQuota(v:number|undefined){reportedQuota=v},seed,attemptWriter,change,addLargeAttachment,async holdWriter(){heldWriter=await openBackupWriter(owner)},async releaseWriter(){await heldWriter?.close();heldWriter=undefined},async repairAttachments(){const writer=await openBackupWriter(owner),cache=await openV3AttachmentCache(owner,w);try{await cache.put({...attachments[0],archived:false},new Blob([Uint8Array.from({length:attachments[0].size},(_,j)=>(j*31)%251)]))}finally{cache.close();await writer.close()}},setPause(v:boolean){pause=v},resume(){releasePause?.()},get attachments(){return attachments},async cleanup(){await sink?.dispose()}};

@@ -17,6 +17,22 @@ test('R7-04 full backup browser download, readback, cross-tab fence and attachme
    const a=await context.newPage(),b=await context.newPage();await a.goto(url);await b.goto(url);
    for(const p of [a,b]){p.setDefaultTimeout(45000);await p.waitForFunction(()=>window.fixture)}
    await a.evaluate(()=>window.fixture.seed());
+   // Synthetic reported quota on an actual browser database. Confirm
+   // refusal before any export file or stage records are created.
+   const snapshot=()=>a.evaluate(async()=>{
+    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('todo-v3-records',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+    const records=await new Promise((resolve,reject)=>{const r=db.transaction('records').objectStore('records').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});db.close();
+    let files=[];try{const root=await navigator.storage.getDirectory();for await(const name of root.keys())files.push(name)}catch{}
+    return {records,files:files.sort()};
+   });
+   const beforeCapacity=await snapshot();
+   await a.evaluate(()=>window.fixture.setReportedQuota(1));
+   await a.locator('#export').click();await a.waitForFunction(()=>document.querySelector('#result').textContent.startsWith('ERROR'));
+   assert.match(await a.locator('#result').textContent(),/capacity insufficient: backup requires [0-9]+ bytes; available 1 bytes/);
+   assert.deepEqual(await snapshot(),beforeCapacity);
+   await a.evaluate(()=>window.fixture.setReportedQuota(undefined));
+   console.log('R706_BROWSER_CAPACITY',engine.name(),JSON.stringify({zeroRecordChanges:true,zeroFileChanges:true,available:1}));
+
    await b.evaluate(()=>window.fixture.holdWriter());
    await a.locator('#export').click();await a.waitForFunction(()=>document.querySelector('#result').textContent.startsWith('ERROR'));
    assert.match(await a.locator('#result').textContent(),/close all workspace writer sessions/);

@@ -6,6 +6,8 @@ import type {BackupValidationStage} from './backup-validation.ts';
 import type {AttachmentRow} from '../../core/v3/contracts.ts';
 import {backupHeader,exportBackup,inspectBackup} from './backup-codec.ts';
 import {activeImage,imageTransaction} from './image-generation.ts';
+import {capacityPlan,checkBackupCapacity,utf8Bytes} from './backup-capacity.ts';
+import type {CapacityEstimate} from './backup-capacity.ts';
 import type {RecordStore} from './record-store.ts';
 
 // Infrastructure only: caller must provide a genuinely exclusive capture lease
@@ -18,7 +20,7 @@ export type BackupExternalSource={
  preferences:()=>AsyncIterable<BackupRecord>;
  attachmentMetadata:()=>AsyncIterable<BackupRecord>;
 };
-export async function exportLocalBackup(store:RecordStore,source:BackupSource,lease:BackupCaptureLease,external:BackupExternalSource,backupId:string,createdAt:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal,full?:{stage:BackupValidationStage;readAttachment:(row:AttachmentRow)=>Promise<Blob|undefined>}){
+export async function exportLocalBackup(store:RecordStore,source:BackupSource,lease:BackupCaptureLease,external:BackupExternalSource,backupId:string,createdAt:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal,full?:{stage:BackupValidationStage;readAttachment:(row:AttachmentRow)=>Promise<Blob|undefined>;capacity?:CapacityEstimate}){
  const scope=canonical([source.workspaceId,source.deviceId,source.generation]);
  return lease.run(async assertHeld=>{
   await assertHeld();
@@ -37,11 +39,16 @@ export async function exportLocalBackup(store:RecordStore,source:BackupSource,le
   };
   // Audit every physical key, including unknown families. Active image keys
   // must themselves be classified; retired/staged images are excluded.
-  let after:string|undefined;
+  let after:string|undefined,archiveBytes=16384;
   for(;;){
    const page=await checked<readonly (readonly [string,string])[]>(t=>t.scan('',1,after));
    if(!page.length)break;
-   for(const [k] of page){
+   for(const [k,raw] of page){
+    if(full?.capacity){
+     archiveBytes+=utf8Bytes(k)+utf8Bytes(raw)+256;
+     const key=k.startsWith('image:')?k.split(':').slice(2).join(':'):k;
+     if(/^(confirmed|view|prediction):/.test(key)){const row=JSON.parse(raw);if(row.kind==='attachment'&&Number.isSafeInteger(row.size)&&row.size>=0)archiveBytes+=Math.ceil(row.size/3)*4+Math.ceil(row.size/262144)*512+512;}
+    }
     if(k.startsWith('image:')){
      const parts=k.split(':');uuid(parts[1],'image');
      if(parts[1]===initial.image)classifyBackupRecord(parts.slice(2).join(':'));
@@ -65,8 +72,12 @@ export async function exportLocalBackup(store:RecordStore,source:BackupSource,le
     yield {key,kind,payload};cursor=key;
    }
   }
+  const capacity=full?.capacity?await (async()=>{
+   for await(const r of external.preferences())archiveBytes+=utf8Bytes(canonical(r))+256;
+   return checkBackupCapacity(capacityPlan('backup',archiveBytes),full.capacity!);
+  })():undefined;
   async function* staged(section:BackupSection){for await(const r of records(section)){if(full){validateBackupRecord(section,r,source);await full.stage.stage(section,r)}yield r}}
-  return exportBackup(header,staged,sink,async()=>{if(full)await full.stage.verify(source);await checked(async()=>undefined);await assertHeld()},signal);
+  return {...await exportBackup(header,staged,sink,async()=>{if(full)await full.stage.verify(source);await checked(async()=>undefined);await assertHeld()},signal),capacity};
  });
 }
 // Use only with an already isolated, frozen preference adapter. Values are
