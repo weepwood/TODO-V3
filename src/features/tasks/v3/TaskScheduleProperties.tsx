@@ -78,9 +78,12 @@ function RepeatInstance({data,locked,execute,close}:{data:Schedule|null;locked:b
  const next=series&&series.frequency==='completion'&&!series.archived&&civilDay(completionDay)?nextCompletionDay(series,completionDay):null;
  return <>
   <h4>重复规则与实例</h4>
-  {series&&task?.occurrence?<><strong>{series.title}</strong><small>{frequencyNames[series.frequency]} · 间隔 {series.interval} · 实例 {task.occurrence.day}{series.archived?' · 已归档':''}</small>
+  {series&&task?.occurrence?<><strong>当前系列：{series.title}</strong><small>{frequencyNames[series.frequency]} · 间隔 {series.interval} · 实例 {task.occurrence.day}{series.archived?' · 已归档':''}</small>
+   <small>生成规则版本 {task.occurrence.ruleRevision} · 当前规则版本 {series.revision}</small>
+   {task.occurrence.ruleRevision!==series.revision&&<small role="status">历史规则全文不可用；以上为当前规则，不代表生成时规则。</small>}
+   <small>编辑本任务的标题、备注、优先级和计划日期仅影响本次实例；系列规则请在「重复规则」工作区编辑。</small>
    {task.occurrence.mode==='completion'&&task.status==='pending'&&<><Day label="重复完成日期" value={completionDay} disabled={locked} draftMode onChange={setDay}/><small>{!civilDay(completionDay)?'请填写有效日期':next?'下个实例：'+next:'本次完成后不再生成实例'}</small><button type="button" className="primary" disabled={locked||!civilDay(completionDay)} onClick={()=>{if(data)execute(()=>advanceCommand(data,completionDay),close)}}>完成并推进重复任务</button></>}
-  </>:<small>当前任务没有绑定重复规则。可在「重复规则」工作区新建或管理系列。</small>}
+  </>:<small>当前任务没有绑定重复规则。原位绑定尚未开放；可在「重复规则」工作区独立新建系列（不会替换本任务）。</small>}
   <small className="muted">此处不修改整个系列的历史规则。</small>
   <button type="button" className="secondary" onClick={close}>关闭</button>
  </>;

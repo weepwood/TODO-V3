@@ -5810,3 +5810,40 @@ test('R7-03 injected clock covers cross-day catch-up boundary, rule edit identit
   assert.equal(await app.deliverReminder(reminder.id,fresh.identity,send),false);assert.equal(sends,2);
  }finally{await app?.dispose();store.destroy()}
 });
+
+test('R7-03 series single exception preserves instance identity and historical generation version; skip affects only selected date',()=>use(async(repo,store)=>{
+ const {skipFixedOccurrence}=await import('../../src/features/tasks/v3/RecurrenceControls.tsx');
+ const sid=id(39100),first=id(39101),later=id(39102),rule={listId:list.id,frequency:'daily',interval:1,startsOn:'2026-12-10',endsOn:null,title:'Original series',notes:'Original notes',priority:2,periodDays:3};
+ await repo.execute(op(39100),{type:'series.create',id:sid,...rule},at);
+ await repo.execute(op(39101),{type:'series.materialize',id:first,seriesId:sid,seriesRevision:'1',day:'2026-12-10'},at);
+ const series=await repo.find(sid),before=await repo.find(first);
+ await repo.execute(op(39102),{type:'task.patch',id:first,baseRevision:'1',patch:{title:'Only this instance',notes:'Exception',priority:0,start:{kind:'date',date:'2026-12-13'}}},at);
+ const edited=await repo.find(first);
+ assert.equal(edited.id,first);assert.deepEqual(edited.occurrence,before.occurrence);assert.equal(edited.title,'Only this instance');assert.deepEqual(edited.start,{kind:'date',date:'2026-12-13'});assert.deepEqual(await repo.find(sid),series);
+ const skip=skipFixedOccurrence(series,'2026-12-11');
+ validateCommand(skip);
+ await repo.execute(op(39103),skip,at);
+ const updated=await repo.find(sid);assert.equal(updated.revision,'2');assert.equal(updated.periodDays,3);assert.deepEqual(updated.options.excludedDays,['2026-12-11']);
+ assert.equal(occursOn(updated,'2026-12-11'),false);assert.equal(occursOn(updated,'2026-12-12'),true);
+ await assert.rejects(repo.execute(op(39104),{type:'series.materialize',id:later,seriesId:sid,seriesRevision:'2',day:'2026-12-11'},at),/invalid-occurrence-date/);
+ await assert.rejects(repo.execute(op(39104),skipFixedOccurrence(series,'2026-12-12'),at),/revision-conflict/);
+ await assert.rejects(repo.execute(op(39104),{type:'series.materialize',id:later,seriesId:sid,seriesRevision:'1',day:'2026-12-12'},at),/series-revision-conflict/);
+ await repo.execute(op(39104),{type:'series.materialize',id:later,seriesId:sid,seriesRevision:'2',day:'2026-12-12'},at);
+ const next=await repo.find(later);assert.equal(next.title,rule.title);assert.equal(next.notes,rule.notes);assert.equal(next.priority,rule.priority);assert.equal(next.occurrence.ruleRevision,'2');assert.deepEqual(next.taskPeriod,{start:'2026-12-12',end:'2026-12-14'});
+ assert.deepEqual(await repo.find(first),edited);
+ await repo.execute(op(39105),skipFixedOccurrence(updated,'2026-12-10'),at);
+ assert.deepEqual(await repo.find(first),edited);assert.deepEqual(await repo.find(later),next);
+ store.close();store.reopen();assert.deepEqual(await repo.find(first),edited);assert.deepEqual(await repo.find(later),next);
+}));
+test('R7-03 skip guard rejects non-occurrences, archived, automatic, completion and exclusion overflow without changing contracts',async()=>{
+ const {skipFixedOccurrence}=await import('../../src/features/tasks/v3/RecurrenceControls.tsx');
+ const {defaultRecurrenceOptions}=await import('../../src/core/v3/recurrence.ts');
+ const row={kind:'series',id:id(39200),workspaceId:w,revision:'1',listId:list.id,frequency:'daily',interval:1,startsOn:'2026-01-01',endsOn:'2026-12-31',title:'Series',notes:'',priority:0,archived:false,options:defaultRecurrenceOptions('Asia/Tokyo')};
+ for(const r of [{...row,archived:true},{...row,frequency:'completion'},{...row,options:{...row.options,automatic:true}}])assert.throws(()=>skipFixedOccurrence(r,'2026-12-11'),/manual-fixed-series-required/);
+ for(const day of ['2026-02-30','2025-12-31','2027-01-01'])assert.throws(()=>skipFixedOccurrence(row,day),/invalid-occurrence-date/);
+ const excluded=Array.from({length:100},(_,i)=>new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10));
+ assert.throws(()=>skipFixedOccurrence({...row,options:{...row.options,excludedDays:excluded}},'2026-12-11'),/series-exclusion-limit/);
+ assert.throws(()=>skipFixedOccurrence({...row,options:{...row.options,excludedDays:['2026-12-11']}},'2026-12-11'),/invalid-occurrence-date/);
+ assert.throws(()=>validateCommand({type:'task.patch',id:task.id,baseRevision:'1',patch:{occurrence:{seriesId:row.id}}}),/invalid task patch field/);
+ assert.throws(()=>validateCommand({type:'series.bindTask',id:task.id,baseRevision:'1',seriesId:row.id,seriesRevision:'1',day:'2026-12-11'}),/unsupported command/);
+});

@@ -33,7 +33,7 @@ import type {Command,EntityId,Cursor,SeriesRow,EntityRow,HabitRow,CheckinRow,Lis
 import {inheritedPeriod} from '../../../core/v3/period-inheritance.ts';
 import {canonical,focusActiveMs,focusTargetValid,habitStatus,habitCanRecord,habitRest,habitRhythmAt,habitRecordTarget,habitManualEntries,HABIT_JOURNAL_LIMIT} from '../../../core/v3/contracts.ts';
 import {occursOn,defaultRecurrenceOptions,validRule} from '../../../core/v3/recurrence.ts';
-import {RecurrenceControls,changeFrequency,frequencyNames} from './RecurrenceControls.tsx';
+import {RecurrenceControls,changeFrequency,frequencyNames,skipFixedOccurrence} from './RecurrenceControls.tsx';
 import {newEntityId,priorityFromInput,temporalLabel} from './task-intents.ts';
 import type {Run} from './TaskOrganization.tsx';
 import type {FixedFrequency,FixedRule} from '../../../core/v3/recurrence.ts';
@@ -180,8 +180,10 @@ function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:str
  useEffect(()=>{onDirty(row.id,base!==null);return()=>onDirty(row.id,false)},[row.id,base,onDirty]);
  const begin=()=>{setBase(row);setDraft({frequency:row.frequency,interval:row.interval,startsOn:row.startsOn,endsOn:row.endsOn,options:row.options??defaultRecurrenceOptions(Intl.DateTimeFormat().resolvedOptions().timeZone)});setTitle(row.title);setPeriodDays(String(row.periodDays??''))};
  const opts=draft.options??defaultRecurrenceOptions();
+ const canSkip=!base&&!disabled&&!row.archived&&row.frequency!=='completion'&&!row.options?.automatic&&occursOn(row,date)&&(row.options?.excludedDays.length??0)<100;
+
  return <><small>{frequencyNames[row.frequency]} · 每 {row.interval} 周期 · {row.startsOn}{row.endsOn?' 至 '+row.endsOn:''} · {row.options?.automatic?'自动生成':'手动生成'}</small><small>{row.periodDays?'执行周期 '+row.periodDays+' 天（从实例日开始）':'未配置执行周期'}</small>
-  {row.options?.automatic?<small>服务端按 {row.options.timeZone} / {row.options.reset} 调度；{row.options.miss==='keep'?'补齐遗漏':'跳过历史'}。</small>:<div className="v3-series-instance"><label>实例日期<input type="date" aria-label={'实例日期 '+row.title} value={date} onChange={e=>setDate(e.target.value)}/></label><button className="primary" aria-label={'生成实例 '+row.title} disabled={disabled||row.archived||!occursOn(row,date)||inheritedPeriod(row.periodDays,date)===undefined} onClick={()=>execute(()=>({type:'series.materialize',id:newEntityId(),seriesId:row.id,seriesRevision:row.revision,day:date}))}>生成实例</button></div>}
+  {row.options?.automatic?<small>服务端按 {row.options.timeZone} / {row.options.reset} 调度；{row.options.miss==='keep'?'补齐遗漏':'跳过历史'}。</small>:<div className="v3-series-instance"><label>实例日期<input type="date" aria-label={'实例日期 '+row.title} value={date} onChange={e=>setDate(e.target.value)}/></label><button className="primary" aria-label={'生成实例 '+row.title} disabled={disabled||row.archived||!occursOn(row,date)||inheritedPeriod(row.periodDays,date)===undefined} onClick={()=>execute(()=>({type:'series.materialize',id:newEntityId(),seriesId:row.id,seriesRevision:row.revision,day:date}))}>生成实例</button>{row.frequency!=='completion'&&<button type="button" className="secondary" aria-label={'跳过本次 '+row.title} disabled={!canSkip} onClick={()=>{if(canSkip&&window.confirm('排除 '+date+' 的尚未生成实例？已经生成的任务及历史不会删除，其他日期不受影响。'))execute(()=>skipFixedOccurrence(row,date))}}>跳过本次</button>}{row.options?.excludedDays.includes(date)&&<small role="status">该日期已排除；已生成实例保留</small>}</div>}
   {!base?<button className="secondary v3-series-edit" aria-label={'编辑规则 '+row.title} disabled={disabled} onClick={begin}>编辑规则</button>:<form className="v3-form" onSubmit={e=>{e.preventDefault();if(!base||stale||!validRule(draft)||!periodInputValid(periodDays))return;execute(()=>({type:'series.edit',id:base.id,baseRevision:base.revision,listId:base.listId,title:title.trim(),notes:base.notes,priority:base.priority,archived:base.archived,...draft,periodDays:periodInputValue(periodDays)}),cancel)}}>
    {stale&&<p role="alert">重复规则已变化，保留草稿。取消后重新编辑。</p>}
    <label>规则标题<input aria-label="编辑规则标题" maxLength={1000} value={title} onChange={e=>setTitle(e.target.value)} disabled={disabled||stale}/></label>
@@ -191,7 +193,7 @@ function SeriesActions({row,day,disabled,execute,onDirty}:{row:SeriesRow;day:str
    <label>结束日期<input aria-label="编辑重复结束日期" type="date" value={draft.endsOn??''} disabled={disabled||stale} onChange={e=>setDraft(d=>({...d,endsOn:e.target.value||null}))}/></label>
    <PeriodLength label="编辑规则执行周期天数" value={periodDays} onChange={setPeriodDays} disabled={disabled||stale}/>
    <RecurrenceControls frequency={draft.frequency} value={opts} onChange={options=>setDraft(d=>({...d,options}))} disabled={disabled||stale}/>
-   <small>变更周期规则会重新检查开始日期之后缺失的实例，已有实例保留原版本。</small>
+   <small>变更周期规则会重新检查开始日期之后缺失的实例，已有实例保留生成版本号及自身字段；历史规则全文尚不可查看。</small>
    <button className="primary" disabled={disabled||stale||!title.trim()||!validRule(draft)||!periodInputValid(periodDays)}>保存重复规则</button><button type="button" className="secondary" onClick={cancel}>取消规则编辑</button>
   </form>}
  </>

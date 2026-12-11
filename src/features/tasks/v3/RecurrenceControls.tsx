@@ -1,6 +1,6 @@
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import type {FixedFrequency,RecurrenceOptions} from '../../../core/v3/recurrence.ts';
-import {civilDay} from '../../../core/v3/recurrence.ts';
+import {civilDay,occursOn,defaultRecurrenceOptions} from '../../../core/v3/recurrence.ts';
 import {useState} from 'react';
 
 export const frequencyNames:Record<FixedFrequency,string>={daily:'每日',weekly:'每周',monthly:'每月',completion:'完成后重复',workdays:'工作日',weekdays:'指定星期','monthly-rule':'复杂月度'};
@@ -32,4 +32,15 @@ export function RecurrenceControls({frequency,value,onChange,disabled}:{frequenc
    <small>排除只阻止尚未生成的实例，不删除历史任务。</small>
   </>}
  </div>
+}
+
+// A single date exclusion is an existing series.edit, not an instance deletion.
+// The caller must use the displayed series revision and view fence.
+export function skipFixedOccurrence(row:import('../../../core/v3/contracts.ts').SeriesRow,day:string):import('../../../core/v3/contracts.ts').Command{
+ if(row.archived||row.frequency==='completion'||row.options?.automatic)throw Error('manual-fixed-series-required');
+ if(!civilDay(day)||!occursOn(row,day))throw Error('invalid-occurrence-date');
+ const options=row.options??defaultRecurrenceOptions();
+ if(options.excludedDays.length>=100)throw Error('series-exclusion-limit');
+ const {id,listId,frequency,interval,startsOn,endsOn,title,notes,priority,archived,revision}=row;
+ return {type:'series.edit',id,baseRevision:revision,listId,frequency,interval,startsOn,endsOn,title,notes,priority,archived,options:{...options,excludedDays:[...options.excludedDays,day].sort()}};
 }
