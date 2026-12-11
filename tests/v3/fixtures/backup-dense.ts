@@ -1,3 +1,6 @@
+import {exportIsolatedBackupEnvelope,restoreIsolatedBackupEnvelope} from '../../../src/services/v3/isolated-encrypted-backup.ts';
+import {inventoryEncryptedCopy,verifyEncryptedCopy,restoreDisasterCopy,LOST_BACKUP_PASSPHRASE_MESSAGE} from '../../../src/services/v3/isolated-disaster-recovery.ts';
+import type {EncryptedCopyInventory} from '../../../src/services/v3/isolated-disaster-recovery.ts';
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,uuid,counter} from '../../../src/core/v3/contracts.ts';
 import type {EntityRow,TaskRow,AttachmentRow,Command,EntityId} from '../../../src/core/v3/contracts.ts';
@@ -30,7 +33,8 @@ const assert=(v:unknown,msg:string)=>{if(!v)throw Error(msg)};
 const log=(v:unknown)=>console.log('R706_SCALE '+JSON.stringify(v));
 const heap=()=>((performance as unknown as {memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null);
 const estimate=async()=>{try{return await navigator.storage.estimate()}catch{return {}}};
-export async function runDense(){
+export async function runDense(passphrase?:string){
+ const encryption=passphrase===undefined?null:{kind:"encrypted" as const,passphrase};
  if(location.hostname!=='127.0.0.1')throw Error('loopback only');
  const store=await openV3IndexedDB(owner),cache=await openV3AttachmentCache(owner,source.workspaceId),repo=createV3Repository(store,source);
  const sink=await createBackupDownloadSink(),recovery=createIsolatedRecovery(store),cap=createCapacityRecovery(store);
@@ -91,11 +95,22 @@ export async function runDense(){
   await end({tasks:64,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,sourcePhysical:original.count});
   await begin('export');
   const stage=createBackupValidationStage(store,crypto.randomUUID());let info;
-  try{info=await exportLocalBackup(store,source,webBackupCaptureLease(owner,source),{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,sink.write,undefined,{stage,readAttachment:r=>cache.readForBackup(r),capacity:browserCapacity})}finally{await stage.clear()}
-  const sealed=await sink.seal();assert(sealed.mode==='opfs','dense archive must use OPFS');await end({bytes:sealed.size,records:info.count,mode:sealed.mode});
+  let envelope:{plaintextBytes:number;encryptedBytes:number;segments:number}|undefined;
+  const produce=(write:(b:Uint8Array)=>Promise<void>)=>exportLocalBackup(store,source,webBackupCaptureLease(owner,source),{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,write,undefined,{stage,readAttachment:r=>cache.readForBackup(r),capacity:browserCapacity});
+  try{
+   if(encryption){const e=await exportIsolatedBackupEnvelope(encryption,produce,sink.write);if(e.kind!=='encrypted')throw Error('encryption mode');info=e.result;envelope={plaintextBytes:e.plaintextBytes,encryptedBytes:e.encryptedBytes,segments:e.segments}}
+   else info=await produce(sink.write)
+  }finally{await stage.clear()}
+  const sealed=await sink.seal();assert(sealed.mode==='opfs','dense archive must use OPFS');if(envelope)assert(envelope.encryptedBytes===sealed.size,'envelope size');await end({bytes:sealed.size,records:info.count,mode:sealed.mode,envelope});
   const file=await (await fetch(sealed.url)).blob();assert(file.size===sealed.size,'archive size');
+  const inventory=encryption?await inventoryEncryptedCopy(file):undefined;
+  if(encryption){
+   // Export only ciphertext to a synthetic drill file.
+   const link=document.createElement('a');link.href=sealed.url;link.download='synthetic-encrypted-backup.tv3enc';document.body.append(link);link.click();link.remove();
+  }
   await begin('restore');
-  const result=await cap.restore(file,{checkpoint:p=>log({event:'checkpoint',phase,point:p,ms:performance.now()-start})});
+  const options={checkpoint:(p:string)=>log({event:'checkpoint',phase,point:p,ms:performance.now()-start})};
+  const result=encryption?await restoreIsolatedBackupEnvelope(store,file,encryption,browserCapacity,options):await cap.restore(file,options);
   const root=result.root,opened=await recovery.open(root.id);if(!opened)throw Error('root missing');
   assert(root.sha256===info.sha256,'archive hash mismatch');await end({visible:root.visible,records:root.records,capacity:result.capacity});
   await begin('readback');
@@ -145,6 +160,36 @@ export async function runDense(){
   assert((await opened.indexMaintenanceStatus()).every(Boolean)&&await opened.nextPush()===null&&(await opened.syncState()).pendingCount===0,'index/queue invariant');
   assert(canonical(await sourceDigest())===canonical(original),'source physical changed');
   await end({counts,total,visible,confirmed,attachmentBytes:bytes,chunks,sourceUnchanged:true,indexes:12,replay:0});
+  const evidenceSha256=encryption?await denseEvidenceDigest(opened):undefined;
+  if(encryption){
+   await begin('encrypted-faults');
+   const prior=await recovery.list(),pendingBefore=await recovery.listPending();
+   const reject=async(action:()=>Promise<unknown>,pattern:RegExp)=>{let error:unknown;try{await action()}catch(e){error=e}assert(error&&pattern.test(String(error)),'unexpected encrypted fault '+String(error));assert(canonical(await recovery.list())===canonical(prior)&&canonical(await recovery.listPending())===canonical(pendingBefore),'encrypted fault changed roots')};
+   await reject(()=>restoreIsolatedBackupEnvelope(store,file,{kind:'encrypted',passphrase:crypto.randomUUID()+crypto.randomUUID()}),/authentication/);
+   const mutate=async(pos:number)=>{const b=new Uint8Array(await file.slice(pos,pos+1).arrayBuffer());b[0]^=1;return new Blob([file.slice(0,pos),b,file.slice(pos+1)])};
+   const first=await mutate(40),last=await mutate(file.size-1);
+   await reject(()=>restoreIsolatedBackupEnvelope(store,first,encryption),/authentication/);
+   await reject(()=>restoreIsolatedBackupEnvelope(store,last,encryption),/authentication/);
+   let injected=false;await reject(()=>restoreIsolatedBackupEnvelope(store,file,encryption,browserCapacity,{checkpoint:p=>{if(p==='batch'&&!injected){injected=true;throw Error('injected encrypted dense interruption')}}}),/injected encrypted dense interruption/);assert(injected,'missing interruption');
+   for(const fault of ['missing-chunk','missing-history-identity']){
+    const bad=await createBackupDownloadSink();let altered=0;
+    try{
+     const e=await exportIsolatedBackupEnvelope(encryption,write=>exportBackup(root.source,async function*(section){
+      for await(const r of opened.records(section)){
+       if(fault==='missing-chunk'&&section==='attachment-binary'&&r.key===manifests[0].id+':00000019'||fault==='missing-history-identity'&&section==='identity'&&r.key==='identity:'+op(1)){altered++;continue}
+       yield r;
+      }
+     },write,async()=>{}),bad.write);
+     assert(e.kind==='encrypted'&&altered===1,'semantic fault not injected');const f=await bad.seal(),input=await (await fetch(f.url)).blob();
+     await reject(()=>restoreIsolatedBackupEnvelope(store,input,encryption),fault==='missing-chunk'?/attachment chunk order\/size mismatch|missing or corrupt attachment content/:/missing operation identity|missing identity/);
+     log({event:'fault-ok',fault});
+    }finally{await bad.dispose()}
+   }
+   const previous=await recovery.open(root.id);assert(previous&&canonical(previous.root)===canonical(root)&&(await previous.indexMaintenanceStatus()).every(Boolean)&&await previous.nextPush()===null,'previous root changed');
+   assert(canonical(await sourceDigest())===canonical(original),'source changed after encrypted faults');
+   await end({faults:6,priorRootUnchanged:true,sourceUnchanged:true,cleanupComplete:true});
+   return {ok:true,dense:true,encrypted:true,tasks:64,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,records:total,visible,confirmed,indexes:12,replay:0,faults:6,bytes:sealed.size,inventory,evidenceSha256,sourceArchiveSha256:info.sha256,envelope};
+  }
   await begin('faults');
   const published=await recovery.list(),pendingBefore=await recovery.listPending();
   async function rejected(input:Blob,pattern:RegExp,options?:Parameters<typeof recovery.restore>[2]){
@@ -180,4 +225,58 @@ export async function runDense(){
   return {ok:true,dense:true,tasks:64,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,records:total,visible,confirmed,indexes:12,replay:0,faults:3,bytes:sealed.size};
  }catch(e){log({event:'error',phase,error:String(e)});throw e}
  finally{clearInterval(timer);clearInterval(ut);await sink.dispose();cache.close();store.close()}
+}
+
+// Compare all archived records against the independently audited source.
+type Opened=NonNullable<Awaited<ReturnType<ReturnType<typeof createIsolatedRecovery>['open']>>>;
+async function denseEvidenceDigest(opened:Opened){
+ const h=sha256.create(),encoder=new TextEncoder();
+ for(const section of fullBackupSections)for await(const row of opened.records(section))h.update(encoder.encode(canonical([section,row])+'\n'));
+ return hex(h.digest());
+}
+const offsiteOwner=id(5);
+function disasterFile(){const f=document.querySelector<HTMLInputElement>('#disaster-copy')?.files?.[0];if(!f)throw Error('no offsite copy selected');return f}
+export function prepareDisaster(expected:EncryptedCopyInventory){
+ const input=document.createElement('input');input.type='file';input.id='disaster-copy';input.setAttribute('aria-label','异地加密副本');
+ const lost=document.createElement('button');lost.textContent='口令已遗失';
+ const feedback=document.createElement('p');feedback.setAttribute('role','alert');feedback.id='disaster-feedback';
+ document.body.append(input,lost,feedback);
+ lost.onclick=async()=>{const store=await openV3IndexedDB(offsiteOwner);try{
+  await restoreDisasterCopy(store,disasterFile(),expected,{kind:'lost'});feedback.textContent='错误：遗失口令竟然恢复成功';
+ }catch(e){feedback.textContent=e instanceof Error?e.message:String(e)}finally{store.close()}};
+}
+export async function runDisaster(expected:EncryptedCopyInventory,expectedEvidence:string,expectedArchive:string,passphrase:string){
+ const file=disasterFile(),store=await openV3IndexedDB(offsiteOwner),recovery=createIsolatedRecovery(store);
+ const logPhase=(phase:string,start:number,extra:Record<string,unknown>={})=>log({event:'disaster-phase',phase,ms:performance.now()-start,...extra});
+ const begin=performance.now();
+ try{
+  assert(document.querySelector('#disaster-feedback')?.textContent===LOST_BACKUP_PASSPHRASE_MESSAGE,'lost password prompt missing');
+  assert((await recovery.list()).roots.length===0&&(await recovery.listPending()).attempts.length===0,'lost password wrote candidate');
+  assert((await store.transact(scope,'readonly',t=>t.scan('',1))).length===0,'remote profile not empty');
+  let start=performance.now();await verifyEncryptedCopy(file,expected);logPhase('copy-verify',start,{bytes:file.size,sha256:expected.sha256});
+  async function rejected(action:()=>Promise<unknown>,pattern:RegExp){let error:unknown;try{await action()}catch(e){error=e}assert(error&&pattern.test(String(error)),'unexpected disaster rejection '+String(error));assert((await recovery.list()).roots.length===0&&(await recovery.listPending()).attempts.length===0,'rejected copy published')}
+  const b=new Uint8Array(await file.slice(128,129).arrayBuffer());b[0]^=1;
+  await rejected(()=>restoreDisasterCopy(store,new Blob([file.slice(0,128),b,file.slice(129)]),expected,{kind:'passphrase',passphrase}),/checksum mismatch/);
+  await rejected(()=>restoreDisasterCopy(store,file.slice(0,-1),expected,{kind:'passphrase',passphrase}),/size mismatch/);
+  await rejected(()=>restoreDisasterCopy(store,file,expected,{kind:'passphrase',passphrase:crypto.randomUUID()+crypto.randomUUID()}),/authentication/);
+  start=performance.now();
+  const {root}=await restoreDisasterCopy(store,file,expected,{kind:'passphrase',passphrase});
+  assert(root.sha256===expectedArchive,'restored archive hash mismatch');logPhase('restore',start,{records:root.records,visible:root.visible});
+  start=performance.now();const opened=await recovery.open(root.id);if(!opened)throw Error('remote root missing');
+  assert(await denseEvidenceDigest(opened)===expectedEvidence,'offsite record evidence mismatch');
+  let visible=0,records=0,history=0,bytes=0,chunks=0;
+  for(const section of fullBackupSections)for await(const r of opened.records(section)){
+   records++;if(section==='history')history++;
+   if(section==='visible'){const row=r.payload as EntityRow,target={...row,workspaceId:root.identity.workspaceId};assert(canonical(await opened.find(row.id))===canonical(target)&&canonical(await opened.findConfirmed(row.id))===canonical(target),'offsite mirrors mismatch');visible++}
+  }
+  const manifests=Array.from({length:88},(_,n)=>attachment(n));
+  for(const [n,m] of manifests.entries()){
+   let offset=0;const h=sha256.create();for await(const b of opened.attachment(m.id)){const e=content(n,offset,b.length);assert(b.every((v,i)=>v===e[i]),'offsite attachment bytes');h.update(b);offset+=b.length;chunks++}
+   assert(offset===m.size&&hex(h.digest())===m.sha256,'offsite attachment digest');bytes+=offset;
+  }
+  assert(records===4837&&visible===146&&history===1044&&bytes===40632838&&chunks===212,'offsite counts');
+  assert((await opened.indexMaintenanceStatus()).every(Boolean)&&await opened.nextPush()===null&&(await opened.syncState()).pendingCount===0,'offsite queue/indexes');
+  logPhase('readback',start,{records,visible,history,bytes,chunks});
+  return {ok:true,records,visible,history,attachmentBytes:bytes,chunks,indexes:12,replay:0,negativeCases:4,lostPrompt:true,initiallyEmpty:true,ms:performance.now()-begin};
+ }finally{store.close()}
 }
