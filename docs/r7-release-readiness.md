@@ -55,3 +55,9 @@
 ## 6. 本轮最终证据
 
 PID 72877退出0，309.33秒；独立按唯一套件核对933/933（历史932+新增1）：567单元、276本地、9规模（240.170秒）、2日期、35浏览器/演示、39 R7本地、5 R7浏览器；失败/跳过/取消0。新增专项独立及全量内复跑均退出0，4组合不重复计数；撤销用合成模拟确认传输，真实本机队列验证，不等于真实云确认。常规typecheck/contracts/parity/build/diff/CSS退出0，严格parity --release 和 --original-ui 各退出1（非933项组成，均未通过，保留15 partial）。证据 /tmp/todo-r705/（逐项日志/退出码、unified.sh、unified.log、final.exit、css.log、parity-release.log、parity-original.log）。本轮未完成发布签核，不改变 NO-GO 结论。
+
+### 后续隔离协议原型说明（2026-12-11）
+
+系列原位绑定和完整规则快照已在独立 epoch3/protocolVersion2/format6 合成原型实现，生产 epoch2、format5 及 UI 未切换；旧宿主与旧 envelope 拒绝。隔离归档只含原型镜像和实体元数据，不替代 R7-04 备份。正式同步出站队列、主产品原位绑定入口、权威 PG/HTTP/RLS、兼容升级、原生隔离、完整备份注册表与容量验证仍为 NO-GO 门禁。详见 r7-series-lifecycle-design.md。不得将原型成功解释为正式同步/发布就绪。
+
+隔离 epoch3 批次全量940/940（原933+新增SQLite6、浏览器1），失败/跳过/取消0，常规静态及构建/CSS检查通过。严格发布门禁沿用此前未通过结论，未重跑严格检查；不构成发布授权。

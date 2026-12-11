@@ -18,3 +18,18 @@
 ## 开放门禁
 
 隔离验证：保持ID及全部关联、重绑/已完成/错清单/非法日拒绝；重复键、双设备并发绑定、离线冲突/回滚、自动调度与跳过线性化、DST与跨日、历史快照不可变及未知迁移、备份往返/旧客户端隔离。权威 PostgreSQL 与真实HTTP、原生端和发布均另批授权。R7-04 §17不变。
+
+## 隔离 epoch3 实施（2026-12-11）
+
+本批获准实现隔离原型，不获准将新协议接入既有账号/云/原生宿主。生产 SYNC_EPOCH=2、operation protocolVersion=1、持久 format=5 和正式备份注册表保持不变。
+
+- 新核心 src/core/v3/series-epoch3.ts：独立严格 envelope（syncEpoch=3、protocolVersion=2，workspace/device/generation/operationId/expectedVersion/at），允许 series.bindTask 与 series.createAndBind 两种形态；后者嵌入严格校验的 series.create。在同一事务保留任务 ID、清单分组、父子/依赖/标签、计划、时长、积分等原字段，仅增加 occurrence、推进 revision/更新时间。已完成、已绑定、错清单、非规则日期、过期任务/系列版本、非法设备代际、已归档规则、重复固定日期键或完成型首链键拒绝。复用原规则生成/编辑/advance 和单次 task.edit/patch/schedule；完成型只允许原位绑定首实例，既有链不改写。自动调度与跳过并发不在本批。
+- 新隔离宿主 src/services/v3/isolated-series-epoch3.ts：只在调用方明确提供隔离 RecordStore 和 synthetic-isolated 标记后使用；初始化/恢复要求全空作用域。标记是误用防护而非认证，未接 AccountRoot 或生产 transport。相同 namespace 形态上的 format 6 元数据使旧仓库 openLocalFormat 失败；不原地迁移真实 format 5，也不让旧 JS 继续对新数据读写。旧 validateOperation/validateCommand 与 epoch2 router 拒绝新格式，epoch3 入口拒绝旧信封。未改变既有协议、历史 SQL 或实际迁移。
+- 同一工作区存储事务内串行读取版本、校验规则、发布新镜像与请求回执。两个设备标识可在合成白名单内参与模拟竞争；预览无写入，过期 view 不重基，重复同一请求 ID+内容返回既有回执，修改请求内容复用 ID 拒绝。模拟请求采用显式注入时钟，不代表服务端可信时钟/认证。这里是模拟权威提交及只读预览，不是正式客户端乐观 outbox、跨独立设备同步或 RLS 实现。
+- 原型快照族为单独镜像中的完整 SeriesRow 不可变集合，键为 (workspaceId,seriesId,ruleRevision)；创建/编辑与新快照原子提交，不允许同版本覆盖，历史按实例引用读取。合成旧镜像只迁入当前可信规则；旧实例引用更早、没有可信证据的版本显式登记 unknown，不以当前规则填充。校验引用闭包、重复业务键、完成型链循环、历史模式/日期与当前快照一致性。
+- 原型归档使用独立 todo-v3-isolated-series/v1 格式，SHA-256 及严格结构/关系/历史快照校验，恢复只允许空白隔离空间，保存快照/未知标记及去重回执。SHA-256 是完整性校验，不是外部真实性证明；附件仅保留实体引用及元数据，未纳入二进制缓存或 R7-04 正式格式。重哈希的缺失当前规则或实例引用快照拒绝。此归档不是 R7-04 全域备份，不支持选择性合并。
+- 预算：每族最多512项（实体、快照、未知版本、设备、已接纳请求各自独立上限），镜像规范 UTF-8 JSON 总量最多4MiB；到限拒绝而非裁剪历史。单镜像事务刻意限定小规模隔离实验，线性扫描，不用于大库或服务端。正式实现需分键点查、分页/增长保留策略、原子多实体投影、快照/恢复注册表扩展和容量实测。
+
+专项：tests/v3/series-epoch3.test.mjs 6项 SQLite（保留关联及不可变快照、负例、故障回滚、双设备版本竞争、完成后推进、归档/旧版本拒绝与预算）；tests/v3/series-epoch3-browser.test.mjs 1项内含 Chromium/WebKit 各一个真实 IndexedDB 双标签竞争、旧宿主拒绝、重载、归档往返。均已独立退出0；两个引擎不重复计数。合成数据、无网络，未运行真实 PG、HTTP、生产 Supabase、原生或部署。最终全量数字见 ACTIVE.md。
+
+剩余门禁：接入主产品本地仓库/命令投影、正式 UI、出站队列及权威服务器原子命令/快照校验（不可通过旧协议传输）；真实独立云的握手/版本迁移/设备撤销/RLS、双设备各自离线队列与冲突回收、旧客户端/原生直连存储围栏、真实 HTTP 与 PG 竞争、备份注册表/附件二进制/复杂冲突和多规模往返。旧生产存储迁移、不可变历史增长和恢复信任策略尚需设计验收；自动/完成型跳过语义仍未实现。R7-04 §17 与发布 NO-GO 不变。
