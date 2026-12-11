@@ -42,7 +42,7 @@ export async function exportBackup(header:BackupHeader,records:Records,sink:Sink
  await finishSource();signal?.throwIfAborted();
  const footer={type:'footer',backupId:header.backupId,sections,count,frames,bytes,sha256:hex(global.digest()),complete:true};
  await emit({...footer,footerSha256:hex(sha256(encoder.encode(canonical(footer))))},false);
- return {count,bytes,sections};
+ return {count,bytes,sections,sha256:footer.sha256};
 }
 
 // Fixed-size bounded scratch buffer, no concatenation of full input/chunks.
@@ -96,6 +96,6 @@ export async function inspectBackup(chunks:AsyncIterable<Uint8Array>,stage:(sect
   if(canonical(v)!==canonical({...footer,footerSha256:hex(sha256(encoder.encode(canonical(footer))))}))throw Error('backup footer checksum or count mismatch');
   if(!(await iterator.next()).done)throw Error('trailing backup data');
   if(header.profile==='full-local-v1'){if(!verifyFull)throw Error('full backup requires isolated validation stage');await verifyFull(header)}
-  return {header,count,bytes,sections};
+  return {header,count,bytes,sections,sha256:footer.sha256};
  }finally{await iterator.return?.(undefined)}
 }

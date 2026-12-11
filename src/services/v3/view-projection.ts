@@ -48,20 +48,26 @@ async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:Enti
  const delta=(row?walletContribution(row):0)-(old?walletContribution(old):0);
  if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
 }
-export async function writeView(t:RecordTransaction,row:EntityRow){
+export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false){
  const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
+ // Recovery builds only fresh base rows; the 12 deferred families must
+ // subsequently pass normal maintenance readiness before publication.
+ if(baseOnly&&old)throw Error('base-only projection requires a fresh row');
  const priorAuto=old?autoSeriesIndex(old):null,auto=autoSeriesIndex(row);
  const priorFocus=old?focusTimeIndex(old):null,focus=focusTimeIndex(row);if(priorFocus&&priorFocus!==focus)await t.remove(priorFocus);if(focus&&priorFocus!==focus)await put(t,focus,row.id);
- const priorTaskFocus=old?taskFocusIndex(old):null,nextTaskFocus=taskFocusIndex(row);if(priorTaskFocus&&priorTaskFocus!==nextTaskFocus)await t.remove(priorTaskFocus);if(nextTaskFocus&&priorTaskFocus!==nextTaskFocus)await put(t,nextTaskFocus,row.id);
- const priorSession=old?sessionKeys(old):[],nextSession=sessionKeys(row);
- for(const k of priorSession)if(!nextSession.includes(k))await t.remove(k);
- for(const k of nextSession)if(!priorSession.includes(k))await put(t,k,row.id);
+ if(!baseOnly){
+  const priorTaskFocus=old?taskFocusIndex(old):null,nextTaskFocus=taskFocusIndex(row);if(priorTaskFocus&&priorTaskFocus!==nextTaskFocus)await t.remove(priorTaskFocus);if(nextTaskFocus&&priorTaskFocus!==nextTaskFocus)await put(t,nextTaskFocus,row.id);
+  const priorSession=old?sessionKeys(old):[],nextSession=sessionKeys(row);
+  for(const k of priorSession)if(!nextSession.includes(k))await t.remove(k);
+  for(const k of nextSession)if(!priorSession.includes(k))await put(t,k,row.id);
+ }
  if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
  await updateBusiness(t,'view-business:',old,row);await updateWallet(t,old,row);
  if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
  if(index&&oldIndex!==index)await put(t,index,row.id);
+ if(baseOnly){await put(t,key('view:',row.id),row);return}
  const oldSearch=old?.kind==='task'?searchKey(old):null,newSearch=row.kind==='task'?searchKey(row):null;
  if(oldSearch&&oldSearch!==newSearch)await t.remove(oldSearch);
  if(newSearch&&row.kind==='task'&&(oldSearch!==newSearch||old?.kind!=='task'||old.title!==row.title||old.notes!==row.notes||canonical(old.start)!==canonical(row.start)||canonical(old.tagIds)!==canonical(row.tagIds)))await put(t,newSearch,searchDocument(row));

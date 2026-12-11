@@ -519,3 +519,10 @@
 
 - full-local-v1附件二进制256KiB分块，跨存储owner/workspace会话围栏，持久候选全实体/证据/目标/引用校验，Chromium OPFS真实下载/解析；双引擎各2附件逐个hash、2类并发拒绝、4类异常拒绝，25种实体完整档66记录、重算hash语义错误11/11拒绝。Chromium 13.09MiB大档1507ms导出/1107ms解析；WebKit小档有界Blob、大档明确拒绝，未通过大档流式交付。
 - 883/883历史基线重跑、R7专项12/12，共895项；受影响路径补跑及TS/契约/构建通过。详见r7-backup-recovery-design.md §8及/tmp/todo-r704-gates/。可进入隔离阶段03原子根/新空间原型，正式开放仍受WebKit大档、十万级full-local、历史/偏好语义和旧客户端隔离门禁；不声称REC已关闭。不操作V2、真实Supabase或发行。
+
+## R7-04 · 阶段03独立工作区恢复（隔离只读原型验收，2026-12-11）
+
+- full-local-v1流式解析、有界批写独立代际，26段源证据完整读回重编码对账，以可见镜像建立本机离线基线；12族派生索引重建后seal，独立catalog单事务CAS发布。原空间及既有恢复根不变；新队列0、无transport，假transport同步泵push=0。保留原证据、版本、关系、附件、目标及设置；不开产品入口，不开放覆盖/合并。
+- 25种实体/66源记录逐项相等；8类故障含真实事务回滚、损坏/关联拒绝、模拟配额、根发布前/中/后异常及迟到写者围栏；Chromium/WebKit真实IDB另10/10场景通过，失败残留可幂等清理。万级SQLite：10000任务+1清单，20003源记录，7623ms发布，12/12就绪；heap 17.26→97.14MB，逻辑43.64MB、SQLite磁盘高水位88.31MB，151852次事务含外部对账。内存目标未达，需后续优化；非真实浏览器万级性能。
+- 最终全量900/900（895基线+5新增），typecheck/contracts/parity/build/diff退出0；relative-reminder-ui初跑超时后四组合补跑通过，ui-polish-r6两次有并行资源竞争时超时，串行八组合34.11s通过，未放宽断言/超时，保留失败日志。详见r7-backup-recovery-design.md §9，/tmp/todo-r704-restore-final/及/tmp/todo-r704-restore/restore-local-final.log。
+- 可进入阶段04隔离冲突决策原型，先落实本机独立新命令原子提交与证据不可变；正式开放仍需内存/事务治理、真实大规模持久IDB及阶段02遗留门禁。不声称R7-04正式产品收口；不操作V2/真实Supabase/PG/原生，不发布，仅源码提交推送[skip ci]。

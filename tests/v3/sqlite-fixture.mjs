@@ -1,6 +1,6 @@
 // Synthetic local SQLite adapter for protocol tests, independent of native IPC.
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export function sqliteFixture(){
@@ -21,5 +21,5 @@ export function sqliteFixture(){
   });
   tail=work.catch(()=>{});return work;
  }
- reopen();return {transact,close,reopen,failNext:()=>{fail=true},destroy(){close();rmSync(dir,{recursive:true,force:true})}};
+ reopen();return {transact,close,reopen,failNext:()=>{fail=true},diskBytes(){return [file,file+'-wal',file+'-shm'].reduce((n,f)=>{try{return n+statSync(f).size}catch(e){if(e.code==='ENOENT')return n;throw e}},0)},storageStats(scope){return db.prepare('SELECT count(*) AS records,coalesce(sum(length(CAST(key AS BLOB))+length(CAST(body AS BLOB))),0) AS bytes FROM records WHERE scope=?').get(scope)},destroy(){close();rmSync(dir,{recursive:true,force:true})}};
 }

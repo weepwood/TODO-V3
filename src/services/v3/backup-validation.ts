@@ -4,7 +4,7 @@ import type {EntityId,EntityRow,AttachmentRow,Command} from '../../core/v3/contr
 import {directRelationshipError,entityReferences,commandTargets} from '../../core/v3/task-domain.ts';
 import {businessKey} from '../../core/v3/life-domain.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
-import type {RecordStore} from './record-store.ts';
+import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {hasReferenceCycle} from './snapshot-validation.ts';
 
 export const ATTACHMENT_CHUNK_BYTES=256*1024;
@@ -29,7 +29,7 @@ function commandReferences(c:Command):EntityId[]{
  return [...new Set(refs)];
 }
 
-function chunkBytes(v:Chunk){
+export function chunkBytes(v:Chunk){
  const b=Uint8Array.from(atob(v.base64),c=>c.charCodeAt(0));
  if(b.length!==v.length||encode64(b)!==v.base64||hex(sha256(b))!==v.sha256)throw Error('attachment chunk checksum mismatch: '+v.attachmentId+':'+v.index);
  return b;
@@ -57,9 +57,8 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   let after:string|undefined;
   for(;;){const page=await store.transact(scope,'readonly',t=>t.scan(prefix,1,after));if(!page.length)return;const [k,raw]=page[0];yield [k,JSON.parse(raw) as T];after=k}
  }
- async function stage(section:BackupSection,r:BackupRecord){
+ async function stageIn(t:RecordTransaction,section:BackupSection,r:BackupRecord){
   const key=section+':'+r.key;
-  await store.transact(scope,'readwrite',async t=>{
    if(await t.get(key)!==undefined)throw Error('duplicate stage record: '+key);
    await t.put(key,canonical(r.payload));
    if(section==='prediction')await t.put('evidence-entity:'+(r.payload as EntityRow).id,'true');
@@ -68,7 +67,18 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
     if(prior!==undefined&&attachmentIdentity(JSON.parse(prior))!==attachmentIdentity(row))throw Error('attachment identity mismatch: '+row.id);
     if(prior===undefined||section==='visible')await t.put(k,canonical(row));
    }
-  });
+ }
+ async function stageBatch(records:readonly {section:BackupSection;record:BackupRecord}[]){
+  if(!records.length||records.length>32)throw Error('invalid validation batch');
+  await store.transact(scope,'readwrite',async t=>{for(const {section,record} of records)await stageIn(t,section,record)});
+ }
+ const stage=(section:BackupSection,record:BackupRecord)=>stageBatch([{section,record}]);
+ async function* records(section:BackupSection):AsyncIterable<BackupRecord>{
+  for await(const [k,payload] of scan<unknown>(section+':')){
+   const key=k.slice(section.length+1);
+   const kind=section==='confirmed'||section==='visible'||section==='prediction'||section==='attachment-metadata'?(payload as EntityRow).kind:section==='preferences'?'preference':section==='attachment-binary'?'attachment-chunk':section;
+   yield {key,kind,payload};
+  }
  }
  async function* manifests(){for await(const [,r] of scan<AttachmentRow>('manifest:'))yield r}
  const entity=(s:'confirmed'|'visible',id:string)=>get<EntityRow>(s+':'+(s==='confirmed'?'confirmed:':'view:')+id);
@@ -195,6 +205,6 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   for await(const [,r] of scan<Chunk>('attachment-binary:'))if(!await get('manifest:'+r.attachmentId))throw Error('orphan attachment chunk: '+r.attachmentId);
  }
  async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',1);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
- return {stage,manifests,verify,clear};
+ return {stage,stageBatch,records,manifests,verify,clear};
 }
 export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;
