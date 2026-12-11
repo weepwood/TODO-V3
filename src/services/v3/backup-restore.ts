@@ -1,3 +1,4 @@
+import {isolatedConflictPort} from './isolated-conflict-decision.ts';
 import {validateConflictResolution,validateConflictAudit,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictResolution,ConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import type {OperationId} from '../../core/v3/contracts.ts';
@@ -14,7 +15,8 @@ import {writeView,updateBusiness} from './view-projection.ts';
 import {put} from './record-json.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 
-// Isolated, read-only recovery prototype. No account binding, transport,
+// Isolated recovery prototype. General execution stays read-only; only
+// the narrow conflict port can write a published generation. No account binding, transport,
 // active workspace switch, overlay of an existing scope, or production route.
 const catalog='backup-restore-catalog:v1',marker='restore:state',archivePrefix='source:';
 const physical=(id:string)=>'backup-restore-generation:'+uuid(id,'restore');
@@ -210,7 +212,11 @@ export function createIsolatedRecovery(store:RecordStore){
     return {status:state.status,audit};
    });
   };
-  return {root,records,attachment,preference,sourceConflictResolution,find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
+  const decisions=isolatedConflictPort((mode,fn)=>store.transact(physical(id),mode,async t=>{
+   if(canonical(await readMarker(t))!==canonical({state:'sealed',root}))throw Error('restore generation fence changed');
+   return fn(t);
+  }),{...root.source.source,deviceId:uuid(root.source.source.deviceId,'device')},e.identity);
+  return {root,records,attachment,preference,sourceConflictResolution,decisions,find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listTrash:repo.listTrash,searchCommands:repo.searchCommands,statisticsOverview:repo.statisticsOverview,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
    async sync(){throw Error('isolated restored workspace has no transport')},
    async execute(){throw Error('isolated restored workspace is read-only')}};
  }
