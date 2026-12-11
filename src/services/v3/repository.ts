@@ -1,3 +1,6 @@
+import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConflictResolution,hasUnresolvedConflicts} from './conflict-resolution.ts';
+import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
+import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
 import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions,reviewSection,readReviewMetrics,readReviewHabits,readReviewConflicts,readReviewDetail,readReviewDeviation,readReviewLongTrend} from './review-partitions.ts';
 import type {ReviewDetailKind,ReviewDetailCursor} from './review-partitions.ts';
 import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
@@ -126,7 +129,7 @@ function readObserved(raw:string):ObservedActivity{
  counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -1519,14 +1522,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return {...result,baseline,baselinePeriod,baselineBlocked:base.blocked,baselinePendingCount:base.pendingCount};
  }
- const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:(await t.scan('conflict:',1)).length!==0}});
+ const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:await hasUnresolvedConflicts(t,device)}});
  async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){
   const ids=structuredClone(selection);validateImportSelection(ids);uuid(target,'entity');
   // WebCrypto must run outside the IndexedDB write transaction.
   const mappings=await archiveImportMappings(space,incoming,ids);
   return write(async t=>{
    const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
-   if(m.pendingCount!==0||(await t.scan('conflict:',1)).length)throw Error('请先同步并处理冲突，再导入归档任务');
+   if(m.pendingCount!==0||await hasUnresolvedConflicts(t,device))throw Error('请先同步并处理冲突，再导入归档任务');
    const rows=new Map<EntityId,EntityRow>();
    for(const id of new Set([target,...mappings.flatMap(m=>[m.sourceId,m.targetId])])){
     const row=await get<EntityRow>(t,key('view:',id));if(row){validateRow(row,space);rows.set(id,row)}
@@ -1539,7 +1542,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   validateRestoreSelection(selection);
   return write(async t=>{
    const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
-   if(m.pendingCount!==0||(await t.scan('conflict:',1)).length)throw Error('请先同步并处理冲突，再恢复归档属性');
+   if(m.pendingCount!==0||await hasUnresolvedConflicts(t,device))throw Error('请先同步并处理冲突，再恢复归档属性');
    const rows=new Map<EntityId,EntityRow>();
    for(const item of selection){
     const row=await get<EntityRow>(t,key('view:',item.id));
@@ -2754,6 +2757,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    for(const [k,p] of pending){
     for(const r of p.predicted){await readPrediction(t,p,r);affected.add(r.id)}
     await put(t,'history:'+k.slice(7),{operation:p.operation,at:p.at,receipt:p.receipt,outcome:'conflict',reason:p.receipt?.reason??p.blocked??'queue-discarded',beforeEdit:p.beforeEdit} satisfies History);
+    if(await t.get(key('conflict:',p.operation.operationId))!==undefined)throw Error('conflict evidence already archived');
     await put(t,key('conflict:',p.operation.operationId),p);await t.remove(k);await t.remove(key('tail:',p.operation.command.id));
     if(multiEntityCommand(p.operation.command))for(const id of commandTargets(p.operation.command))await t.remove(key('batch-lock:',id));
     if(p.receipt)await put(t,key('finished:',p.operation.operationId),p.receipt);
@@ -2761,6 +2765,48 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    for(const id of affected)await removeView(t,id);
    for(const id of affected){const r=await get<EntityRow>(t,key('confirmed:',id));if(r)await writeView(t,r)}
    m.pendingCount=0;m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+  });
+ }
+ // Administrative acknowledgement only: no command submission, no cloud
+ // transport, no implicit inference from a manual edit. One immutable terminal
+ // event per conflict; the next stage owns actual decision execution.
+ const conflictResolution=(id:OperationId)=>read(async t=>{
+  uuid(id,'operation');if(await t.get(key('conflict:',id))===undefined)throw Error('conflict evidence missing');
+  return readConflictResolution(t,id,device);
+ });
+ async function acknowledgeConflict(id:OperationId,status:ResolvedConflictStatus,basis:string,eventId:string,at:string,expected:Cursor,confirmedOperationId:OperationId|null=null){
+  return write(async t=>{
+   const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
+   if(m.pendingCount!==0)throw Error('pending operations must be confirmed before conflict acknowledgement');
+   const p=await get<Pending>(t,key('conflict:',uuid(id,'operation')));
+   if(!p)throw Error('conflict evidence missing');validateOperation(p.operation);
+   if(p.operation.operationId!==id||p.operation.workspaceId!==space||p.operation.deviceId!==device||p.operation.generation!==generation)throw Error('conflict scope mismatch');
+   if((await readConflictResolution(t,id,device)).status!=='unresolved')throw Error('conflict already handled');
+   if(await t.get(conflictAuditKey(eventId))!==undefined)throw Error('decision identity already used');
+   const predictions=[];for(const r of p.predicted)predictions.push(await readPrediction(t,p,r));
+   const audit:ConflictAudit={eventId,operationId:id,from:'unresolved',to:status,actorDeviceId:device,at,basis,viewVersion:m.viewVersion,evidenceSha256:conflictEvidenceDigest(p,predictions),confirmedOperationId};
+   validateConflictAudit(audit);
+   if(confirmedOperationId){
+    // Confirm a fresh, independently accepted operation affecting this
+    // conflict's target. This is manual acknowledgement, not a merge engine.
+    let oldSequence:string|undefined,newSequence:string|undefined,proof:History|undefined,after:string|undefined;
+    for(;;){
+     const page=await t.scan('history:',32,after);if(!page.length)break;
+     for(const [k,raw] of page){const h=readHistory(raw);
+      if(h.operation.operationId===id)oldSequence=k;
+      if(h.operation.operationId===confirmedOperationId){newSequence=k;proof=h}
+     }
+     if(oldSequence&&newSequence)break;after=page[page.length-1][0];
+    }
+    if(!oldSequence||!newSequence||newSequence<=oldSequence||proof?.outcome!=='confirmed'||proof.receipt?.status!=='accepted'||!commandTargets(proof.operation.command).some(target=>commandTargets(p.operation.command).includes(target)))throw Error('fresh confirmed operation proof required');
+    if(proof.operation.workspaceId!==space||proof.operation.deviceId!==device||proof.operation.generation!==generation)throw Error('resolution proof scope mismatch');
+    checkReceipt(proof.receipt,proof.operation);
+    if(canonical(await get(t,key('finished:',confirmedOperationId))??null)!==canonical(proof.receipt))throw Error('resolution receipt evidence missing');
+   }
+   const state:ConflictResolution={operationId:id,status,eventId};validateConflictResolution(state);
+   await put(t,conflictAuditKey(eventId),audit);await put(t,conflictResolutionKey(id),state);
+   m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   return {state,audit};
   });
  }
  const conflicts=()=>read(async t=>{
@@ -2773,5 +2819,5 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts};
+ return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts,conflictResolution,acknowledgeConflict};
 }

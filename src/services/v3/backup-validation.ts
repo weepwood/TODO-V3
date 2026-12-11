@@ -1,3 +1,6 @@
+import {conflictEvidenceDigest} from './conflict-resolution.ts';
+import {validateConflictResolution,validateConflictAudit,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
+import type {ConflictResolution,ConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,validateRow,uuid,validateOperation,counter,exact} from '../../core/v3/contracts.ts';
 import type {EntityId,EntityRow,AttachmentRow,Command} from '../../core/v3/contracts.ts';
@@ -84,7 +87,7 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
  const entity=(s:'confirmed'|'visible',id:string)=>get<EntityRow>(s+':'+(s==='confirmed'?'confirmed:':'view:')+id);
  const fail=(section:string,key:string,reason:string)=>{throw Error('backup reference '+section+'/'+key+': '+reason)};
  async function verify(source:BackupSource){
-  const meta=await get<{pendingCount:number}>('metadata:meta');if(!meta)throw Error('backup metadata missing');
+  const meta=await get<{pendingCount:number;viewVersion:string}>('metadata:meta');if(!meta)throw Error('backup metadata missing');
   for(const section of ['confirmed','visible'] as const){
    const graph=new Map<EntityId,EntityId[]>(),occurrences=new Map<EntityId,EntityId[]>();let edges=0;
    for await(const [key,row] of scan<EntityRow>(section+':')){
@@ -166,6 +169,32 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
     if(pred)for(const id of entityReferences(pred))if(!await evidenceEntity(id))fail(s,key,'historical prediction reference unavailable '+id);
     await put('prediction-used:'+opId+':'+r.id,true);
    }
+  }
+  // Terminal state must bind exactly one preserved event and original
+  // evidence (including predicted rows). Missing legacy state stays open.
+  for await(const [key,state] of scan<ConflictResolution>('conflict-resolution:')){
+   validateConflictResolution(state);
+   if(key!=='conflict-resolution:conflict-resolution:'+state.operationId)fail('conflict-resolution',key,'identity mismatch');
+   const audit=await get<ConflictAudit>('conflict-audit:conflict-audit:'+state.eventId);
+   validateConflictAudit(audit);matchConflictAudit(state,audit,source.deviceId);
+   if(BigInt(audit.viewVersion)>=BigInt(meta.viewVersion))fail('conflict-resolution',key,'decision version not committed');
+   const evidence=await get<{operation:unknown;predicted:{id:EntityId}[]}>('conflict:conflict:'+state.operationId);
+   if(!evidence)throw Error('resolution conflict evidence missing: '+state.operationId);
+   const predictions=[];for(const r of evidence.predicted){
+    const row=await get<EntityRow>('prediction:prediction:'+state.operationId+':'+r.id);
+    if(!row)throw Error('resolution prediction missing: '+r.id);predictions.push(row);
+   }
+   if(conflictEvidenceDigest(evidence,predictions)!==audit.evidenceSha256)fail('conflict-resolution',key,'immutable evidence checksum mismatch');
+   if(audit.confirmedOperationId){
+    const proof=await get<{status:string}>('receipt:finished:'+audit.confirmedOperationId);
+    if(proof?.status!=='accepted'||await get('identity:identity:'+audit.confirmedOperationId)===undefined)fail('conflict-resolution',key,'confirmed operation proof missing');
+    checkReceipt(proof,audit.confirmedOperationId);
+   }
+  }
+  for await(const [key,audit] of scan<ConflictAudit>('conflict-audit:')){
+   validateConflictAudit(audit);
+   const state=await get<ConflictResolution>('conflict-resolution:conflict-resolution:'+audit.operationId);
+   if(!state||state.eventId!==audit.eventId||key!=='conflict-audit:conflict-audit:'+audit.eventId)fail('conflict-audit',key,'orphan audit event');
   }
   if(meta.pendingCount!==pending)throw Error('backup pending count mismatch');
   for await(const [key,r] of scan<{operationId:string;entityRevision:string}>('tail-evidence:')){

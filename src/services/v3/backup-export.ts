@@ -19,10 +19,12 @@ export type BackupExternalSource={
  attachmentMetadata:()=>AsyncIterable<BackupRecord>;
 };
 export async function exportLocalBackup(store:RecordStore,source:BackupSource,lease:BackupCaptureLease,external:BackupExternalSource,backupId:string,createdAt:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal,full?:{stage:BackupValidationStage;readAttachment:(row:AttachmentRow)=>Promise<Blob|undefined>}){
- const header=backupHeader(source,backupId,createdAt,full?'full-local-v1':'logical-metadata-v1'),scope=canonical([source.workspaceId,source.deviceId,source.generation]);
+ const scope=canonical([source.workspaceId,source.deviceId,source.generation]);
  return lease.run(async assertHeld=>{
   await assertHeld();
-  const initial=await store.transact(scope,'readonly',async t=>({image:await activeImage(t),meta:await t.get('meta')}));
+  const initial=await store.transact(scope,'readonly',async t=>({image:await activeImage(t),meta:await t.get('meta'),hasResolution:(await t.scan('conflict-resolution:',1)).length>0||(await t.scan('conflict-audit:',1)).length>0}));
+  if(initial.hasResolution&&!full)throw Error('conflict processing requires full backup');
+  const header=backupHeader(source,backupId,createdAt,full?(initial.hasResolution?'full-local-v2':'full-local-v1'):'logical-metadata-v1');
   if(initial.meta===undefined)throw Error('backup requires initialized workspace');
   const meta=JSON.parse(initial.meta);
   validateBackupRecord('metadata',{key:'meta',kind:'metadata',payload:meta},source);
@@ -78,5 +80,5 @@ export const localBackupSections=backupSections;
 
 export async function inspectFullBackup(chunks:AsyncIterable<Uint8Array>,stage:BackupValidationStage,signal?:AbortSignal){
  const result=await inspectBackup(chunks,stage.stage,signal,h=>stage.verify(h.source));
- if(result.header.profile!=='full-local-v1')throw Error('not a full backup');return result;
+ if(result.header.profile==='logical-metadata-v1')throw Error('not a full backup');return result;
 }

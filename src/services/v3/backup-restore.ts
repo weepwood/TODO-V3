@@ -1,3 +1,6 @@
+import {validateConflictResolution,validateConflictAudit,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
+import type {ConflictResolution,ConflictAudit} from '../../core/v3/conflict-resolution.ts';
+import type {OperationId} from '../../core/v3/contracts.ts';
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,counter,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {EntityRow,AttachmentRow,EntityId,WorkspaceId,DeviceId} from '../../core/v3/contracts.ts';
@@ -32,7 +35,7 @@ function readEntry(raw:string|undefined,id:string):Entry|undefined{
  const e=JSON.parse(raw) as Entry;
  if(e.id!==id||!['reserved','building','cleaning','aborted','published'].includes(e.state))throw Error('invalid restore journal');
  uuid(e.identity.workspaceId,'workspace');uuid(e.identity.deviceId,'device');counter(e.identity.generation,'revision');
- if(e.state==='published'&&(e.root.id!==id||e.root.format!==1||e.root.profile!=='isolated-readonly'||canonical(e.root.identity)!==canonical(e.identity)||e.root.source.profile!=='full-local-v1'||!/^[0-9a-f]{64}$/.test(e.root.sha256)))throw Error('invalid restore root');
+ if(e.state==='published'&&(e.root.id!==id||e.root.format!==1||e.root.profile!=='isolated-readonly'||canonical(e.root.identity)!==canonical(e.identity)||!['full-local-v1','full-local-v2'].includes(e.root.source.profile)||!/^[0-9a-f]{64}$/.test(e.root.sha256)))throw Error('invalid restore root');
  return e;
 }
 const readMarker=async(t:RecordTransaction)=>JSON.parse(await t.get(marker)??'null') as unknown;
@@ -103,7 +106,7 @@ export function createIsolatedRecovery(store:RecordStore){
    batch.push({section,record});bytes+=size;
    if(bytes>=limits.bytes)await flush();
   },options.signal,async h=>{await flush();await stage.verify(h.source)});
-  if(result.header.profile!=='full-local-v1')throw Error('restore requires full backup');
+  if(result.header.profile==='logical-metadata-v1')throw Error('restore requires full backup');
   if(result.header.source.workspaceId===identity.workspaceId||result.header.source.deviceId===identity.deviceId)throw Error('restore source identity collision');
   check('verified');
   // Independently stream the persisted source records back through the same
@@ -194,7 +197,20 @@ export function createIsolatedRecovery(store:RecordStore){
    if(!isBackupPreference(key))throw Error('unsupported restored preference');
    return candidateStore(store,id,e.identity,true,root).transact('backup-validation:'+id,'readonly',async t=>{const raw=await t.get('preferences:'+key);return raw===undefined?null:JSON.parse(raw) as string});
   };
-  return {root,records,attachment,preference,find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
+  const sourceConflictResolution=async(operationId:OperationId)=>{
+   uuid(operationId,'operation');
+   return candidateStore(store,id,e.identity,true,root).transact('backup-validation:'+id,'readonly',async t=>{
+    if(await t.get('conflict:conflict:'+operationId)===undefined)throw Error('source conflict evidence missing');
+    const raw=await t.get('conflict-resolution:conflict-resolution:'+operationId);
+    if(raw===undefined)return {status:'unresolved' as const,audit:null};
+    const state:ConflictResolution=JSON.parse(raw);validateConflictResolution(state);
+    const event=await t.get('conflict-audit:conflict-audit:'+state.eventId);
+    const audit:ConflictAudit=JSON.parse(event??'null');validateConflictAudit(audit);matchConflictAudit(state,audit,root.source.source.deviceId);
+    if(state.operationId!==operationId)throw Error('source conflict identity mismatch');
+    return {status:state.status,audit};
+   });
+  };
+  return {root,records,attachment,preference,sourceConflictResolution,find:repo.find,findConfirmed:repo.findConfirmed,listActiveTasks:repo.listActiveTasks,listCatalog:repo.listCatalog,pointsBalance:repo.pointsBalance,projectGoalModel:repo.projectGoalModel,indexMaintenanceStatus:repo.indexMaintenanceStatus,syncState:repo.syncState,nextPush:repo.nextPush,
    async sync(){throw Error('isolated restored workspace has no transport')},
    async execute(){throw Error('isolated restored workspace is read-only')}};
  }

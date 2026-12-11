@@ -47,7 +47,7 @@ test('R7-04 registry exhaustively covers every entity kind and preference whitel
  const keys=ui.match(/const keys=new Set\(\[([^\]]+)\]/)[1].match(/'[^']+'/g).map(k=>k.slice(1,-1));
  assert.deepEqual([...keys,'todo-appearance-v1','theme'].sort(),[...backupPreferenceKeys].sort());
  assert.equal(new Set(Object.values(backupRecordFamilies)).size,Object.keys(backupRecordFamilies).length);
- assert.deepEqual([...Object.values(backupRecordFamilies),'preferences','attachment-metadata'].sort(),[...backupSections].sort());
+ assert.deepEqual([...Object.values(backupRecordFamilies),'preferences','attachment-metadata'].sort(),[...backupSections,'conflict-resolution','conflict-audit'].sort());
  assert.throws(()=>classifyBackupRecord('future-domain:1'),/unregistered/);
 });
 test('R7-04 real repository logical export round trip and conflict evidence, all entity kinds',async()=>{

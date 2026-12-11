@@ -1,3 +1,4 @@
+import {validateConflictAudit,validateConflictResolution} from './conflict-resolution.ts';
 import {counter,exact,instant,uuid,validateRow,validateOperation,canonical} from './contracts.ts';
 import type {EntityRow,WorkspaceId} from './contracts.ts';
 import {validateProjectGoals} from './project-goals.ts';
@@ -18,6 +19,7 @@ export const backupRecordFamilies={
  'confirmed:':'confirmed','view:':'visible','meta':'metadata',
  'outbox:':'pending','identity:':'identity','finished:':'receipt','tail:':'tail-evidence','batch-lock:':'batch-evidence',
  'history:':'history','conflict:':'conflict','prediction:':'prediction',
+ 'conflict-resolution:':'conflict-resolution','conflict-audit:':'conflict-audit',
  'project-goals':'goals','bundle-templates':'bundles','workflow-config':'workflow','workflow-run:':'workflow-run',
  'plan-baseline:':'baseline','plan-baseline-count':'baseline-count','project-archive:':'project-archive','observed-task:':'observed',
  'notification-history':'notification-history','delivered:':'delivery','delivered-habit:':'habit-delivery','delivered-followup:':'followup-delivery',
@@ -32,7 +34,8 @@ export function classifyBackupRecord(key:string){
  throw Error('unregistered backup record family: '+key);
 }
 export const backupSections=['confirmed','visible','metadata','pending','identity','receipt','tail-evidence','batch-evidence','history','conflict','prediction','goals','bundles','workflow','workflow-run','baseline','baseline-count','project-archive','observed','notification-history','delivery','habit-delivery','followup-delivery','preferences','attachment-metadata'] as const;
-export const fullBackupSections=[...backupSections,'attachment-binary'] as const;
+export const legacyFullBackupSections=[...backupSections,'attachment-binary'] as const;
+export const fullBackupSections=[...legacyFullBackupSections,'conflict-resolution','conflict-audit'] as const;
 export type BackupSection=typeof fullBackupSections[number];
 export type BackupRecord={key:string;kind:string;payload:unknown};
 export type BackupSource={workspaceId:WorkspaceId;deviceId:string;generation:string};
@@ -64,6 +67,8 @@ export function validateBackupRecord(section:BackupSection,r:BackupRecord,source
  case 'metadata':
   if(!exact(v,['format','cursor','sequence','viewVersion','pendingCount'])||v.format!==5||typeof v.pendingCount!=='number'||!Number.isSafeInteger(v.pendingCount)||v.pendingCount<0)throw Error('invalid backup metadata');
   counter(v.cursor,'cursor');counter(v.sequence,'cursor');counter(v.viewVersion,'cursor');if(BigInt(v.pendingCount)>BigInt(v.sequence as string))throw Error('invalid pending count');break;
+ case 'conflict-resolution':validateConflictResolution(v);if(r.key!=='conflict-resolution:'+v.operationId)throw Error('resolution key mismatch');break;
+ case 'conflict-audit':validateConflictAudit(v);if(r.key!=='conflict-audit:'+v.eventId||v.actorDeviceId!==source.deviceId)throw Error('audit key or actor mismatch');break;
  case 'goals':validateProjectGoals(v);break;
  case 'bundles':validateBundles(v);break;
  case 'workflow':validateWorkflowState(v);break;
