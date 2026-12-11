@@ -288,16 +288,23 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
      }
      if(frames!==m.frames)throw Error('merge source frame count mismatch');
     }
+    let batch:{section:BackupSection;record:BackupRecord}[]=[],batchBytes=0;
+    const flush=async()=>{if(!batch.length)return;await inner.stageBatch(batch);batch=[];batchBytes=0};
     const result=await inspectBackup(chunks(),async(section,r)=>{
      if(section.startsWith('merge-'))throw Error('nested merged source unsupported');
-     await inner.stage(section,r);
-    },undefined,async h=>{if(h.profile==='merged-local-v1'||h.profile==='logical-metadata-v1')throw Error('nested merged or partial source unsupported');await inner.verify(h.source)});
+     const bytes=new TextEncoder().encode(canonical(r)).length;
+     if(batch.length&&(batch.length>=32||batchBytes+bytes>512*1024))await flush();
+     batch.push({section,record:r});batchBytes+=bytes;
+     if(batchBytes>=512*1024)await flush();
+    },undefined,async h=>{if(h.profile==='merged-local-v1'||h.profile==='logical-metadata-v1')throw Error('nested merged or partial source unsupported');await flush();await inner.verify(h.source)});
     if(result.header.profile==='logical-metadata-v1'||result.header.profile==='merged-local-v1'||result.header.source.workspaceId!==m.sourceWorkspace||result.sha256!==m.sha256||result.count!==m.records||mergeFingerprint(result.header.source,result.sections)!==m.fingerprint)throw Error('merge source identity or checksum mismatch');
     let reason:string|null=lineage.has(m.sourceWorkspace)?'source-lineage-already-present':null,against:string|null=lineage.get(m.sourceWorkspace)??null,entities=0,importedGoals:ProjectGoal[]=[];
     // The source is valid in isolation. Stable mapping is injective within
     // the candidate; check all collisions before copying any proposed row.
+    let hasAttachments=false;
     if(!reason){
      for await(const row of inner.projectedRows()){
+      if(row.kind==='attachment')hasAttachments=true;
       const r=remapMergeRow(row,source.workspaceId,m.sourceWorkspace),business=businessKey(r);
       if(r.id===row.id||await entity('visible',r.id)||await get('merge-row:'+r.id)||await get('merge-proposed:'+r.id)){reason='mapped-identity-collision';against='entity:'+r.id;break}
       if(business&&(await get('business:visible:'+business)||await get('merge-business:'+business)||await get('merge-proposed-business:'+business))){reason='business-identity-collision';against='business:'+business;break}
@@ -316,7 +323,7 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
       const issue=directRelationshipError(r,id=>refs.get(id));if(issue)throw Error('merge mapped relationship invalid: '+issue);
       await put('merge-row:'+r.id,r);const b=businessKey(r);if(b)await put('merge-business:'+b,r.id);entities++;
      }
-     for await(const r of inner.projectedRows())if(r.kind==='attachment'){
+     if(hasAttachments)for await(const r of inner.projectedRows())if(r.kind==='attachment'){
       const mapped=remapMergeRow(r,source.workspaceId,m.sourceWorkspace) as AttachmentRow;
       await put('merge-attachment-metadata:'+mapped.id,mapped);
       for await(const [key,v] of inner.attachmentRecords(r.id)){
@@ -350,7 +357,15 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
  async function mergedGoals(){return get<ProjectGoal[]>('merge-goals')}
  async function* mergeReports(){for await(const [,r] of scan<MergeReport>('merge-report:'))yield r}
  async function* projectedRows(){
-  for await(const [,r] of scan<EntityRow>('visible:'))yield await get<EntityRow>('decision-result:'+r.id)??r;
+  let after:string|undefined;
+  for(;;){
+   const page=await store.transact(scope,'readonly',async t=>{
+    const rows=await t.scan('visible:',1,after);if(!rows.length)return null;
+    const [key,raw]=rows[0],r=JSON.parse(raw) as EntityRow,decision=await t.get('decision-result:'+r.id);
+    return {key,row:decision===undefined?r:JSON.parse(decision) as EntityRow};
+   });
+   if(!page)break;after=page.key;yield page.row;
+  }
   yield* mergedRows();
  }
  // Bounded atomic batches: interruption rolls back the current batch;

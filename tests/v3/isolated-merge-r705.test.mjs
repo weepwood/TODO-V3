@@ -180,3 +180,29 @@ test('R7-05 incompatible running-focus business identity quarantines source with
   console.log('R705_MERGE_BUSINESS',JSON.stringify({runningFocusConflict:true,quarantinedEntities:2,existingUnchanged:1,partialImported:0,indexes:12}));
  }finally{store.destroy()}
 });
+
+test('R7-06 optimized merge still rejects rehashed semantic damage and persisted spool corruption',async()=>{
+ for(const mode of ['semantic','spool']){
+  const store=sqliteFixture();try{
+   const p=await prepare(store),initial=await p.manager.open(p.slot);
+   const file=mode==='semantic'?await reencode(p.rich.file,r=>(r.section==='confirmed'||r.section==='visible')&&r.kind==='task'?{...r,payload:{...r.payload,listId:id(99999)}}:r):p.rich.file;
+   let injected=false;
+   const wrapped={transact(s,m,fn){return store.transact(s,m,t=>fn({...t,async put(k,v){
+    if(mode==='spool'&&!injected&&s.startsWith('backup-overwrite-spool:')&&k==='incoming:000000000000'){
+     injected=true;return t.put(k,JSON.stringify('AAAA'));
+    }
+    return t.put(k,v);
+   }}))}};
+   const manager=createIsolatedOverwrite(wrapped);
+   await assert.rejects(manager.merge(p.slot,initial.slot.version,chunks(file),at));
+   if(mode==='spool')assert.ok(injected);
+   assert.equal((await manager.open(p.slot)).slot.active,p.key);
+   await manager.recoverInterrupted(p.slot);
+   const settled=await manager.open(p.slot);assert.equal(settled.slot.pending,null);
+   for(const r of p.oldRows)assert.deepEqual(await settled.workspace.find(r.id),r);
+   assert.deepEqual(await store.transact(scope,'readonly',t=>t.scan('')),p.ordinary);
+   assert.deepEqual(await store.transact(p.rich.scope,'readonly',t=>t.scan('')),p.richOrdinary);
+   assert.deepEqual(await settled.workspace.indexMaintenanceStatus(),Array(12).fill(true));assert.equal(await settled.workspace.nextPush(),null);
+  }finally{store.destroy()}
+ }
+});

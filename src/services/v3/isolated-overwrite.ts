@@ -67,7 +67,7 @@ export function createIsolatedOverwrite(store:RecordStore,lease:RecoveryLease|un
   });
  }
  async function clearSpool(id:string){
-  for(;;){const n=await store.transact(spoolScope(id),'readwrite',async t=>{const page=await t.scan('',1);for(const [k] of page)await t.remove(k);return page.length});if(!n)return}
+  for(;;){const n=await store.transact(spoolScope(id),'readwrite',async t=>{const page=await t.scan('',16);for(const [k] of page)await t.remove(k);return page.length});if(!n)return}
  }
  // Durable disk spool of bounded chunks; restore consumes the independent
  // byte stream, not the in-memory source workspace or unchecked copy.
@@ -232,11 +232,15 @@ export function createIsolatedOverwrite(store:RecordStore,lease:RecoveryLease|un
     const b=chunk.subarray(i,i+65536);await input.write(b);yield b;
    }
   }
-  const parsed=await inspectBackup(capture(),async(section,r)=>{
-   if(section.startsWith('merge-'))throw Error('nested merged source unsupported');await inner.stage(section,r)
+  // This pass validates canonical frames, record schemas and every digest.
+  // A new source is semantically validated from its persisted frames in
+  // finishMerge and independently again in restore. Do not stage/validate
+  // the same input a third time. A duplicate has no composed candidate,
+  // so it still must undergo full semantic validation before returning.
+  const parsed=await inspectBackup(capture(),async(section)=>{
+   if(section.startsWith('merge-'))throw Error('nested merged source unsupported');
   },options.signal,async h=>{
    if(h.profile==='merged-local-v1'||h.profile==='logical-metadata-v1')throw Error('merge requires a non-merged full source');
-   await inner.verify(h.source)
   });
   if(parsed.header.profile==='logical-metadata-v1'||parsed.header.profile==='merged-local-v1')throw Error('merge requires a non-merged full source');
   const fingerprint=mergeFingerprint(parsed.header.source,parsed.sections);
@@ -244,6 +248,9 @@ export function createIsolatedOverwrite(store:RecordStore,lease:RecoveryLease|un
   for await(const r of stage.records('merge-manifest')){
    const m=r.payload as MergeManifest;sequence++;
    if(m.fingerprint===fingerprint){
+    const verified=await inspectBackup(input.read(),inner.stage,options.signal,h=>inner.verify(h.source));
+    if(verified.sha256!==parsed.sha256||verified.count!==parsed.count||canonical(verified.sections)!==canonical(parsed.sections))throw Error('duplicate merge input readback mismatch');
+    await inner.clear();
     await recoverInterrupted(id);
     const current=await open(id);
     for await(const report of current.workspace.mergeReports())if(report.fingerprint===fingerprint)return {...current,duplicate:true,report};
@@ -258,7 +265,6 @@ export function createIsolatedOverwrite(store:RecordStore,lease:RecoveryLease|un
    options.signal?.throwIfAborted();
    await stage.stage('merge-frame',{key:fingerprint+':'+String(index).padStart(12,'0'),kind:'merge-frame',payload:{fingerprint,index,base64:bytes64(b)}});index++;
   }
-  await inner.clear();
   await finishMerge(a,version,stage,header.source,at,options);
   const current=await open(id);
   for await(const report of current.workspace.mergeReports())if(report.fingerprint===fingerprint)return {...current,duplicate:false,report};
