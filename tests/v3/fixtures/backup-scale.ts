@@ -1,3 +1,4 @@
+import {runDense} from './backup-dense.ts';
 import {exportIsolatedBackupEnvelope,restoreIsolatedBackupEnvelope} from '../../../src/services/v3/isolated-encrypted-backup.ts';
 import {openV3IndexedDB} from '../../../src/services/v3/indexeddb.ts';
 import {exportLocalBackup} from '../../../src/services/v3/backup-export.ts';
@@ -145,4 +146,4 @@ async function run(n:number,exportOnly=false,restoreOnly=false,encrypted=false){
   return {ok:true,slot,restored:restored.root.id,merged:merged.slot.active};
  }catch(e){log({event:'error',phase,error:String(e)});throw e}finally{clearInterval(timer);clearInterval(usageTimer);await sink.dispose();db.close()}
 }
-(window as unknown as {scale:unknown}).scale={run};
+(window as unknown as {scale:unknown}).scale={run,runDense};
