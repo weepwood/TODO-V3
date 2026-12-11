@@ -6,6 +6,8 @@ import {createBackupValidationStage} from '../../../src/services/v3/backup-valid
 import {createCapacityRecovery} from '../../../src/services/v3/capacity-recovery.ts';
 import {createIsolatedRecovery} from '../../../src/services/v3/backup-restore.ts';
 import {createIsolatedOverwrite} from '../../../src/services/v3/isolated-overwrite.ts';
+import {capacityFileChunks} from '../../../src/services/v3/backup-capacity.ts';
+import {fullBackupSections} from '../../../src/core/v3/backup-registry.ts';
 import {backupHeader,exportBackup} from '../../../src/services/v3/backup-codec.ts';
 import {browserCapacity} from '../../../src/services/v3/backup-capacity.ts';
 import {canonical,uuid,counter} from '../../../src/core/v3/contracts.ts';
@@ -23,7 +25,7 @@ const meta={format:5,cursor:'10',sequence:'0',viewVersion:'99',pendingCount:0};
 const heap=()=>((performance as unknown as {memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null);
 const storage=async()=>{try{return await navigator.storage.estimate()}catch{return {}}};
 const log=(v:unknown)=>console.log('R706_SCALE '+JSON.stringify(v));
-async function run(n:number,exportOnly=false){
+async function run(n:number,exportOnly=false,restoreOnly=false){
  let phase='seed',tx=0,txMs=0,peak=heap(),samples=0,groups:Record<string,{n:number;ms:number}>= {},marks:Record<string,number>={},start=performance.now(),base=heap(),before=await storage();
  const sample=()=>{const v=heap();if(v!==null)peak=Math.max(peak??0,v);samples++};
  const db=await openV3IndexedDB(owner);
@@ -34,9 +36,10 @@ async function run(n:number,exportOnly=false){
   const g=groups[key]??={n:0,ms:0};g.n++;g.ms+=ms;if(tx%250===0)sample();return r
  }};
  const timer=setInterval(sample,100);
- const begin=async(p:string)=>{phase=p;tx=0;txMs=0;groups={};marks={};base=heap();peak=base;samples=0;before=await storage();start=performance.now();log({event:'start',phase,before})};
+ let usagePeak=0,usageSamples=0;const usageSample=async()=>{const v=await storage();if(typeof v.usage==='number'){usagePeak=Math.max(usagePeak,v.usage);usageSamples++}};const usageTimer=setInterval(()=>void usageSample(),1000);
+ const begin=async(p:string)=>{phase=p;tx=0;txMs=0;groups={};marks={};base=heap();peak=base;samples=0;before=await storage();usagePeak=before.usage??0;usageSamples=0;start=performance.now();log({event:'start',phase,before})};
  const mark=(p:string)=>{marks[p]=Math.round(performance.now()-start);log({event:'checkpoint',phase,point:p,ms:marks[p],tx})};
- const end=async(extra:Record<string,unknown>={})=>{sample();const ms=performance.now()-start,after=await storage();log({event:'end',phase,ms,heapBaseline:base,heapPeak:peak,samples,transactions:tx,transactionMs:txMs,before,after,marks,hotspots:Object.entries(groups).sort((a,b)=>b[1].ms-a[1].ms).slice(0,12),...extra})};
+ const end=async(extra:Record<string,unknown>={})=>{sample();const ms=performance.now()-start,after=await storage();usagePeak=Math.max(usagePeak,after.usage??0);log({event:'end',phase,ms,usagePeak,usageSamples,heapBaseline:base,heapPeak:peak,samples,transactions:tx,transactionMs:txMs,before,after,marks,hotspots:Object.entries(groups).sort((a,b)=>b[1].ms-a[1].ms).slice(0,12),...extra})};
  const sink=await createBackupDownloadSink();
  try{
   await begin('seed');
@@ -68,6 +71,43 @@ async function run(n:number,exportOnly=false){
   }
   if(compared!==n+1||!(await opened.indexMaintenanceStatus()).every(Boolean)||await opened.nextPush()!==null)throw Error('restore completeness');
   await end({compared,indexes:12,replay:0});
+  if(restoreOnly){
+   await begin('all-sections-readback');
+   const counts:Record<string,number>={};
+   for(const section of fullBackupSections){
+    let count=0;
+    for await(const r of opened.records(section)){
+     if(section==='confirmed'||section==='visible'){
+      const i=Number(r.key.slice(-12))-10000,expected=i===-9990?list:make(i);
+      if(i!==-9990&&(i<0||i>=n)||r.key!==(section==='confirmed'?'confirmed:':'view:')+expected.id||r.kind!==expected.kind||canonical(r.payload)!==canonical(expected))throw Error('section readback mismatch '+section+' '+r.key);
+      const live={...expected,workspaceId:restored.root.identity.workspaceId};
+      if(canonical(await (section==='confirmed'?opened.findConfirmed(expected.id):opened.find(expected.id)))!==canonical(live))throw Error('section runtime mismatch '+r.key);
+      if(canonical(JSON.parse(await store.transact(scope,'readonly',t=>t.get(r.key))??'null'))!==canonical(expected))throw Error('source changed '+r.key);
+     }else if(section!=='metadata'||r.key!=='meta'||canonical(r.payload)!==canonical(meta))throw Error('unexpected backup section record '+section);
+     count++;
+    }
+    const want=section==='confirmed'||section==='visible'?n+1:section==='metadata'?1:0;
+    if(count!==want)throw Error('section count mismatch '+section);counts[section]=count;
+   }
+   const total=Object.values(counts).reduce((a,b)=>a+b,0);
+   if(total!==info.count||restored.root.records!==total||canonical(JSON.parse(await store.transact(scope,'readonly',t=>t.get('meta'))??'null'))!==canonical(meta))throw Error('source total mismatch');
+   await end({counts,total,sourceUnchanged:true,indexes:12,replay:0});
+   await begin('fault-sample');
+   // Large input: fail after one durable batch, then verify old published
+   // root, invisibility of the candidate, and idempotent cleanup.
+   const key=await recovery.reserve();let injected=false;
+   try{await recovery.restore(key,capacityFileChunks(file),{checkpoint:p=>{if(p==='batch'&&!injected){injected=true;throw Error('injected large input interruption')}}});throw Error('expected failure')}
+   catch(e){if(!injected||String(e)!=='Error: injected large input interruption')throw e}
+   if(await recovery.open(key)!==null||!(await recovery.listPending()).attempts.some(a=>a.id===key))throw Error('failed candidate visible');
+   await recovery.cleanup(key);await recovery.cleanup(key);
+   const remaining=await store.transact('backup-restore-generation:'+key,'readonly',t=>t.scan(''));
+   if(remaining.length!==1||remaining[0][0]!=='restore:state'||JSON.parse(remaining[0][1]).state!=='aborted')throw Error('cleanup incomplete');
+   if((await recovery.listPending()).attempts.some(a=>a.id===key)||await recovery.open(key)!==null)throw Error('failed candidate still pending');
+   const prior=await recovery.open(restored.root.id);
+   if(!prior||canonical(prior.root)!==canonical(restored.root)||canonical(await prior.find(list.id))!==canonical({...list,workspaceId:restored.root.identity.workspaceId})||!(await prior.indexMaintenanceStatus()).every(Boolean)||await prior.nextPush()!==null)throw Error('published root changed');
+   await end({injected,failedCandidateVisible:false,cleanupRecords:remaining.length,priorRootUnchanged:true});
+   return {ok:true,restoreOnly:true,tasks:n,records:total,bytes:sealed.size,compared,confirmed:n+1,visible:n+1,indexes:12,replay:0};
+  }
   await begin('target-setup');
   const out:Uint8Array<ArrayBuffer>[]=[];
   await exportBackup(backupHeader(targetSource,crypto.randomUUID(),at,'full-local-v1'),async function*(s){if(s==='metadata')yield {key:'meta',kind:'metadata',payload:meta};if(s==='confirmed'||s==='visible')yield {key:(s==='confirmed'?'confirmed:':'view:')+targetList.id,kind:'list',payload:targetList}},async b=>{out.push(b.slice())},async()=>{});
@@ -82,6 +122,6 @@ async function run(n:number,exportOnly=false){
   if(!(await reopened.workspace.indexMaintenanceStatus()).every(Boolean)||await reopened.workspace.nextPush()!==null)throw Error('merge completeness');
   await end({compared:n+1,indexes:12,replay:0,targetUnchanged:true});
   return {ok:true,slot,restored:restored.root.id,merged:merged.slot.active};
- }catch(e){log({event:'error',phase,error:String(e)});throw e}finally{clearInterval(timer);await sink.dispose();db.close()}
+ }catch(e){log({event:'error',phase,error:String(e)});throw e}finally{clearInterval(timer);clearInterval(usageTimer);await sink.dispose();db.close()}
 }
 (window as unknown as {scale:unknown}).scale={run};
