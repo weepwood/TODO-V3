@@ -4,7 +4,7 @@ import type {EncryptedCopyInventory} from '../../../src/services/v3/isolated-dis
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,uuid,counter} from '../../../src/core/v3/contracts.ts';
 import type {EntityRow,TaskRow,AttachmentRow,Command,EntityId} from '../../../src/core/v3/contracts.ts';
-import {fullBackupSections,classifyBackupRecord} from '../../../src/core/v3/backup-registry.ts';
+import {fullBackupSections,classifyBackupRecord,backupRecordFamilies} from '../../../src/core/v3/backup-registry.ts';
 import type {BackupSection,BackupRecord} from '../../../src/core/v3/backup-registry.ts';
 import {createV3Repository} from '../../../src/services/v3/repository.ts';
 import {openV3IndexedDB} from '../../../src/services/v3/indexeddb.ts';
@@ -33,7 +33,9 @@ const assert=(v:unknown,msg:string)=>{if(!v)throw Error(msg)};
 const log=(v:unknown)=>console.log('R706_SCALE '+JSON.stringify(v));
 const heap=()=>((performance as unknown as {memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null);
 const estimate=async()=>{try{return await navigator.storage.estimate()}catch{return {}}};
-export async function runDense(passphrase?:string){
+export async function runDense(passphrase?:string,taskCount=64){
+ if(taskCount!==64&&(taskCount!==100000||!passphrase))throw Error('unsupported combined fixture');
+ const combined=taskCount===100000;
  const encryption=passphrase===undefined?null:{kind:"encrypted" as const,passphrase};
  if(location.hostname!=='127.0.0.1')throw Error('loopback only');
  const store=await openV3IndexedDB(owner),cache=await openV3AttachmentCache(owner,source.workspaceId),repo=createV3Repository(store,source);
@@ -65,7 +67,9 @@ export async function runDense(passphrase?:string){
  }
  async function* sourceRecords(section:BackupSection):AsyncIterable<BackupRecord>{
   const image=await store.transact(scope,'readonly',activeImage);let after:string|undefined;
-  for(;;){const page=await store.transact(scope,'readonly',t=>imageTransaction(t,image).scan('',64,after));if(!page.length)break;
+  const family=Object.entries(backupRecordFamilies).find(([,s])=>s===section)?.[0];
+  if(!family)throw Error('unregistered source comparison section');
+  for(;;){const page=await store.transact(scope,'readonly',t=>imageTransaction(t,image).scan(family,64,after));if(!page.length)break;
    for(const [k,raw] of page){after=k;if(classifyBackupRecord(k)===section){const payload=JSON.parse(raw);yield {key:k,kind:['confirmed','visible','prediction'].includes(section)?payload.kind:section,payload}}}
   }
  }
@@ -90,9 +94,22 @@ export async function runDense(passphrase?:string){
   }
   for(let i=72;i<88;i++){const r=manifests[i];await submit({type:'attachment.create',id:r.id,taskId:r.taskId,name:r.name,size:r.size,sha256:r.sha256},i<80?'conflict':'pending')}
   for(let i=16;i<24;i++){const r=await repo.find(id(100+i)) as TaskRow;await submit({type:'task.edit',id:r.id,baseRevision:r.revision,patch:{notes:'待发送 '+i}},'pending')}
+  // Add the large authoritative mirror only after generating real history.
+  // As in backup-scale, omit derived source indexes for these synthetic rows.
+  // Restore must rebuild all 12 index families; no source UI is exercised.
+  if(combined){
+   const image=await store.transact(scope,'readonly',activeImage);
+   for(let i=64;i<taskCount;i+=64)await store.transact(scope,'readwrite',async raw=>{
+    const t=imageTransaction(raw,image);
+    for(let j=i;j<Math.min(taskCount,i+64);j++){
+     const row={...task(1000000+j),parentId:null,dependsOn:[],tagIds:[]};
+     for(const prefix of ['confirmed:','view:'])await t.put(prefix+row.id,canonical(row));
+    }
+   });
+  }
   const original=await sourceDigest(),attachmentBytes=manifests.reduce((n,r)=>n+r.size,0),chunkCount=manifests.reduce((n,r)=>n+Math.ceil(r.size/C),0);
   assert(attachmentBytes<=50*1024*1024,'fixture exceeds real cache budget');assert((await repo.syncState()).pendingCount===pending,'pending count');
-  await end({tasks:64,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,sourcePhysical:original.count});
+  await end({tasks:taskCount,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,sourcePhysical:original.count});
   await begin('export');
   const stage=createBackupValidationStage(store,crypto.randomUUID());let info;
   let envelope:{plaintextBytes:number;encryptedBytes:number;segments:number}|undefined;
@@ -104,7 +121,7 @@ export async function runDense(passphrase?:string){
   const sealed=await sink.seal();assert(sealed.mode==='opfs','dense archive must use OPFS');if(envelope)assert(envelope.encryptedBytes===sealed.size,'envelope size');await end({bytes:sealed.size,records:info.count,mode:sealed.mode,envelope});
   const file=await (await fetch(sealed.url)).blob();assert(file.size===sealed.size,'archive size');
   const inventory=encryption?await inventoryEncryptedCopy(file):undefined;
-  if(encryption){
+  if(encryption&&!combined){
    // Export only ciphertext to a synthetic drill file.
    const link=document.createElement('a');link.href=sealed.url;link.download='synthetic-encrypted-backup.tv3enc';document.body.append(link);link.click();link.remove();
   }
@@ -156,11 +173,26 @@ export async function runDense(passphrase?:string){
    const cached=await cache.readForBackup(m);assert(cached&&hex(sha256(new Uint8Array(await cached.arrayBuffer())))===m.sha256,'source cache changed');
   }
   assert(total===info.count&&total===root.records&&visible===root.visible&&bytes===attachmentBytes&&chunks===chunkCount,'readback total');
+  assert(visible===taskCount+82&&confirmed===taskCount+74&&total===4837+2*(taskCount-64),'combined count mismatch');
   assert(counts.history===accepted+conflicts&&counts.identity===seq&&counts.pending===pending&&counts.conflict===conflicts,'history accounting');
   assert((await opened.indexMaintenanceStatus()).every(Boolean)&&await opened.nextPush()===null&&(await opened.syncState()).pendingCount===0,'index/queue invariant');
   assert(canonical(await sourceDigest())===canonical(original),'source physical changed');
   await end({counts,total,visible,confirmed,attachmentBytes:bytes,chunks,sourceUnchanged:true,indexes:12,replay:0});
-  const evidenceSha256=encryption?await denseEvidenceDigest(opened):undefined;
+  const evidenceSha256=encryption&&!combined?await denseEvidenceDigest(opened):undefined;
+  if(combined){
+   // Sample early authentication and durable-stage interruption here.
+   // Late/semantic full-archive negative tests retain their dense fixture.
+   await begin('combined-fault-sample');
+   const prior=await recovery.list(),pendingBefore=await recovery.listPending();
+   const reject=async(action:()=>Promise<unknown>,pattern:RegExp)=>{let error:unknown;try{await action()}catch(e){error=e}assert(error&&pattern.test(String(error)),'unexpected combined fault '+String(error));assert(canonical(await recovery.list())===canonical(prior)&&canonical(await recovery.listPending())===canonical(pendingBefore),'combined fault changed roots')};
+   await reject(()=>restoreIsolatedBackupEnvelope(store,file,{kind:'encrypted',passphrase:crypto.randomUUID()+crypto.randomUUID()}),/authentication/);
+   let injected=false;await reject(()=>restoreIsolatedBackupEnvelope(store,file,encryption!,browserCapacity,{checkpoint:p=>{if(p==='batch'&&!injected){injected=true;throw Error('injected combined interruption')}}}),/injected combined interruption/);
+   assert(injected,'missing combined interruption');
+   const previous=await recovery.open(root.id);assert(previous&&canonical(previous.root)===canonical(root)&&(await previous.indexMaintenanceStatus()).every(Boolean)&&await previous.nextPush()===null,'previous root changed');
+   assert(canonical(await sourceDigest())===canonical(original),'source changed after combined faults');
+   await end({faults:2,priorRootUnchanged:true,sourceUnchanged:true,cleanupComplete:true});
+   return {ok:true,combined:true,encrypted:true,tasks:taskCount,attachments:88,attachmentBytes,chunkCount,accepted,conflicts,pending,records:total,visible,confirmed,indexes:12,replay:0,faults:2,bytes:sealed.size,inventory,sourceArchiveSha256:info.sha256,envelope};
+  }
   if(encryption){
    await begin('encrypted-faults');
    const prior=await recovery.list(),pendingBefore=await recovery.listPending();
