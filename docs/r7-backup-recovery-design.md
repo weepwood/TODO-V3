@@ -137,3 +137,15 @@ RecordStore.transact 只保证单 scope 内事务；attachment-cache.ts 是独�
 | UI 与回归 | Chromium/WebKit × 1440/390，下载/上传、预览/取消、重载、文件损坏、冲突解决、回滚/容量；SQLite 契约及真实IDB | 产品真实入口，不用直接 bootstrap 冒充恢复；typecheck/contracts/现有883及新增测试、构建、diff 按批记录退出码；未跑段及平台明确列出 |
 
 参考现有 tests/v3/feature-recovery-r7.test.mjs、recovery-r7-ui.test.mjs、snapshot-stage-browser.test.mjs、multitab-ui、local/scale、index-lifecycle、storage-quota-recovery.md；新增专项纳入 check-all.sh。数据只使用隔离合成 fixture、临时 SQLite、独立 loopback/持久测试 profile，禁止读取用户真实数据。最终报告区分旧基线复用与实测新增项，记录 P0/P1 风险、实际限制及失败日志。R7-04 在覆盖矩阵具证据后才能收口；真实云、原生、真机及正式发行仍按 R7-06 单独授权与验收。
+
+## 7. 阶段02实施证据与边界
+
+基线 4ad76f3。新增 backup-registry.ts（25种实体kind、23个逻辑记录族、2个外部section、28个固定偏好键及动态草稿）、backup-codec.ts（服务层，不放宽纯领域依赖门禁）、backup-export.ts（RecordStore 分段扫描、调用方独占捕获 lease）。新增锁定依赖 @noble/hashes 2.0.1 用于增量 SHA-256，并以 Node crypto 独立校验各段及全文件哈希。实体注册表以 satisfies Record<EntityRow['kind'],1> 保证新增 kind 未登记时 typecheck 失败，测试同时验证25种实际 fixture 和现有偏好白名单；未分类的活跃记录拒绝导出，派生/临时键明确登记排除。原 content archive 不变。
+
+当前 codec 是明确标识的 logical-metadata-v1 基础档，不是设计中的 full-local 成品：保留实际业务、队列/冲突预测、目标及本机逻辑记录，外部偏好/附件元数据由冻结适配器提供；附件二进制、产品级跨存储捕获围栏、全关系/证据关联验证、真实浏览器文件 sink 和恢复候选发布未实现。inspectBackup 的逐条回调只允许不可见候选暂存，只有最终返回才表示帧/hash/计数/EOF 校验完成，不能当作恢复授权。当前不接用户入口，不允许覆盖、云端同步或声称 REC 已解决。后续 full-local 应使用独立 profile/版本，不能把该基础档自动当成完整备份。原始字段保真采用 canonical JSON；记录键限定 ASCII，因此 key 顺序无 locale 差异。
+
+隔离 SQLite 合成验收（/tmp/todo-r704-final.log、.exit）：新增4/4、既有R7-01 5/5，共9/9；25种实体在真实 repository bootstrap、实际拒绝/归档及后续pending 后，62条仓库逻辑记录+2偏好+1附件元数据=65条逐记录精确对账；两段实体镜像各25条、冲突/待同步各1、预测2。11项损坏/截断/重复/版本/顺序/校验及源变化拒绝（另有未知持久族拒绝）。未覆盖每个非实体本机记录族的实际生命周期，也未执行完整业务引用图拒绝实验。
+
+万级实验：10,000任务+1清单，确认及可见各10,001实体，meta 1条，共20,003条；任务逐条深比较20,000/20,000，文件13,956,008字节，导出1,610ms。隔离SQLite真实磁盘文件，单记录读取、逐帧写文件、64KiB读回，未全量收集文件或实体；每100帧采样、导出前GC。JS heap 15,013,008→40,718,672 B（采样增量25,705,664 B）；RSS 97,201,000→133,430,248 B（导出采样增量36,229,248 B），往返RSS峰139,970,008 B。并行旧专项有资源竞争；采样非真实瞬时峰值/浏览器内存上界，未验证十万级、Chromium/WebKit sink、完整附件或真实持久profile。为严格控制单帧边界暂用单记录扫描，后续评估有界批量读取减少事务次数。
+
+typecheck及contracts退出0；新增专项纳入check-all.sh。本轮不重跑883基线、不操作V2/真实Supabase/原生、不发布。阶段02基础实现检查点，完整导出交付门禁（跨存储 fence、二进制和真实浏览器规模）保留，须在接产品入口前关闭。
