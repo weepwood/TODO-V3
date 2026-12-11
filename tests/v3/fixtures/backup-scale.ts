@@ -1,3 +1,4 @@
+import {exportIsolatedBackupEnvelope,restoreIsolatedBackupEnvelope} from '../../../src/services/v3/isolated-encrypted-backup.ts';
 import {openV3IndexedDB} from '../../../src/services/v3/indexeddb.ts';
 import {exportLocalBackup} from '../../../src/services/v3/backup-export.ts';
 import {createBackupDownloadSink} from '../../../src/services/v3/backup-browser.ts';
@@ -25,7 +26,9 @@ const meta={format:5,cursor:'10',sequence:'0',viewVersion:'99',pendingCount:0};
 const heap=()=>((performance as unknown as {memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null);
 const storage=async()=>{try{return await navigator.storage.estimate()}catch{return {}}};
 const log=(v:unknown)=>console.log('R706_SCALE '+JSON.stringify(v));
-async function run(n:number,exportOnly=false,restoreOnly=false){
+async function run(n:number,exportOnly=false,restoreOnly=false,encrypted=false){
+ if(encrypted&&!restoreOnly)throw Error("encrypted benchmark requires restore-only");
+ const encryption={kind:"encrypted" as const,passphrase:crypto.randomUUID()+crypto.randomUUID()};
  let phase='seed',tx=0,txMs=0,peak=heap(),samples=0,groups:Record<string,{n:number;ms:number}>= {},marks:Record<string,number>={},start=performance.now(),base=heap(),before=await storage();
  const sample=()=>{const v=heap();if(v!==null)peak=Math.max(peak??0,v);samples++};
  const db=await openV3IndexedDB(owner);
@@ -50,14 +53,17 @@ async function run(n:number,exportOnly=false,restoreOnly=false){
   await begin('export');
   const stage=createBackupValidationStage(store,crypto.randomUUID());
   let info;
-  try{info=await exportLocalBackup(store,source,webBackupCaptureLease(owner,source),{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,sink.write,undefined,{stage,readAttachment:async()=>undefined,capacity:browserCapacity})}finally{await stage.clear()}
-  const sealed=await sink.seal();await end({bytes:sealed.size,records:info.count,mode:sealed.mode,capacity:info.capacity});
+  let envelope:{plaintextBytes:number;encryptedBytes:number;segments:number}|undefined;
+  const produce=(write:(b:Uint8Array)=>Promise<void>)=>exportLocalBackup(store,source,webBackupCaptureLease(owner,source),{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,write,undefined,{stage,readAttachment:async()=>undefined,capacity:browserCapacity});
+  try{if(encrypted){const sealed=await exportIsolatedBackupEnvelope(encryption,produce,sink.write);if(sealed.kind!=='encrypted')throw Error('envelope mode changed');info=sealed.result;envelope={plaintextBytes:sealed.plaintextBytes,encryptedBytes:sealed.encryptedBytes,segments:sealed.segments}}else info=await produce(sink.write)}finally{await stage.clear()}
+  const sealed=await sink.seal();if(envelope&&envelope.encryptedBytes!==sealed.size)throw Error('ciphertext size mismatch');
+  await end({bytes:sealed.size,records:info.count,mode:sealed.mode,capacity:info.capacity,envelope});
   if(exportOnly)return {ok:true,exportOnly:true,records:info.count,bytes:sealed.size};
   // OPFS file materialized by the real download sink; Blob is immutable.
   const file=await (await fetch(sealed.url)).blob();
   const cap=createCapacityRecovery(store),recovery=createIsolatedRecovery(store),slots=createIsolatedOverwrite(store);
   await begin('restore');
-  const restored=await cap.restore(file,{checkpoint:mark});await end({root:restored.root.id,visible:restored.root.visible,records:restored.root.records,capacity:restored.capacity});
+  const restored=encrypted?await restoreIsolatedBackupEnvelope(store,file,encryption,browserCapacity,{checkpoint:mark}):await cap.restore(file,{checkpoint:mark});await end({root:restored.root.id,visible:restored.root.visible,records:restored.root.records,capacity:restored.capacity});
   if(restored.root.sha256!==info.sha256||restored.root.visible!==n+1)throw Error('restore identity mismatch');
   await begin('restore-readback');
   const opened=await recovery.open(restored.root.id);if(!opened)throw Error('missing restored root');
@@ -95,6 +101,21 @@ async function run(n:number,exportOnly=false,restoreOnly=false){
    await begin('fault-sample');
    // Large input: fail after one durable batch, then verify old published
    // root, invisibility of the candidate, and idempotent cleanup.
+   if(encrypted){
+    const prior=await recovery.list(),pending=await recovery.listPending();
+    const reject=async(action:()=>Promise<unknown>,pattern:RegExp)=>{let error:unknown;try{await action()}catch(e){error=e}if(!error||!pattern.test(String(error)))throw Error('expected encrypted rejection: '+String(error));if(canonical(await recovery.list())!==canonical(prior)||canonical(await recovery.listPending())!==canonical(pending))throw Error('rejected envelope changed roots/pending')};
+    await reject(()=>restoreIsolatedBackupEnvelope(store,file,{kind:'encrypted',passphrase:crypto.randomUUID()+crypto.randomUUID()}),/authentication/);
+    await reject(()=>restoreIsolatedBackupEnvelope(store,file,{kind:'plaintext',acknowledgeUnencrypted:true}),/requires passphrase/);
+    await reject(()=>restoreIsolatedBackupEnvelope(store,new Blob(['{"type":"header"}']),encryption),/no plaintext fallback/);
+    const mutate=async(pos:number)=>{const b=new Uint8Array(await file.slice(pos,pos+1).arrayBuffer());b[0]^=1;return new Blob([file.slice(0,pos),b,file.slice(pos+1)])};
+    const first=await mutate(40);await reject(()=>restoreIsolatedBackupEnvelope(store,first,encryption),/authentication/);
+    const last=await mutate(file.size-1);await reject(()=>restoreIsolatedBackupEnvelope(store,last,encryption),/authentication/);
+    let injected=false;await reject(()=>restoreIsolatedBackupEnvelope(store,file,encryption,browserCapacity,{checkpoint:p=>{if(p==='batch'&&!injected){injected=true;throw Error('injected encrypted interruption')}}}),/injected encrypted interruption/);
+    if(!injected)throw Error('missing interruption');
+    const previous=await recovery.open(restored.root.id);if(!previous||canonical(previous.root)!==canonical(restored.root)||!(await previous.indexMaintenanceStatus()).every(Boolean)||await previous.nextPush()!==null)throw Error('published root changed');
+    await end({rejections:6,priorRootUnchanged:true,failedCandidateVisible:false,cleanupComplete:true});
+    return {ok:true,restoreOnly:true,encrypted:true,tasks:n,records:total,bytes:sealed.size,compared,confirmed:n+1,visible:n+1,indexes:12,replay:0,rejections:6};
+   }
    const key=await recovery.reserve();let injected=false;
    try{await recovery.restore(key,capacityFileChunks(file),{checkpoint:p=>{if(p==='batch'&&!injected){injected=true;throw Error('injected large input interruption')}}});throw Error('expected failure')}
    catch(e){if(!injected||String(e)!=='Error: injected large input interruption')throw e}
