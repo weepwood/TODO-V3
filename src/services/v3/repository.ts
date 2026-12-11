@@ -549,6 +549,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if((multiEntityCommand(command)||command.type==='task.undoEdit')&&await t.get(key('tail:',id))!==undefined)throw Error('batch requires confirmed inputs');
    }
    const predecessor=await get<Tail>(t,key('tail:',command.id))??null;
+   // A stale local edit is a domain conflict, not a malformed transport envelope.
+   if(predecessor&&'baseRevision' in command&&command.baseRevision!==predecessor.entityRevision)throw Error('revision-conflict');
    const operation:Operation={protocolVersion:1,...identity,operationId,predecessor,command:structuredClone(command)};
    validateOperation(operation);
    const {decision:d,original}=await planCommand(t,command,space,at,device);

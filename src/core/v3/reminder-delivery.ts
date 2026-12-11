@@ -6,17 +6,16 @@ import type {TemporalValue} from './temporal.ts';
 import {canonical} from './contracts.ts';
 export const REMINDER_WINDOW=24*60*60*1000;
 // Date-only has no notification time. Floating time follows the current
-// device wall clock; nonexistent DST minutes are not silently normalized.
+// device wall clock; nonexistent or ambiguous DST minutes are not silently resolved.
 export function reminderInstant(value:TemporalValue):number|null{
  if(value.kind==='date')return null;
  if(value.kind==='instant'||value.kind==='zoned')return Date.parse(value.timestamp);
- const [y,m,d,h,min]=value.dateTime.split(/[-T:]/).map(Number),at=new Date(y,m-1,d,h,min,0,0);
- return at.getFullYear()===y&&at.getMonth()===m-1&&at.getDate()===d&&at.getHours()===h&&at.getMinutes()===min?at.getTime():null;
+ return uniqueWallInstant(value.dateTime.slice(0,10),value.dateTime.slice(11));
 }
 export function resolveReminder(when:ReminderWhen,task:TaskRow):number|null{
  if(when.kind!=='relative')return reminderInstant(when);
  const anchor=task[when.anchor];if(!anchor||anchor.kind==='date')return null;
- const at=anchor.kind==='floating'?uniqueWallInstant(anchor.dateTime.slice(0,10),anchor.dateTime.slice(11)):Date.parse(anchor.timestamp);
+ const at=reminderInstant(anchor);
  return at===null||!Number.isFinite(at)?null:at-when.beforeMinutes*60000;
 }
 export function dueReminder(row:ReminderRow,task:TaskRow,now:number){

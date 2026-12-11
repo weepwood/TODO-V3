@@ -983,7 +983,7 @@ test('recurrence reset uses configured civil time across DST gaps, folds and dev
 test('reminders are due only for active tasks, deduplicated after successful delivery and preserved through restart',async()=>{
  const {reminderIdentity,reminderInstant}=await import('../../src/core/v3/reminder-delivery.ts');
  const store=sqliteFixture();
- const now=Date.now(),when={kind:'instant',timestamp:new Date(now-5000).toISOString()};
+ const now=Date.parse('2026-12-11T12:00:00.000Z'),when={kind:'instant',timestamp:new Date(now-5000).toISOString()};
  const r={kind:'reminder',id:id(50),workspaceId:w,revision:'1',taskId:task.id,when,enabled:true};
  const future={...r,id:id(51),when:{kind:'instant',timestamp:new Date(now+60000).toISOString()}};
  const disabled={...r,id:id(52),enabled:false};
@@ -993,7 +993,7 @@ test('reminders are due only for active tasks, deduplicated after successful del
  let app;
  try{
   assert.equal(reminderInstant(day.when),null);
-  app=await openV3Application(store,scope,transport);
+  app=await openV3Application(store,scope,transport,()=>new Date(now).toISOString());
   assert.deepEqual((await app.reminderPage(now)).rows.map(x=>x.reminder.id),[r.id]);
   const identity=reminderIdentity(r);
   let sends=0;
@@ -1005,7 +1005,7 @@ test('reminders are due only for active tasks, deduplicated after successful del
   assert.equal(await app.deliverReminder(r.id,identity,async()=>{sends++}),false);release();assert.equal(await first,true);
   assert.equal(sends,1);assert.equal((await app.reminderPage(now)).rows.length,0);
   await app.dispose();store.close();store.reopen();
-  app=await openV3Application(store,scope,transport);
+  app=await openV3Application(store,scope,transport,()=>new Date(now).toISOString());
   assert.equal(await app.deliverReminder(r.id,identity,async()=>{sends++}),false);
   assert.deepEqual((await app.notificationHistory()).map(r=>[r.kind,r.identity]),[['task',identity]]);
   await app.execute({type:'reminder.edit',id:r.id,baseRevision:'1',when:{kind:'instant',timestamp:new Date(now-1000).toISOString()},enabled:true});
@@ -2283,7 +2283,7 @@ test('habit first record snapshots goal version and incremental updates preserve
  await repo.execute(op(13802),{type:'habit.edit',id:habit,baseRevision:'1',name:'Water',target:4,archived:false},at);
  await repo.execute(op(13803),{type:'habit.increment',id:checkin,baseRevision:'1',delta:2},at);
  const recorded=await repo.find(checkin);assert.equal(recorded.amount,5);assert.equal(recorded.targetAtRecord,8);
- await assert.rejects(repo.execute(op(13804),{type:'habit.increment',id:checkin,baseRevision:'1',delta:2},at),/revision-conflict|predecessor revision mismatch/);
+ await assert.rejects(repo.execute(op(13804),{type:'habit.increment',id:checkin,baseRevision:'1',delta:2},at),/revision-conflict/);
  await assert.rejects(repo.execute(op(13804),{type:'habit.increment',id:checkin,baseRevision:'2',delta:1000000000},at),/habit-quantity-overflow/);
  await assert.rejects(repo.execute(op(13804),{type:'habit.checkin',id:id(13804),habitId:habit,habitRevision:'1',day:'2026-12-06',amount:1},at),/habit-revision-conflict/);
  await repo.execute(op(13805),{type:'habit.checkin',id:id(13805),habitId:habit,habitRevision:'2',day:'2026-12-06',amount:4},at);
@@ -2805,7 +2805,7 @@ test('habit rhythm and planning keep independent effective dates, reject stale r
  await assert.rejects(repo.plannedHabits('2026-12-05',v),/view-changed/);
  v=(await repo.contentImage()).viewVersion;
  assert.equal((await repo.plannedHabits('2026-12-05',v)).rows[0].checkin.amount,10);
- await assert.rejects(repo.execute(op(18205),{type:'habit.plan',id:h,baseRevision:'3',day:'2026-12-06',days:[0],enabled:false},at),/revision-conflict|predecessor revision mismatch/);
+ await assert.rejects(repo.execute(op(18205),{type:'habit.plan',id:h,baseRevision:'3',day:'2026-12-06',days:[0],enabled:false},at),/revision-conflict/);
  await repo.execute(op(18205),{type:'habit.lifecycle',id:h,baseRevision:'4',day:'2026-12-06',status:'paused'},at);
  assert.equal((await repo.plannedHabits('2026-12-06',(await repo.contentImage()).viewVersion)).rows.length,0);
  assert.equal((await repo.find(record)).amount,10);
@@ -5749,4 +5749,64 @@ test('R5.12 in-flight pre-error estimate cannot count toward quota recovery; abs
  m.refresh();await flush();m.quotaExceeded();resolve({usage:8,quota:100});await flush();assert.equal(m.status().mode,'critical');
  for(let i=0;i<2;i++){now+=30000;m.refresh();await flush();resolve({usage:8,quota:100});await flush();assert.equal(m.status().mode,i===0?'critical':'normal')}
  const unknown=createCapacityMonitor();unknown.quotaExceeded();unknown.refresh();assert.equal(unknown.status().mode,'critical');
+});
+
+test('R7-03 DST gap and fold are rejected for floating fixed and relative reminders; explicit instants remain distinct',async()=>{
+ const {reminderInstant,resolveReminder,dueReminder}=await import('../../src/core/v3/reminder-delivery.ts');
+ const previous=process.env.TZ;process.env.TZ='America/New_York';
+ try{
+  const floating=dateTime=>({kind:'floating',dateTime});
+  const rule={kind:'relative',anchor:'start',beforeMinutes:15};
+  for(const dateTime of ['2026-03-08T02:30','2026-11-01T01:30']){
+   const value=floating(dateTime),r={id:id(39001),when:value,enabled:true};
+   assert.equal(reminderInstant(value),null);assert.equal(resolveReminder(rule,{...task,start:value}),null);
+   for(const instant of ['2026-03-08T07:30:00Z','2026-11-01T05:30:00Z','2026-11-01T06:30:00Z'])assert.equal(dueReminder(r,task,Date.parse(instant)),false);
+  }
+  assert.equal(reminderInstant(floating('2026-03-08T03:30')),Date.parse('2026-03-08T07:30:00Z'));
+  for(const timestamp of ['2026-11-01T05:30:00.000Z','2026-11-01T06:30:00.000Z']){
+   const value={kind:'zoned',dateTime:'2026-11-01T01:30',timeZone:'America/New_York',timestamp};validateTemporal(value);
+   assert.equal(reminderInstant(value),Date.parse(timestamp));
+   assert.equal(resolveReminder(rule,{...task,start:value}),Date.parse(timestamp)-900000);
+  }
+  process.env.TZ='Asia/Tokyo';
+  assert.equal(reminderInstant(floating('2026-11-01T01:30')),Date.parse('2026-10-31T16:30:00Z'));
+ }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+});
+
+test('R7-03 injected clock covers cross-day catch-up boundary, rule edit identity/history, stale candidates and revision fences',async()=>{
+ const store=sqliteFixture();let app;let now=Date.parse('2026-12-11T00:00:00.000Z');
+ const instant=n=>({kind:'instant',timestamp:new Date(n).toISOString()});
+ const row={...task,start:instant(now-5*60000),deadline:instant(now+10*60000)};
+ const original={kind:'relative',anchor:'start',beforeMinutes:15};
+ const reminder={kind:'reminder',id:id(39002),workspaceId:w,revision:'1',taskId:task.id,when:original,enabled:true};
+ const transport={async bootstrap(){return {...initial,rows:[list,row,reminder]}}};
+ const clock=()=>new Date(now).toISOString();
+ try{
+  app=await openV3Application(store,scope,transport,clock);
+  const [{identity}]= (await app.reminderPage(now)).rows;
+  const at=now-20*60000;
+  assert.equal((await app.reminderPage(at-1)).rows.length,0);
+  assert.equal((await app.reminderPage(at+86400000)).rows.length,1);
+  assert.equal((await app.reminderPage(at+86400001)).rows.length,0);
+  let sends=0;const send=async()=>{sends++};
+  assert.equal(await app.deliverReminder(reminder.id,identity,send),true);
+  const history=await app.notificationHistory();assert.equal(history.length,1);assert.equal(history[0].submittedAt,clock());
+  const version=await app.catalogVersion(),edit={type:'reminder.edit',id:reminder.id,baseRevision:'1',when:{kind:'relative',anchor:'deadline',beforeMinutes:5},enabled:true};
+  await app.executeFromView(edit,version);
+  const edited=await app.find(reminder.id);assert.equal(edited.id,reminder.id);assert.equal(edited.revision,'2');assert.equal(edited.enabled,true);assert.deepEqual(edited.when,edit.when);
+  assert.deepEqual(await app.notificationHistory(),history);
+  await assert.rejects(app.executeFromView({...edit,baseRevision:'2',enabled:false},version),/view-changed/);
+  await assert.rejects(app.executeFromView(edit,await app.catalogVersion()),e=>e.message==='revision-conflict');
+  const {validateOperation}=await import('../../src/core/v3/contracts.ts');
+  assert.throws(()=>validateOperation({protocolVersion:1,...scope,operationId:op(39003),predecessor:{operationId:op(39004),entityRevision:'2'},command:edit}),e=>e.message==='predecessor revision mismatch');
+  assert.deepEqual(await app.find(reminder.id),edited);
+  assert.equal(await app.deliverReminder(reminder.id,identity,send),false);
+  now+=5*60000;
+  const [fresh]=(await app.reminderPage(now)).rows;assert.notEqual(fresh.identity,identity);
+  assert.equal(await app.deliverReminder(reminder.id,fresh.identity,send),true);
+  assert.equal(await app.deliverReminder(reminder.id,fresh.identity,send),false);
+  assert.equal(sends,2);assert.deepEqual((await app.notificationHistory()).map(r=>r.identity),[fresh.identity,identity]);
+  await app.dispose();store.close();store.reopen();app=await openV3Application(store,scope,transport,clock);
+  assert.equal(await app.deliverReminder(reminder.id,fresh.identity,send),false);assert.equal(sends,2);
+ }finally{await app?.dispose();store.destroy()}
 });

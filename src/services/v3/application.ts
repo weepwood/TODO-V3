@@ -87,22 +87,22 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   habitReminderPage:run(repository.habitReminderPage,false),
   deliverHabitReminder:run(async(id:import('../../core/v3/contracts.ts').EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.habitReminderCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
-   try{const candidate=await repository.habitReminderCandidate(id,identity,Date.now());if(!candidate||closed)return false;await send(candidate);await repository.markHabitReminder(id,candidate.day,{kind:'habit',id,title:candidate.habit.name,identity,submittedAt:new Date().toISOString()});return true}
+   try{const candidate=await repository.habitReminderCandidate(id,identity,Date.parse(clock()));if(!candidate||closed)return false;await send(candidate);await repository.markHabitReminder(id,candidate.day,{kind:'habit',id,title:candidate.habit.name,identity,submittedAt:clock()});return true}
    finally{delivering.delete(identity)}
   })),
   reminderPage:run(repository.reminderPage,false),
   deliverReminder:run(async(id:import('../../core/v3/contracts.ts').EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.reminderCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
-   try{const candidate=await repository.reminderCandidate(id,identity,Date.now());if(!candidate||closed)return false;
-    await send(candidate);await repository.markReminder(id,identity,{kind:'task',id,title:candidate.task.title,identity,submittedAt:new Date().toISOString()});return true;
+   try{const candidate=await repository.reminderCandidate(id,identity,Date.parse(clock()));if(!candidate||closed)return false;
+    await send(candidate);await repository.markReminder(id,identity,{kind:'task',id,title:candidate.task.title,identity,submittedAt:clock()});return true;
    }finally{delivering.delete(identity)}
   })),
   followupPage:run(repository.followupPage,false),
   notificationHistory:run(repository.notificationHistory),
   deliverFollowup:run(async(id:EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.followupCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{
    if(delivering.has(identity))return false;delivering.add(identity);
-   try{const candidate=await repository.followupCandidate(id,identity,Date.now());if(!candidate||closed)return false;
-    await send(candidate);await repository.markFollowup(id,candidate.day,{kind:'followup',id,title:candidate.task.title,identity,submittedAt:new Date().toISOString()});return true;
+   try{const candidate=await repository.followupCandidate(id,identity,Date.parse(clock()));if(!candidate||closed)return false;
+    await send(candidate);await repository.markFollowup(id,candidate.day,{kind:'followup',id,title:candidate.task.title,identity,submittedAt:clock()});return true;
    }finally{delivering.delete(identity)}
   })),
   captureStatus:run(repository.captureStatus),

@@ -15,6 +15,7 @@ test('R3 relative reminder creation, schedule linkage and disable in IndexedDB',
   try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
    const page=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});page.setDefaultTimeout(12000);
    try{
+    await page.clock.setFixedTime(new Date('2026-12-10T03:00:00Z'));
     await page.goto('http://127.0.0.1:'+server.address().port+'/');
     await page.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError),undefined);
     if(viewport.width<860)await page.getByRole('button',{name:'打开导航',exact:true}).click();
@@ -41,6 +42,27 @@ test('R3 relative reminder creation, schedule linkage and disable in IndexedDB',
     assert.deepEqual(preserved,r);
     await row.getByRole('button',{name:'停用提醒 计划开始前 15 分钟',exact:true}).click();
     await row.getByRole('button',{name:'启用提醒 计划开始前 15 分钟',exact:true}).waitFor();
+    await row.getByRole('button',{name:'编辑相对提醒 计划开始前 15 分钟',exact:true}).click();
+    const offset=panel.getByLabel('编辑提前分钟');
+    const save=panel.getByRole('button',{name:'保存提醒规则',exact:true});
+    await offset.fill('10081');assert.equal(await save.isDisabled(),true);
+    await offset.fill('37');
+    await panel.getByRole('combobox',{name:'编辑提醒依据'}).click();
+    await page.getByRole('option',{name:'截止时间',exact:true}).click();
+    await save.click();
+    const updated=panel.locator('.v3-reminder-row').filter({hasText:'截止时间前 37 分钟'});
+    await updated.getByRole('button',{name:'启用提醒 截止时间前 37 分钟',exact:true}).waitFor();
+    const edited=await page.evaluate(async id=>(await window.fixture.app.taskSchedule(id)).reminders[0],id);
+    assert.equal(edited.id,r.id);assert.equal(edited.enabled,false);
+    assert.deepEqual(edited.when,{kind:'relative',anchor:'deadline',beforeMinutes:37});
+    await updated.getByRole('button',{name:'编辑相对提醒 截止时间前 37 分钟',exact:true}).click();
+    await offset.fill('42');
+    await page.evaluate(async reminder=>{await window.fixture.app.execute({type:'reminder.edit',id:reminder.id,baseRevision:reminder.revision,when:reminder.when,enabled:true})},edited);
+    await panel.getByText('提醒规则已变化，请取消后重新编辑。',{exact:true}).waitFor();
+    assert.equal(await save.isDisabled(),true);
+    await panel.getByRole('button',{name:'取消编辑提醒',exact:true}).click();
+    const latest=await page.evaluate(async id=>(await window.fixture.app.taskSchedule(id)).reminders[0],id);
+    assert.equal(latest.id,r.id);assert.equal(latest.enabled,true);assert.deepEqual(latest.when,edited.when);
     await page.evaluate(()=>window.fixture.close());
     console.log('V3_RELATIVE_REMINDER_UI_OK',engine.name(),viewport.width);
    }finally{await page.close()}

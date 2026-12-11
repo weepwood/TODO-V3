@@ -43,3 +43,5 @@
  .v3-shell .detail-content[data-inspector=true] .v3-detail-quick :is(.smart-select-trigger,.date-trigger){min-height:44px}
  .v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){padding-block:8px}
 }
+
+.v3-reminder-row>.v3-relative-rule-editor,.v3-reminder-row>.task-warning{grid-column:1/-1}
