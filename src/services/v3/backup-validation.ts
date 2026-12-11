@@ -3,6 +3,7 @@ import {mergeDigest,mergeFingerprint,remapMergeRow,remapMergeGoal} from './merge
 import type {MergeManifest,MergeResolution,MergeReport} from '../../core/v3/merge-mapping.ts';
 import {validateProjectGoals} from '../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../core/v3/project-goals.ts';
+import {complexReview,validateComplexReviewAudit} from '../../core/v3/complex-conflict-review.ts';
 import {calculateDecision} from './isolated-conflict-decision.ts';
 import type {LocalAudit} from './isolated-conflict-decision.ts';
 import {conflictEvidenceDigest} from './conflict-resolution.ts';
@@ -212,6 +213,15 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
    const p=await get<{operation:unknown;predicted:{id:EntityId;kind:string;revision:string}[]}>('conflict:conflict:'+a.operationId);
    if(!p)throw Error('isolated decision evidence missing');validateOperation(p.operation);
    const op=p.operation;
+   if(a.version===2){
+    validateComplexReviewAudit(a);
+    const predictions:EntityRow[]=[];
+    for(const ref of p.predicted){const row=await get<EntityRow>('prediction:prediction:'+a.operationId+':'+ref.id);if(!row)throw Error('complex review prediction missing');predictions.push(row)}
+    const review=await complexReview(op.command,predictions,id=>entity('confirmed',id),async id=>await get<EntityRow>('decision-result:'+id)??await entity('visible',id),value=>conflictEvidenceDigest(value,[]));
+    const supported=predictions.length===1&&predictions[0].kind==='task'&&predictions[0].id===op.command.id&&(await entity('confirmed',op.command.id))?.kind==='task'&&(await (async()=>await get<EntityRow>('decision-result:'+op.command.id)??await entity('visible',op.command.id))())?.kind==='task'&&['task.edit','task.delete','task.restore'].includes(op.command.type);
+    if(supported||!review.categories.length||canonical(review.categories)!==canonical(a.categories)||review.comparisonSha256!==a.comparisonSha256||conflictEvidenceDigest(p,predictions)!==a.evidenceSha256)throw Error('complex review evidence mismatch');
+    await put('decision-seen:'+a.operationId,true);await put('decision-event:'+a.eventId,true);decisionVersion=a.resultVersion;continue;
+   }
    if(p.predicted.length!==1||op.command.id!==a.before.id||!['task.edit','task.delete','task.restore'].includes(op.command.type))throw Error('unsupported isolated decision evidence');
    const local=await get<TaskRow>('prediction:prediction:'+a.operationId+':'+op.command.id),remote=await entity('confirmed',op.command.id);
    const prior=await get<TaskRow>('decision-result:'+op.command.id)??await entity('visible',op.command.id);

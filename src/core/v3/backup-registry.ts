@@ -1,3 +1,4 @@
+import {validateComplexReviewAudit} from './complex-conflict-review.ts';
 import {mergeSections} from './merge-mapping.ts';
 import {validateConflictAudit,validateConflictResolution} from './conflict-resolution.ts';
 import {counter,exact,instant,uuid,validateRow,validateOperation,canonical} from './contracts.ts';
@@ -59,6 +60,7 @@ export function validateBackupRecord(section:BackupSection,r:BackupRecord,source
   uuid(v.eventId,'decision');uuid(v.actorDeviceId,'device');return;
  }
  if(section==='isolated-decision'){
+  if(v&&typeof v==='object'&&'version' in v&&v.version===2){validateComplexReviewAudit(v);if(r.kind!==section||r.key!==String(v.resultVersion).padStart(19,'0')+':'+v.eventId)throw Error('isolated decision key mismatch');return}
   if(r.kind!==section||!exact(v,['version','eventId','operationId','actorDeviceId','workspaceId','at','basis','from','to','viewVersion','resultVersion','evidenceSha256','choice','commands','before','after'])||v.version!==1||v.from!=='unresolved'||!instant(v.at)||!Array.isArray(v.commands)||v.commands.length>3||typeof v.evidenceSha256!=='string'||!(/^[0-9a-f]{64}$/).test(v.evidenceSha256))throw Error('invalid isolated decision');
   uuid(v.eventId,'decision');uuid(v.operationId,'operation');uuid(v.actorDeviceId,'device');const space=uuid(v.workspaceId,'workspace');counter(v.viewVersion,'cursor');counter(v.resultVersion,'cursor');
   if(r.key!==String(v.resultVersion).padStart(19,'0')+':'+v.eventId)throw Error('isolated decision key mismatch');

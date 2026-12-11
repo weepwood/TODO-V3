@@ -1,5 +1,7 @@
 import {canonical,counter,exact,instant,nextCounter,uuid,validText,validateOperation,validateRow,validateCommand} from '../../core/v3/contracts.ts';
-import type {Command,Cursor,DeviceId,EntityId,OperationId,TaskRow,WorkspaceId} from '../../core/v3/contracts.ts';
+import type {Command,Cursor,DeviceId,EntityId,OperationId,TaskRow,WorkspaceId,EntityRow} from '../../core/v3/contracts.ts';
+import {complexReview,validateComplexReviewAudit} from '../../core/v3/complex-conflict-review.ts';
+import type {ComplexReviewAudit} from '../../core/v3/complex-conflict-review.ts';
 import {decide} from '../../core/v3/task-domain.ts';
 import {validateConflictAudit,validateConflictResolution,matchConflictAudit} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution} from '../../core/v3/conflict-resolution.ts';
@@ -19,8 +21,10 @@ type Field=typeof fields[number];
 type Side='local'|'remote';
 type Choice={kind:'local'|'remote'|'ignore'}|{kind:'merge';fields:Record<Field,Side>};
 type LocalStatus='adopted-local'|'adopted-remote'|'merged'|'ignored';
-type Request={eventId:string;operationId:OperationId;expectedView:Cursor;choice:Choice;basis:string;at:string};
-export type LocalAudit={version:1;eventId:string;operationId:OperationId;actorDeviceId:DeviceId;workspaceId:WorkspaceId;at:string;basis:string;from:'unresolved';to:LocalStatus;viewVersion:Cursor;resultVersion:Cursor;evidenceSha256:string;choice:Choice;commands:Command[];before:TaskRow;after:TaskRow};
+type ReviewChoice={kind:'retain-baseline'};
+type Request={eventId:string;operationId:OperationId;expectedView:Cursor;choice:Choice|ReviewChoice;basis:string;at:string};
+type TaskAudit={version:1;eventId:string;operationId:OperationId;actorDeviceId:DeviceId;workspaceId:WorkspaceId;at:string;basis:string;from:'unresolved';to:LocalStatus;viewVersion:Cursor;resultVersion:Cursor;evidenceSha256:string;choice:Choice;commands:Command[];before:TaskRow;after:TaskRow};
+export type LocalAudit=TaskAudit|ComplexReviewAudit;
 const stateKey=(id:string)=>'decision:state:'+id,auditKey=(id:string)=>'decision:audit:'+id;
 const statusFor=(c:Choice):LocalStatus=>c.kind==='local'?'adopted-local':c.kind==='remote'?'adopted-remote':c.kind==='merge'?'merged':'ignored';
 const sourceKey=(s:string,k:string)=>'source:'+s+':'+k;
@@ -75,8 +79,10 @@ async function state(t:RecordTransaction,id:OperationId,source:Identity,identity
  const original=await originalStatus(t,id,source),local=await get<{eventId:string;status:LocalStatus}>(t,stateKey(id));
  if(!local)return {status:original,audit:null,original};
  const audit=await get<LocalAudit>(t,auditKey(uuid(local.eventId,'decision')));
- if(original!=='unresolved'||!audit||audit.version!==1||audit.eventId!==local.eventId||audit.operationId!==id||audit.to!==local.status)throw Error('isolated decision audit mismatch');
+ if(original!=='unresolved'||!audit||audit.eventId!==local.eventId||audit.operationId!==id||audit.to!==local.status)throw Error('isolated decision audit mismatch');
  if(audit.evidenceSha256!==digest||audit.from!=='unresolved'||!instant(audit.at)||!validText(audit.basis,2000,true))throw Error('isolated decision evidence mismatch');
+ if(audit.version===2){validateComplexReviewAudit(audit);return {status:local.status,audit,original}}
+ if(audit.version!==1)throw Error('unsupported isolated decision audit');
  validateChoice(audit.choice);if(statusFor(audit.choice)!==audit.to||nextCounter(counter(audit.viewVersion,'cursor'),'cursor')!==audit.resultVersion)throw Error('isolated decision state mismatch');
  uuid(audit.actorDeviceId,'device');uuid(audit.workspaceId,'workspace');validateRow(audit.before,audit.workspaceId);validateRow(audit.after,audit.workspaceId);
  if(audit.before.kind!=='task'||audit.after.kind!=='task'||audit.before.id!==audit.after.id||!Array.isArray(audit.commands)||audit.commands.length>3)throw Error('isolated decision result mismatch');
@@ -100,7 +106,14 @@ async function evidence(t:RecordTransaction,id:OperationId,source:Identity,ident
  const current=await get<unknown>(t,rt('view:'+op.command.id));
  if(current!==undefined)validateRow(current,identity.workspaceId);
  const supported=!!local&&local.id===op.command.id&&remote?.kind==='task'&&current?.kind==='task'&&['task.edit','task.delete','task.restore'].includes(op.command.type);
- return {id,command:op.command.type,target:op.command.id,local,remote:remote?.kind==='task'?remote:null,current:current?.kind==='task'?current:null,supported,digest};
+ const lookup=async(section:'confirmed'|'current',target:EntityId)=>{
+  const r=await get<EntityRow>(t,section==='confirmed'?sourceKey('confirmed','confirmed:'+target):rt('view:'+target));
+  if(r!==undefined){validateRow(r,section==='confirmed'?source.workspaceId:identity.workspaceId);if(r.id!==target)throw Error('review identity mismatch')}
+  if(section==='current'&&canonical(r??null)!==canonical(await get(t,rt('confirmed:'+target))??null))throw Error('isolated mirrors diverged');
+  return r;
+ };
+ const review=supported?null:await complexReview(op.command,rows,id=>lookup('confirmed',id),id=>lookup('current',id),value=>conflictEvidenceDigest(value,[]));
+ return {review,id,command:op.command.type,target:op.command.id,local,remote:remote?.kind==='task'?remote:null,current:current?.kind==='task'?current:null,supported,digest};
 }
 
 export function isolatedConflictPort(transact:<T>(mode:'readonly'|'readwrite',fn:(t:RecordTransaction)=>Promise<T>)=>Promise<T>,source:Identity,identity:Identity){
@@ -114,29 +127,40 @@ export function isolatedConflictPort(transact:<T>(mode:'readonly'|'readwrite',fn
   return transact('readonly',async t=>{
    const prefix=sourceKey('conflict','conflict:'),page=await t.scan(prefix,limit,after===undefined?undefined:prefix+after),items=[];
    for(const [k] of page){const id=uuid(k.slice(prefix.length),'operation'),e=await evidence(t,id,source,identity),s=await state(t,id,source,identity,e.digest);
-    items.push({id,command:e.command,target:e.target,title:e.current?.title??e.local?.title??e.target,supported:e.supported,status:s.status})}
+    items.push({id,command:e.command,target:e.target,title:e.current?.title??e.local?.title??e.target,supported:e.supported,categories:e.review?.categories??[],reviewable:!!e.review?.categories.length,status:s.status})}
    return {items,next:page.length===limit?uuid(page.at(-1)![0].slice(prefix.length),'operation'):null};
   });
  }
  async function resolve(request:Request,imported?:LocalAudit){
   const r=structuredClone(request);if(!exact(r,['eventId','operationId','expectedView','choice','basis','at'])||!instant(r.at)||!validText(r.basis,2000,true))throw Error('invalid local decision');
-  uuid(r.eventId,'decision');uuid(r.operationId,'operation');counter(r.expectedView,'cursor');validateChoice(r.choice);
+  uuid(r.eventId,'decision');uuid(r.operationId,'operation');counter(r.expectedView,'cursor');if(!exact(r.choice,['kind'])||r.choice.kind!=='retain-baseline')validateChoice(r.choice);
   return transact('readwrite',async raw=>{
    const m=await metadata(raw);if(m.viewVersion!==r.expectedView)throw Error('view-changed');
    const e=await evidence(raw,r.operationId,source,identity),prior=await state(raw,r.operationId,source,identity,e.digest);
    if(prior.status!=='unresolved')throw Error('conflict already handled');
    if(r.eventId===r.operationId||await raw.get(auditKey(r.eventId))!==undefined||await raw.get(sourceKey('identity','identity:'+r.eventId))!==undefined||await raw.get(sourceKey('conflict-audit','conflict-audit:'+r.eventId))!==undefined||await raw.get('source:merge-event:'+r.eventId)!==undefined)throw Error('decision identity already used');
+   if(r.choice.kind==='retain-baseline'){
+    if(e.supported||!e.review?.categories.length)throw Error('complex review unavailable');
+    const resultVersion=nextCounter(m.viewVersion,'cursor');
+    const audit:ComplexReviewAudit={version:2,eventId:r.eventId,operationId:r.operationId,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,at:r.at,basis:r.basis,from:'unresolved',to:'ignored',viewVersion:m.viewVersion,resultVersion,evidenceSha256:e.digest,choice:r.choice,categories:e.review.categories,comparisonSha256:e.review.comparisonSha256};
+    validateComplexReviewAudit(audit);
+    if(imported&&(imported.version!==2||canonical({...imported,workspaceId:identity.workspaceId,actorDeviceId:identity.deviceId})!==canonical(audit)))throw Error('restored complex review mismatch');
+    await put(raw,auditKey(r.eventId),imported??audit);await put(raw,stateKey(r.operationId),{eventId:r.eventId,status:audit.to});
+    const t=await guardDerivedWrite(runtime(raw));await put(t,'meta',{...m,viewVersion:resultVersion});
+    return imported??audit;
+   }
    if(!e.supported||!e.local||!e.remote||!e.current)throw Error('unsupported conflict shape; preserve evidence for manual handling');
    const t=await guardDerivedWrite(runtime(raw)),before=e.current;
    if(canonical(await get(t,'confirmed:'+before.id))!==canonical(before))throw Error('isolated mirrors diverged');
    const {current,commands}=calculateDecision(before,e.local,e.remote,r.choice,r.at,identity);
    if(canonical(current)!==canonical(before)){await updateBusiness(t,'confirmed-business:',before,current);await put(t,'confirmed:'+current.id,current);await writeView(t,current)}
    const resultVersion=nextCounter(m.viewVersion,'cursor'),to=statusFor(r.choice);
-   const audit:LocalAudit={version:1,eventId:r.eventId,operationId:r.operationId,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,at:r.at,basis:r.basis,from:'unresolved',to,viewVersion:m.viewVersion,resultVersion,evidenceSha256:e.digest,choice:r.choice,commands,before,after:current};
+   const audit:TaskAudit={version:1,eventId:r.eventId,operationId:r.operationId,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,at:r.at,basis:r.basis,from:'unresolved',to,viewVersion:m.viewVersion,resultVersion,evidenceSha256:e.digest,choice:r.choice,commands,before,after:current};
    if(imported){
     // Restore replay executes only new local domain calculations against the
     // candidate. Original audit bytes and actor provenance remain immutable.
-    const normalize=(a:LocalAudit)=>({...a,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,before:{...a.before,workspaceId:identity.workspaceId},after:{...a.after,workspaceId:identity.workspaceId}});
+    if(imported.version!==1)throw Error('restored decision version mismatch');
+    const normalize=(a:TaskAudit)=>({...a,actorDeviceId:identity.deviceId,workspaceId:identity.workspaceId,before:{...a.before,workspaceId:identity.workspaceId},after:{...a.after,workspaceId:identity.workspaceId}});
     if(canonical(normalize(imported))!==canonical(audit))throw Error('restored decision replay mismatch');
    }
    await put(raw,auditKey(r.eventId),imported??audit);await put(raw,stateKey(r.operationId),{eventId:r.eventId,status:to});
