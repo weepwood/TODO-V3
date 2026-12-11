@@ -7,7 +7,8 @@ import {join} from 'node:path';
 import {canonical,validateRow} from '../../src/core/v3/contracts.ts';
 import {backupEntityKinds,backupRecordFamilies,backupSections,classifyBackupRecord,backupPreferenceKeys} from '../../src/core/v3/backup-registry.ts';
 import {backupHeader,exportBackup,inspectBackup} from '../../src/services/v3/backup-codec.ts';
-import {exportLocalBackup,backupPreferences} from '../../src/services/v3/backup-export.ts';
+import {exportLocalBackup,backupPreferences,inspectFullBackup} from '../../src/services/v3/backup-export.ts';
+import {createBackupValidationStage} from '../../src/services/v3/backup-validation.ts';
 import {createV3Repository} from '../../src/services/v3/repository.ts';
 import {sqliteFixture} from './sqlite-fixture.mjs';
 import {emptyWorkflow} from '../../src/core/v3/workflow.ts';
@@ -17,7 +18,7 @@ const source={workspaceId:id(1),deviceId:id(2),generation:'1'},w=source.workspac
 const base=(kind,n)=>({kind,id:id(n),workspaceId:w,revision:'3'});
 const list={...base('list',10),name:'List',folderId:id(11)},tag={...base('tag',12),name:'Tag'};
 const task={...base('task',14),listId:list.id,sectionId:id(13),parentId:null,tagIds:[tag.id],dependsOn:[],sortKey:'1000000000000000',start:{kind:'date',date:'2026-12-06'},deadline:null,durationMinutes:90,points:0,occurrence:null,title:'任务 🌲',notes:'Line 1\nLine 2',priority:3,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at};
-const attachment={...base('attachment',24),taskId:task.id,name:'proof.txt',size:5,sha256:'a'.repeat(64),archived:false};
+const attachment={...base('attachment',24),taskId:task.id,name:'proof.txt',size:5,sha256:createHash('sha256').update('proof').digest('hex'),archived:false};
 const rows=[list,{...base('folder',11),name:'Folder'},tag,{...base('section',13),listId:list.id,name:'Section'},task,
  {...base('checklist',15),taskId:task.id,text:'Check',done:true,sortKey:'1000000000000000'},
  {...base('reminder',16),taskId:task.id,when:{kind:'floating',dateTime:'2026-12-06T09:00'},enabled:true},
@@ -75,6 +76,11 @@ test('R7-04 real repository logical export round trip and conflict evidence, all
   assert.equal(footer.sha256,createHash('sha256').update(lines.slice(0,-2).join('\n')+'\n').digest('hex'));
   for(const s of info.sections){const data=lines.filter(l=>l.includes('"type":"record"')).map(l=>[l,JSON.parse(l)]).filter(([,v])=>v.section===s.section).map(([l])=>l+'\n').join('');assert.equal(s.sha256,createHash('sha256').update(data).digest('hex'))}
   console.log('R704_RICH',JSON.stringify({kinds:Object.keys(backupEntityKinds).length,entities:rows.length,logicalRecords:expected.size,extras:extras.length,bytes:file.length,verified:inspected.count}));
+  const fullOut=[];const full=await exportLocalBackup(store,source,lease,external,id(91),at,async b=>fullOut.push(Buffer.from(b)),undefined,{stage:createBackupValidationStage(store,id(92)),readAttachment:async()=>new Blob(['proof'])});
+  const checked=await inspectFullBackup(chunks(Buffer.concat(fullOut)),createBackupValidationStage(store,id(93)));
+  assert.equal(checked.count,full.count);assert.equal(full.count,info.count+1);
+  assert.equal(Object.keys(full.sections.find(s=>s.section==='confirmed').kinds).length,25);
+  console.log('R704_ALL_FULL',JSON.stringify({kinds:25,records:checked.count,bytes:full.bytes}));
   await store.transact(scope,'readwrite',t=>t.put('unknown-domain:1','true'));
   await assert.rejects(exportLocalBackup(store,source,lease,external,id(90),at,async()=>{}),/unregistered/);
  }finally{store.destroy()}

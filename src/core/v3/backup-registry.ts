@@ -32,7 +32,8 @@ export function classifyBackupRecord(key:string){
  throw Error('unregistered backup record family: '+key);
 }
 export const backupSections=['confirmed','visible','metadata','pending','identity','receipt','tail-evidence','batch-evidence','history','conflict','prediction','goals','bundles','workflow','workflow-run','baseline','baseline-count','project-archive','observed','notification-history','delivery','habit-delivery','followup-delivery','preferences','attachment-metadata'] as const;
-export type BackupSection=typeof backupSections[number];
+export const fullBackupSections=[...backupSections,'attachment-binary'] as const;
+export type BackupSection=typeof fullBackupSections[number];
 export type BackupRecord={key:string;kind:string;payload:unknown};
 export type BackupSource={workspaceId:WorkspaceId;deviceId:string;generation:string};
 function object(v:unknown):asserts v is Record<string,unknown>{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid backup object')}
@@ -42,6 +43,10 @@ export function validateBackupRecord(section:BackupSection,r:BackupRecord,source
  if(section==='preferences'){
   if(r.kind!=='preference'||!isBackupPreference(r.key)||typeof v!=='string')throw Error('invalid backup preference');
   return;
+ }
+ if(section==='attachment-binary'){
+  if(r.kind!=='attachment-chunk'||!exact(v,['attachmentId','index','length','base64','sha256'])||typeof v.index!=='number'||!Number.isSafeInteger(v.index)||v.index<0||v.index>=40||typeof v.length!=='number'||!Number.isInteger(v.length)||v.length<1||v.length>262144||typeof v.base64!=='string'||v.base64.length!==4*Math.ceil(v.length/3)||!(/^[A-Za-z0-9+/]*={0,2}$/).test(v.base64)||typeof v.sha256!=='string'||!(/^[0-9a-f]{64}$/).test(v.sha256))throw Error('invalid attachment chunk');
+  uuid(v.attachmentId,'entity');if(r.key!==v.attachmentId+':'+String(v.index).padStart(8,'0'))throw Error('attachment chunk key mismatch');return;
  }
  if(section==='attachment-metadata'){
   validateRow(v,source.workspaceId);if(v.kind!=='attachment'||r.kind!==v.kind||r.key!==v.id)throw Error('invalid attachment metadata');return;

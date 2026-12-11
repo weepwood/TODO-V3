@@ -54,7 +54,17 @@ export async function openV3AttachmentCache(owner:string,workspaceId:WorkspaceId
   if(r.scope!==scope||r.id!==row.id||r.taskId!==row.taskId||r.size!==row.size||r.sha256!==row.sha256||!(r.bytes instanceof ArrayBuffer)||r.bytes.byteLength!==row.size||await sha256Bytes(r.bytes)!==row.sha256)throw Error('attachment integrity mismatch');
   return new Blob([r.bytes],{type:'application/octet-stream'});
  }
- return {put,read,async availability(row:AttachmentRow):Promise<AttachmentAvailability>{return await read(row)?'local-verified':'missing'},
+ async function readForBackup(row:AttachmentRow):Promise<Blob|undefined>{
+  validateRow(row,workspaceId);
+  if(row.kind!=='attachment')throw Error('invalid attachment manifest');
+  const r=await transaction('readonly',s=>request(s.get([scope,row.id]))) as Cached|undefined;
+  if(!r)return undefined;
+  if(r.scope!==scope||r.id!==row.id||r.taskId!==row.taskId||r.size!==row.size||r.sha256!==row.sha256||!(r.bytes instanceof ArrayBuffer)||r.bytes.byteLength!==row.size)throw Error('attachment cache identity mismatch: '+row.id);
+  // IDB's legacy ArrayBuffer value materializes one <=10MiB file; callers
+  // slice and hash in bounded chunks. No whole cache is loaded.
+  return new Blob([r.bytes],{type:'application/octet-stream'});
+ }
+ return {put,read,readForBackup,async availability(row:AttachmentRow):Promise<AttachmentAvailability>{return await read(row)?'local-verified':'missing'},
   async evict(id:EntityId){uuid(id,'entity');await transaction('readwrite',s=>request(s.delete([scope,id])))},
   close(){db.close()}};
 }

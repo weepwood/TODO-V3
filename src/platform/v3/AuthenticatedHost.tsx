@@ -22,6 +22,8 @@ import {GlisseBackdrop} from '../../design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from '../../components/useCompactLayout.js';
 import {Modal} from '../../ui.jsx';
 import {accountUiPreferences,accountAppearancePreferences} from './ui-preferences.ts';
+import {openBackupWriter} from '../../services/v3/backup-capture.ts';
+import type {BackupWriter} from '../../services/v3/backup-capture.ts';
 import {V3TaskWorkspace} from '../../features/tasks/v3/TaskWorkspace.tsx';
 
 // Explicit build opt-in only. No automatic fallback to V2 or conversion of
@@ -33,10 +35,18 @@ function ordered<T>(fn:()=>Promise<T>):Promise<T>{
  const result=transition.then(fn);transition=result.catch(()=>{});return result;
 }
 export default function AuthenticatedHost({owner}:{owner:string}){
- const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage),[owner]);
+ const [writer,setWriter]=useState<BackupWriter|null>(null),[error,setError]=useState(''),[attempt,retry]=useState(0);
+ useEffect(()=>{let active=true,opened:BackupWriter|undefined;setWriter(null);setError('');
+  void openBackupWriter(owner).then(w=>{opened=w;if(active)setWriter(w);else void w.close()},e=>{if(active)setError(String(e))});
+  return()=>{active=false;void opened?.close()};
+ },[owner,attempt]);
+ return writer?<AuthenticatedWorkspace owner={owner} writer={writer}/>:<div className="account-gate" role={error?'alert':'status'}>{error||'正在打开本机数据会话…'}{error&&<button onClick={()=>retry(n=>n+1)}>重试</button>}</div>;
+}
+function AuthenticatedWorkspace({owner,writer}:{owner:string;writer:BackupWriter}){
+ const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage,writer.assertHeld),[owner,writer]);
  const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [settingsOpen,setSettingsOpen]=useState(false),[settingsRequested,setSettingsRequested]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
- const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[owner]);
+ const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage,writer.assertHeld),[owner,writer]);
  // Theme is a V3-only presentation preference, not a V2 domain snapshot.
  const themeKey='todo-v3-theme:'+owner;
  const [theme,setTheme]=useState(()=>{try{const v=window.localStorage.getItem(themeKey);return v==='dark'||v==='system'?v:'light'}catch{return 'light'}});
@@ -45,7 +55,7 @@ export default function AuthenticatedHost({owner}:{owner:string}){
  useEffect(()=>{const media=window.matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);
  useEffect(()=>{document.documentElement.dataset.theme=effectiveTheme},[effectiveTheme]);
  const [themeError,setThemeError]=useState('');
- const changeTheme=(v:string)=>{if(!['system','dark','light'].includes(v))return;try{window.localStorage.setItem(themeKey,v);setTheme(v);setThemeError('')}catch{setThemeError('主题未保存')}};
+ const changeTheme=(v:string)=>{if(!['system','dark','light'].includes(v))return;try{writer.assertHeld();window.localStorage.setItem(themeKey,v);setTheme(v);setThemeError('')}catch{setThemeError('主题未保存')}};
  const [shortcuts,setShortcuts]=useState(()=>{const next:Record<string,string>={...loadShortcuts(uiPreferences),undo:'Mod+Z',redo:'Mod+Shift+Z'};return SHORTCUTS.every(([id])=>!validBinding(id,next[id],next))?next:defaults()});
  const saveShortcuts=(value:ReturnType<typeof defaults>)=>{const next:Record<string,string>={...value,undo:'Mod+Z',redo:'Mod+Shift+Z'};if(!SHORTCUTS.every(([id])=>!validBinding(id,next[id],next)))return false;try{uiPreferences.setItem(SHORTCUT_KEY,JSON.stringify(next));setShortcuts(next);return true}catch{return false}};
  const openSettings=(section='account')=>{setSettingsSection(section);setSettingsRequested(true);setSettingsOpen(true)};

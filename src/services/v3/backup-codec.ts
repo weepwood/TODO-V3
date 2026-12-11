@@ -1,19 +1,22 @@
 import {sha256} from '@noble/hashes/sha2.js';
 import {canonical,exact,instant,uuid,counter} from '../../core/v3/contracts.ts';
-import {backupSections,validateBackupRecord} from '../../core/v3/backup-registry.ts';
+import {backupSections,fullBackupSections,validateBackupRecord} from '../../core/v3/backup-registry.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export const BACKUP_FRAME_LIMIT=32*1024*1024,BACKUP_BYTES_LIMIT=2*1024**3,BACKUP_RECORD_LIMIT=2_000_000;
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
 const line=(v:unknown)=>{const bytes=encoder.encode(canonical(v)+'\n');if(bytes.length>BACKUP_FRAME_LIMIT)throw Error('backup frame exceeds budget');return bytes};
-const versionMap=Object.fromEntries(backupSections.map(s=>[s,1]));
-export type BackupHeader={type:'header';format:'todo-v3-workspace-backup';version:1;profile:'logical-metadata-v1';backupId:string;createdAt:string;source:BackupSource;sections:Record<string,number>};
-export function backupHeader(source:BackupSource,backupId:string,createdAt:string):BackupHeader{
- const h:BackupHeader={type:'header',format:'todo-v3-workspace-backup',version:1,profile:'logical-metadata-v1',backupId,createdAt,source,sections:{...versionMap}};checkHeader(h);return h;
+const profileSections=(profile:BackupHeader['profile'])=>profile==='full-local-v1'?fullBackupSections:backupSections;
+const versionMap=(profile:BackupHeader['profile'])=>Object.fromEntries(profileSections(profile).map(s=>[s,1]));
+export type BackupHeader={type:'header';format:'todo-v3-workspace-backup';version:1;profile:'logical-metadata-v1'|'full-local-v1';backupId:string;createdAt:string;source:BackupSource;sections:Record<string,number>;capture?:{writes:'excluded-by-exclusive-lease';preferences:'account-local'}};
+export function backupHeader(source:BackupSource,backupId:string,createdAt:string,profile:BackupHeader['profile']='logical-metadata-v1'):BackupHeader{
+ const h:BackupHeader={type:'header',format:'todo-v3-workspace-backup',version:1,profile,backupId,createdAt,source,sections:versionMap(profile),...(profile==='full-local-v1'?{capture:{writes:'excluded-by-exclusive-lease',preferences:'account-local'} as const}:{})};checkHeader(h);return h;
 }
 function checkHeader(v:unknown):asserts v is BackupHeader{
- if(!exact(v,['type','format','version','profile','backupId','createdAt','source','sections'])||v.type!=='header'||v.format!=='todo-v3-workspace-backup'||v.version!==1||v.profile!=='logical-metadata-v1'||!instant(v.createdAt)||canonical(v.sections)!==canonical(versionMap)||!exact(v.source,['workspaceId','deviceId','generation']))throw Error('unsupported backup header');
+ const full=!!v&&typeof v==='object'&&(v as {profile?:unknown}).profile==='full-local-v1';
+ if(!exact(v,['type','format','version','profile','backupId','createdAt','source','sections',...(full?['capture']:[])])||v.type!=='header'||v.format!=='todo-v3-workspace-backup'||v.version!==1||(v.profile!=='logical-metadata-v1'&&v.profile!=='full-local-v1')||!instant(v.createdAt)||canonical(v.sections)!==canonical(versionMap(v.profile))||!exact(v.source,['workspaceId','deviceId','generation']))throw Error('unsupported backup header');
+ if(full&&canonical(v.capture)!==canonical({writes:'excluded-by-exclusive-lease',preferences:'account-local'}))throw Error('invalid capture policy');
  uuid(v.backupId,'backup');uuid(v.source.workspaceId,'workspace');uuid(v.source.deviceId,'device');counter(v.source.generation,'revision');
 }
 type SectionSummary={section:BackupSection;count:number;bytes:number;sha256:string;kinds:Record<string,number>};
@@ -26,7 +29,7 @@ export async function exportBackup(header:BackupHeader,records:Records,sink:Sink
  checkHeader(header);const global=sha256.create(),sections:SectionSummary[]=[];let bytes=0,frames=0,count=0;
  async function emit(v:unknown,hashed=true){signal?.throwIfAborted();const b=line(v);bytes+=b.length;if(bytes>BACKUP_BYTES_LIMIT)throw Error('backup exceeds byte budget');if(hashed){global.update(b);frames++}await sink(b);return b}
  await emit(header);
- for(const section of backupSections){
+ for(const section of profileSections(header.profile)){
   await emit({type:'section',section,version:1});const s=summary(section),hash=sha256.create();let last='';
   for await(const r of records(section)){
    validateBackupRecord(section,r,header.source);order(last,r);last=r.key;
@@ -66,12 +69,12 @@ function decode(bytes:Uint8Array):unknown{
  if(canonical(v)+'\n'!==text)throw Error('noncanonical backup frame');
  return v;
 }
-export async function inspectBackup(chunks:AsyncIterable<Uint8Array>,stage:(section:BackupSection,record:BackupRecord)=>Promise<void>,signal?:AbortSignal){
+export async function inspectBackup(chunks:AsyncIterable<Uint8Array>,stage:(section:BackupSection,record:BackupRecord)=>Promise<void>,signal?:AbortSignal,verifyFull?:(header:BackupHeader)=>Promise<void>){
  const iterator=lines(chunks,signal)[Symbol.asyncIterator](),global=sha256.create();let bytes=0,frames=0,count=0;
  async function next(hashed=true){signal?.throwIfAborted();const n=await iterator.next();if(n.done)throw Error('truncated backup');if(hashed){global.update(n.value);bytes+=n.value.length;frames++}return {v:decode(n.value),raw:n.value}}
  try{
   const {v:header}=await next();checkHeader(header);const sections:SectionSummary[]=[];
-  for(const section of backupSections){
+  for(const section of profileSections(header.profile)){
    const {v:start}=await next();if(canonical(start)!==canonical({type:'section',section,version:1}))throw Error('backup section mismatch');
    const s=summary(section),hash=sha256.create();let last='';
    for(;;){
@@ -92,6 +95,7 @@ export async function inspectBackup(chunks:AsyncIterable<Uint8Array>,stage:(sect
   const {v}=await next(false);
   if(canonical(v)!==canonical({...footer,footerSha256:hex(sha256(encoder.encode(canonical(footer))))}))throw Error('backup footer checksum or count mismatch');
   if(!(await iterator.next()).done)throw Error('trailing backup data');
+  if(header.profile==='full-local-v1'){if(!verifyFull)throw Error('full backup requires isolated validation stage');await verifyFull(header)}
   return {header,count,bytes,sections};
  }finally{await iterator.return?.(undefined)}
 }

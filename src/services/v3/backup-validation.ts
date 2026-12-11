@@ -1,0 +1,200 @@
+import {sha256} from '@noble/hashes/sha2.js';
+import {canonical,validateRow,uuid,validateOperation,counter,exact} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow,AttachmentRow,Command} from '../../core/v3/contracts.ts';
+import {directRelationshipError,entityReferences,commandTargets} from '../../core/v3/task-domain.ts';
+import {businessKey} from '../../core/v3/life-domain.ts';
+import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
+import type {RecordStore} from './record-store.ts';
+import {hasReferenceCycle} from './snapshot-validation.ts';
+
+export const ATTACHMENT_CHUNK_BYTES=256*1024;
+const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+function encode64(b:Uint8Array){let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)}
+type Chunk={attachmentId:string;index:number;length:number;base64:string;sha256:string};
+const attachmentIdentity=(r:AttachmentRow)=>canonical([r.id,r.taskId,r.name,r.size,r.sha256]);
+// Explicit command references, not an arbitrary UUID scan (plan segment IDs,
+// device IDs and status keys are not entity references).
+function commandReferences(c:Command):EntityId[]{
+ if(c.type==='transaction.apply')return c.commands.flatMap(commandReferences);
+ const refs=[...commandTargets(c)];
+ for(const k of ['listId','taskId','habitId','fieldId','rewardId','sectionId','folderId','seriesId','templateId','parentId'] as const){
+  const v=(c as unknown as Record<string,unknown>)[k];if(typeof v==='string')refs.push(uuid(v,'entity'));
+ }
+ if(c.type==='task.organize')refs.push(...c.tagIds,...c.dependsOn);
+ if(c.type==='task.create'){if(c.parent)refs.push(c.parent.id);if(c.initial?.sectionId)refs.push(c.initial.sectionId);refs.push(...(c.initial?.tagIds??[]),...(c.initial?.dependsOn??[]))}
+ if(c.type==='smart-list.create'||c.type==='smart-list.edit'){if(c.filter.listId)refs.push(c.filter.listId);if(c.filter.tagId)refs.push(c.filter.tagId)}
+ if(c.type==='template.create'||c.type==='template.edit')refs.push(...(c.content?.tagIds??[]));
+ if(c.type==='template.instantiate'&&c.instance)refs.push(c.instance.listId);
+ if(c.type==='focus.start'){if(c.habitBinding)refs.push(c.habitBinding.habitId);if(c.queuePlan)refs.push(c.queuePlan.sessionId,...c.queuePlan.members.map(m=>m.taskId))}
+ return [...new Set(refs)];
+}
+
+function chunkBytes(v:Chunk){
+ const b=Uint8Array.from(atob(v.base64),c=>c.charCodeAt(0));
+ if(b.length!==v.length||encode64(b)!==v.base64||hex(sha256(b))!==v.sha256)throw Error('attachment chunk checksum mismatch: '+v.attachmentId+':'+v.index);
+ return b;
+}
+export async function* attachmentChunks(row:AttachmentRow,blob:Blob|undefined):AsyncIterable<BackupRecord>{
+ if(!blob)throw Error('missing attachment: '+row.id);
+ if(blob.size!==row.size)throw Error('attachment size mismatch: '+row.id);
+ const hash=sha256.create();let index=0;
+ for(let offset=0;offset<blob.size;offset+=ATTACHMENT_CHUNK_BYTES){
+  const b=new Uint8Array(await blob.slice(offset,offset+ATTACHMENT_CHUNK_BYTES).arrayBuffer());hash.update(b);
+  const payload:Chunk={attachmentId:row.id,index,length:b.length,base64:encode64(b),sha256:hex(sha256(b))};
+  yield {key:row.id+':'+String(index++).padStart(8,'0'),kind:'attachment-chunk',payload};
+ }
+ if(hex(hash.digest())!==row.sha256)throw Error('attachment content checksum mismatch: '+row.id);
+}
+
+// Dedicated disposable namespace; never use an active repository scope.
+// No whole-body maps. Compact graph IDs are explicitly capped; oversized
+// graphs are refused before publication, not silently truncated.
+export function createBackupValidationStage(store:RecordStore,stageId:string){
+ uuid(stageId,'stage');const scope='backup-validation:'+stageId;
+ const get=async<T>(key:string)=>store.transact(scope,'readonly',async t=>{const raw=await t.get(key);return raw===undefined?undefined:JSON.parse(raw) as T});
+ const put=async(key:string,value:unknown)=>store.transact(scope,'readwrite',t=>t.put(key,canonical(value)));
+ async function* scan<T>(prefix:string):AsyncIterable<[string,T]>{
+  let after:string|undefined;
+  for(;;){const page=await store.transact(scope,'readonly',t=>t.scan(prefix,1,after));if(!page.length)return;const [k,raw]=page[0];yield [k,JSON.parse(raw) as T];after=k}
+ }
+ async function stage(section:BackupSection,r:BackupRecord){
+  const key=section+':'+r.key;
+  await store.transact(scope,'readwrite',async t=>{
+   if(await t.get(key)!==undefined)throw Error('duplicate stage record: '+key);
+   await t.put(key,canonical(r.payload));
+   if(section==='prediction')await t.put('evidence-entity:'+(r.payload as EntityRow).id,'true');
+   if((section==='confirmed'||section==='visible'||section==='prediction')&&r.kind==='attachment'){
+    const row=r.payload as AttachmentRow,k='manifest:'+row.id,prior=await t.get(k);
+    if(prior!==undefined&&attachmentIdentity(JSON.parse(prior))!==attachmentIdentity(row))throw Error('attachment identity mismatch: '+row.id);
+    if(prior===undefined||section==='visible')await t.put(k,canonical(row));
+   }
+  });
+ }
+ async function* manifests(){for await(const [,r] of scan<AttachmentRow>('manifest:'))yield r}
+ const entity=(s:'confirmed'|'visible',id:string)=>get<EntityRow>(s+':'+(s==='confirmed'?'confirmed:':'view:')+id);
+ const fail=(section:string,key:string,reason:string)=>{throw Error('backup reference '+section+'/'+key+': '+reason)};
+ async function verify(source:BackupSource){
+  const meta=await get<{pendingCount:number}>('metadata:meta');if(!meta)throw Error('backup metadata missing');
+  for(const section of ['confirmed','visible'] as const){
+   const graph=new Map<EntityId,EntityId[]>(),occurrences=new Map<EntityId,EntityId[]>();let edges=0;
+   for await(const [key,row] of scan<EntityRow>(section+':')){
+    validateRow(row,source.workspaceId);
+    const refs=new Map<EntityId,EntityRow>();
+    for(const id of new Set([...entityReferences(row),...(row.kind==='focus'?(row.queuePlan?.members.map(m=>m.taskId)??[]):[])])){
+     const target=id===row.id?row:await entity(section,id);
+     if(!target)fail(section,key,'missing '+id);else refs.set(id,target);
+    }
+    const issue=directRelationshipError(row,id=>refs.get(id));if(issue)fail(section,key,issue);
+    if(row.kind==='focus'&&row.queuePlan?.members.some(m=>refs.get(m.taskId)?.kind!=='task'))fail(section,key,'invalid focus queue member');
+    if(row.kind==='task'){
+     const links=[...(row.parentId?[row.parentId]:[]),...row.dependsOn];
+     if(links.some(id=>refs.get(id)?.kind!=='task'))fail(section,key,'invalid task link');
+     edges+=links.length;if(graph.size>=250000||edges>1000000)throw Error('backup graph budget exceeded');
+     graph.set(row.id,links);if(row.occurrence?.mode==='completion')occurrences.set(row.id,row.occurrence.previousId?[row.occurrence.previousId]:[]);
+    }
+    const b=businessKey(row);
+    if(b!==null){const index='business:'+section+':'+b,prior=await get<string>(index);if(prior&&prior!==row.id)fail(section,key,'duplicate business identity');await put(index,row.id)}
+   }
+   if(hasReferenceCycle(graph)||hasReferenceCycle(occurrences))fail(section,'graph','relationship cycle');
+  }
+  const live=async(id:string)=>await entity('visible',id)??await entity('confirmed',id);
+  const evidenceEntity=async(id:string)=>!!await live(id)||!!await get('evidence-entity:'+id);
+  const checkCommandRefs=async(section:string,key:string,c:Command)=>{
+   for(const id of commandReferences(c))if(!await evidenceEntity(id))fail(section,key,'command reference unavailable '+id);
+   if(c.type==='task.undoEdit'&&await get('identity:identity:'+c.originalOperationId)===undefined)fail(section,key,'original operation unavailable '+c.originalOperationId);
+  };
+  for await(const [key,raw] of scan<string>('preferences:')){
+   const name=key.slice('preferences:'.length);
+   if(name.startsWith('todo-note-draft-v1:')){const id=name.slice('todo-note-draft-v1:'.length);if((await live(id))?.kind!=='task')fail('preferences',key,'draft task unavailable '+id);continue}
+   if(!['todo-v3-task-defaults-v1','todo-v3-task-pins-v1','todo-v3-focus-queue-v1','todo-v3-list-layout-v1'].includes(name))continue;
+   const v=JSON.parse(raw);
+   if(name==='todo-v3-task-pins-v1'){if(!Array.isArray(v))fail('preferences',key,'invalid pins');for(const id of v)if((await live(uuid(id,'entity')))?.kind!=='task')fail('preferences',key,'pinned task unavailable '+id)}
+   if(name==='todo-v3-focus-queue-v1'){if(!v||!Array.isArray(v.items))fail('preferences',key,'invalid focus queue');for(const item of v.items)if((await live(uuid(item.id,'entity')))?.kind!=='task')fail('preferences',key,'queued task unavailable '+item.id)}
+   if(name==='todo-v3-task-defaults-v1'){if(!v||typeof v!=='object'||Array.isArray(v))fail('preferences',key,'invalid defaults');for(const [id,settings] of Object.entries(v)){if((await live(uuid(id,'entity')))?.kind!=='list')fail('preferences',key,'default list unavailable '+id);const section=(settings as {sectionId?:string}|null)?.sectionId;if(section){const r=await live(uuid(section,'entity'));if(r?.kind!=='section'||r.listId!==id)fail('preferences',key,'default section unavailable '+section)}}}
+   if(name==='todo-v3-list-layout-v1'){if(!v||typeof v!=='object'||Array.isArray(v))fail('preferences',key,'invalid layouts');for(const k of Object.keys(v)){const m=/^(list|tag|smart):(.+)$/.exec(k);if(m){const kind=m[1]==='smart'?'smart-list':m[1];if((await live(uuid(m[2],'entity')))?.kind!==kind)fail('preferences',key,'layout scope unavailable '+m[2])}}}
+  }
+  for await(const [key,goals] of scan<{id:string;listIds:string[];taskIds:string[]}[]>('goals:')){
+   for(const g of goals)for(const [ids,kind] of [[g.listIds,'list'],[g.taskIds,'task']] as const)for(const id of ids){const r=await live(id);if(r?.kind!==kind)fail('goals',key,'missing or retired '+g.id+' -> '+id)}
+  }
+  for await(const [key,bundles] of scan<{nodes:{tagIds:string[]}[]}[]>('bundles:'))for(const b of bundles)for(const n of b.nodes)for(const id of n.tagIds)if((await live(id))?.kind!=='tag')fail('bundles',key,'missing tag '+id);
+  for await(const [key,w] of scan<{rules:{list:string;tag?:string}[]}>('workflow:'))for(const r of w.rules){if(r.list!=='all'&&(await live(r.list))?.kind!=='list')fail('workflow',key,'missing list '+r.list);if(r.tag&&(await live(r.tag))?.kind!=='tag')fail('workflow',key,'missing tag '+r.tag)}
+  const checkScope=(op:unknown)=>{validateOperation(op);if(op.workspaceId!==source.workspaceId||op.deviceId!==source.deviceId||op.generation!==source.generation)throw Error('backup evidence scope mismatch');return op};
+  const checkReceipt=(r:unknown,operationId:string)=>{
+   if(!exact(r,['workspaceId','deviceId','generation','operationId','status','cursor','reason','entityRevision'])||r.workspaceId!==source.workspaceId||r.deviceId!==source.deviceId||r.generation!==source.generation||r.operationId!==operationId||!['accepted','rejected','conflict'].includes(String(r.status)))throw Error('backup receipt scope mismatch: '+operationId);
+   counter(r.cursor,'cursor');if(r.status==='accepted'){counter(r.entityRevision,'revision');if(r.reason!==null)throw Error('invalid receipt reason')}else if(typeof r.reason!=='string'||!r.reason||r.entityRevision!==null)throw Error('invalid rejection evidence');
+  };
+  for await(const [key,r] of scan<unknown>('identity:')){
+   const opId=uuid(key.slice('identity:identity:'.length),'operation');
+   if(r!==true){if(!exact(r,['operation','sequence','source'])||r.source!=='capture'||checkScope(r.operation).operationId!==opId)fail('identity',key,'invalid operation identity');else counter(r.sequence,'cursor')}
+  }
+  for await(const [key,r] of scan<unknown>('receipt:')){
+   const id=uuid(key.slice('receipt:finished:'.length),'operation');checkReceipt(r,id);
+   if(await get('identity:identity:'+id)===undefined)fail('receipt',key,'missing operation identity '+id);
+  }
+  for await(const [key,h] of scan<{operation:unknown;receipt:unknown;outcome:string;reason:unknown}>('history:')){
+   const op=checkScope(h.operation);if(await get('identity:identity:'+op.operationId)===undefined)fail('history',key,'missing identity '+op.operationId);
+   if(h.receipt!==null){checkReceipt(h.receipt,op.operationId);if(canonical(await get('receipt:finished:'+op.operationId)??null)!==canonical(h.receipt))fail('history',key,'receipt missing or mismatched')}
+   if(h.outcome!=='confirmed'&&h.outcome!=='conflict')fail('history',key,'invalid outcome');
+   await checkCommandRefs('history',key,op.command);
+  }
+  for await(const [key,r] of scan<{operation:unknown;undo:{operation:unknown}|null}>('workflow-run:')){
+   for(const v of [r.operation,...(r.undo?[r.undo.operation]:[])]){const op=checkScope(v);if(await get('identity:identity:'+op.operationId)===undefined)fail('workflow-run',key,'missing identity '+op.operationId);await checkCommandRefs('workflow-run',key,op.command)}
+  }
+  let pending=0;
+  for(const s of ['pending','conflict'] as const)for await(const [key,p] of scan<{operation:unknown;receipt:unknown;blocked:unknown;predicted:{id:EntityId;kind:string;revision:string}[]}> (s+':')){
+   validateOperation(p.operation);const op=p.operation,opId=op.operationId;
+   if(s==='pending'){pending++;await put('active-operation:'+opId,op);for(const id of commandTargets(op.command))await put('pending-target:'+id,true)}
+   if(p.receipt!==null)checkReceipt(p.receipt,opId);
+   if(await get('identity:identity:'+opId)===undefined)fail(s,key,'missing operation identity '+opId);
+   if(op.predecessor&&await get('identity:identity:'+op.predecessor.operationId)===undefined)fail(s,key,'missing predecessor '+op.predecessor.operationId);
+   await checkCommandRefs(s,key,op.command);
+   const targets=new Set(commandTargets(op.command)),seen=new Set<string>();
+   for(const r of p.predicted){
+    if(seen.has(r.id)||!targets.has(r.id))fail(s,key,'invalid prediction '+r.id);seen.add(r.id);
+    const pred=await get<EntityRow>('prediction:prediction:'+opId+':'+r.id);
+    if(!pred||pred.kind!==r.kind||pred.revision!==r.revision)fail(s,key,'missing or mismatched prediction '+r.id);
+    if(pred)for(const id of entityReferences(pred))if(!await evidenceEntity(id))fail(s,key,'historical prediction reference unavailable '+id);
+    await put('prediction-used:'+opId+':'+r.id,true);
+   }
+  }
+  if(meta.pendingCount!==pending)throw Error('backup pending count mismatch');
+  for await(const [key,r] of scan<{operationId:string;entityRevision:string}>('tail-evidence:')){
+   const op=await get<ReturnType<typeof checkScope>>('active-operation:'+r.operationId);
+   if(!op||op.command.id!==key.slice('tail-evidence:tail:'.length))fail('tail-evidence',key,'missing active operation');counter(r.entityRevision,'revision');
+  }
+  for await(const [key,id] of scan<string>('batch-evidence:')){
+   const op=await get<ReturnType<typeof checkScope>>('active-operation:'+id);
+   if(!op||!commandTargets(op.command).includes(key.slice('batch-evidence:batch-lock:'.length) as EntityId))fail('batch-evidence',key,'missing active operation');
+  }
+  for await(const [key,r] of scan<EntityRow>('confirmed:'))if(!await entity('visible',r.id))fail('confirmed',key,'visible entity missing');
+  for await(const [key,r] of scan<EntityRow>('visible:')){
+   const confirmed=await entity('confirmed',r.id);
+   if(canonical(confirmed??null)!==canonical(r)&&!await get('pending-target:'+r.id))fail('visible',key,'unexplained difference from confirmed image');
+  }
+  for await(const [key] of scan<EntityRow>('prediction:'))if(!await get('prediction-used:'+key.slice('prediction:prediction:'.length)))fail('prediction',key,'orphan prediction');
+  // Historical snapshots deliberately preserve source IDs; missing historical
+  // links are not silently rewritten. Strict full profile refuses missing ones.
+  for await(const [key,b] of scan<{tasks:{id:string}[]}>('baseline:'))for(const r of b.tasks)if(!await live(r.id))fail('baseline',key,'historical task unavailable '+r.id);
+  for await(const [key,a] of scan<{listId:string;tasks:{id:string;listId:string;parentId:string|null;sectionId:string|null;dependsOn:string[]}[]}>('project-archive:')){
+   if(!await live(a.listId))fail('project-archive',key,'historical list unavailable '+a.listId);
+   for(const r of a.tasks)for(const id of [r.id,r.listId,r.parentId,r.sectionId,...r.dependsOn])if(id&&!await live(id))fail('project-archive',key,'historical reference unavailable '+id);
+  }
+  // Manifest derived from all three images must match declared metadata and
+  // complete ordered binary chunks, including archived attachment records.
+  for await(const row of manifests()){
+   const actual=await get<AttachmentRow>('attachment-metadata:'+row.id);
+   if(!actual||canonical(actual)!==canonical(row))throw Error('missing or mismatched attachment manifest: '+row.id);
+   const hash=sha256.create();let size=0,index=0;
+   for await(const [,v] of scan<Chunk>('attachment-binary:'+row.id+':')){
+    if(v.index!==index++||v.attachmentId!==row.id||v.length!==Math.min(ATTACHMENT_CHUNK_BYTES,row.size-size))throw Error('attachment chunk order/size mismatch: '+row.id);
+    const bytes=chunkBytes(v);hash.update(bytes);size+=bytes.length;
+   }
+   if(size!==row.size||hex(hash.digest())!==row.sha256)throw Error('missing or corrupt attachment content: '+row.id);
+  }
+  for await(const [,r] of scan<AttachmentRow>('attachment-metadata:'))if(!await get('manifest:'+r.id))throw Error('orphan attachment manifest: '+r.id);
+  for await(const [,r] of scan<Chunk>('attachment-binary:'))if(!await get('manifest:'+r.attachmentId))throw Error('orphan attachment chunk: '+r.attachmentId);
+ }
+ async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',1);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
+ return {stage,manifests,verify,clear};
+}
+export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;

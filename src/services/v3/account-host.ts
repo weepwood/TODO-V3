@@ -6,6 +6,7 @@ import {createV3Repository} from './repository.ts';
 import {openV3IndexedDB} from './indexeddb.ts';
 import {openV3WebSession} from './web-session.ts';
 import type {V3Session} from './web-session.ts';
+import {openBackupWriter} from './backup-capture.ts';
 import {boundAttachmentService} from './attachment-service.ts';
 import type {AttachmentPort} from './attachment-service.ts';
 export type StoragePort={replaceItem?(key:string,expected:string,next:string):void|Promise<void>;getItem(key:string):string|null|Promise<string|null>;setItem(key:string,value:string):void|Promise<void>};
@@ -24,7 +25,15 @@ export function accountToken(owner:string,credentials:()=>Promise<Credentials|nu
 }
 // Identity binding is installation metadata, not a source of authorization.
 // Never overwrite a cached device/scope after rejection or invalid data.
-export async function openAccountHost(options:{owner:string;base:URL;storage:StoragePort;credentials:()=>Promise<Credentials|null>;locks:LockManager|undefined;openSession?:OpenSession;fetcher?:typeof fetch;publishableKey?:string;active?:()=>boolean}):Promise<AccountHost>{
+type AccountHostOptions={owner:string;base:URL;storage:StoragePort;credentials:()=>Promise<Credentials|null>;locks:LockManager|undefined;openSession?:OpenSession;fetcher?:typeof fetch;publishableKey?:string;active?:()=>boolean};
+export async function openAccountHost(options:AccountHostOptions):Promise<AccountHost>{
+ const writer=await openBackupWriter(options.owner,options.locks);
+ try{
+  const host=await openAccountHostInner(options);let closing:Promise<void>|undefined;
+  return {...host,close:()=>closing??=(async()=>{try{await host.close()}finally{await writer.close()}})()};
+ }catch(e){await writer.close();throw e}
+}
+async function openAccountHostInner(options:AccountHostOptions):Promise<AccountHost>{
  const {owner,base,storage,locks,credentials}=options;uuid(owner,'account');
  if(!locks)throw Error('V3 account lock unavailable');
  const endpoint=base.href.replace(/\/$/,'');

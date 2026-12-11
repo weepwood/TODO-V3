@@ -1,7 +1,10 @@
 import {canonical,uuid} from '../../core/v3/contracts.ts';
 import {backupRecordFamilies,backupPreferenceKeys,backupSections,classifyBackupRecord,validateBackupRecord} from '../../core/v3/backup-registry.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
-import {backupHeader,exportBackup} from './backup-codec.ts';
+import {attachmentChunks} from './backup-validation.ts';
+import type {BackupValidationStage} from './backup-validation.ts';
+import type {AttachmentRow} from '../../core/v3/contracts.ts';
+import {backupHeader,exportBackup,inspectBackup} from './backup-codec.ts';
 import {activeImage,imageTransaction} from './image-generation.ts';
 import type {RecordStore} from './record-store.ts';
 
@@ -15,8 +18,8 @@ export type BackupExternalSource={
  preferences:()=>AsyncIterable<BackupRecord>;
  attachmentMetadata:()=>AsyncIterable<BackupRecord>;
 };
-export async function exportLocalBackup(store:RecordStore,source:BackupSource,lease:BackupCaptureLease,external:BackupExternalSource,backupId:string,createdAt:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal){
- const header=backupHeader(source,backupId,createdAt),scope=canonical([source.workspaceId,source.deviceId,source.generation]);
+export async function exportLocalBackup(store:RecordStore,source:BackupSource,lease:BackupCaptureLease,external:BackupExternalSource,backupId:string,createdAt:string,sink:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal,full?:{stage:BackupValidationStage;readAttachment:(row:AttachmentRow)=>Promise<Blob|undefined>}){
+ const header=backupHeader(source,backupId,createdAt,full?'full-local-v1':'logical-metadata-v1'),scope=canonical([source.workspaceId,source.deviceId,source.generation]);
  return lease.run(async assertHeld=>{
   await assertHeld();
   const initial=await store.transact(scope,'readonly',async t=>({image:await activeImage(t),meta:await t.get('meta')}));
@@ -46,7 +49,8 @@ export async function exportLocalBackup(store:RecordStore,source:BackupSource,le
   }
   async function* records(section:BackupSection):AsyncIterable<BackupRecord>{
    if(section==='preferences'){yield* external.preferences();return}
-   if(section==='attachment-metadata'){yield* external.attachmentMetadata();return}
+   if(section==='attachment-metadata'){if(full){for await(const row of full.stage.manifests())yield {key:row.id,kind:'attachment',payload:row}}else yield* external.attachmentMetadata();return}
+   if(section==='attachment-binary'){if(!full)throw Error('full backup required');for await(const row of full.stage.manifests()){await assertHeld();yield* attachmentChunks(row,await full.readAttachment(row))}return}
    const family=Object.entries(backupRecordFamilies).find(([,s])=>s===section)?.[0];
    if(!family)throw Error('unregistered section');
    let cursor:string|undefined;
@@ -59,7 +63,8 @@ export async function exportLocalBackup(store:RecordStore,source:BackupSource,le
     yield {key,kind,payload};cursor=key;
    }
   }
-  return exportBackup(header,records,sink,async()=>{await checked(async()=>undefined);await assertHeld()},signal);
+  async function* staged(section:BackupSection){for await(const r of records(section)){if(full){validateBackupRecord(section,r,source);await full.stage.stage(section,r)}yield r}}
+  return exportBackup(header,staged,sink,async()=>{if(full)await full.stage.verify(source);await checked(async()=>undefined);await assertHeld()},signal);
  });
 }
 // Use only with an already isolated, frozen preference adapter. Values are
@@ -70,3 +75,8 @@ export async function* backupPreferences(read:(key:string)=>string|null,draftKey
  }
 }
 export const localBackupSections=backupSections;
+
+export async function inspectFullBackup(chunks:AsyncIterable<Uint8Array>,stage:BackupValidationStage,signal?:AbortSignal){
+ const result=await inspectBackup(chunks,stage.stage,signal,h=>stage.verify(h.source));
+ if(result.header.profile!=='full-local-v1')throw Error('not a full backup');return result;
+}
