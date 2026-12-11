@@ -28,6 +28,7 @@ test('R7-05 real IndexedDB merge, page interruption, duplicate and conflict ackn
      if(mode==='conflict')assert.equal(output.report.status,'unresolved');
      if(mode==='ignore')assert.equal(output.ignored,true);
     }
+    if(mode==='close-tab'){const blocked=await inspector.evaluate(s=>window.fixture.heal(s),slot);assert.equal(blocked.status,'blocked');assert.match(blocked.reason,/worker still holds/);}
     await p.close();
     const visible=await inspector.evaluate(s=>window.fixture.status(s),slot);
     assert.deepEqual(visible.source,initial.source);assert.deepEqual(visible.original,initial.original);assert.deepEqual(visible.indexes,Array(12).fill(true));assert.equal(visible.queue,0);assert.equal(visible.nextPush,null);
@@ -39,9 +40,10 @@ test('R7-05 real IndexedDB merge, page interruption, duplicate and conflict ackn
      if(mode==='conflict'){assert.equal(visible.reports.filter(r=>r.status==='unresolved').length,1);assert.notEqual(visible.active,active);active=visible.active}
      if(mode==='ignore'){assert.equal(visible.reports.filter(r=>r.status==='ignored').length,1);assert.equal(visible.audits.length,1);assert.notEqual(visible.active,active)}
     }
-    await inspector.evaluate(s=>window.fixture.recover(s),slot);await inspector.reload();await inspector.waitForFunction(()=>window.fixture);
+    await inspector.reload();await inspector.waitForFunction(()=>window.fixture);
+    const healed=await inspector.evaluate(s=>window.fixture.heal(s),slot);assert.deepEqual(healed,visible.pending?{status:'recovered',outcome:mode==='after-switch'?'committed':'aborted',reason:null}:{status:'clean',reason:null});
     const settled=await inspector.evaluate(s=>window.fixture.status(s),slot);assert.equal(settled.active,visible.active);assert.equal(settled.pending,null);assert.deepEqual(settled.original,visible.original);assert.deepEqual(settled.imported,visible.imported);assert.deepEqual(settled.reports,visible.reports);assert.deepEqual(settled.audits,visible.audits);
-    console.log('R705_MERGE_BROWSER',engine.name(),mode,JSON.stringify({original:7,imported:visible.imported.length,indexes:12,sourceUnchanged:true,reopen:true,replay:0}));
+    console.log('R705_MERGE_BROWSER',engine.name(),mode,JSON.stringify({original:7,imported:visible.imported.length,indexes:12,sourceUnchanged:true,reopen:true,autoHeal:!!visible.pending,liveLockBlocked:mode==='close-tab',replay:0}));
    }
    await context.close();
   }finally{await browser.close()}

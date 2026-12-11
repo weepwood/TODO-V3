@@ -219,7 +219,7 @@ test('R7-06 explicit protection deletion, retention cap, rollback exclusion and 
 test('R7-06 deletion journal resumes at every durable boundary, concurrent recovery idempotent',async()=>{
  for(const mode of ['journal','marker','catalog','batch','tombstone','final']){
   const store=sqliteFixture();try{
-   const {key,recovery,incoming,original}=await prepare(store),manager=createIsolatedOverwrite(store),slot=await manager.create(key),initial=await manager.open(slot);
+   const {key,recovery,incoming,original}=await prepare(store),manager=createIsolatedOverwrite(store,lease),slot=await manager.create(key),initial=await manager.open(slot);
    const current=await manager.overwrite(slot,initial.slot.version,chunks(incoming.file),at),p=current.slot.protections[0];
    const active=await store.transact(generation(current.slot.active),'readonly',t=>t.scan(''));
    let armed=true;
@@ -235,11 +235,11 @@ test('R7-06 deletion journal resumes at every durable boundary, concurrent recov
     },async remove(k){await t.remove(k);if(mode==='batch'&&s===generation(p.generation))hit=true}}));
     if(hit&&armed){armed=false;throw Error('injected crash '+mode)}return value;
    }};
-   await assert.rejects(createIsolatedOverwrite(wrapped).deleteProtection(slot,current.slot.version,p.generation,p.sha256),/injected crash/);assert.equal(armed,false);
+   await assert.rejects(createIsolatedOverwrite(wrapped,lease).deleteProtection(slot,current.slot.version,p.generation,p.sha256),/injected crash/);assert.equal(armed,false);
    store.close();store.reopen();
-   const restarted=createIsolatedOverwrite(store),visible=await restarted.open(slot);assert.equal(visible.slot.active,current.slot.active);
+   const restarted=createIsolatedOverwrite(store,lease),visible=await restarted.open(slot);assert.equal(visible.slot.active,current.slot.active);
    if(mode!=='final'){assert.ok(visible.slot.pending);await assert.rejects(restarted.rollback(slot,visible.slot.version,p.generation,at),/recover interrupted/)}
-   await Promise.all([restarted.recoverInterrupted(slot),restarted.recoverInterrupted(slot)]);
+   const healed=await restarted.openManaged(slot);assert.equal(healed.recovery.status,mode==='final'?'clean':'recovered');if(mode!=='final')assert.equal(healed.recovery.outcome,'deleted');
    const settled=await restarted.open(slot);assert.equal(settled.slot.pending,null);assert.equal(settled.slot.protections.length,0);assert.equal(settled.slot.active,current.slot.active);
    assert.equal(BigInt(settled.slot.version),BigInt(current.slot.version)+1n);
    assert.equal(await recovery.open(p.generation),null);
@@ -248,6 +248,64 @@ test('R7-06 deletion journal resumes at every durable boundary, concurrent recov
    assert.deepEqual(await store.transact(scope,'readonly',t=>t.scan('')),original);
    assert.equal((await restarted.history(slot)).attempts.filter(a=>a.kind==='delete-protection'&&a.phase==='done').length,1);
    console.log('R706_DELETE_CRASH',mode,JSON.stringify({reopen:true,concurrentRecovery:true,tombstone:1,activeUnchanged:true,sourceUnchanged:true}));
+  }finally{store.destroy()}
+ }
+});
+
+const lease={async tryRun(_id,work){return {acquired:true,value:await work()}}};
+test('R706 auto heal overwrite and rollback checkpoint matrix',async()=>{
+ for(const [kind,modes] of [['overwrite',['protection-write','protection-verified','candidate-verified','before-switch','switch-transaction','after-switch']],['rollback',['before-switch','rollback-transaction','rollback-after']]]){
+  for(const mode of modes){
+   const store=sqliteFixture();try{
+    const p=await prepare(store),m=createIsolatedOverwrite(store,lease),slot=await m.create(p.key);
+    let initial=await m.open(slot);
+    if(kind==='rollback')initial=await m.overwrite(slot,initial.slot.version,chunks(p.incoming.file),at);
+    const old=await model(initial.workspace,p.ids),opts={checkpoint(k){if(k===mode)throw Error('injected '+mode)}};
+    await assert.rejects(kind==='overwrite'?m.overwrite(slot,initial.slot.version,chunks(p.incoming.file),at,opts):m.rollback(slot,initial.slot.version,initial.slot.protections[0].generation,at,opts),/injected/);
+    store.close();store.reopen();
+    const restarted=createIsolatedOverwrite(store,lease),visible=await restarted.open(slot),job=visible.slot.pending;
+    assert.ok(job);const committed=mode==='after-switch'||mode==='rollback-after';
+    const result=await restarted.openManaged(slot);
+    assert.deepEqual(result.recovery,{status:'recovered',outcome:committed?'committed':'aborted',reason:null});
+    assert.equal(result.slot.pending,null);assert.equal(result.slot.active,visible.slot.active);
+    assert.equal(result.slot.active===initial.slot.active,!committed);
+    if(!committed)assert.deepEqual(await model(result.workspace,p.ids),old);
+    else if(kind==='rollback')assert.deepEqual(await model(result.workspace,p.ids),p.expected);
+    else assert.equal(result.workspace.root.sha256,p.incoming.result.sha256);
+    assert.deepEqual(await result.workspace.indexMaintenanceStatus(),Array(12).fill(true));assert.equal(await result.workspace.nextPush(),null);
+    assert.deepEqual(await store.transact(scope,'readonly',t=>t.scan('')),p.original);
+    assert.deepEqual(await store.transact('backup-overwrite-spool:'+job,'readonly',t=>t.scan('')),[]);
+    assert.equal((await restarted.openManaged(slot)).recovery.status,'clean');
+    await decide(result.workspace,p.ids[1],130);
+    console.log('R706_AUTO',kind,mode,JSON.stringify({outcome:result.recovery.outcome,sourceUnchanged:true,indexes:12,replay:0,writeResumed:true}));
+   }finally{store.destroy()}
+  }
+ }
+});
+test('R706 ambiguous journals fail closed without mutating durable evidence',async()=>{
+ for(const mode of ['missing-log','wrong-root','wrong-version','foreign-token','legacy','foreign-candidate','wrong-owner','missing-lock']){
+  const store=sqliteFixture();try{
+   const p=await prepare(store),m=createIsolatedOverwrite(store,lease),slot=await m.create(p.key),first=await m.open(slot);
+   await assert.rejects(m.overwrite(slot,first.slot.version,chunks(p.incoming.file),at,{checkpoint(k){if(k==='candidate-verified')throw Error('injected')}}),/injected/);
+   const before=await m.open(slot),job=before.slot.pending,cat='backup-overwrite-catalog:v1';
+   let foreign;
+   await store.transact(cat,'readwrite',async t=>{
+    const a=JSON.parse(await t.get('attempt:'+job)),s=JSON.parse(await t.get('slot:'+slot));
+    if(mode==='missing-log')await t.remove('attempt:'+job);
+    if(mode==='wrong-root'){a.old=a.candidate;await t.put('attempt:'+job,canonical(a))}
+    if(mode==='wrong-version'){s.version='999';await t.put('slot:'+slot,canonical(s))}
+    if(mode==='legacy'){delete a.leaseProtocol;await t.put('attempt:'+job,canonical(a))}
+    if(mode==='wrong-owner')await t.put('owner:'+s.active,canonical(crypto.randomUUID()));
+    if(mode==='foreign-candidate'){a.candidate=crypto.randomUUID();await t.put('attempt:'+job,canonical(a));foreign=a.candidate}
+   });
+   if(foreign)await store.transact(generation(foreign),'readwrite',t=>t.put('runtime:meta','{}'));
+   if(mode==='foreign-token')await store.transact(generation(p.key),'readwrite',t=>t.put('restore:freeze',canonical(crypto.randomUUID())));
+   const image=async()=>[await store.transact(cat,'readonly',t=>t.scan('')),await store.transact(generation(p.key),'readonly',t=>t.scan(''))],snapshot=await image();
+   const restarted=createIsolatedOverwrite(store,mode==='missing-lock'?undefined:lease),result=await restarted.openManaged(slot);
+   assert.equal(result.recovery.status,'blocked',mode);assert.ok(result.recovery.reason);assert.equal(result.workspace,null);
+   await assert.rejects(decide(before.workspace,p.ids[1],131),/fence|journal|owner|recover|generation|candidate/);
+   assert.deepEqual(await image(),snapshot);
+   console.log('R706_BLOCK',mode,result.recovery.reason);
   }finally{store.destroy()}
  }
 });

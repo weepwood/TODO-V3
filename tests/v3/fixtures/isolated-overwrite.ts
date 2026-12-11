@@ -59,4 +59,4 @@ async function protectionState(slot:string,generation?:string){
   return {listing,remaining:generation?await store.transact('backup-restore-generation:'+generation,'readonly',t=>t.scan('')):null};
  });
 }
-(window as unknown as {fixture:unknown}).fixture={seed,run,status,deleteSnapshot,protectionState,recover:(slot:string)=>withStore(s=>createIsolatedOverwrite(s).recoverInterrupted(slot))};
+(window as unknown as {fixture:unknown}).fixture={seed,run,status,deleteSnapshot,protectionState,heal:(slot:string)=>withStore(async s=>(await createIsolatedOverwrite(s).openManaged(slot)).recovery)};

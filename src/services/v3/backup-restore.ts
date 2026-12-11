@@ -25,7 +25,7 @@ const physical=(id:string)=>'backup-restore-generation:'+uuid(id,'restore');
 const entryKey=(id:string)=>'entry:'+uuid(id,'restore');
 type Identity={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
 type Root={format:1;id:string;identity:Identity;profile:'isolated-readonly';source:BackupHeader;sha256:string;records:number;visible:number;frozenAt:string;restoredVersion?:string};
-type Entry={id:string;identity:Identity;state:'reserved'|'building'|'cleaning'|'aborted'}|{id:string;identity:Identity;state:'published';root:Root};
+type Entry=({id:string;identity:Identity;state:'reserved'|'building'|'cleaning'|'aborted'}|{id:string;identity:Identity;state:'published';root:Root})&{job?:string};
 export type RestoreCheckpoint='batch'|'verified'|'projected'|'indexes-ready'|'sealed'|'before-root'|'root-transaction'|'after-root';
 type Options={signal?:AbortSignal;checkpoint?:(phase:RestoreCheckpoint)=>void};
 type Pair={section:BackupSection;record:BackupRecord};
@@ -38,6 +38,7 @@ function readEntry(raw:string|undefined,id:string):Entry|undefined{
  if(raw===undefined)return undefined;
  const e=JSON.parse(raw) as Entry;
  if(e.id!==id||!['reserved','building','cleaning','aborted','published'].includes(e.state))throw Error('invalid restore journal');
+ if(e.job!==undefined)uuid(e.job,'attempt');
  uuid(e.identity.workspaceId,'workspace');uuid(e.identity.deviceId,'device');counter(e.identity.generation,'revision');
  if(e.state==='published'&&(e.root.id!==id||e.root.format!==1||e.root.profile!=='isolated-readonly'||canonical(e.root.identity)!==canonical(e.identity)||!['full-local-v1','full-local-v2','isolated-local-v1','merged-local-v1'].includes(e.root.source.profile)||!/^[0-9a-f]{64}$/.test(e.root.sha256)))throw Error('invalid restore root');
  return e;
@@ -67,19 +68,19 @@ function steps(repo:ReturnType<typeof createV3Repository>){return [repo.maintain
 
 export function createIsolatedRecovery(store:RecordStore){
  const journal=(id:string)=>store.transact(catalog,'readonly',async t=>readEntry(await t.get(entryKey(id)),id));
- async function reserveWith(identity:Identity){
-  const id=crypto.randomUUID();
-  const e:Entry={id,identity,state:'reserved'};
+ async function reserveWith(identity:Identity,id:string=crypto.randomUUID(),job?:string){
+  uuid(id,'restore');
+  const e:Entry={id,identity,state:'reserved',...(job?{job}:{})};
   await store.transact(catalog,'readwrite',async t=>{if(await t.get(entryKey(id))!==undefined)throw Error('restore identity collision');await put(t,entryKey(id),e)});
   return id;
  }
- const reserve=()=>reserveWith({workspaceId:uuid(crypto.randomUUID(),'workspace'),deviceId:uuid(crypto.randomUUID(),'device'),generation:'1'});
- async function reserveMerge(id:string,token:string){
+ const reserve=(id?:string,job?:string)=>reserveWith({workspaceId:uuid(crypto.randomUUID(),'workspace'),deviceId:uuid(crypto.randomUUID(),'device'),generation:'1'},id,job);
+ async function reserveMerge(id:string,token:string,target?:string){
   const e=await journal(id);if(e?.state!=='published')throw Error('merge base unavailable');
   await store.transact(physical(id),'readonly',async t=>{
    if(canonical(await readMarker(t))!==canonical({state:'sealed',root:e.root})||await get<string>(t,'restore:freeze')!==token)throw Error('merge base fence changed');
   });
-  return reserveWith({workspaceId:e.identity.workspaceId,deviceId:uuid(crypto.randomUUID(),'device'),generation:nextCounter(counter(e.identity.generation,'revision'),'revision')});
+  return reserveWith({workspaceId:e.identity.workspaceId,deviceId:uuid(crypto.randomUUID(),'device'),generation:nextCounter(counter(e.identity.generation,'revision'),'revision')},target,token);
  }
  async function journalPage(after?:string,limit=100){
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid restore catalog limit');
@@ -192,7 +193,7 @@ export function createIsolatedRecovery(store:RecordStore){
   await store.transact(catalog,'readwrite',async t=>{
    const prior=readEntry(await t.get(entryKey(id)),id);
    if(prior?.state!=='building'||canonical(prior.identity)!==canonical(identity))throw Error('restore publication fence changed');
-   await put(t,entryKey(id),{id,identity,state:'published',root} satisfies Entry);
+   await put(t,entryKey(id),{id,identity,state:'published',root,...(prior.job?{job:prior.job}:{})} satisfies Entry);
    check('root-transaction');
   });
   check('after-root');return root;
@@ -318,7 +319,7 @@ export function createIsolatedRecovery(store:RecordStore){
  async function cleanup(id:string){
   const acquired=await store.transact(catalog,'readwrite',async t=>{
    const e=readEntry(await t.get(entryKey(id)),id);if(!e||e.state==='published')throw Error('cannot clean published or unknown restore');
-   if(e.state==='aborted')return false;await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning'} satisfies Entry);return true;
+   if(e.state==='aborted')return false;await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning',...(e.job?{job:e.job}:{})} satisfies Entry);return true;
   });
   if(!acquired)return;
   await store.transact(physical(id),'readwrite',async t=>{if(canonical(await readMarker(t))!==canonical({state:'aborted',id}))await put(t,marker,{state:'cleaning',id})});
@@ -330,10 +331,19 @@ export function createIsolatedRecovery(store:RecordStore){
   }
   // Retain a one-record generation tombstone to fence late initializers.
   await store.transact(physical(id),'readwrite',t=>put(t,marker,{state:'aborted',id}));
-  await store.transact(catalog,'readwrite',async t=>{const e=readEntry(await t.get(entryKey(id)),id);if(e?.state==='cleaning')await put(t,entryKey(id),{id,identity:e.identity,state:'aborted'} satisfies Entry)});
+  await store.transact(catalog,'readwrite',async t=>{const e=readEntry(await t.get(entryKey(id)),id);if(e?.state==='cleaning')await put(t,entryKey(id),{id,identity:e.identity,state:'aborted',...(e.job?{job:e.job}:{})} satisfies Entry)});
  }
  // Called only for a protection explicitly selected in the slot journal.
  // Invalidate every existing handle before removing any physical records.
+ // Read-only evidence for managed slot recovery. A catalog/physical
+ // mismatch is not proof of death or permission to release a pin.
+ async function fenceEvidence(id:string){
+  const entry=await journal(id);
+  const physicalState=await store.transact(physical(id),'readonly',async t=>({
+   marker:await readMarker(t),token:await get<string>(t,'restore:freeze'),hasRecords:(await t.scan('',1)).length>0
+  }));
+  return {entry,...physicalState};
+ }
  async function discardProtection(id:string,token:string){
   uuid(token,'pin');
   const e=await journal(id);if(!e)throw Error('unknown protection');
@@ -346,7 +356,7 @@ export function createIsolatedRecovery(store:RecordStore){
    });
    await store.transact(catalog,'readwrite',async t=>{
     const prior=readEntry(await t.get(entryKey(id)),id);
-    if(prior?.state==='published'&&canonical(prior.root)===canonical(e.root))await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning'} satisfies Entry);
+    if(prior?.state==='published'&&canonical(prior.root)===canonical(e.root))await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning',...(e.job?{job:e.job}:{})} satisfies Entry);
     else if(prior?.state!=='cleaning'&&prior?.state!=='aborted')throw Error('protection journal changed');
    });
   }else if(e.state!=='cleaning'&&e.state!=='aborted')throw Error('protection deletion journal invalid');
@@ -354,5 +364,5 @@ export function createIsolatedRecovery(store:RecordStore){
   const remaining=await store.transact(physical(id),'readonly',t=>t.scan('',2));
   if(remaining.length!==1||remaining[0][0]!==marker||canonical(JSON.parse(remaining[0][1]))!==canonical({state:'aborted',id}))throw Error('protection deletion readback mismatch');
  }
- return {reserve,reserveMerge,restore,list,listPending,open,cleanup,assertUnprotected,pin,release,exportIsolated,discardProtection};
+ return {reserve,reserveMerge,restore,list,listPending,open,cleanup,assertUnprotected,pin,release,exportIsolated,discardProtection,fenceEvidence};
 }

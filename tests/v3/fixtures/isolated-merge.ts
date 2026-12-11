@@ -47,4 +47,4 @@ async function status(slot:string){
   return {active:s.slot.active,version:s.slot.version,pending:s.slot.pending,original,imported,reports,audits,source:await store.transact(scope,'readonly',t=>t.scan('')),indexes:await w.indexMaintenanceStatus(),queue:(await w.syncState()).pendingCount,nextPush:await w.nextPush()};
  });
 }
-(window as unknown as {fixture:unknown}).fixture={seed,run,status,recover:(slot:string)=>withStore(s=>createIsolatedOverwrite(s).recoverInterrupted(slot))};
+(window as unknown as {fixture:unknown}).fixture={seed,run,status,heal:(slot:string)=>withStore(async s=>(await createIsolatedOverwrite(s).openManaged(slot)).recovery)};

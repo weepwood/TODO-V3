@@ -115,13 +115,14 @@ test('R7-05 merge fault matrix retains complete old or complete merged root',asy
  for(const mode of ['merge-input','invalid-input','merge-validated','capacity','merge-candidate','before-switch','switch-transaction','after-switch']){
   const store=sqliteFixture();try{
    const p=await prepare(store),initial=await p.manager.open(p.slot);
+   const lease={async tryRun(_id,work){return {acquired:true,value:await work()}}};
    const wrapped=mode==='capacity'?{transact(s,m,fn){return store.transact(s,m,t=>fn({...t,async put(k,v){if(s.startsWith('backup-restore-generation:')&&k.startsWith('runtime:view:'))throw new DOMException('injected quota','QuotaExceededError');return t.put(k,v)}}))}}:store;
-   const manager=createIsolatedOverwrite(wrapped),file=mode==='invalid-input'?p.rich.file.subarray(0,-7):p.rich.file;
+   const manager=createIsolatedOverwrite(wrapped,lease),file=mode==='invalid-input'?p.rich.file.subarray(0,-7):p.rich.file;
    await assert.rejects(manager.merge(p.slot,initial.slot.version,chunks(file),at,{checkpoint(k){if(k===mode)throw Error('injected '+mode)}}));
-   store.close();store.reopen();const restart=createIsolatedOverwrite(store),visible=await restart.open(p.slot);
+   store.close();store.reopen();const restart=createIsolatedOverwrite(store,lease),visible=await restart.open(p.slot);
    if(mode==='after-switch'){assert.notEqual(visible.slot.active,p.key);await verifyMerged(visible.workspace,p)}
    else{assert.equal(visible.slot.active,p.key);for(const r of p.oldRows)assert.deepEqual(await visible.workspace.find(r.id),r)}
-   const pending=visible.slot.pending;assert.ok(pending);await restart.recoverInterrupted(p.slot);await restart.recoverInterrupted(p.slot);
+   const pending=visible.slot.pending;assert.ok(pending);const healed=await restart.openManaged(p.slot);assert.equal(healed.recovery.status,'recovered',JSON.stringify(healed.recovery));assert.equal(healed.recovery.outcome,mode==='after-switch'?'committed':'aborted');assert.equal((await restart.openManaged(p.slot)).recovery.status,'clean');
    assert.equal((await restart.open(p.slot)).slot.pending,null);
    assert.deepEqual(await store.transact('backup-overwrite-spool:'+pending,'readonly',t=>t.scan('')),[]);
    assert.deepEqual(await store.transact('backup-validation:'+pending,'readonly',t=>t.scan('')),[]);

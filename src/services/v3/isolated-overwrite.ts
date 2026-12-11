@@ -1,3 +1,5 @@
+import {webRecoveryLease} from './recovery-lease.ts';
+import type {RecoveryLease} from './recovery-lease.ts';
 import {backupHeader,exportBackup,inspectBackup} from './backup-codec.ts';
 import {mergeFingerprint} from './merge-mapping.ts';
 import type {MergeManifest,MergeResolution,MergeReport} from '../../core/v3/merge-mapping.ts';
@@ -15,12 +17,12 @@ const ownerKey=(id:string)=>'owner:'+uuid(id,'restore');
 const MAX_PROTECTIONS=3;
 type Protection={generation:string;token:string;sha256:string;records:number;viewVersion:string;createdAt:string};
 type Slot={id:string;active:string;version:Cursor;protections:Protection[];pending:string|null};
-type Attempt={id:string;slot:string;kind:'overwrite'|'rollback'|'merge'|'merge-resolution'|'delete-protection';old:string;phase:'building'|'aborting'|'aborted'|'committed'|'done';candidate:string|null;protection:Protection|null;protectionId:string|null};
+type Attempt={id:string;slot:string;kind:'overwrite'|'rollback'|'merge'|'merge-resolution'|'delete-protection';old:string;phase:'building'|'aborting'|'aborted'|'committed'|'done';candidate:string|null;protection:Protection|null;protectionId:string|null;leaseProtocol?:'exclusive-slot-v1';baseVersion?:Cursor;rollbackSource?:string};
 export type OverwriteCheckpoint='protection-write'|'protection-verified'|'candidate-verified'|'before-switch'|'switch-transaction'|'after-switch'|'rollback-transaction'|'rollback-after'|'merge-input'|'merge-validated'|'merge-candidate';
 type Options={signal?:AbortSignal;checkpoint?:(p:OverwriteCheckpoint)=>void};
 const bytes64=(b:Uint8Array)=>{let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)};
 const spoolScope=(id:string)=>'backup-overwrite-spool:'+id;
-export function createIsolatedOverwrite(store:RecordStore){
+export function createIsolatedOverwrite(store:RecordStore,lease:RecoveryLease|undefined=typeof window==='undefined'?undefined:webRecoveryLease()){
  const recovery=createIsolatedRecovery(store);
  const readSlot=async(id:string)=>store.transact(catalog,'readonly',t=>get<Slot>(t,slotKey(id)));
  const attempt=async(id:string)=>store.transact(catalog,'readonly',t=>get<Attempt>(t,attemptKey(id)));
@@ -37,7 +39,10 @@ export function createIsolatedOverwrite(store:RecordStore){
  async function open(id:string){
   const s=await readSlot(id);if(!s)throw Error('isolated slot unavailable');
   const workspace=await recovery.open(s.active);if(!workspace)throw Error('active generation missing');
-  return {slot:s,workspace};
+  return {slot:s,workspace:{...workspace,decisions:{...workspace.decisions,resolve:async(...args:Parameters<typeof workspace.decisions.resolve>)=>{
+   const write=async()=>{const latest=await readSlot(id);if(!latest||latest.pending||latest.active!==s.active)throw Error('slot write fence changed');return workspace.decisions.resolve(...args)};
+   return managed(id,write);
+  }}}};
  }
  async function begin(id:string,version:Cursor,kind:Attempt['kind'],protectionId?:string){
   return store.transact(catalog,'readwrite',async t=>{
@@ -45,7 +50,7 @@ export function createIsolatedOverwrite(store:RecordStore){
    if(s.pending)throw Error('recover interrupted slot operation first');
    if(kind==='overwrite'&&s.protections.length>=MAX_PROTECTIONS)throw Error('protection retention limit; no automatic deletion');
    if(kind==='rollback'&&!s.protections.some(p=>p.generation===protectionId))throw Error('unknown protection snapshot');
-   const a:Attempt={id:crypto.randomUUID(),slot:id,kind,old:s.active,phase:'building',candidate:null,protection:null,protectionId:null};
+   const a:Attempt={id:crypto.randomUUID(),slot:id,kind,old:s.active,phase:'building',candidate:null,protection:null,protectionId:null,...(lease?{leaseProtocol:'exclusive-slot-v1' as const,baseVersion:s.version,...(kind==='rollback'?{rollbackSource:protectionId}:{})}:{})};
    await put(t,attemptKey(a.id),a);await put(t,slotKey(id),{...s,pending:a.id});return {s,a};
   });
  }
@@ -130,17 +135,16 @@ export function createIsolatedOverwrite(store:RecordStore){
    });
    return;
   }
-  if(a.phase==='committed')await recovery.release(a.candidate!,a.id);
-  else{
-   await recovery.release(a.old,a.id);
+  if(a.phase!=='committed'){
    // A failed unpublished candidate can be reclaimed; a completely
    // published candidate/protection remains explicitly retained in journal.
    for(const id of [a.candidate,a.protectionId])if(id){
-    if(!await recovery.open(id))await recovery.cleanup(id);
+    const evidence=await recovery.fenceEvidence(id);if(evidence.entry&&evidence.entry.state!=='published')await recovery.cleanup(id);
    }
   }
   await clearSpool(a.id);
   await createBackupValidationStage(store,a.id).clear();
+  await recovery.release(a.phase==='committed'?a.candidate!:a.old,a.id);
   await store.transact(catalog,'readwrite',async t=>{
    const s=await get<Slot>(t,slotKey(slotId)),j=await get<Attempt>(t,attemptKey(a.id));
    if(!s||s.pending!==a.id||j?.phase!==a.phase)throw Error('slot recovery fence changed');
@@ -150,10 +154,10 @@ export function createIsolatedOverwrite(store:RecordStore){
  async function overwrite(id:string,version:Cursor,incoming:AsyncIterable<Uint8Array>,at:string,options:Options={}){
   const {s,a}=await begin(id,version,'overwrite');
   await recovery.pin(s.active,a.id);
-  const protectionId=await recovery.reserve();await update(a.id,{protectionId});
+  const protectionId=crypto.randomUUID();await update(a.id,{protectionId});await recovery.reserve(protectionId,a.id);
   const protection=await clone(s.active,a.id,protectionId,a.id,at,options,true);
   await update(a.id,{protection});options.checkpoint?.('protection-verified');
-  const candidate=await recovery.reserve();await update(a.id,{candidate});
+  const candidate=crypto.randomUUID();await update(a.id,{candidate});await recovery.reserve(candidate,a.id);
   const root=await recovery.restore(candidate,incoming,{signal:options.signal});
   if(await recovery.pin(candidate,a.id)!==root.restoredVersion)throw Error('candidate changed before switch');
   options.checkpoint?.('candidate-verified');
@@ -163,7 +167,7 @@ export function createIsolatedOverwrite(store:RecordStore){
  async function rollback(id:string,version:Cursor,protectionId:string,at:string,options:Options={}){
   const {s,a}=await begin(id,version,'rollback',protectionId),protection=s.protections.find(p=>p.generation===protectionId)!;
   await recovery.pin(s.active,a.id);
-  const candidate=await recovery.reserve();await update(a.id,{candidate});
+  const candidate=crypto.randomUUID();await update(a.id,{candidate});await recovery.reserve(candidate,a.id);
   // Clone the immutable protection; leave it pinned for subsequent recovery.
   const snapshot=await recovery.open(protection.generation);
   if(!snapshot||snapshot.root.sha256!==protection.sha256||snapshot.root.records!==protection.records||snapshot.root.restoredVersion!==protection.viewVersion)throw Error('protection root identity mismatch');
@@ -208,7 +212,7 @@ export function createIsolatedOverwrite(store:RecordStore){
   const output=mergeSpool(a.id,'merged');
   const header=backupHeader(source,crypto.randomUUID(),at,'merged-local-v1');
   const result=await exportBackup(header,stage.records,output.write,async()=>{},options.signal);
-  const candidate=await recovery.reserveMerge(a.old,a.id);await update(a.id,{candidate});
+  const candidate=crypto.randomUUID();await update(a.id,{candidate});await recovery.reserveMerge(a.old,a.id,candidate);
   const root=await recovery.restore(candidate,output.read(),{signal:options.signal});
   if(root.sha256!==result.sha256||root.records!==result.count||await recovery.pin(candidate,a.id)!==root.restoredVersion)throw Error('merge candidate readback mismatch');
   options.checkpoint?.('merge-candidate');await publish(await update(a.id,{}),version,options);
@@ -282,7 +286,7 @@ export function createIsolatedOverwrite(store:RecordStore){
    if(!s||s.version!==counter(version,'cursor')||s.pending)throw Error('slot deletion fence changed');
    const p=s.protections.find(x=>x.generation===generation);
    if(!p||generation===s.active||p.sha256!==confirmedSha256||await t.get(ownerKey(generation))!==canonical(id))throw Error('explicit protection confirmation required');
-   const a:Attempt={id:crypto.randomUUID(),slot:id,kind:'delete-protection',old:s.active,phase:'building',candidate:null,protection:p,protectionId:generation};
+   const a:Attempt={id:crypto.randomUUID(),slot:id,kind:'delete-protection',old:s.active,phase:'building',candidate:null,protection:p,protectionId:generation,...(lease?{leaseProtocol:'exclusive-slot-v1' as const,baseVersion:s.version}:{})};
    await put(t,attemptKey(a.id),a);await put(t,slotKey(id),{...s,pending:a.id});
   });
   await recoverInterrupted(id);
@@ -297,5 +301,100 @@ export function createIsolatedOverwrite(store:RecordStore){
    return {attempts:page.map(([,v])=>JSON.parse(v) as Attempt).filter(a=>a.slot===id),next:page.length===limit?page.at(-1)![0].slice(8):null};
   });
  }
- return {create,open,overwrite,rollback,merge,ignoreMergeConflict,recoverInterrupted,history,listProtections,deleteProtection};
+ // Verify the complete journal and generation evidence before any repair.
+ // Legacy jobs have no lifetime proof and remain explicitly blocked.
+ async function classify(id:string){
+  const s=await readSlot(id);if(!s)throw Error('isolated slot unavailable');
+  const fail=(reason:string):never=>{throw Error(reason)};
+  const owner=async(g:string)=>store.transact(catalog,'readonly',t=>get<string>(t,ownerKey(g)));
+  if(await owner(s.active)!==id)fail('active owner mismatch');
+  const active=await recovery.open(s.active);if(!active)fail('active root missing');
+  if(!(await active!.indexMaintenanceStatus()).every(Boolean)||(await active!.syncState()).pendingCount!==0||await active!.nextPush()!==null)fail('active root incomplete');
+  const fence=await recovery.fenceEvidence(s.active);
+  if(!s.pending){if(fence.token!==undefined)fail('orphan active write fence');return {slot:s,job:null}}
+  const j=await attempt(s.pending);
+  if(!j||j.id!==s.pending||j.slot!==id)fail('missing or mismatched slot journal');
+  if(j!.leaseProtocol!=='exclusive-slot-v1'||j!.baseVersion===undefined)fail('legacy journal has no worker lifetime proof');
+  const a=j!;
+  uuid(a.id,'attempt');uuid(a.old,'restore');counter(a.baseVersion!,'cursor');
+  if(!['overwrite','rollback','merge','merge-resolution','delete-protection'].includes(a.kind)||!['building','aborting','committed'].includes(a.phase))fail('unknown journal kind or phase');
+  const committed=a.phase==='committed';
+  if(s.version!==(committed?nextCounter(a.baseVersion!,'cursor'):a.baseVersion)||s.active!==(committed?a.candidate:a.old)||await owner(a.old)!==id)fail('slot root/version journal mismatch');
+  if(a.candidate===a.old||a.protectionId===a.old||a.candidate!==null&&a.candidate===a.protectionId)fail('journal generation alias');
+  if(fence.token!==undefined&&fence.token!==a.id&&a.kind!=='delete-protection')fail('foreign active write fence');
+  if(a.kind==='delete-protection'&&fence.token!==undefined)fail('foreign active write fence');
+  async function checkProtection(p:Protection,deleting=false){
+   uuid(p.generation,'restore');uuid(p.token,'pin');
+   if(await owner(p.generation)!==id||p.generation===s!.active)fail('protection owner mismatch');
+   const e=await recovery.fenceEvidence(p.generation);
+   if(deleting&&e.entry&&['cleaning','aborted'].includes(e.entry.state)){
+    const marker=e.marker as {state?:string;id?:string}|null;
+    if(!marker||marker.id!==p.generation||!['cleaning','aborted'].includes(marker.state??''))fail('invalid deletion marker');
+    return;
+   }
+   if(deleting&&canonical(e.marker)===canonical({state:'cleaning',id:p.generation})&&e.entry?.state==='published'&&e.token===p.token)return;
+   if(e.entry?.state!=='published'||e.token!==p.token||canonical(e.marker)!==canonical({state:'sealed',root:e.entry.root})||e.entry.root.sha256!==p.sha256||e.entry.root.records!==p.records||e.entry.root.restoredVersion!==p.viewVersion)fail('protection evidence mismatch');
+  }
+  if(a.kind==='delete-protection'){
+   if(a.phase!=='building'||a.candidate!==null||!a.protection||a.protectionId!==a.protection.generation||!s.protections.some(p=>canonical(p)===canonical(a.protection)))fail('invalid deletion journal');
+   await checkProtection(a.protection!,true);
+  }else{
+   if(a.kind==='rollback'&&(!a.rollbackSource||!s.protections.some(p=>p.generation===a.rollbackSource)))fail('rollback source missing');
+   if(a.kind!=='overwrite'&&(a.protection!==null||a.protectionId!==null))fail('unexpected protection journal');
+   if(a.protection&&(a.protectionId!==a.protection.generation||a.protection.token!==a.id))fail('protection identity mismatch');
+   if(committed){
+    if(!a.candidate||await owner(a.candidate)!==id||fence.entry?.job!==a.id)fail('committed candidate owner mismatch');
+    const retired=await recovery.fenceEvidence(a.old);
+    if(retired.entry?.state!=='published'||retired.token!==a.id||canonical(retired.marker)!==canonical({state:'sealed',root:retired.entry.root}))fail('retired generation fence mismatch');
+    if(a.kind==='overwrite'&&(!a.protection||!s.protections.some(p=>canonical(p)===canonical(a.protection))))fail('committed protection missing');
+   }else if(a.candidate!==null&&await owner(a.candidate)!==undefined)fail('uncommitted candidate already owned');
+   for(const g of [a.candidate,a.protectionId])if(g!==null&&g!==s.active){
+    uuid(g,'restore');
+    if(s.protections.some(p=>p.generation===g)&&!(committed&&a.protectionId===g))fail('journal references unrelated protection');
+    const e=await recovery.fenceEvidence(g);
+    if(!e.entry&&e.hasRecords)fail('unregistered candidate records');
+    if(e.entry&&e.entry.job!==a.id)fail('candidate reservation job mismatch');
+    if(g===a.protectionId&&await owner(g)!==undefined&&(!a.protection||await owner(g)!==id))fail('foreign protection owner');
+    if(e.entry&&e.entry.state!=='published'){const marker=e.marker as {state?:string;id?:string}|null;if(e.token!==undefined||marker&&marker.id!==g&&marker.state!=='sealed'||marker&& !['building','sealed','cleaning','aborted'].includes(marker.state??''))fail('invalid candidate marker');if(e.entry.state==='aborted'&&canonical(marker)!==canonical({state:'aborted',id:g}))fail('invalid candidate tombstone')}
+    if(e.entry?.state==='published'&&(canonical(e.marker)!==canonical({state:'sealed',root:e.entry.root})||e.token!==undefined&&e.token!==a.id))fail('candidate evidence mismatch');
+    if(g===a.protectionId&&a.protection&&await owner(g)!==id)fail('protection owner mismatch');
+   }
+   if(a.protection)await checkProtection(a.protection);
+  }
+  for(const p of s.protections)if(a.kind!=='delete-protection'||p.generation!==a.protectionId)await checkProtection(p);
+  return {slot:s,job:a};
+ }
+ async function autoInside(id:string){
+  try{
+   const evidence=await classify(id);
+   if(!evidence.job)return {status:'clean' as const,reason:null};
+   const outcome=evidence.job.kind==='delete-protection'?'deleted':evidence.job.phase==='committed'?'committed':'aborted';
+   await recoverInterrupted(id);
+   if((await classify(id)).job)throw Error('recovery journal did not settle');
+   return {status:'recovered' as const,outcome,reason:null};
+  }catch(e){return {status:'blocked' as const,reason:e instanceof Error?e.message:String(e)}}
+ }
+ async function openRecovered(id:string){
+  if(!lease)return {status:'blocked' as const,reason:'exclusive worker lifetime proof unavailable'};
+  const result=await lease.tryRun(id,()=>autoInside(id));
+  if(!result.acquired)return {status:'blocked' as const,reason:'slot worker still holds exclusive lease'};
+  return result.value;
+ }
+ // Existing raw open remains observational for diagnostics and fault tests.
+ // Managed mutation calls all share the same lifetime lock. A missing lock
+ // provider cannot be used to repair a managed journal.
+ async function managed<T>(id:string,work:()=>Promise<T>,validate=true){
+  if(!lease)return work();
+  const result=await lease.tryRun(id,async()=>{if(validate){const e=await classify(id);if(e.job)throw Error('recover interrupted slot operation first')}return work()});
+  if(!result.acquired)throw Error('slot worker still holds exclusive lease');
+  return result.value;
+ }
+ return {create,open,openRecovered,async openManaged(id:string){const recovery=await openRecovered(id);if(recovery.status==='blocked')return {recovery,slot:await readSlot(id),workspace:null};return {recovery,...await open(id)}},history,listProtections,
+  overwrite:(...args:Parameters<typeof overwrite>)=>managed(args[0],()=>overwrite(...args)),
+  rollback:(...args:Parameters<typeof rollback>)=>managed(args[0],()=>rollback(...args)),
+  merge:(...args:Parameters<typeof merge>)=>managed(args[0],()=>merge(...args)),
+  ignoreMergeConflict:(...args:Parameters<typeof ignoreMergeConflict>)=>managed(args[0],()=>ignoreMergeConflict(...args)),
+  deleteProtection:(...args:Parameters<typeof deleteProtection>)=>managed(args[0],()=>deleteProtection(...args)),
+  recoverInterrupted:async(id:string)=>{const j=await readSlot(id);const a=j?.pending?await attempt(j.pending):null;if(lease||a?.leaseProtocol){const r=await openRecovered(id);if(r.status==='blocked')throw Error(r.reason);return}return managed(id,()=>recoverInterrupted(id),false)}};
+
 }
