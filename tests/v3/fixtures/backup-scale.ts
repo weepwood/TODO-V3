@@ -60,8 +60,19 @@ async function run(n:number,exportOnly=false,restoreOnly=false,encrypted=false){
   const sealed=await sink.seal();if(envelope&&envelope.encryptedBytes!==sealed.size)throw Error('ciphertext size mismatch');
   await end({bytes:sealed.size,records:info.count,mode:sealed.mode,capacity:info.capacity,envelope});
   if(exportOnly)return {ok:true,exportOnly:true,records:info.count,bytes:sealed.size};
-  // OPFS file materialized by the real download sink; Blob is immutable.
-  const file=await (await fetch(sealed.url)).blob();
+  // On large runs require file-backed OPFS and read slices directly.
+  // The fresh isolated origin has exactly one sealed export. Avoid
+  // fetch(url).blob(), which could materialize the entire archive.
+  let file:Blob;
+  if(n>=100000){
+   if(sealed.mode!=='opfs')throw Error('large benchmark requires OPFS, no Blob fallback');
+   const directory=await navigator.storage.getDirectory(),names:string[]=[];
+   for await(const name of directory.keys())if(name.startsWith('todo-v3-export-'))names.push(name);
+   if(names.length!==1)throw Error('isolated export file count mismatch');
+   file=await (await directory.getFileHandle(names[0])).getFile();
+   if(file.size!==sealed.size)throw Error('sealed OPFS file size mismatch');
+   log({event:'stream-source',mode:'opfs-file-slices',bytes:file.size,chunkBytes:65536});
+  }else file=await (await fetch(sealed.url)).blob();
   const cap=createCapacityRecovery(store),recovery=createIsolatedRecovery(store),slots=createIsolatedOverwrite(store);
   await begin('restore');
   const restored=encrypted?await restoreIsolatedBackupEnvelope(store,file,encryption,browserCapacity,{checkpoint:mark}):await cap.restore(file,{checkpoint:mark});await end({root:restored.root.id,visible:restored.root.visible,records:restored.root.records,capacity:restored.capacity});
