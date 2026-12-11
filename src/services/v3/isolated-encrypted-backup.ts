@@ -15,19 +15,23 @@ export async function exportIsolatedBackupEnvelope<T>(mode:Mode,produce:(write:(
 }
 export async function restoreIsolatedBackupEnvelope(store:RecordStore,file:Blob,mode:Mode,estimate:CapacityEstimate=browserCapacity,options?:Options){
  const signal=options?.signal;signal?.throwIfAborted();
+ // Freeze the explicitly selected interpretation before awaiting file/estimate IO.
+ const selected=mode.kind==='encrypted'?{kind:'encrypted' as const,passphrase:mode.passphrase}:{kind:'plaintext' as const,acknowledged:plain(mode)};
  const kind=await encryptedBackupKind(file);
- if(mode.kind==='encrypted'&&kind!=='encrypted')throw Error('encrypted backup required; no plaintext fallback');
- if(mode.kind!=='encrypted'&&(!plain(mode)||kind==='encrypted'))throw Error('explicit plaintext acknowledgement required; encrypted backup requires passphrase');
- const size=mode.kind==='encrypted'?file.size:backupBlobBytes(file);
+ if(selected.kind==='encrypted'&&kind!=='encrypted')throw Error('encrypted backup required; no plaintext fallback');
+ if(selected.kind!=='encrypted'&&(!selected.acknowledged||kind==='encrypted'))throw Error('explicit plaintext acknowledgement required; encrypted backup requires passphrase');
+ const size=selected.kind==='encrypted'?file.size:backupBlobBytes(file);
  if(!size||size>ENCRYPTED_BACKUP_BYTES_LIMIT)throw Error('invalid encrypted backup size');
  const capacity=await checkBackupCapacity(capacityPlan('restore',size),estimate);
  const recovery=createIsolatedRecovery(store);
- const iterator=mode.kind==='encrypted'?decryptBackup(file,mode.passphrase,signal):capacityFileChunks(file,signal);
+ signal?.throwIfAborted();
+ const iterator=selected.kind==='encrypted'?decryptBackup(file,selected.passphrase,signal):capacityFileChunks(file,signal);
  let id:string|undefined;
  try{
   // Authenticate the first segment before reserving any storage. Later
   // segments may be staged only behind the existing atomic root fence.
   const first=await iterator.next();if(first.done)throw Error('empty backup');
+  signal?.throwIfAborted();
   id=await recovery.reserve();
   const chunks=async function*(){yield first.value;for await(const b of iterator)yield b};
   return {capacity,root:await recovery.restore(id,chunks(),options)};

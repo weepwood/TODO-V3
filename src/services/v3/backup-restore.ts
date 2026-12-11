@@ -102,7 +102,8 @@ export function createIsolatedRecovery(store:RecordStore){
   return {attempts:entries.filter(e=>e.state!=='published'&&e.state!=='aborted').map(e=>({id:e.id,state:e.state})),next};
  }
  async function restore(id:string,chunks:AsyncIterable<Uint8Array>,options:Options={}){
-  const check=(phase:RestoreCheckpoint)=>{options.signal?.throwIfAborted();options.checkpoint?.(phase)};
+  const check=(phase:RestoreCheckpoint)=>{options.signal?.throwIfAborted();options.checkpoint?.(phase);options.signal?.throwIfAborted()};
+  options.signal?.throwIfAborted();
   const entry=await store.transact(catalog,'readwrite',async t=>{
    const e=readEntry(await t.get(entryKey(id)),id);if(!e||e.state!=='reserved')throw Error('restore reservation unavailable');
    const next={...e,state:'building'} as const;await put(t,entryKey(id),next);return next;

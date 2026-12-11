@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pbkdf2Sync,createDecipheriv,randomBytes} from 'node:crypto';
+import {pbkdf2Sync,createDecipheriv,createCipheriv,randomBytes} from 'node:crypto';
 import {encryptBackup,decryptBackup,ENCRYPTED_SEGMENT_BYTES as N,ENCRYPTED_KDF_ITERATIONS} from '../../src/services/v3/backup-encryption.ts';
 import {exportIsolatedBackupEnvelope,restoreIsolatedBackupEnvelope} from '../../src/services/v3/isolated-encrypted-backup.ts';
 import {createIsolatedRecovery} from '../../src/services/v3/backup-restore.ts';
@@ -78,4 +78,64 @@ test('producer error, sink error and cancellation never emit authenticated termi
  await assert.rejects(encryptBackup(async()=>{},async()=>{},p),/empty/);
  let calls=0;await assert.rejects(encryptBackup(async()=>{},async()=>{calls++},'short'),/passphrase/);assert.equal(calls,0);
  const controller=new AbortController();controller.abort();await assert.rejects(encryptBackup(async()=>{},async()=>{},p,controller.signal),/abort/i);
+});
+
+test('security review: exact Unicode password bytes, malformed aliases and length boundaries',async()=>{
+ const source=Buffer.from('synthetic'),p='  '+ 'é'.repeat(5)+'😀 ';
+ const a=await seal(source,p);assert.deepEqual(await decode(a.data,p),source);
+ for(const wrong of [p.trim(),p.normalize('NFD')])await assert.rejects(decode(a.data,wrong),/authentication/);
+ for(const invalid of ['a'.repeat(11),'a'.repeat(1025),'界'.repeat(342),'abcdefghijk'+String.fromCharCode(0xd800),'abcdefghijk'+String.fromCharCode(0xdc00),'abcdefghijk'+String.fromCharCode(0xd800)+'x']){
+  let writes=0;await assert.rejects(encryptBackup(write=>write(source),async()=>{writes++},invalid),/passphrase/);assert.equal(writes,0);
+  await assert.rejects(decode(a.data,invalid),/passphrase/);
+ }
+ for(const valid of ['a'.repeat(12),'界'.repeat(4),'😀'.repeat(256),'a'.repeat(1024)]){
+  const b=await seal(source,valid);assert.deepEqual(await decode(b.data,valid),source);
+ }
+ const replacement='abcdefghijk'+String.fromCharCode(0xfffd),b=await seal(source,replacement);
+ await assert.rejects(decode(b.data,'abcdefghijk'+String.fromCharCode(0xd800)),/Unicode/);
+});
+test('security review: independent authenticated malformed segmentation and cross-envelope splice',async()=>{
+ const p=pass(),header=Buffer.concat([Buffer.from('TV3ENC1\n'),randomBytes(24)]),key=pbkdf2Sync(p,header.subarray(8,24),600000,32,'sha256');
+ const frame=(seq,body)=>{const counter=Buffer.alloc(4),len=Buffer.alloc(4);counter.writeUInt32BE(seq);len.writeUInt32BE(body.length);const c=createCipheriv('aes-256-gcm',key,Buffer.concat([header.subarray(24),counter]));c.setAAD(Buffer.concat([header,counter,len]));return Buffer.concat([len,c.update(body),c.final(),c.getAuthTag()])};
+ try{
+  const one=frame(0,Buffer.of(5)),two=frame(1,Buffer.of(6)),end=frame(2,Buffer.alloc(0));
+  await assert.rejects(decode(Buffer.concat([header,one,two,end]),p),/segment/);
+  await assert.rejects(decode(Buffer.concat([header,frame(0,Buffer.alloc(0)),Buffer.alloc(21)]),p),/ending/);
+  for(const size of [0,32,52,72])await assert.rejects(decode(Buffer.alloc(size),p),/size/);
+  const a=await seal(randomBytes(N+1),p),b=await seal(randomBytes(N+1),p);
+  await assert.rejects(decode(Buffer.concat([a.data.subarray(0,32),b.data.subarray(32,32+N+20),a.data.subarray(32+N+20)]),p),/authentication/);
+  assert.deepEqual(await decode(Buffer.concat([header,one,frame(1,Buffer.alloc(0))]),p),Buffer.of(5));
+ }finally{key.fill(0)}
+});
+test('security review: unawaited and concurrent writer drain, no post-failure sink writes',async()=>{
+ const p=pass(),data=randomBytes(N*2),chunks=[];let enter,release;
+ const entered=new Promise(r=>enter=r),gate=new Promise(r=>release=r);
+ let finished=false;
+ const work=encryptBackup(async write=>{void write(data);await entered;throw Error('synthetic producer abort')},async b=>{if(chunks.length===1){enter();await gate}chunks.push(Buffer.from(b))},p);
+ const observed=work.then(()=>assert.fail('expected failure'),e=>{finished=true;assert.match(e.message,/synthetic producer abort/)});
+ await entered;await new Promise(r=>setImmediate(r));assert.equal(finished,false);release();await observed;
+ assert.equal(chunks.length,2);await assert.rejects(decode(Buffer.concat(chunks),p),/truncated/);
+ const out=[];await assert.rejects(encryptBackup(async write=>{const a=write(data);const b=write(Buffer.of(1));await Promise.allSettled([a,b])},async b=>out.push(Buffer.from(b)),p),/did not complete/);
+ assert.equal(out.length,1);
+ let calls=0;await assert.rejects(encryptBackup(async write=>{await assert.rejects(write('not bytes'),/invalid backup chunk/)},async()=>{calls++},p),/did not complete/);assert.equal(calls,1);
+ const ctl=new AbortController();let producer=0;await assert.rejects(encryptBackup(async()=>{producer++},async()=>ctl.abort(),p,ctl.signal),/abort/i);assert.equal(producer,0);
+});
+test('security review: interpretation frozen across await and cancellation at publication transaction',async()=>{
+ const store=sqliteFixture();try{
+  const src=await richSource(store),p=pass(),{data}=await seal(src.file,p),r=createIsolatedRecovery(store);
+  const prior=await restoreIsolatedBackupEnvelope(store,blob(data),mode(p)),published=await r.list();
+  const original=await store.transact(src.scope,'readonly',t=>t.scan(''));
+  const mutable=mode(p);
+  const recovered=await restoreIsolatedBackupEnvelope(store,blob(data),mutable,async()=>{mutable.kind='plaintext';mutable.acknowledgeUnencrypted=true;mutable.passphrase=pass();return {}});
+  assert.equal(recovered.root.sha256,prior.root.sha256);
+  const before=await r.list();
+  for(const phase of ['before-root','root-transaction']){
+   const ctl=new AbortController();let hit=0;
+   await assert.rejects(restoreIsolatedBackupEnvelope(store,blob(data),mode(p),undefined,{signal:ctl.signal,checkpoint(at){if(at===phase){hit++;ctl.abort()}}}),/abort/i);
+   assert.equal(hit,1);assert.deepEqual(await r.list(),before);assert.equal((await r.listPending()).attempts.length,0);
+  }
+  const ctl=new AbortController(),noStore={transact(){throw Error('unexpected storage access')}};
+  await assert.rejects(restoreIsolatedBackupEnvelope(noStore,blob(data),mode(p),async()=>{ctl.abort();return {}},{signal:ctl.signal}),/abort/i);
+  assert.equal((await r.open(prior.root.id)).root.sha256,src.info.sha256);assert.deepEqual(await store.transact(src.scope,'readonly',t=>t.scan('')),original);assert.equal(published.roots.length,1);
+ }finally{store.destroy()}
 });

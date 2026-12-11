@@ -34,6 +34,11 @@ test('disaster inventory streaming checksum, explicit lost-phrase refusal, damag
   }
   const ctl=new AbortController();ctl.abort();await assert.rejects(verifyEncryptedCopy(file,inventory,ctl.signal),/abort/i);
   await assert.rejects(inventoryEncryptedCopy(new Blob([rich.file])),/invalid encrypted disaster copy/);
+  for(const size of [52,72]){
+   const tooShort=new Blob([Buffer.from('TV3ENC1\n'),Buffer.alloc(size-8)]);
+   await assert.rejects(inventoryEncryptedCopy(tooShort),/invalid encrypted disaster copy/);
+   await assert.rejects(verifyEncryptedCopy(tooShort,{...inventory,bytes:size}),/invalid encrypted copy inventory/);
+  }
   const restored=await restoreDisasterCopy(target,file,inventory,mode),opened=await recovery.open(restored.root.id);
   assert.equal(restored.root.sha256,rich.info.sha256);assert.equal(restored.root.records,rich.info.count);
   assert.deepEqual(await opened.indexMaintenanceStatus(),Array(12).fill(true));assert.equal(await opened.nextPush(),null);
