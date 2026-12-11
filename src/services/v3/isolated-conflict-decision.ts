@@ -125,7 +125,7 @@ export function isolatedConflictPort(transact:<T>(mode:'readonly'|'readwrite',fn
    const m=await metadata(raw);if(m.viewVersion!==r.expectedView)throw Error('view-changed');
    const e=await evidence(raw,r.operationId,source,identity),prior=await state(raw,r.operationId,source,identity,e.digest);
    if(prior.status!=='unresolved')throw Error('conflict already handled');
-   if(r.eventId===r.operationId||await raw.get(auditKey(r.eventId))!==undefined||await raw.get(sourceKey('identity','identity:'+r.eventId))!==undefined||await raw.get(sourceKey('conflict-audit','conflict-audit:'+r.eventId))!==undefined)throw Error('decision identity already used');
+   if(r.eventId===r.operationId||await raw.get(auditKey(r.eventId))!==undefined||await raw.get(sourceKey('identity','identity:'+r.eventId))!==undefined||await raw.get(sourceKey('conflict-audit','conflict-audit:'+r.eventId))!==undefined||await raw.get('source:merge-event:'+r.eventId)!==undefined)throw Error('decision identity already used');
    if(!e.supported||!e.local||!e.remote||!e.current)throw Error('unsupported conflict shape; preserve evidence for manual handling');
    const t=await guardDerivedWrite(runtime(raw)),before=e.current;
    if(canonical(await get(t,'confirmed:'+before.id))!==canonical(before))throw Error('isolated mirrors diverged');

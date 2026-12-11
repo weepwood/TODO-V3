@@ -1,3 +1,4 @@
+import {mergeSections} from './merge-mapping.ts';
 import {validateConflictAudit,validateConflictResolution} from './conflict-resolution.ts';
 import {counter,exact,instant,uuid,validateRow,validateOperation,canonical} from './contracts.ts';
 import type {EntityRow,WorkspaceId} from './contracts.ts';
@@ -37,13 +38,26 @@ export const backupSections=['confirmed','visible','metadata','pending','identit
 export const legacyFullBackupSections=[...backupSections,'attachment-binary'] as const;
 export const fullBackupSections=[...legacyFullBackupSections,'conflict-resolution','conflict-audit'] as const;
 export const isolatedFullBackupSections=[...fullBackupSections,'isolated-decision'] as const;
-export type BackupSection=typeof isolatedFullBackupSections[number];
+export const mergedFullBackupSections=[...isolatedFullBackupSections,...mergeSections] as const;
+export type BackupSection=typeof mergedFullBackupSections[number];
 export type BackupRecord={key:string;kind:string;payload:unknown};
 export type BackupSource={workspaceId:WorkspaceId;deviceId:string;generation:string};
 function object(v:unknown):asserts v is Record<string,unknown>{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid backup object')}
 export function validateBackupRecord(section:BackupSection,r:BackupRecord,source:BackupSource){
  if(!exact(r,['key','kind','payload'])||typeof r.key!=='string'||!/^[a-zA-Z0-9:_-]{1,512}$/.test(r.key)||typeof r.kind!=='string')throw Error('invalid backup record');
  const v=r.payload;
+ const digest=(x:unknown)=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+ if(section==='merge-manifest'){
+  if(r.kind!==section||!exact(v,['sequence','fingerprint','sourceWorkspace','sha256','frames','records'])||!Number.isSafeInteger(v.sequence)||Number(v.sequence)<1||Number(v.sequence)>100||!digest(v.fingerprint)||!digest(v.sha256)||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>2000000||!Number.isSafeInteger(v.records)||Number(v.records)<1||Number(v.records)>2000000||r.key!==String(v.sequence).padStart(8,'0')+':'+v.fingerprint)throw Error('invalid merge manifest');
+  uuid(v.sourceWorkspace,'workspace');return;
+ }
+ if(section==='merge-frame'){
+  if(r.kind!==section||!exact(v,['fingerprint','index','base64'])||!digest(v.fingerprint)||!Number.isSafeInteger(v.index)||Number(v.index)<0||Number(v.index)>=2000000||typeof v.base64!=='string'||!v.base64.length||v.base64.length>87384||!(/^[A-Za-z0-9+/]*={0,2}$/).test(v.base64)||r.key!==v.fingerprint+':'+String(v.index).padStart(12,'0'))throw Error('invalid merge frame');return;
+ }
+ if(section==='merge-resolution'){
+  if(r.kind!==section||!exact(v,['eventId','fingerprint','status','actorDeviceId','at','basis','evidenceSha256'])||!digest(v.fingerprint)||!digest(v.evidenceSha256)||v.status!=='ignored'||!instant(v.at)||typeof v.basis!=='string'||!v.basis.trim()||v.basis.length>2000||r.key!==v.fingerprint)throw Error('invalid merge resolution');
+  uuid(v.eventId,'decision');uuid(v.actorDeviceId,'device');return;
+ }
  if(section==='isolated-decision'){
   if(r.kind!==section||!exact(v,['version','eventId','operationId','actorDeviceId','workspaceId','at','basis','from','to','viewVersion','resultVersion','evidenceSha256','choice','commands','before','after'])||v.version!==1||v.from!=='unresolved'||!instant(v.at)||!Array.isArray(v.commands)||v.commands.length>3||typeof v.evidenceSha256!=='string'||!(/^[0-9a-f]{64}$/).test(v.evidenceSha256))throw Error('invalid isolated decision');
   uuid(v.eventId,'decision');uuid(v.operationId,'operation');uuid(v.actorDeviceId,'device');const space=uuid(v.workspaceId,'workspace');counter(v.viewVersion,'cursor');counter(v.resultVersion,'cursor');

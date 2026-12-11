@@ -1,3 +1,8 @@
+import {inspectBackup} from './backup-codec.ts';
+import {mergeDigest,mergeFingerprint,remapMergeRow,remapMergeGoal} from './merge-mapping.ts';
+import type {MergeManifest,MergeResolution,MergeReport} from '../../core/v3/merge-mapping.ts';
+import {validateProjectGoals} from '../../core/v3/project-goals.ts';
+import type {ProjectGoal} from '../../core/v3/project-goals.ts';
 import {calculateDecision} from './isolated-conflict-decision.ts';
 import type {LocalAudit} from './isolated-conflict-decision.ts';
 import {conflictEvidenceDigest} from './conflict-resolution.ts';
@@ -254,11 +259,101 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   }
   for await(const [,r] of scan<AttachmentRow>('attachment-metadata:'))if(!await get('manifest:'+r.id))throw Error('orphan attachment manifest: '+r.id);
   for await(const [,r] of scan<Chunk>('attachment-binary:'))if(!await get('manifest:'+r.attachmentId))throw Error('orphan attachment chunk: '+r.attachmentId);
+  await verifyMerges(source);
  }
+ async function verifyMerges(source:BackupSource){
+  // Re-derive all imported rows from individually verified source files.
+  // The nested store is temporary and shares the enclosing staging fence.
+  let sequence=0;
+  let goals=await get<ProjectGoal[]>('goals:project-goals')??[];
+  const lineage=new Map<string,string>([[source.workspaceId,'base:'+source.workspaceId]]),fingerprints=new Set<string>();
+  const events=new Set<string>();
+  for await(const [,m] of scan<MergeManifest>('merge-manifest:')){
+   if(m.sequence!==++sequence||fingerprints.has(m.fingerprint))throw Error('merge manifest sequence or duplicate fingerprint');
+   fingerprints.add(m.fingerprint);
+   const prefix='merge-scratch:'+m.fingerprint+':';
+   const innerStore:RecordStore={transact(_scope,mode,fn){return store.transact(scope,mode,t=>fn({
+    get:k=>t.get(prefix+k),put:(k,b)=>t.put(prefix+k,b),remove:k=>t.remove(prefix+k),
+    async scan(p,n,a){return (await t.scan(prefix+p,n,a===undefined?undefined:prefix+a)).map(([k,b])=>[k.slice(prefix.length),b] as const)}
+   }))}};
+   const inner=createBackupValidationStage(innerStore,uuid(m.sourceWorkspace,'stage'));
+   try{
+    let frames=0;
+    async function* chunks(){
+     for await(const [key,f] of scan<{fingerprint:string;index:number;base64:string}>('merge-frame:'+m.fingerprint+':')){
+      if(f.fingerprint!==m.fingerprint||f.index!==frames||key!=='merge-frame:'+m.fingerprint+':'+String(frames++).padStart(12,'0'))throw Error('merge source frame sequence mismatch');
+      const bytes=Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0));
+      if(!bytes.length||bytes.length>65536||encode64(bytes)!==f.base64)throw Error('invalid merge source bytes');
+      yield bytes;
+     }
+     if(frames!==m.frames)throw Error('merge source frame count mismatch');
+    }
+    const result=await inspectBackup(chunks(),async(section,r)=>{
+     if(section.startsWith('merge-'))throw Error('nested merged source unsupported');
+     await inner.stage(section,r);
+    },undefined,async h=>{if(h.profile==='merged-local-v1'||h.profile==='logical-metadata-v1')throw Error('nested merged or partial source unsupported');await inner.verify(h.source)});
+    if(result.header.profile==='logical-metadata-v1'||result.header.profile==='merged-local-v1'||result.header.source.workspaceId!==m.sourceWorkspace||result.sha256!==m.sha256||result.count!==m.records||mergeFingerprint(result.header.source,result.sections)!==m.fingerprint)throw Error('merge source identity or checksum mismatch');
+    let reason:string|null=lineage.has(m.sourceWorkspace)?'source-lineage-already-present':null,against:string|null=lineage.get(m.sourceWorkspace)??null,entities=0,importedGoals:ProjectGoal[]=[];
+    // The source is valid in isolation. Stable mapping is injective within
+    // the candidate; check all collisions before copying any proposed row.
+    if(!reason){
+     for await(const row of inner.projectedRows()){
+      const r=remapMergeRow(row,source.workspaceId,m.sourceWorkspace),business=businessKey(r);
+      if(r.id===row.id||await entity('visible',r.id)||await get('merge-row:'+r.id)||await get('merge-proposed:'+r.id)){reason='mapped-identity-collision';against='entity:'+r.id;break}
+      if(business&&(await get('business:visible:'+business)||await get('merge-business:'+business)||await get('merge-proposed-business:'+business))){reason='business-identity-collision';against='business:'+business;break}
+      await put('merge-proposed:'+r.id,r);
+      if(business)await put('merge-proposed-business:'+business,r.id);
+     }
+     for await(const r of inner.records('goals'))importedGoals.push(...(r.payload as ProjectGoal[]).map(g=>remapMergeGoal(g,source.workspaceId,m.sourceWorkspace)));
+     if(!reason)try{validateProjectGoals([...goals,...importedGoals])}catch{reason='goal-limit-or-identity-collision';against='project-goals'}
+    }
+    if(!reason){
+     for await(const [,r] of scan<EntityRow>('merge-proposed:')){
+      const refs=new Map<EntityId,EntityRow>();
+      for(const id of new Set([...entityReferences(r),...(r.kind==='focus'?(r.queuePlan?.members.map(m=>m.taskId)??[]):[])])){
+       const ref=await get<EntityRow>('merge-proposed:'+id);if(!ref)throw Error('merge mapped reference missing: '+id);refs.set(id,ref);
+      }
+      const issue=directRelationshipError(r,id=>refs.get(id));if(issue)throw Error('merge mapped relationship invalid: '+issue);
+      await put('merge-row:'+r.id,r);const b=businessKey(r);if(b)await put('merge-business:'+b,r.id);entities++;
+     }
+     for await(const r of inner.projectedRows())if(r.kind==='attachment'){
+      const mapped=remapMergeRow(r,source.workspaceId,m.sourceWorkspace) as AttachmentRow;
+      await put('merge-attachment-metadata:'+mapped.id,mapped);
+      for await(const [key,v] of inner.attachmentRecords(r.id)){
+       await put('merge-attachment-binary:'+mapped.id+':'+key.split(':').at(-1),{...v,attachmentId:mapped.id});
+      }
+     }
+     goals=[...goals,...importedGoals];lineage.set(m.sourceWorkspace,'source:'+m.fingerprint);
+    }
+    // The immutable manifest + source bytes are the conflict evidence.
+    // Only a separate audit event can move unresolved -> ignored.
+    const evidenceSha256=mergeDigest([m,reason,against]),resolution=await get<MergeResolution>('merge-resolution:'+m.fingerprint);
+    if(resolution){
+     if(!reason||resolution.evidenceSha256!==evidenceSha256||resolution.actorDeviceId===source.deviceId||events.has(resolution.eventId)||await get('identity:identity:'+resolution.eventId)!==undefined||await get('conflict-audit:conflict-audit:'+resolution.eventId)!==undefined||await get('decision-event:'+resolution.eventId))throw Error('merge resolution evidence mismatch');
+     events.add(resolution.eventId);await put('merge-event:'+resolution.eventId,true);
+    }
+    const report:MergeReport={fingerprint:m.fingerprint,sourceWorkspace:m.sourceWorkspace,outcome:reason?'conflict':'applied',reason,against,entities,goals:reason?0:importedGoals.length,status:reason?(resolution?'ignored':'unresolved'):null,evidenceSha256};
+    await put('merge-report:'+m.fingerprint,report);
+   }finally{
+    await inner.clear();
+    for(const p of ['merge-proposed:','merge-proposed-business:'])for(;;){
+     const n=await store.transact(scope,'readwrite',async t=>{const page=await t.scan(p,16);for(const [k] of page)await t.remove(k);return page.length});if(!n)break;
+    }
+   }
+  }
+  for await(const [,f] of scan<{fingerprint:string}>('merge-frame:'))if(!fingerprints.has(f.fingerprint))throw Error('orphan merge frame');
+  for await(const [,r] of scan<MergeResolution>('merge-resolution:'))if(!fingerprints.has(r.fingerprint))throw Error('orphan merge resolution');
+  if(sequence)await put('merge-goals',goals);
+ }
+ async function* mergedRows(){for await(const [,r] of scan<EntityRow>('merge-row:'))yield r}
+ async function* attachmentRecords(id:string){yield* scan<Chunk>('attachment-binary:'+id+':')}
+ async function mergedGoals(){return get<ProjectGoal[]>('merge-goals')}
+ async function* mergeReports(){for await(const [,r] of scan<MergeReport>('merge-report:'))yield r}
  async function* projectedRows(){
   for await(const [,r] of scan<EntityRow>('visible:'))yield await get<EntityRow>('decision-result:'+r.id)??r;
+  yield* mergedRows();
  }
  async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',1);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
- return {stage,stageBatch,records,manifests,verify,projectedRows,clear};
+ return {stage,stageBatch,records,manifests,verify,projectedRows,mergedRows,mergedGoals,mergeReports,attachmentRecords,clear};
 }
 export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;
