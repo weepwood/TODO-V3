@@ -207,6 +207,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const reading=loading||(published?.app!==app||requestKey!==published.key)&&!readError;
  const [scheduleUndo,setScheduleUndo]=useState<{app:V3Application;receipt:ReturnType<typeof scheduleUndoReceipt>}|null>(null);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<HistoryRows>([]),[historyAfter,setHistoryAfter]=useState<Cursor>();
+ const [historyFeedback,setHistoryFeedback]=useState<{kind:'status'|'alert';text:string}|null>(null),[historyReadError,setHistoryReadError]=useState(''),[historyLoading,setHistoryLoading]=useState(false);
  const [conflictOpen,setConflictOpen]=useState(false),[conflicts,setConflicts]=useState<Awaited<ReturnType<V3Application['conflicts']>>>([]);
  const [smartCreateRequested,setSmartCreateRequested]=useState(false);
  const [mobileNav,setMobileNav]=useState(false),[module,setModule]=useState<ModuleKind|null>(null),[planning,setPlanning]=useState<PlanningMode|null>(null),[smart,setSmart]=useState(false),[goals,setGoals]=useState(false),[report,setReport]=useState(false),[workflow,setWorkflow]=useState(false),[activity,setActivity]=useState(false),[reportDate,setReportDate]=useState<string>();
@@ -288,8 +289,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   return()=>{active=false};
  },[app,detailTarget,checklistAfter,version,indexVersion]);
  useEffect(()=>{
-  if(!historyOpen)return;let active=true;
-  app.history(50,historyAfter).then(h=>{if(active)setHistory(h)}).catch(e=>{if(active)setError(message(e))});
+  if(!historyOpen){setHistoryFeedback(null);return}let active=true;setHistoryLoading(true);setHistoryReadError('');
+  app.history(50,historyAfter).then(h=>{if(active)setHistory(h)}).catch(e=>{if(active)setHistoryReadError(message(e))}).finally(()=>{if(active)setHistoryLoading(false)});
   return()=>{active=false};
  },[app,historyOpen,historyAfter,version]);
  useEffect(()=>{
@@ -302,6 +303,11 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   try{await work();if(mounted.current){success?.();refresh(v=>v+1)}return true}
   catch(e){if(mounted.current){setError(explain(message(e)));if(message(e)==='view-changed')refresh(v=>v+1)}return false}
   finally{gate.current=false;if(mounted.current)setBusy(false)}
+ };
+ const undoHistory=(sequence:Cursor)=>{
+  if(gate.current||reading||readError||historyLoading||historyReadError||draftDirty.current||inlineId||moduleDirty.current){setHistoryFeedback({kind:'alert',text:'请先保存草稿或等待当前操作完成'});return}
+  setHistoryFeedback(null);
+  void run(async()=>{try{await app.undoEdit(sequence)}catch(e){const reason=message(e);setHistoryFeedback({kind:'alert',text:reason==='undo requires unchanged confirmed task'?'任务已变化或存在待同步操作，不能撤销此编辑。':reason==='edit cannot be undone'||reason==='history not found'?'该历史编辑已不可撤销。':explain(reason)});throw e}},()=>{setHistoryFeedback({kind:'status',text:'撤销已保存到本机，等待同步确认。'});setNotice('撤销已保存到本机，等待同步确认。')});
  };
  const choose=(q:TaskPageQuery,approved=false)=>{
   if(gate.current&&!approved||!approved&&!permitModuleExit())return false;
@@ -675,7 +681,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     }}/>}
     {activePage&&(tokens.length>1||activePage.next)&&<div className="v3-pagination"><Button compact disabled={busy||reading||tokens.length===1} onClick={()=>setTokens(t=>t.slice(0,-1))}><ChevronLeft size={14}/>上一页</Button><small>第 {tokens.length} 页{(query?.kind==='browse'||query?.kind==='smart'||query?.kind==='search')?' · 检查 '+activePage.examined+' 条':''}</small><Button compact disabled={busy||reading||!activePage.next} onClick={()=>setTokens(t=>[...t,activePage.next!])}>下一页<ChevronRight size={14}/></Button></div>}
     </>}
-    {<Modal open={historyOpen} onClose={()=>setHistoryOpen(false)} title="操作历史" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><section className="v3-form" aria-label="操作历史">{history.map(h=><div className="v3-history-row" key={h.sequence}><span>{h.operation.command.type} · {h.outcome==='confirmed'?'已确认':'冲突'}</span><small>{h.at}</small>{h.outcome==='confirmed'&&h.beforeEdit&&<Button compact disabled={busy} onClick={()=>void run(()=>app.undoEdit(h.sequence))}><Undo2 size={14}/>撤销编辑</Button>}</div>)}<div className="v3-actions"><Button disabled={busy||historyAfter===undefined} onClick={()=>setHistoryAfter(undefined)}>首页</Button><Button disabled={busy||history.length<50} onClick={()=>setHistoryAfter(history.at(-1)?.sequence)}>下一页历史</Button></div></section></Modal>}
+    {<Modal open={historyOpen} onClose={()=>setHistoryOpen(false)} title="操作历史" description="仅支持仍未变化的已确认任务编辑；撤销会生成新的待同步操作，不是全局撤销重做。" onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><section className="v3-form" aria-label="操作历史" aria-busy={historyLoading||busy}>{historyFeedback&&<p role={historyFeedback.kind}>{historyFeedback.text}</p>}{historyReadError&&<p role="alert">历史读取失败：{historyReadError}<button type="button" className="text-link" onClick={()=>refresh(v=>v+1)}>重新读取历史</button></p>}{historyLoading&&<small role="status">正在读取历史…</small>}{history.map(h=><div className="v3-history-row" key={h.sequence}><span>{h.operation.command.type} · {h.outcome==='confirmed'?'已确认':'冲突'}</span><small>{h.at}</small>{h.outcome==='confirmed'&&h.beforeEdit&&<Button compact disabled={busy||reading||!!readError||historyLoading||!!historyReadError} onClick={()=>undoHistory(h.sequence)}><Undo2 size={14}/>撤销编辑</Button>}</div>)}<div className="v3-actions"><Button disabled={busy||historyLoading||historyAfter===undefined} onClick={()=>{setHistoryFeedback(null);setHistoryAfter(undefined)}}>首页</Button><Button disabled={busy||historyLoading||!!historyReadError||history.length<50} onClick={()=>{setHistoryFeedback(null);setHistoryAfter(history.at(-1)?.sequence)}}>下一页历史</Button></div></section></Modal>}
     {<Modal open={conflictOpen} onClose={()=>setConflictOpen(false)} title="冲突记录" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}><section className="v3-form" aria-label="冲突记录">{conflicts.length===0&&<p className="muted">暂无已归档冲突</p>}{conflicts.map(c=><details key={c.operation.operationId}><summary>{c.operation.command.type} · {explain(c.receipt?.reason??c.blocked??'队列保留')}</summary><pre>{JSON.stringify(c.operation.command,null,2)}</pre><pre>{JSON.stringify(c.predicted,null,2)}</pre></details>)}</section></Modal>}
    </div>
    <footer className="v3-statusbar" aria-label="同步状态"><span title={snapshot?'同步游标 '+snapshot.cursor:undefined}>{snapshot?'待同步 '+snapshot.pendingCount+' 项':'正在读取'}{snapshot?.rejection?' · 有冲突':''}{busy?' · 正在处理':viewChanging&&reading?' · 正在切换':readError?' · 读取失败':''}</span>{scheduleUndo?.app===app&&<button type="button" className="text-link" disabled={busy||reading||!!readError||viewChanging||!!inlineId} title={scheduleUndo.receipt.before.title} onClick={undoSchedule}>撤销改期</button>}{pendingModule?<span role="status" className="v3-status-notice">正在加载{pendingModule}</span>:detailPending?<span role="status" className="v3-status-notice">正在读取任务详情</span>:notice&&<span role="status" className="v3-status-notice">{notice}</span>}</footer>
