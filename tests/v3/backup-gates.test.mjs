@@ -75,3 +75,25 @@ test('R7-04 rehashed invalid full archives reject broken entity, goal, evidence 
   console.log('R704_RELATIONS_REJECT',cases.length);
  }finally{store.destroy()}
 });
+
+test('R7-06 bounded validation cleanup is atomic per batch and resumes after interruption',async()=>{
+ const store=sqliteFixture();try{
+  const stageId=id(901),stageScope='backup-validation:'+stageId,other='backup-validation:'+id(902);
+  const original=Array.from({length:45},(_,i)=>['record:'+String(i).padStart(3,'0'),canonical({i})]);
+  await store.transact(stageScope,'readwrite',async t=>{for(const [k,v] of original)await t.put(k,v)});
+  await store.transact(other,'readwrite',t=>t.put('keep','true'));
+  let committed=0;
+  const wrapped={async transact(s,m,fn){
+   if(s!==stageScope||m!=='readwrite')return store.transact(s,m,fn);
+   let removed=0;
+   const result=await store.transact(s,m,t=>fn({...t,async scan(p,n,a){assert.ok(n<=16);return t.scan(p,n,a)},async remove(k){await t.remove(k);removed++;if(committed===1&&removed===5)throw Error('injected cleanup crash')}}));
+   committed++;return result;
+  }};
+  await assert.rejects(createBackupValidationStage(wrapped,stageId).clear(),/injected cleanup crash/);
+  assert.deepEqual(await store.transact(stageScope,'readonly',t=>t.scan('')),original.slice(16));
+  store.close();store.reopen();
+  const stage=createBackupValidationStage(store,stageId);await stage.clear();await stage.clear();
+  assert.deepEqual(await store.transact(stageScope,'readonly',t=>t.scan('')),[]);
+  assert.deepEqual(await store.transact(other,'readonly',t=>t.scan('')),[['keep','true']]);
+ }finally{store.destroy()}
+});

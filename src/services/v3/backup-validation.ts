@@ -353,7 +353,9 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   for await(const [,r] of scan<EntityRow>('visible:'))yield await get<EntityRow>('decision-result:'+r.id)??r;
   yield* mergedRows();
  }
- async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',1);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
+ // Bounded atomic batches: interruption rolls back the current batch;
+ // an explicit retry resumes at the first remaining key, never a stale cursor.
+ async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',16);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
  return {stage,stageBatch,records,manifests,verify,projectedRows,mergedRows,mergedGoals,mergeReports,attachmentRecords,clear};
 }
 export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;

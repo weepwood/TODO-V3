@@ -1,0 +1,87 @@
+import {openV3IndexedDB} from '../../../src/services/v3/indexeddb.ts';
+import {exportLocalBackup} from '../../../src/services/v3/backup-export.ts';
+import {createBackupDownloadSink} from '../../../src/services/v3/backup-browser.ts';
+import {webBackupCaptureLease} from '../../../src/services/v3/backup-capture.ts';
+import {createBackupValidationStage} from '../../../src/services/v3/backup-validation.ts';
+import {createCapacityRecovery} from '../../../src/services/v3/capacity-recovery.ts';
+import {createIsolatedRecovery} from '../../../src/services/v3/backup-restore.ts';
+import {createIsolatedOverwrite} from '../../../src/services/v3/isolated-overwrite.ts';
+import {backupHeader,exportBackup} from '../../../src/services/v3/backup-codec.ts';
+import {browserCapacity} from '../../../src/services/v3/backup-capacity.ts';
+import {canonical,uuid,counter} from '../../../src/core/v3/contracts.ts';
+import type {EntityRow,TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
+import {mergeEntityId,remapMergeRow} from '../../../src/services/v3/merge-mapping.ts';
+import type {RecordStore} from '../../../src/services/v3/record-store.ts';
+const id=(n:number)=>'44000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z',owner=id(90000);
+const source={workspaceId:uuid(id(1),'workspace'),deviceId:id(2),generation:'1'},scope=canonical([source.workspaceId,source.deviceId,source.generation]);
+const list:ListRow={kind:'list',id:uuid(id(10),'entity'),workspaceId:source.workspaceId,revision:counter('3','revision'),name:'List',folderId:null};
+const make=(i:number):TaskRow=>({kind:'task',id:uuid(id(10000+i),'entity'),workspaceId:source.workspaceId,revision:counter('3','revision'),listId:list.id,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:(0x1000000000000000n+BigInt(i)).toString(16),start:{kind:'date',date:'2026-12-06'},deadline:null,durationMinutes:90,points:0,occurrence:null,title:'Task '+i,notes:'Line 1\nLine 2',priority:3,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+const targetSource={workspaceId:uuid(id(3),'workspace'),deviceId:id(4),generation:'1'};
+const targetList:ListRow={...list,id:uuid(id(11),'entity'),workspaceId:targetSource.workspaceId,name:'Target'};
+const empty=async function*(){};
+const meta={format:5,cursor:'10',sequence:'0',viewVersion:'99',pendingCount:0};
+const heap=()=>((performance as unknown as {memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null);
+const storage=async()=>{try{return await navigator.storage.estimate()}catch{return {}}};
+const log=(v:unknown)=>console.log('R706_SCALE '+JSON.stringify(v));
+async function run(n:number,exportOnly=false){
+ let phase='seed',tx=0,txMs=0,peak=heap(),samples=0,groups:Record<string,{n:number;ms:number}>= {},marks:Record<string,number>={},start=performance.now(),base=heap(),before=await storage();
+ const sample=()=>{const v=heap();if(v!==null)peak=Math.max(peak??0,v);samples++};
+ const db=await openV3IndexedDB(owner);
+ const store:RecordStore={async transact(s,m,fn){
+  const t=performance.now();let prefix='other';
+  const r=await db.transact(s,m,x=>fn({...x,async scan(p,l,a){prefix='scan:'+p.split(':').slice(0,2).join(':');return x.scan(p,l,a)},async put(k,v){prefix='put:'+k.split(':').slice(0,2).join(':');return x.put(k,v)},async get(k){prefix='get:'+k.split(':').slice(0,2).join(':');return x.get(k)},async remove(k){prefix='remove:'+k.split(':').slice(0,2).join(':');return x.remove(k)}}));
+  const ms=performance.now()-t;tx++;txMs+=ms;const key=m+':'+(s.startsWith('backup-overwrite-spool')?'spool':s.startsWith('backup-validation')?'stage':s.startsWith('backup-restore-generation')?'generation':'source')+':'+prefix;
+  const g=groups[key]??={n:0,ms:0};g.n++;g.ms+=ms;if(tx%250===0)sample();return r
+ }};
+ const timer=setInterval(sample,100);
+ const begin=async(p:string)=>{phase=p;tx=0;txMs=0;groups={};marks={};base=heap();peak=base;samples=0;before=await storage();start=performance.now();log({event:'start',phase,before})};
+ const mark=(p:string)=>{marks[p]=Math.round(performance.now()-start);log({event:'checkpoint',phase,point:p,ms:marks[p],tx})};
+ const end=async(extra:Record<string,unknown>={})=>{sample();const ms=performance.now()-start,after=await storage();log({event:'end',phase,ms,heapBaseline:base,heapPeak:peak,samples,transactions:tx,transactionMs:txMs,before,after,marks,hotspots:Object.entries(groups).sort((a,b)=>b[1].ms-a[1].ms).slice(0,12),...extra})};
+ const sink=await createBackupDownloadSink();
+ try{
+  await begin('seed');
+  // Seed the exact authoritative mirror and metadata of the stage03 fixture.
+  // No unrelated derived source indexes: restore rebuilds all 12 families.
+  for(let i=-1;i<n;i+=64)await store.transact(scope,'readwrite',async t=>{for(let j=i;j<Math.min(n,i+64);j++){const r=j===-1?list:make(j);for(const p of ['confirmed:','view:'])await t.put(p+r.id,canonical(r))}});
+  await store.transact(scope,'readwrite',t=>t.put('meta',canonical(meta)));await end({tasks:n});
+  await begin('export');
+  const stage=createBackupValidationStage(store,crypto.randomUUID());
+  let info;
+  try{info=await exportLocalBackup(store,source,webBackupCaptureLease(owner,source),{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,sink.write,undefined,{stage,readAttachment:async()=>undefined,capacity:browserCapacity})}finally{await stage.clear()}
+  const sealed=await sink.seal();await end({bytes:sealed.size,records:info.count,mode:sealed.mode,capacity:info.capacity});
+  if(exportOnly)return {ok:true,exportOnly:true,records:info.count,bytes:sealed.size};
+  // OPFS file materialized by the real download sink; Blob is immutable.
+  const file=await (await fetch(sealed.url)).blob();
+  const cap=createCapacityRecovery(store),recovery=createIsolatedRecovery(store),slots=createIsolatedOverwrite(store);
+  await begin('restore');
+  const restored=await cap.restore(file,{checkpoint:mark});await end({root:restored.root.id,visible:restored.root.visible,records:restored.root.records,capacity:restored.capacity});
+  if(restored.root.sha256!==info.sha256||restored.root.visible!==n+1)throw Error('restore identity mismatch');
+  await begin('restore-readback');
+  const opened=await recovery.open(restored.root.id);if(!opened)throw Error('missing restored root');
+  let compared=0;
+  for await(const r of opened.records('visible')){
+   const expected=r.kind==='list'?list:make(Number(r.key.slice(-12))-10000);
+   if(canonical(r.payload)!==canonical(expected))throw Error('source record mismatch');
+   const row={...expected,workspaceId:restored.root.identity.workspaceId};
+   if(canonical(await opened.find(expected.id))!==canonical(row)||canonical(await opened.findConfirmed(expected.id))!==canonical(row))throw Error('restore mirror mismatch');
+   compared++;
+  }
+  if(compared!==n+1||!(await opened.indexMaintenanceStatus()).every(Boolean)||await opened.nextPush()!==null)throw Error('restore completeness');
+  await end({compared,indexes:12,replay:0});
+  await begin('target-setup');
+  const out:Uint8Array<ArrayBuffer>[]=[];
+  await exportBackup(backupHeader(targetSource,crypto.randomUUID(),at,'full-local-v1'),async function*(s){if(s==='metadata')yield {key:'meta',kind:'metadata',payload:meta};if(s==='confirmed'||s==='visible')yield {key:(s==='confirmed'?'confirmed:':'view:')+targetList.id,kind:'list',payload:targetList}},async b=>{out.push(b.slice())},async()=>{});
+  const target=await cap.restore(new Blob(out)),slot=await slots.create(target.root.id),initial=await slots.open(slot),old=await initial.workspace.find(targetList.id);await end();
+  await begin('merge');
+  const merged=await cap.merge(slot,initial.slot.version,file,at,{checkpoint:mark});await end({visible:merged.workspace.root.visible,report:merged.report,capacity:merged.capacity});
+  if(merged.report.outcome!=='applied'||merged.report.entities!==n+1||merged.workspace.root.visible!==n+2)throw Error('merge count mismatch');
+  await begin('merge-readback');
+  const reopened=await slots.openManaged(slot);if(!reopened.workspace||reopened.recovery.status!=='clean')throw Error('merge root not settled');
+  if(canonical(await reopened.workspace.find(targetList.id))!==canonical(old))throw Error('target changed');
+  for(let i=-1;i<n;i++){const row=i===-1?list:make(i),expected={...remapMergeRow(row,targetSource.workspaceId,source.workspaceId),workspaceId:merged.workspace.root.identity.workspaceId},key=mergeEntityId(targetSource.workspaceId,source.workspaceId,row.id);if(canonical(await reopened.workspace.find(key))!==canonical(expected)||canonical(await reopened.workspace.findConfirmed(key))!==canonical(expected))throw Error('merged mirror mismatch '+i)}
+  if(!(await reopened.workspace.indexMaintenanceStatus()).every(Boolean)||await reopened.workspace.nextPush()!==null)throw Error('merge completeness');
+  await end({compared:n+1,indexes:12,replay:0,targetUnchanged:true});
+  return {ok:true,slot,restored:restored.root.id,merged:merged.slot.active};
+ }catch(e){log({event:'error',phase,error:String(e)});throw e}finally{clearInterval(timer);await sink.dispose();db.close()}
+}
+(window as unknown as {scale:unknown}).scale={run};
