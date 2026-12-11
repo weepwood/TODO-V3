@@ -81,8 +81,8 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
    const command=await repository.prepareUndoEdit(sequence);
    const result=await repository.execute(operationId,command,clock());notify();return result;
   }),
-  capture:run(async(command:Command,operationId:OperationId)=>{
-   const result=await repository.execute(operationId,command,clock(),'capture');notify();return result;
+  capture:run(async(command:Command,operationId:OperationId,expectedView?:Cursor)=>{
+   const result=await repository.execute(operationId,command,clock(),'capture',expectedView);notify();return result;
   }),
   habitReminderPage:run(repository.habitReminderPage,false),
   deliverHabitReminder:run(async(id:import('../../core/v3/contracts.ts').EntityId,identity:string,send:(candidate:NonNullable<Awaited<ReturnType<typeof repository.habitReminderCandidate>>>)=>Promise<void>)=>exclusive('delivery',async()=>{

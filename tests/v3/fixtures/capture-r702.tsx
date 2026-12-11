@@ -1,0 +1,24 @@
+import {createRoot} from 'react-dom/client';
+import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
+import {V3TaskWorkspace} from '../../../src/features/tasks/v3/TaskWorkspace.tsx';
+import {QuickCapture} from '../../../src/platform/v3/QuickCapture.tsx';
+import {memoryPreferences} from '../../../src/features/tasks/v3/ui-preferences.ts';
+import {saveCaptureDefaults} from '../../../src/features/tasks/v3/task-defaults.ts';
+import {uuid,counter} from '../../../src/core/v3/contracts.ts';
+import type {EntityRow} from '../../../src/core/v3/contracts.ts';
+import type {Transport} from '../../../src/services/v3/transport.ts';
+import '../ui-entry.tsx';
+if(location.hostname!=='127.0.0.1')throw Error('loopback only');
+const id=(n:number)=>uuid('40000000-0000-4000-8000-'+String(n).padStart(12,'0'),'entity');
+const w=uuid(id(1),'workspace'),d=uuid(id(2),'device'),revision=counter('1','revision');
+const rows:EntityRow[]=Array.from({length:105},(_,i)=>({kind:'list',id:id(100+i),workspaceId:w,revision,name:i===0?'收集箱':i===104?'远端目标清单':'List '+String(i).padStart(3,'0'),folderId:null}));
+rows.push({kind:'tag',id:id(500),workspaceId:w,revision,name:'捕获标签'});
+const transport:Transport={bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows}),push:async()=>{throw Error('no network')},pull:async()=>{throw Error('no network')},ack:async()=>{throw Error('no network')}};
+(async()=>{
+ const session=await openV3WebSession(id(3),{workspaceId:w,deviceId:d,generation:counter('1','generation')},transport);
+ const app=session.app,preferences=memoryPreferences();
+ const actual=app.capture,attempts:string[]=[];let failure:'before'|'after'|null=null;
+ app.capture=async(...args)=>{attempts.push(args[1]);const f=failure;failure=null;if(f==='before')throw Error('injected before commit');const result=await actual(...args);if(f==='after')throw Error('injected lost acknowledgement');return result};
+ Object.assign(window,{fixture:{app,attempts,fail:(f:typeof failure)=>{failure=f},defaults:()=>saveCaptureDefaults(preferences,id(100),{date:'tomorrow',priority:2,duration:45,points:3}),close:session.close}});
+ createRoot(document.getElementById('root')!).render(<><QuickCapture host={{app}} preferences={preferences}/><V3TaskWorkspace app={app} preferences={preferences}/></>);
+})().catch(e=>Object.assign(window,{fixtureError:String(e)}));

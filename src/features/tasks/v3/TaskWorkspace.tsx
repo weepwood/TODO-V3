@@ -16,7 +16,8 @@ import {OrganizationDialog} from './OrganizationDialog.tsx';
 import {BatchCapture} from '../../../components/ProfessionalCapture.jsx';
 import {BulkPropertiesDialog,readMoveCatalog,readListSections} from './BulkPropertiesDialog.tsx';
 import type {BulkSelection} from './BulkPropertiesDialog.tsx';
-import {captureTaskCommand,parsedCapturePreview,parsedCaptureCommand,singleCapturePreview,singleCaptureCommand} from './task-defaults.ts';
+import {CapturePreview} from './CapturePreview.tsx';
+import {captureIntent,makeCaptureRequest,parsedCapturePreview,parsedCaptureCommand} from './task-defaults.ts';
 const StatisticsWorkspaceLoad=deferredWorkspace(()=>import('./StatisticsWorkspace.tsx').then(m=>({default:m.StatisticsWorkspace}))),StatisticsWorkspace=StatisticsWorkspaceLoad.Component;
 import type {ActivityPort} from './ActivityWorkspace.tsx';
 const ActivityWorkspaceLoad=deferredWorkspace(()=>import('./ActivityWorkspace.tsx').then(m=>({default:m.ActivityWorkspace}))),ActivityWorkspace=ActivityWorkspaceLoad.Component;
@@ -25,7 +26,7 @@ import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {useEffect,useMemo,useRef,useState,Suspense} from 'react';
 import type {ComponentType,ReactNode,FormEvent} from 'react';
-import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,Flag,MoreHorizontal,FolderInput,GripVertical,ListChecks} from 'lucide-react';
+import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,MoreHorizontal,FolderInput,GripVertical,ListChecks} from 'lucide-react';
 import {Menu} from '../../../ui.jsx';
 import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
@@ -319,17 +320,26 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [literalCapture,setLiteralCapture]=useState<string|null>(null),[captureComposing,setCaptureComposing]=useState(false),[,refreshCapturePreview]=useState(0);
  const captureContext=query?.kind==='browse'?{today:query.view==='today',...(query.tagId?{tagId:query.tagId}:{}),...(query.priority===null?{}:{priority:query.priority})}:undefined;
  const captureDay=localDay(),literal=literalCapture===title;
- const preview=captureList&&title.trim()&&!captureComposing?singleCapturePreview(preferences,captureList.id,captureDay,title,Date.now(),captureContext):null;
+ const compositionRef=useRef(false),captureRequest=useRef<{request:ReturnType<typeof makeCaptureRequest>;listId:EntityId}|null>(null);
+ const [captureRetry,setCaptureRetry]=useState(false);
+ const intent=captureList&&title.trim()&&!captureComposing?captureIntent(preferences,captureList.id,captureDay,title,literal,Date.now(),captureContext):null;
+ const preview=intent?.preview??null;
  const captureDraft=(value:string)=>{setTitle(value);setLiteralCapture(null)};
  const submitCapture=(continuous:boolean)=>{
-  const list=captureList;if(!list||!snapshot||!title.trim()||busy||reading||readError||captureComposing||!literal&&preview?.error)return;
+  const list=captureList;if(!list||!snapshot||!title.trim()||busy||reading||readError||compositionRef.current||captureComposing||(!captureRetry&&intent?.error))return;
   if(continuous?draftDirty.current:!permitDiscard()){if(continuous)setError('请先保存详情中的编辑');return}
-  const id=newEntityId(),now=Date.now(),today=localDay();
-  if(!literal&&canonical(preview)!==canonical(singleCapturePreview(preferences,list.id,today,title,now,captureContext))){refreshCapturePreview(v=>v+1);setNotice('录入日期或默认提醒已变化，请核对预览后再次创建');return}
-  void run(()=>app.executeFromView(preview&&!literal?singleCaptureCommand(list.id,id,preview,newEntityId):captureTaskCommand(preferences,list.id,today,id,title.trim(),newEntityId,now,captureContext),snapshot.viewVersion),()=>{captureDraft('');setTokens([null]);if(continuous)restoreCaptureFocus.current=true;else open(id,true);setNotice('任务已保存到本机')})
+  const now=Date.now(),today=localDay();
+  if(!captureRequest.current){
+   const latest=captureIntent(preferences,list.id,today,title,literal,now,captureContext);
+   if(intent?.fingerprint!==latest.fingerprint){refreshCapturePreview(v=>v+1);setNotice('录入日期或默认提醒已变化，请核对预览后再次创建');return}
+   captureRequest.current={request:makeCaptureRequest(latest),listId:list.id};
+  }
+  if(captureRequest.current.listId!==list.id){setError('请返回原录入清单重试，或放弃本次请求');return}
+  const r=captureRequest.current.request;
+  void run(async()=>{await app.capture(r.command,r.operationId,snapshot.viewVersion)},()=>{captureRequest.current=null;setCaptureRetry(false);captureDraft('');setTokens([null]);if(continuous)restoreCaptureFocus.current=true;else open(r.id,true);setNotice('任务已保存到本机')}).then(ok=>{if(!ok&&captureRequest.current?.request===r)setCaptureRetry(true)});
  };
  const addTask=(e:FormEvent)=>{e.preventDefault();submitCapture(false)};
- const captureKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key==='Escape'&&preview&&!literal&&!captureComposing){e.preventDefault();e.stopPropagation();setLiteralCapture(title);return}if(e.key!=='Enter')return;if(e.nativeEvent.isComposing||e.keyCode===229||captureComposing){e.preventDefault();return}e.preventDefault();submitCapture(true)};
+ const captureKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key==='Escape'&&preview&&!literal&&!captureComposing&&!captureRetry){e.preventDefault();e.stopPropagation();setLiteralCapture(title);return}if(e.key!=='Enter')return;if(e.nativeEvent.isComposing||e.keyCode===229||compositionRef.current||captureComposing){e.preventDefault();return}e.preventDefault();submitCapture(true)};
  const openCatalog=(kind:CatalogDialog['kind'],mode:CatalogDialog['mode'],row?:CatalogDialog['row'])=>{if(snapshot&&!busy&&!reading)setCatalogDialog({kind,mode,row,version:snapshot.viewVersion})};
  const saveCatalog=(name:string,folder:EntityId|null,appearance?:ListAppearance|null,firstTask='')=>{
   if(!catalogDialog||!snapshot||reading||catalogDialog.kind==='section'&&draftDirty.current)return;const {kind,row,mode,version,listId}=catalogDialog;
@@ -626,11 +636,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {!module&&!planning&&!smart&&!goals&&!report&&!workflow&&!activity&&<>
     <SharedHeading title={trash?'回收站':heading} today={localDay()} query={query?.kind==='search'?query.text:''} summary={(activePage?' · '+(allLoaded?'':'本页 ')+displayed.length+' 项':'')+(activeFilter&&!filterOpen?' · 已筛选':'')} actions={headingActions}/>
     {canFilter&&filterOpen&&<form className="v3-filter-bar" aria-label="任务筛选" onSubmit={searchTasks}><SearchField inputRef={undefined} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder={query?.kind==="search"?"标题、备注、标签或清单":"标题或备注"}/>{query?.kind!=='search'&&<SharedSelect aria-label="优先级筛选" value={priority===null?'':String(priority)} onValueChange={value=>setPriority(value===''?null:priorityFromInput(value))}><Option value="">所有优先级</Option>{['无优先级','低优先级','中优先级','高优先级'].map((n,i)=><Option key={i} value={String(i)}>{n}</Option>)}</SharedSelect>}<Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&<Button type="button" disabled={busy||reading||!!readError||!!draftDirty.current||!!inlineId} onClick={openSaveSearch}>保存当前筛选为智能清单</Button>}{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>}
-    {captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>setCaptureComposing(true)} onCompositionEnd={()=>setCaptureComposing(false)} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||!literal&&!!preview?.error} placeholder={snapshot?.selectedList?'添加任务，例如：阅读 明天 09:00 !2':'添加任务到 '+captureList?.name+'…'} submitLabel="创建任务" menu={undefined}/>
-    {preview&&<div className="v3-capture-preview" id="v3-capture-preview" aria-label="智能录入预览">
-     <div className="v3-capture-preview-main" role="status" aria-live="polite">{literal?<span>将按原文创建，不提取日期或属性</span>:preview.error?<span className="task-warning">{preview.error}</span>:<><span className="v3-capture-preview-title">{preview.parsed.title}</span><span className="v3-capture-chips">{preview.parsed.date&&<span><CalendarDays size={13}/>{preview.parsed.date}{preview.parsed.time?' '+preview.parsed.time:''}</span>}{preview.parsed.priority>0&&<span><Flag size={13}/>{['','低优先级','中优先级','高优先级'][preview.parsed.priority]}</span>}{preview.parsed.points!==undefined&&<span><Gift size={13}/>{preview.parsed.points} 积分</span>}{preview.reminder&&<span>含默认提醒</span>}</span></>}</div>
-     <button type="button" className="text-link" disabled={busy||reading} onClick={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}>{literal?'恢复识别':'保留原文'}</button>
-    </div>}</>}
+    {captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>{compositionRef.current=true;setCaptureComposing(true)}} onCompositionEnd={()=>{compositionRef.current=false;setCaptureComposing(false)}} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError||captureRetry} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||!captureRetry&&!!intent?.error} placeholder={snapshot?.selectedList?'添加任务，例如：阅读 明天 09:00 !2':'添加任务到 '+captureList?.name+'…'} submitLabel={captureRetry?"重试创建":"创建任务"} menu={undefined}/>
+    <CapturePreview preview={preview} literal={literal} id="v3-capture-preview" disabled={busy||reading||captureRetry} onToggle={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}/>
+    {captureRetry&&<p role="status">本次请求已保留，重试不会重复创建。<button type="button" className="text-link" disabled={busy} onClick={()=>{if(window.confirm('放弃本次请求？若此前已保存，放弃不会删除任务。')){captureRequest.current=null;setCaptureRetry(false);captureDraft('')}}}>放弃本次请求</button></p>}</>}
     {snapshot&&query?.kind==='browse'&&query.view==='today'&&!filtered&&<NextActionPanel app={app} version={snapshot.viewVersion} day={query.day} zone={query.timeZone} disabled={busy||reading||!!readError||viewChanging||!!inlineId} onOpen={id=>open(id)} onRelease={task=>{if(draftDirty.current||inlineId){setError('请先保存或放弃任务草稿');return}void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{executionHold:null}}),()=>setNotice('已恢复执行'))}} undoTitle={scheduleUndo?.app===app?scheduleUndo.receipt.before.title:undefined} onUndo={undoSchedule} onSchedule={scheduleFromRow}/>}
     {sectionListId&&sectionError&&<p role="status">分组目录未完整读取：{sectionError}。跨分组拖拽暂不可用。</p>}
     {activePage&&!allLoaded&&<p className="v3-page-hint muted small">分页浏览 · 完整排序需加载全部任务</p>}

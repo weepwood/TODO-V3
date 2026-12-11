@@ -1,6 +1,6 @@
 import type {UiPreferences} from './ui-preferences.ts';
 import type {EntityId,Priority,TaskInitial,Command,LeafCommand} from '../../../core/v3/contracts.ts';
-import {uuid,pointsValue,transactionCommand,validateCommand,TRANSACTION_LIMIT} from '../../../core/v3/contracts.ts';
+import {uuid,pointsValue,transactionCommand,validateCommand,TRANSACTION_LIMIT,canonical} from '../../../core/v3/contracts.ts';
 import type {TransactionMember} from '../../../core/v3/contracts.ts';
 import {previewCapture,parseSingleCapture} from '../../../core/v3/capture.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
@@ -78,4 +78,18 @@ export function parsedCaptureCommand(storage:UiPreferences,listId:EntityId,today
   if(r.reminder)members.push({type:'reminder.create',id:newId(),taskId:id,when:{kind:'instant',timestamp:r.reminder}});
  }
  if(members.length>1)return transactionCommand(members);validateCommand(members[0]);return members[0];
+}
+
+// One deterministic intent for both entry points. Placeholder IDs are used
+// only for comparison; actual requests always allocate fresh identities.
+const intentTask=uuid('00000000-0000-4000-8000-000000000001','entity'),intentReminder=uuid('00000000-0000-4000-8000-000000000002','entity');
+export function captureIntent(storage:UiPreferences,listId:EntityId,today:string,text:string,literal:boolean,now:number,context?:CaptureContext){
+ const preview=singleCapturePreview(storage,listId,today,text,now,context);
+ const build=(id:EntityId,newId:()=>EntityId)=>preview&&!literal?singleCaptureCommand(listId,id,preview,newId):captureTaskCommand(storage,listId,today,id,text.trim(),newId,now,context);
+ const error=!literal&&preview?.error?preview.error:'';
+ return {preview,error,fingerprint:error?null:canonical(build(intentTask,()=>intentReminder)),build};
+}
+export function makeCaptureRequest(intent:ReturnType<typeof captureIntent>){
+ const id=uuid(crypto.randomUUID(),'entity');
+ return {id,operationId:uuid(crypto.randomUUID(),'operation'),command:intent.build(id,()=>uuid(crypto.randomUUID(),'entity'))};
 }

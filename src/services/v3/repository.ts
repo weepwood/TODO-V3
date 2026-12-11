@@ -530,7 +530,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  }
  async function stage(t:RecordTransaction,operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
    const m=await meta(t);uuid(operationId,'operation');validateCommand(command);
-   if(expectedView!==undefined&&counter(expectedView,'cursor')!==m.viewVersion)throw Error('view-changed');
+   if(expectedView!==undefined&&source!=='capture'&&counter(expectedView,'cursor')!==m.viewVersion)throw Error('view-changed');
    if(source!=='application'&&source!=='capture')throw Error('invalid operation source');
    const existing=await get<IdentityRecord|true>(t,key('identity:',operationId));
    if(existing!==undefined){
@@ -543,6 +543,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if(finished)checkReceipt(finished,existing.operation);
     return existing.operation;
    }
+   if(expectedView!==undefined&&source==='capture'&&counter(expectedView,'cursor')!==m.viewVersion)throw Error('view-changed');
    for(const id of commandTargets(command)){
     if(await t.get(key('batch-lock:',id))!==undefined)throw Error('batch participant locked');
     if((multiEntityCommand(command)||command.type==='task.undoEdit')&&await t.get(key('tail:',id))!==undefined)throw Error('batch requires confirmed inputs');

@@ -1,12 +1,16 @@
 /* Capture, selection, task shell and navigation composition. */
 /* Inline capture preview is a quiet second line of the existing input. */
-.v3-shell .v3-capture-preview{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:0 4px 10px;margin-top:-6px;min-width:0;font-size:var(--font-caption);color:var(--muted)}
-.v3-shell .v3-capture-preview-main{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-.v3-shell .v3-capture-preview-title{color:var(--text);overflow-wrap:anywhere;min-width:0;max-width:100%}
-.v3-shell .v3-capture-chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
-.v3-shell .v3-capture-chips>span{display:inline-flex;align-items:center;gap:4px;border-radius:var(--radius-small);background:var(--active);color:var(--accent-text);padding:3px 6px;max-width:100%}
-.v3-shell .v3-capture-preview>.text-link{flex:none;white-space:nowrap}
-@media(max-width:860px),(pointer:coarse){.v3-shell .v3-capture-preview{align-items:center}.v3-shell .v3-capture-preview>.text-link{min-height:44px}}
+.v3-capture-preview{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:0 4px 10px;margin-top:-6px;min-width:0;font-size:var(--font-caption);color:var(--muted)}
+.v3-capture-preview-main{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.v3-capture-preview-title{color:var(--text);overflow-wrap:anywhere;min-width:0;max-width:100%}
+.v3-capture-chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.v3-capture-chips>span{display:inline-flex;align-items:center;gap:4px;border-radius:var(--radius-small);background:var(--active);color:var(--accent-text);padding:3px 6px;max-width:100%}
+.v3-capture-preview>.text-link{flex:none;white-space:nowrap}
+@media(max-width:860px),(pointer:coarse){.v3-capture-preview{align-items:center}.v3-capture-preview>.text-link{min-height:44px}}
+
+.v3-quick-capture .v3-capture-preview{margin-top:0;padding:0}
+.v3-capture-catalog{display:grid;gap:8px;min-width:0}
+.v3-capture-catalog .v3-actions{flex-wrap:wrap}
 
 /* Selection bar stays available during page scrolling; counts include hidden
    selections explicitly. No floating layer intercepts list row gestures. */
