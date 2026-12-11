@@ -1,0 +1,23 @@
+import {createRoot} from 'react-dom/client';
+import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
+import {openV3AttachmentCache} from '../../../src/services/v3/attachment-cache.ts';
+import {createAttachmentService} from '../../../src/services/v3/attachment-service.ts';
+import {V3TaskWorkspace} from '../../../src/features/tasks/v3/TaskWorkspace.tsx';
+import {uuid,counter} from '../../../src/core/v3/contracts.ts';
+import type {TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
+import '../ui-entry.tsx';
+if(location.hostname!=='127.0.0.1')throw Error('loopback only');
+const id=(n:number)=>uuid('40000000-0000-4000-8000-'+String(n).padStart(12,'0'),'entity');
+const w=uuid(id(98101),'workspace'),d=uuid(id(98102),'device'),owner=id(98103),revision=counter('1','revision'),at='2026-12-05T00:00:00.000Z';
+const scope={workspaceId:w,deviceId:d,generation:counter('1','generation')};
+const list:ListRow={kind:'list',id:id(98104),workspaceId:w,revision,name:'收集箱',folderId:null};
+const task:TaskRow={kind:'task',id:id(98105),workspaceId:w,revision,listId:list.id,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'1000000000000000',start:null,deadline:null,durationMinutes:30,points:0,occurrence:null,title:'Parity attachment task',notes:'Synthetic',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at};
+let remoteCalls=0;
+const offline=async()=>{throw Error('isolated offline')};
+(async()=>{
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[list,task]}),push:offline,pull:offline,ack:offline});
+ const app=session.app,cache=await openV3AttachmentCache(owner,w);
+ const port=createAttachmentService(app,scope,async()=>cache,{upload:async()=>{remoteCalls++;throw Error('remote forbidden')},download:async()=>{remoteCalls++;throw Error('remote forbidden')}});
+ Object.assign(window,{fixture:{app,cache,remoteCalls:()=>remoteCalls,close:async()=>{await port.close();await session.close()}}});
+ createRoot(document.getElementById('root')!).render(<V3TaskWorkspace app={app} attachments={port}/>);
+})().catch(e=>Object.assign(window,{fixtureError:String(e)}));
