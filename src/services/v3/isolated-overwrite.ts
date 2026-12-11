@@ -15,7 +15,7 @@ const ownerKey=(id:string)=>'owner:'+uuid(id,'restore');
 const MAX_PROTECTIONS=3;
 type Protection={generation:string;token:string;sha256:string;records:number;viewVersion:string;createdAt:string};
 type Slot={id:string;active:string;version:Cursor;protections:Protection[];pending:string|null};
-type Attempt={id:string;slot:string;kind:'overwrite'|'rollback'|'merge'|'merge-resolution';old:string;phase:'building'|'aborting'|'aborted'|'committed'|'done';candidate:string|null;protection:Protection|null;protectionId:string|null};
+type Attempt={id:string;slot:string;kind:'overwrite'|'rollback'|'merge'|'merge-resolution'|'delete-protection';old:string;phase:'building'|'aborting'|'aborted'|'committed'|'done';candidate:string|null;protection:Protection|null;protectionId:string|null};
 export type OverwriteCheckpoint='protection-write'|'protection-verified'|'candidate-verified'|'before-switch'|'switch-transaction'|'after-switch'|'rollback-transaction'|'rollback-after'|'merge-input'|'merge-validated'|'merge-candidate';
 type Options={signal?:AbortSignal;checkpoint?:(p:OverwriteCheckpoint)=>void};
 const bytes64=(b:Uint8Array)=>{let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)};
@@ -109,12 +109,27 @@ export function createIsolatedOverwrite(store:RecordStore){
   const a=await store.transact(catalog,'readwrite',async t=>{
    const s=await get<Slot>(t,slotKey(slotId));if(!s)throw Error('isolated slot unavailable');if(!s.pending)return null;
    const j=await get<Attempt>(t,attemptKey(s.pending));if(!j||j.slot!==slotId)throw Error('missing slot journal');
+   if(j.kind==='delete-protection'){if(j.phase!=='building'||s.active!==j.old||!j.protection||s.active===j.protection.generation||!s.protections.some(p=>canonical(p)===canonical(j.protection)))throw Error('invalid protection deletion journal');return j}
    if(j.phase==='committed'){if(s.active!==j.candidate)throw Error('committed slot mismatch');return j}
    if(j.phase!=='building'&&j.phase!=='aborting')throw Error('invalid interrupted slot journal');
    if(s.active!==j.old)throw Error('interrupted slot mismatch');
    const next={...j,phase:'aborting'} as const;await put(t,attemptKey(j.id),next);return next;
   });
   if(!a)return;
+  if(a.kind==='delete-protection'){
+   const deletion=a;
+   const p=deletion.protection;
+   if(!p||deletion.phase!=='building')throw Error('invalid protection deletion journal');
+   await recovery.discardProtection(p.generation,p.token);
+   await store.transact(catalog,'readwrite',async t=>{
+    const s=await get<Slot>(t,slotKey(slotId)),j=await get<Attempt>(t,attemptKey(deletion.id));
+    if(j?.phase==='done')return;
+    if(!s||s.pending!==deletion.id||s.active!==deletion.old||canonical(j)!==canonical(deletion))throw Error('protection deletion fence changed');
+    await put(t,attemptKey(deletion.id),{...deletion,phase:'done'});
+    await put(t,slotKey(slotId),{...s,pending:null,version:nextCounter(s.version,'cursor'),protections:s.protections.filter(x=>x.generation!==p.generation)});
+   });
+   return;
+  }
   if(a.phase==='committed')await recovery.release(a.candidate!,a.id);
   else{
    await recovery.release(a.old,a.id);
@@ -257,6 +272,24 @@ export function createIsolatedOverwrite(store:RecordStore){
   await stage.stage('merge-resolution',{key:fingerprint,kind:'merge-resolution',payload:resolution});
   await finishMerge(a,version,stage,header.source,at,options);return open(id);
  }
+ async function listProtections(id:string){
+  const s=await readSlot(id);if(!s)throw Error('isolated slot unavailable');
+  return {version:s.version,pending:s.pending,protections:s.protections.map(({token,...p})=>p)};
+ }
+ async function deleteProtection(id:string,version:Cursor,generation:string,confirmedSha256:string){
+  await store.transact(catalog,'readwrite',async t=>{
+   const s=await get<Slot>(t,slotKey(id));
+   if(!s||s.version!==counter(version,'cursor')||s.pending)throw Error('slot deletion fence changed');
+   const p=s.protections.find(x=>x.generation===generation);
+   if(!p||generation===s.active||p.sha256!==confirmedSha256||await t.get(ownerKey(generation))!==canonical(id))throw Error('explicit protection confirmation required');
+   const a:Attempt={id:crypto.randomUUID(),slot:id,kind:'delete-protection',old:s.active,phase:'building',candidate:null,protection:p,protectionId:generation};
+   await put(t,attemptKey(a.id),a);await put(t,slotKey(id),{...s,pending:a.id});
+  });
+  await recoverInterrupted(id);
+  const settled=await open(id);
+  if(settled.slot.protections.some(p=>p.generation===generation)||settled.slot.pending)throw Error('protection deletion not settled');
+  return settled;
+ }
  async function history(id:string,after?:string,limit=100){
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid history limit');
   return store.transact(catalog,'readonly',async t=>{
@@ -264,5 +297,5 @@ export function createIsolatedOverwrite(store:RecordStore){
    return {attempts:page.map(([,v])=>JSON.parse(v) as Attempt).filter(a=>a.slot===id),next:page.length===limit?page.at(-1)![0].slice(8):null};
   });
  }
- return {create,open,overwrite,rollback,merge,ignoreMergeConflict,recoverInterrupted,history};
+ return {create,open,overwrite,rollback,merge,ignoreMergeConflict,recoverInterrupted,history,listProtections,deleteProtection};
 }

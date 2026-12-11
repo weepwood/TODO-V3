@@ -178,3 +178,76 @@ test('R7-05 rich 25-kind overwrite and protected rollback verify all records, at
   console.log('R705_RICH',JSON.stringify({kinds:new Set(rich.rows.map(r=>r.kind)).size,entities:rich.rows.length,sourceRecords:sourceRecords.length,passes:3,attachments:1,goals:1,settings:2,indexes:12,replay:0}));
  }finally{store.destroy()}
 });
+
+test('R7-06 explicit protection deletion, retention cap, rollback exclusion and stale handles',async()=>{
+ const store=sqliteFixture();try{
+  const {key,ids,recovery,incoming,original}=await prepare(store),manager=createIsolatedOverwrite(store),slot=await manager.create(key);
+  let current=await manager.open(slot);
+  for(let i=0;i<3;i++)current=await manager.overwrite(slot,current.slot.version,chunks(incoming.file),at);
+  const before=current.slot, p=before.protections[0],old=await recovery.open(p.generation);
+  const activeBefore=await store.transact(generation(before.active),'readonly',t=>t.scan(''));
+  const otherBefore=await Promise.all(before.protections.slice(1).map(x=>store.transact(generation(x.generation),'readonly',t=>t.scan(''))));
+  const listing=await manager.listProtections(slot);assert.equal(listing.protections.length,3);assert.equal(listing.protections[0].sha256,p.sha256);assert.equal('token' in listing.protections[0],false);
+  await assert.rejects(manager.deleteProtection(slot,before.version,p.generation,'wrong'),/confirmation/);
+  await assert.rejects(manager.deleteProtection(slot,before.version,before.active,p.sha256),/confirmation/);
+  await assert.rejects(manager.deleteProtection(slot,'1',p.generation,p.sha256),/fence/);
+  await assert.rejects(manager.overwrite(slot,before.version,chunks(incoming.file),at),/retention limit/);
+  assert.deepEqual((await manager.open(slot)).slot,before);
+  for(const x of before.protections)assert.ok(await recovery.open(x.generation));
+  const [deleted,rollback]=await Promise.allSettled([manager.deleteProtection(slot,before.version,p.generation,p.sha256),manager.rollback(slot,before.version,p.generation,at)]);
+  assert.equal(deleted.status,'fulfilled');assert.equal(rollback.status,'rejected');
+  current=deleted.value;assert.equal(current.slot.active,before.active);assert.equal(current.slot.protections.length,2);
+  assert.deepEqual(await store.transact(generation(p.generation),'readonly',t=>t.scan('')),[['restore:state',canonical({state:'aborted',id:p.generation})]]);
+  assert.equal(await recovery.open(p.generation),null);
+  await assert.rejects(old.find(tasks[0].id),/fence/);
+  await assert.rejects(old.decisions.resolve({eventId:id(999),operationId:ids[1],expectedView:p.viewVersion,choice:{kind:'local'},basis:'late writer',at}),/fence/);
+  await assert.rejects(manager.rollback(slot,current.slot.version,p.generation,at),/unknown protection/);
+  assert.deepEqual(await store.transact(generation(before.active),'readonly',t=>t.scan('')),activeBefore);
+  assert.deepEqual(await Promise.all(before.protections.slice(1).map(x=>store.transact(generation(x.generation),'readonly',t=>t.scan('')))),otherBefore);
+  assert.deepEqual(await store.transact(scope,'readonly',t=>t.scan('')),original);
+  const history=(await manager.history(slot)).attempts.filter(a=>a.kind==='delete-protection');assert.equal(history.length,1);assert.equal(history[0].phase,'done');assert.deepEqual(history[0].protection,p);
+  // Reverse ordering: rollback wins the slot CAS, deletion must not touch its source.
+  const q=current.slot.protections[0],v=current.slot.version;
+  const [rolled,denied]=await Promise.allSettled([manager.rollback(slot,v,q.generation,at),manager.deleteProtection(slot,v,q.generation,q.sha256)]);
+  assert.equal(rolled.status,'fulfilled');assert.equal(denied.status,'rejected');assert.ok(await recovery.open(q.generation));
+  current=await manager.overwrite(slot,rolled.value.slot.version,chunks(incoming.file),at);
+  assert.equal(current.slot.protections.length,3);assert.deepEqual(await current.workspace.indexMaintenanceStatus(),Array(12).fill(true));assert.equal(await current.workspace.nextPush(),null);
+  console.log('R706_DELETE',JSON.stringify({confirmationRejected:3,automaticDeletion:0,cap:3,deleteWins:1,rollbackWins:1,lateReadWriteRejected:2,remaining:1,otherSnapshotsUnchanged:2,activeUnchanged:true,overwriteAfterDelete:true}));
+ }finally{store.destroy()}
+});
+
+test('R7-06 deletion journal resumes at every durable boundary, concurrent recovery idempotent',async()=>{
+ for(const mode of ['journal','marker','catalog','batch','tombstone','final']){
+  const store=sqliteFixture();try{
+   const {key,recovery,incoming,original}=await prepare(store),manager=createIsolatedOverwrite(store),slot=await manager.create(key),initial=await manager.open(slot);
+   const current=await manager.overwrite(slot,initial.slot.version,chunks(incoming.file),at),p=current.slot.protections[0];
+   const active=await store.transact(generation(current.slot.active),'readonly',t=>t.scan(''));
+   let armed=true;
+   const wrapped={async transact(s,m,fn){
+    let hit=false;
+    const value=await store.transact(s,m,t=>fn({...t,async put(k,v){
+     await t.put(k,v);const x=JSON.parse(v);
+     if(mode==='journal'&&s==='backup-overwrite-catalog:v1'&&x.kind==='delete-protection'&&x.phase==='building')hit=true;
+     if(mode==='marker'&&s===generation(p.generation)&&k==='restore:state'&&x.state==='cleaning')hit=true;
+     if(mode==='catalog'&&s==='backup-restore-catalog:v1'&&k==='entry:'+p.generation&&x.state==='cleaning')hit=true;
+     if(mode==='tombstone'&&s===generation(p.generation)&&k==='restore:state'&&x.state==='aborted')hit=true;
+     if(mode==='final'&&s==='backup-overwrite-catalog:v1'&&x.kind==='delete-protection'&&x.phase==='done')hit=true;
+    },async remove(k){await t.remove(k);if(mode==='batch'&&s===generation(p.generation))hit=true}}));
+    if(hit&&armed){armed=false;throw Error('injected crash '+mode)}return value;
+   }};
+   await assert.rejects(createIsolatedOverwrite(wrapped).deleteProtection(slot,current.slot.version,p.generation,p.sha256),/injected crash/);assert.equal(armed,false);
+   store.close();store.reopen();
+   const restarted=createIsolatedOverwrite(store),visible=await restarted.open(slot);assert.equal(visible.slot.active,current.slot.active);
+   if(mode!=='final'){assert.ok(visible.slot.pending);await assert.rejects(restarted.rollback(slot,visible.slot.version,p.generation,at),/recover interrupted/)}
+   await Promise.all([restarted.recoverInterrupted(slot),restarted.recoverInterrupted(slot)]);
+   const settled=await restarted.open(slot);assert.equal(settled.slot.pending,null);assert.equal(settled.slot.protections.length,0);assert.equal(settled.slot.active,current.slot.active);
+   assert.equal(BigInt(settled.slot.version),BigInt(current.slot.version)+1n);
+   assert.equal(await recovery.open(p.generation),null);
+   assert.deepEqual(await store.transact(generation(p.generation),'readonly',t=>t.scan('')),[['restore:state',canonical({state:'aborted',id:p.generation})]]);
+   assert.deepEqual(await store.transact(generation(current.slot.active),'readonly',t=>t.scan('')),active);
+   assert.deepEqual(await store.transact(scope,'readonly',t=>t.scan('')),original);
+   assert.equal((await restarted.history(slot)).attempts.filter(a=>a.kind==='delete-protection'&&a.phase==='done').length,1);
+   console.log('R706_DELETE_CRASH',mode,JSON.stringify({reopen:true,concurrentRecovery:true,tombstone:1,activeUnchanged:true,sourceUnchanged:true}));
+  }finally{store.destroy()}
+ }
+});

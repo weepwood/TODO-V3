@@ -36,4 +36,27 @@ async function status(slot:string){
   return {active:s.slot.active,protections:s.slot.protections.length,pending:s.slot.pending,title:(await w.find(tasks[0].id) as {title:string}).title,status:d.status,audit:d.audit,entities:entities.length,indexes:await w.indexMaintenanceStatus(),queue:(await w.syncState()).pendingCount,nextPush:await w.nextPush(),source:await store.transact(scope,'readonly',t=>t.scan(''))};
  });
 }
-(window as unknown as {fixture:unknown}).fixture={seed,run,status,recover:(slot:string)=>withStore(s=>createIsolatedOverwrite(s).recoverInterrupted(slot))};
+async function deleteSnapshot(slot:string,interrupt:boolean){
+ result.textContent='running';
+ try{await withStore(async store=>{
+  const m=createIsolatedOverwrite(store),listing=await m.listProtections(slot),p=listing.protections[0];
+  if(!p)throw Error('no protection');
+  const stale=(await createIsolatedRecovery(store).open(p.generation))!;
+  const wrapped:RecordStore={async transact(scope,mode,fn){
+   let removed=false;
+   const value=await store.transact(scope,mode,t=>fn({...t,async remove(k){await t.remove(k);if(scope==='backup-restore-generation:'+p.generation)removed=true}}));
+   if(interrupt&&removed){result.textContent='paused-delete';await new Promise<void>(()=>{})}
+   return value;
+  }};
+  await createIsolatedOverwrite(wrapped).deleteProtection(slot,listing.version,p.generation,p.sha256);
+  let rejected=false;try{await stale.find(tasks[0].id)}catch{rejected=true}
+  if(!rejected)throw Error('stale handle not fenced');
+ });result.textContent='done'}catch(e){result.textContent='ERROR '+String(e)}
+}
+async function protectionState(slot:string,generation?:string){
+ return withStore(async store=>{
+  const m=createIsolatedOverwrite(store),listing=await m.listProtections(slot);
+  return {listing,remaining:generation?await store.transact('backup-restore-generation:'+generation,'readonly',t=>t.scan('')):null};
+ });
+}
+(window as unknown as {fixture:unknown}).fixture={seed,run,status,deleteSnapshot,protectionState,recover:(slot:string)=>withStore(s=>createIsolatedOverwrite(s).recoverInterrupted(slot))};

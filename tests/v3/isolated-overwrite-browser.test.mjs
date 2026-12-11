@@ -30,6 +30,20 @@ test('R7-05 real IndexedDB overwrite, page teardown and rollback publication',as
     const settled=await inspector.evaluate(s=>window.fixture.status(s),slot);assert.equal(settled.active,visible.active);assert.equal(settled.pending,null);assert.deepEqual(settled.audit,visible.audit);
     console.log('R705_BROWSER',engine.name(),mode,JSON.stringify({complete:true,entities:7,indexes:12,sourceUnchanged:true,settled:true,replay:0}));
    }
+   // Real tab teardown after a committed physical deletion batch.
+   const before=await inspector.evaluate(s=>window.fixture.status(s),slot);
+   const listed=await inspector.evaluate(s=>window.fixture.protectionState(s),slot),generation=listed.listing.protections[0].generation;
+   const deletion=await page();await deletion.evaluate(s=>{void window.fixture.deleteSnapshot(s,true)},slot);
+   await deletion.waitForFunction(()=>document.querySelector('#result').textContent==='paused-delete');
+   await deletion.close();
+   const interrupted=await inspector.evaluate(s=>window.fixture.status(s),slot);
+   assert.ok(interrupted.pending);assert.equal(interrupted.active,before.active);
+   await inspector.evaluate(s=>window.fixture.recover(s),slot);await inspector.reload();await inspector.waitForFunction(()=>window.fixture);
+   const settled=await inspector.evaluate(s=>window.fixture.status(s),slot);
+   const after=await inspector.evaluate(({slot,generation})=>window.fixture.protectionState(slot,generation),{slot,generation});
+   assert.deepEqual(settled,{...before,protections:0,pending:null});assert.equal(after.listing.protections.length,0);
+   assert.deepEqual(after.remaining,[['restore:state',JSON.stringify({id:generation,state:'aborted'})]]);
+   console.log('R706_DELETE_BROWSER',engine.name(),JSON.stringify({closedTab:true,recovered:true,tombstone:1,activeUnchanged:true,sourceUnchanged:true}));
    await context.close();
   }finally{await browser.close()}
  }}finally{await new Promise(r=>server.close(r))}

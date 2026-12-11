@@ -321,10 +321,10 @@ export function createIsolatedRecovery(store:RecordStore){
    if(e.state==='aborted')return false;await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning'} satisfies Entry);return true;
   });
   if(!acquired)return;
-  await store.transact(physical(id),'readwrite',t=>put(t,marker,{state:'cleaning',id}));
+  await store.transact(physical(id),'readwrite',async t=>{if(canonical(await readMarker(t))!==canonical({state:'aborted',id}))await put(t,marker,{state:'cleaning',id})});
   for(;;){
    const n=await store.transact(physical(id),'readwrite',async t=>{
-    const page=await t.scan('',1,marker),keys=page.map(([k])=>k);
+    const page=await t.scan('',2),keys=page.map(([k])=>k).filter(k=>k!==marker);
     for(const k of keys)await t.remove(k);return keys.length;
    });if(!n)break;
   }
@@ -332,5 +332,27 @@ export function createIsolatedRecovery(store:RecordStore){
   await store.transact(physical(id),'readwrite',t=>put(t,marker,{state:'aborted',id}));
   await store.transact(catalog,'readwrite',async t=>{const e=readEntry(await t.get(entryKey(id)),id);if(e?.state==='cleaning')await put(t,entryKey(id),{id,identity:e.identity,state:'aborted'} satisfies Entry)});
  }
- return {reserve,reserveMerge,restore,list,listPending,open,cleanup,assertUnprotected,pin,release,exportIsolated};
+ // Called only for a protection explicitly selected in the slot journal.
+ // Invalidate every existing handle before removing any physical records.
+ async function discardProtection(id:string,token:string){
+  uuid(token,'pin');
+  const e=await journal(id);if(!e)throw Error('unknown protection');
+  if(e.state==='published'){
+   await store.transact(physical(id),'readwrite',async t=>{
+    const state=await readMarker(t);
+    if(canonical(state)===canonical({state:'cleaning',id})||canonical(state)===canonical({state:'aborted',id}))return;
+    if(canonical(state)!==canonical({state:'sealed',root:e.root})||await get<string>(t,'restore:freeze')!==token)throw Error('protection deletion fence changed');
+    await put(t,marker,{state:'cleaning',id});
+   });
+   await store.transact(catalog,'readwrite',async t=>{
+    const prior=readEntry(await t.get(entryKey(id)),id);
+    if(prior?.state==='published'&&canonical(prior.root)===canonical(e.root))await put(t,entryKey(id),{id,identity:e.identity,state:'cleaning'} satisfies Entry);
+    else if(prior?.state!=='cleaning'&&prior?.state!=='aborted')throw Error('protection journal changed');
+   });
+  }else if(e.state!=='cleaning'&&e.state!=='aborted')throw Error('protection deletion journal invalid');
+  await cleanup(id);
+  const remaining=await store.transact(physical(id),'readonly',t=>t.scan('',2));
+  if(remaining.length!==1||remaining[0][0]!==marker||canonical(JSON.parse(remaining[0][1]))!==canonical({state:'aborted',id}))throw Error('protection deletion readback mismatch');
+ }
+ return {reserve,reserveMerge,restore,list,listPending,open,cleanup,assertUnprotected,pin,release,exportIsolated,discardProtection};
 }
