@@ -83,12 +83,12 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
         const area=el.closest('.task-content'),title=el.querySelector('h1,h2');
         if(!el.isConnected||!area||!title)return null;
         const r=el.getBoundingClientRect(),a=area.getBoundingClientRect(),ts=getComputedStyle(title);
-        return {top:r.top-a.top,font:ts.fontSize,line:ts.lineHeight,overflow:area.scrollWidth-area.clientWidth,viewport:innerWidth};
+        return {top:r.top-a.top,font:ts.fontSize,line:ts.lineHeight,overflow:area.scrollWidth-area.clientWidth,viewport:innerWidth,editorial:el.dataset.editorialHeading==='true'};
        });
        if(!g)await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
       }
       assert.ok(g,'Workspace heading never stayed attached for measurement');
-      assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.viewport<=860?'22px':'25px')&&g.overflow<=1,JSON.stringify(g));
+      assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.editorial||g.viewport<=860?'22px':'25px')&&g.overflow<=1,JSON.stringify(g));
       return g;
      };
      const taskHeading=p.locator('.heading[data-task-heading=true]');
@@ -97,18 +97,18 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const sectionInsets=await side.locator('.sidebar-section-heading').evaluateAll(els=>els.map(el=>parseFloat(getComputedStyle(el).paddingTop)));
      assert.ok(sectionInsets.length>0&&sectionInsets.every(n=>n===14||n===0),JSON.stringify(sectionInsets));
 
-     const headingTools=await (await p.waitForFunction(()=>{
-      const els=[...document.querySelectorAll('.heading[data-task-heading=true] .view-toolbar>.icon-button')];
-      if(els.length<2||els.some(el=>!el.isConnected||!el.getBoundingClientRect().width||!el.querySelector('svg')))return false;
-      return els.map(el=>{const r=el.getBoundingClientRect(),svg=el.querySelector('svg').getBoundingClientRect();return {w:r.width,h:r.height,icon:svg.width,dx:Math.abs((r.left+r.right-svg.left-svg.right)/2),dy:Math.abs((r.top+r.bottom-svg.top-svg.bottom)/2)}});
-     })).jsonValue();
-     assert.ok(headingTools.length>=2&&headingTools.every(g=>g.w===32&&g.h===32&&g.icon===16&&g.dx<=1&&g.dy<=1),JSON.stringify(headingTools));
+     const headingTools=await p.locator('.heading[data-task-heading=true] .view-toolbar>button').evaluateAll(els=>els.map(el=>{
+      const r=el.getBoundingClientRect(),svg=el.querySelector('svg')?.getBoundingClientRect();
+      return {label:el.getAttribute('aria-label'),text:el.textContent.trim(),w:r.width,h:r.height,icon:svg?.width,dy:svg?Math.abs((r.top+r.bottom-svg.top-svg.bottom)/2):99};
+     }));
+     assert.ok(headingTools.length>=3&&headingTools.every(g=>g.label&&g.w>=32&&g.h===32&&g.icon===16&&g.dy<=1),JSON.stringify(headingTools));
+     assert.ok(headingTools.filter(t=>t.text).length>=2,JSON.stringify(headingTools));
      const capture=await p.locator('.task-capture-toolbar').evaluate(el=>{
-      const form=el.querySelector('.quick-add'),icon=form.querySelector('svg'),button=form.querySelector('button'),s=getComputedStyle(form);
+      const form=el.querySelector('.quick-add'),icon=form.querySelector('svg'),input=form.querySelector('input'),button=form.querySelector('button'),s=getComputedStyle(form);
       const center=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2};
-      return {gap:parseFloat(s.gap),token:parseFloat(s.getPropertyValue('--control-gap')),align:Math.abs(center(icon)-center(button)),overflow:el.scrollWidth-el.clientWidth,buttonFont:getComputedStyle(button).fontSize};
+      return {align:Math.abs(center(icon)-center(input)),overflow:el.scrollWidth-el.clientWidth,buttonHidden:getComputedStyle(button).display==='none',edge:s.borderLeftWidth,shadow:s.boxShadow};
      });
-     assert.ok(capture.gap===capture.token&&capture.align<=1&&capture.overflow<=1&&capture.buttonFont==='13px',JSON.stringify(capture));
+     assert.ok(capture.align<=1&&capture.overflow<=1&&capture.buttonHidden&&capture.edge==='0px'&&capture.shadow==='none',JSON.stringify(capture));
      const row=task.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," task-row ")][1]');
      // Measure a connected row atomically; WebKit can replace it during the
      // asynchronously refreshed task projection between locator calls.
@@ -132,16 +132,14 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      assert.ok(rowHeight+0.5>=rowGeometry.min&&rowGeometry.token===48,JSON.stringify(rowGeometry));
      await task.click();
      await p.locator('.detail-content[data-inspector=true]').waitFor();
-     await p.locator('.detail-section-card').first().waitFor();
-     const detail=await p.locator('.detail-section-stack').first().evaluate(el=>({gap:getComputedStyle(el).gap,overflow:el.scrollWidth-el.clientWidth}));
-     assert.equal(detail.gap,'6px');assert.ok(detail.overflow<=1,JSON.stringify(detail));
+     await p.locator('.v3-document-home').waitFor();
      const properties=await p.locator('.v3-detail-quick').evaluate(el=>{
-      const fields=[...el.querySelectorAll('.editable-property')],s=getComputedStyle(el);
-      return {columns:s.gridTemplateColumns.split(' ').map(parseFloat),gap:parseFloat(s.columnGap),overflow:el.scrollWidth-el.clientWidth,fields:fields.map(f=>{const label=f.querySelector('.property-label'),value=f.querySelector('.property-value');return {labelInset:parseFloat(getComputedStyle(label).paddingLeft),valueWidth:value.getBoundingClientRect().width,overflow:value.scrollWidth-value.clientWidth}})};
+      const children=[...el.children],s=getComputedStyle(el);
+      return {mode:s.display,overflow:el.scrollWidth-el.clientWidth,widths:children.map(f=>f.getBoundingClientRect().width)};
      });
-     assert.ok(properties.columns.length===2&&Math.abs(properties.columns[0]-properties.columns[1])<=1&&properties.gap===12&&properties.overflow<=1&&properties.fields.length>=3&&properties.fields.every(f=>f.labelInset===4&&f.valueWidth>0&&f.overflow<=1),JSON.stringify(properties));
+     assert.ok(properties.mode==='flex'&&properties.overflow<=1&&properties.widths.length===3&&properties.widths.every(n=>n>0),JSON.stringify(properties));
 
-     assert.equal(await row.evaluate(el=>getComputedStyle(el,'::after').backgroundColor),'rgba(0, 0, 0, 0)');
+     assert.notEqual(await row.evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
      assert.ok(Math.abs(await row.evaluate(el=>el.getBoundingClientRect().height)-rowHeight)<1);
      await p.getByRole('button',{name:'关闭详情',exact:true}).click();await p.locator('.detail-content[data-inspector=true]').waitFor({state:'detached'});
      const planningNav=side.getByRole('button',{name:'规划视图',exact:true});
@@ -252,7 +250,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const mobileGeometry=await mobileRow.evaluate(el=>{const r=el.getBoundingClientRect(),meta=el.querySelector('.task-row-meta'),m=meta.getBoundingClientRect(),a=el.querySelector('.task-more').getBoundingClientRect(),check=el.querySelector('.task-check').getBoundingClientRect();return {row:r.width,overflow:meta.scrollWidth-meta.clientWidth,metaRight:m.right,actionLeft:a.left,actionW:a.width,actionH:a.height,checkW:check.width,checkH:check.height}});
      assert.ok(mobileGeometry.overflow<=1&&mobileGeometry.metaRight<=mobileGeometry.actionLeft+1&&mobileGeometry.actionW>=44&&mobileGeometry.actionH>=44&&mobileGeometry.checkW>=44&&mobileGeometry.checkH>=44,JSON.stringify(mobileGeometry));
 
-     const touchTools=await p.locator('.heading .view-toolbar>.icon-button').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,left:r.left,right:r.right}}));
+     const touchTools=await p.locator('.heading .view-toolbar>button').evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,left:r.left,right:r.right}}));
      assert.ok(touchTools.length>=2&&touchTools.every(g=>g.w>=44&&g.h>=44&&g.left>=0&&g.right<=391),JSON.stringify(touchTools));
      const mobileNav=p.locator('.mobile-nav');
      const habitNav=mobileNav.getByRole('button',{name:'习惯',exact:true});

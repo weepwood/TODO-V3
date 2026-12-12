@@ -25,6 +25,13 @@ for(const engine of [chromium,webkit]){
  if(theme==='dark'){await p.getByRole('button',{name:'设置',exact:true}).click();await settings.waitFor();await settings.getByRole('button',{name:'深色',exact:true}).click();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
  for(const [view,label] of [['today','今天'],['list','工作项目']]){
  await nav(label);
+ const phoneMeta=p.locator('.task-row-meta[data-row-layout="phone"]');
+ if(width===390){
+  await phoneMeta.first().waitFor({state:'attached'});
+  assert.ok(await phoneMeta.locator('.task-date > svg[aria-hidden="true"]').count()>0);
+  const select=p.getByRole('button',{name:/^选择 /}).and(p.locator('.multi-toggle')).first();
+  assert.equal(await select.count(),0,'normal touch rows keep only the completion control');
+ }else assert.equal(await phoneMeta.count(),0);
  const data=await p.locator('.task-row[data-row-id]').evaluateAll(els=>els.map(el=>{
  const r=e=>e.getBoundingClientRect(),body=el.querySelector('.task-body'),check=el.querySelector('.task-check'),meta=el.querySelector('.task-row-meta'),more=el.querySelector('.task-more'),title=body?.querySelector('.task-title-text');
  if(!body)return null;

@@ -16,10 +16,20 @@ test('parity: local attachment UI roundtrip, archive and corrupt recovery reject
    const p=await b.newPage({viewport:{width,height:844},acceptDownloads:true,timezoneId:'Asia/Tokyo'});p.setDefaultTimeout(12000);
    try{
     await p.goto('http://127.0.0.1:'+server.address().port);await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+    if(width===1440)await p.evaluate(()=>document.documentElement.dataset.visualProfile='studio');
     await p.locator('.task-body').filter({hasText:'Parity attachment task'}).click();
     const detail=p.locator('aside.details [data-inspector=true]');
-    await detail.getByRole('button',{name:'展开链接与附件',exact:true}).click();
-    await detail.getByRole('button',{name:'高级任务属性',exact:true}).click();
+    const openResources=async()=>{
+     await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+     if(width===1440){
+      await detail.getByRole('button',{name:'附件',exact:true}).click();
+     }else{
+      const expand=detail.getByRole('button',{name:'展开链接与附件',exact:true});
+      if(await expand.count())await expand.click();
+      await detail.getByRole('button',{name:'高级任务属性',exact:true}).click();
+     }
+    };
+    await openResources();
     const panel=detail.getByRole('region',{name:'附件管理',exact:true});await panel.waitFor();
     const bytes=Buffer.from('isolated parity attachment bytes'),sha=createHash('sha256').update(bytes).digest('hex'),name='fixture.txt';
     const input=panel.getByLabel('选择附件文件');
@@ -34,8 +44,7 @@ test('parity: local attachment UI roundtrip, archive and corrupt recovery reject
     await p.getByRole('button',{name:'关闭详情',exact:true}).click();await detail.waitFor({state:'hidden'});
     await p.locator('.task-body').filter({hasText:'Parity attachment task'}).click();
     await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
-    const exp=detail.getByRole('button',{name:'展开链接与附件',exact:true});if(await exp.count())await exp.click();
-    const adv=detail.getByRole('button',{name:'高级任务属性',exact:true});if(await adv.getAttribute('aria-expanded')==='false')await adv.click();
+    await openResources();
     await panel.getByRole('button',{name:'重新选择原文件',exact:true}).click();
     await input.setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from('invalid')});
     await panel.getByRole('alert').filter({hasText:'attachment integrity mismatch'}).waitFor();

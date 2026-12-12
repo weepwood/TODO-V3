@@ -20,16 +20,16 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  const rail=p.locator('.rail'),mobile=viewport.width<860;
  const openSettings=async()=>{if(!(await settings.isVisible()))await themeButton.click();await settings.waitFor()};
  const closeSettings=async()=>{await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'})};
- const measure=async(selector)=>p.evaluate(selector=>{const el=document.querySelector(selector),s=getComputedStyle(el),rect=el.getBoundingClientRect(),root=document.querySelector('.task-content');return{font:parseFloat(s.fontSize),height:rect.height,radius:parseFloat(s.borderTopLeftRadius),control:parseFloat(s.getPropertyValue('--control-height')),expectedRadius:parseFloat(s.getPropertyValue('--radius-control')),surface:parseFloat(s.getPropertyValue('--radius-surface')),doc:document.documentElement.scrollWidth,width:innerWidth,scroll:root.clientWidth?root.scrollWidth:0,client:root.clientWidth}},selector);
+ const measure=async(selector)=>p.evaluate(selector=>{const el=document.querySelector(selector),s=getComputedStyle(el),rect=el.getBoundingClientRect(),root=document.querySelector('.task-content');return{font:parseFloat(s.fontSize),editorial:!!el.closest('[data-editorial-heading="true"]'),height:rect.height,radius:parseFloat(s.borderTopLeftRadius),control:parseFloat(s.getPropertyValue('--control-height')),expectedRadius:parseFloat(s.getPropertyValue('--radius-control')),surface:parseFloat(s.getPropertyValue('--radius-surface')),doc:document.documentElement.scrollWidth,width:innerWidth,scroll:root.clientWidth?root.scrollWidth:0,client:root.clientWidth}},selector);
  const assertGeometry=g=>assert.ok(g.doc<=g.width+1&&g.scroll<=g.client+1,JSON.stringify(g));
  for(const [material,label] of [['classic','经典'],['native','暖色原生'],['glisse','液态玻璃']]){
  for(const [theme,themeLabel] of [['light','浅色'],['dark','深色']]){
  await openSettings();await settings.getByRole('button',{name:new RegExp('^'+label)}).click();await settings.getByRole('button',{name:themeLabel,exact:true}).click();
  await p.waitForFunction(({material,theme})=>document.documentElement.dataset.material===material&&document.documentElement.dataset.theme===theme,{material,theme});
  await closeSettings();
- await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assertGeometry(task);
+ await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assert.equal(task.font,task.editorial||mobile?22:25);assertGeometry(task);
  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
- const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,task.font);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
+ const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,mobile?22:25);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
  const filter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await filter.click();
  const popup=p.locator('.smart-select-content[data-state=open]');await popup.waitFor();
  const nested=await popup.evaluate(el=>{const s=getComputedStyle(el),item=el.querySelector('.smart-select-option'),i=getComputedStyle(item);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
@@ -64,6 +64,11 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  const densityPopup=p.locator('.smart-select-content[data-state=open]');await densityPopup.waitFor();
  const optionHeight=await densityPopup.locator('.smart-select-option').first().evaluate(el=>{const s=getComputedStyle(el);return {min:parseFloat(s.minHeight),expected:parseFloat(s.getPropertyValue(innerWidth<860?'--control-touch-height':'--control-height'))}});
  assert.equal(optionHeight.min,optionHeight.expected,JSON.stringify(optionHeight));await p.getByRole('option',{name:'进行中',exact:true}).click();await densityPopup.waitFor({state:'hidden'});
+ await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();
+ const configuredTask=await measure('.heading h1');
+ assert.equal(configuredTask.font,font==='small'?(configuredTask.editorial||mobile?20:23):(configuredTask.editorial||mobile?24:27));
+ assertGeometry(configuredTask);
+ await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
  console.log('V3_DENSITY_OK',engine.name(),viewport.width,profile,density,font);
  }
  }

@@ -24,3 +24,25 @@
 :root[data-visual-profile=studio] .v3-shell .planner .time-labels span{font-variant-numeric:tabular-nums;line-height:1.4}
 :root[data-visual-profile=studio] .v3-shell .planner .unscheduled{border:var(--planning-column-border);border-radius:var(--radius-surface);padding:var(--card-compact-padding)}
 :root[data-visual-profile=studio] .v3-shell .v3-timeline-tools{gap:var(--toolbar-gap)}
+
+.v3-shell .v3-agenda-empty {
+ display:grid;justify-items:center;gap:var(--space-1);
+ padding:var(--space-4) var(--space-2);text-align:center;
+ color:var(--muted);font-size:13px;line-height:1.5;
+}
+.v3-shell .v3-agenda-empty .text-link { min-height:32px;padding-inline:var(--space-2) }
+:root[data-visual-profile=studio] .v3-shell :is(.calendar-agenda,.v3-agenda-content) .agenda-time {
+ padding-block:var(--space-2);border-bottom:1px solid var(--line);font-size:13px;color:var(--text);
+}
+:root[data-visual-profile=studio] .v3-shell .agenda-time small {
+ color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;
+}
+:root[data-visual-profile=studio] .v3-shell :is(.calendar-agenda,.v3-agenda-content) .agenda-task>.text-link {
+ min-width:40px;min-height:32px;font-size:13px;
+}
+@media(pointer:coarse) {
+ .v3-shell .v3-agenda-empty .text-link,
+ :root[data-visual-profile=studio] .v3-shell :is(.calendar-agenda,.v3-agenda-content) .agenda-task>.text-link {
+  min-height:44px;min-width:44px;
+ }
+}

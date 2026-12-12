@@ -63,3 +63,198 @@
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{
  box-shadow:var(--v3-ring);
 }
+
+/* Keep save/retry and close in the same stationary strip. Use the aside's
+   accessible name; retain the visible heading for read-only tasks. */
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header:has(>.v3-edit-status)>span,
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-mode-bar:not(:has(.v3-edit-status)){display:none}
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header>.v3-edit-status{flex-wrap:nowrap;font-weight:400;line-height:1.35}
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header .v3-edit-status-actions:empty{display:none}
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header .v3-edit-status-actions button{min-height:var(--control-height);padding-inline:var(--space-2);font-weight:600;color:var(--accent)}
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .v3-save-preference{display:flex;justify-content:flex-end;font-size:var(--font-caption)}
+:root[data-visual-profile=studio] .v3-shell .v3-inspector .v3-save-preference button{font-size:inherit;min-height:var(--control-height);color:var(--muted)}
+@media(max-width:860px),(pointer:coarse){
+ :root[data-visual-profile=studio] .v3-shell .v3-inspector :is(.v3-save-preference,.v3-edit-status-actions) button{min-height:44px}
+}
+
+.v3-shell .v3-touch-properties :is(.date-trigger,.smart-select-trigger),
+.v3-shell .v3-inspector .detail-navigation button{min-height:44px;min-width:44px}
+.v3-shell .v3-touch-secondary[hidden]{display:none}
+.v3-shell .v3-touch-secondary{min-width:0}
+.v3-shell .v3-property-disclosure{
+ display:flex;
+ align-items:center;
+ gap:var(--space-2);
+ min-height:44px;
+ min-width:0;
+ padding-inline:var(--space-1);
+ background:transparent;
+ border:0;
+ border-top:1px solid var(--inspector-divider);
+ color:var(--muted);
+ font-size:var(--font-caption);
+ text-align:start;
+}
+.v3-shell .v3-property-disclosure span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v3-shell .v3-property-disclosure[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.v3-shell .v3-property-disclosure small{font-size:inherit}
+.v3-shell .v3-property-disclosure:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Studio: one document and one destination rail, not a stack of forms. */
+:root[data-visual-profile=studio] .v3-shell .v3-inspector {
+ .detail-header .v3-edit-status [role=status]{display:flex;align-items:center;gap:5px;min-width:0}
+ .v3-edit-status [role=status] svg{flex:none;color:var(--accent)}
+ .v3-edit-status[data-warning] [role=status]{color:var(--text);font-weight:600}
+ .detail-title{align-items:flex-start;padding-block:var(--space-3);margin:0}
+ .detail-title .task-title-editor{font-size:21px;line-height:1.4;letter-spacing:-.02em;font-weight:650;padding:0;background:transparent}
+ .detail-title .task-check{margin-top:5px}
+ .detail-content[data-inspector=true] .v3-detail-quick{
+  padding:var(--space-2);
+  border:1px solid var(--inspector-divider);
+  border-radius:var(--radius-control);
+  background:color-mix(in srgb,var(--accent) 4%,var(--bg));
+ }
+ .v3-detail-destination{
+  grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 8px;
+  padding-top:var(--space-2);align-items:center;border-top:1px solid var(--inspector-divider);
+ }
+ .v3-detail-destination .v3-quick-list{flex:1 1 165px;min-width:0}
+ .v3-save-preference{margin-inline-start:auto}
+ .v3-save-preference button[aria-pressed=true]{color:var(--accent)}
+ .detail-section-title h3{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
+ .detail-section-title h3 svg{color:var(--muted)}
+ [data-density=full] .detail-section-title h3 svg{color:var(--accent)}
+ .detail-content[data-inspector=true] [data-detail-section=notes] .notes:not(:focus,:read-only){
+  min-height:88px;line-height:1.7;border-color:transparent;background:transparent;box-shadow:none;
+ }
+ .detail-content[data-inspector=true] .detail-folded-summary{padding-inline-start:var(--space-3);margin-inline-start:var(--space-3);border-inline-start:1px solid var(--inspector-divider)}
+ .v3-touch-properties :is(.v3-property-disclosure,.v3-touch-secondary){grid-column:1/-1}
+ .v3-touch-properties .v3-touch-secondary:not([hidden]){display:grid;gap:4px}
+ .v3-touch-properties .v3-property-disclosure{margin-bottom:calc(-1 * var(--space-2))}
+ .v3-touch-properties :is(.date-trigger,.smart-select-trigger){min-height:44px;font-size:13px}
+ .v3-section-index{min-width:44px;min-height:44px}
+ .v3-section-index[aria-expanded=true]{color:var(--accent);background:var(--bg)}
+ &:has(.v3-section-index[aria-expanded=false]) .detail-navigation{display:none}
+ .mobile-detail-actions{gap:8px;border-top:1px solid var(--inspector-divider)}
+ .mobile-detail-actions button{min-height:44px}
+ .mobile-detail-actions .mobile-detail-primary{background:var(--accent);color:var(--accent-contrast);border-radius:var(--radius-control)}
+}
+@media(max-width:359px){
+ :root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-content[data-inspector=true] .v3-touch-properties{grid-template-columns:minmax(0,1fr)}
+ :root[data-visual-profile=studio] .v3-shell .v3-touch-properties .editable-property{grid-template-columns:5em minmax(0,1fr);align-items:center}
+}
+
+@media(max-width:860px){
+ :root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-title .task-check{margin-top:0}
+}
+
+/* Related actions live next to the content they affect. */
+.v3-inspector .v3-context-row{min-width:0;border-top:1px solid var(--inspector-divider)}
+.v3-inspector .v3-context-trigger{
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:8px;width:100%;min-height:36px;
+ color:var(--muted);background:transparent;border:0;border-radius:var(--radius-control);padding:4px 6px;text-align:start;font:inherit;
+}
+.v3-inspector .v3-context-trigger span{color:var(--text)}
+.v3-inspector .v3-context-trigger small{max-width:12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.v3-inspector .v3-context-trigger svg:last-child{grid-column:4;justify-self:end}
+.v3-inspector .v3-context-trigger[aria-expanded=true] svg:last-child{rotate:180deg}
+.v3-inspector .v3-context-trigger:is(:hover,[aria-expanded=true]){background:color-mix(in srgb,var(--accent) 6%,var(--bg))}
+.v3-inspector :is(.v3-context-trigger,.inspector-step-switch button):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.v3-inspector .v3-context-body:not([hidden]){display:grid;gap:8px;padding:8px 0 4px}
+.v3-inspector .v3-context-body[hidden]{display:none}
+.v3-inspector .inspector-steps{display:grid;gap:8px;min-width:0}
+.v3-inspector .inspector-step-switch{display:flex;gap:3px;padding:3px;border-radius:var(--radius-control);width:fit-content;background:color-mix(in srgb,var(--muted) 8%,var(--surface,var(--bg)))}
+.v3-inspector .inspector-step-switch button{border:0;background:transparent;color:var(--muted);font:inherit;border-radius:calc(var(--radius-control) - 3px);padding:4px 10px;min-height:32px}
+.v3-inspector .inspector-step-switch button[aria-pressed=true]{background:var(--bg);color:var(--text);box-shadow:var(--v3-paper-edge)}
+.v3-inspector .tag-chip:is(button){cursor:pointer}
+@media(max-width:860px),(pointer:coarse){
+ .v3-inspector :is(.v3-context-trigger,.inspector-step-switch button){min-height:44px}
+}
+
+/* A working surface first. Rare edits take over the same pane and return to
+   the invoking control; they don't accumulate under the task. */
+.v3-focus-inspector .v3-document-home[hidden],
+.v3-focus-inspector .v3-inspector-view[hidden],
+.v3-focus-inspector .v3-inspector-view-body[hidden]{display:none}
+.v3-focus-inspector .v3-task-path{margin-top:0;margin-bottom:2px;min-width:0}
+.v3-focus-inspector .v3-task-path .v3-document-action{max-width:100%;padding-inline:0}
+.v3-focus-inspector .v3-task-path span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v3-focus-inspector .v3-document-action{
+ display:inline-flex;align-items:center;gap:6px;min-width:0;min-height:34px;padding:3px 7px;border:0;border-radius:var(--radius-control);font:inherit;
+ background:transparent;color:var(--muted);text-align:start;
+}
+.v3-focus-inspector .v3-document-action svg{flex:none}
+.v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle):hover{color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.v3-focus-inspector .v3-task-document{min-width:0;display:grid;gap:12px}
+.v3-focus-inspector .v3-blocker-link{justify-self:start;color:var(--accent)}
+:root[data-visual-profile=studio] .v3-shell .v3-focus-inspector .detail-title{padding:4px 0 10px}
+/* A date is a value, not a cropped label. Wrap rather than abbreviating. */
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .detail-content[data-inspector=true] .v3-detail-quick.v3-inline-actions{
+ display:flex;flex-wrap:wrap;align-items:center;gap:2px;
+ padding:0 0 7px;border:0;border-bottom:1px solid var(--inspector-divider);background:none;border-radius:0;margin-bottom:9px;
+}
+.v3-focus-inspector .v3-inline-actions .property-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){
+ width:auto;min-height:34px;padding-inline:5px;color:var(--text);box-shadow:none;background:transparent;border:0;
+}
+.v3-focus-inspector .v3-inline-actions .v3-time-entry{white-space:nowrap;margin-inline-start:auto}
+.v3-focus-inspector .v3-document-notes .inspector-subhead{
+ display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;
+}
+.v3-focus-inspector .v3-document-notes .inspector-subhead h3{
+ margin:0;padding-inline-start:5px;color:var(--muted);font-size:var(--font-caption);font-weight:550;
+}
+.v3-focus-inspector .v3-document-notes .inspector-note-tools{margin-inline-start:auto}
+.v3-focus-inspector .v3-document-notes .inspector-note-tools .note-format{opacity:1}
+.v3-focus-inspector .v3-inline-actions{container-type:inline-size;container-name:task-actions}
+@container task-actions (max-width:288px){
+ .v3-focus-inspector .v3-inline-actions .v3-time-entry span{display:none}
+ .v3-focus-inspector .v3-inline-actions .v3-time-entry{width:32px;justify-content:center;padding-inline:0}
+ :root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){padding-inline:1px}
+}
+:root[data-visual-profile=studio] .v3-shell .v3-focus-inspector .detail-content[data-inspector=true] .v3-document-notes[data-detail-section=notes] .inspector-notes .notes{
+ min-height:44px;height:auto;width:100%;padding:6px 5px;line-height:1.55;border-radius:var(--radius-control);margin:0;
+}
+@supports(field-sizing:content){
+ .v3-focus-inspector .v3-document-notes .notes{field-sizing:content;max-height:208px;resize:none}
+}
+.v3-focus-inspector .v3-document-notes .inspector-tag-row{margin-top:3px;justify-content:flex-start;gap:8px}
+.v3-focus-inspector .v3-document-notes .inspector-tag-row .muted small{margin:0}
+.v3-focus-inspector .v3-document-footer{border-top:1px solid var(--inspector-divider);padding-top:4px}
+.v3-focus-inspector .inspector-steps{grid-template-columns:minmax(0,1fr)}
+/* The plus is the leading edge of the input, not a separate action. */
+.v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add{
+ position:relative;padding-block:0;
+}
+.v3-focus-inspector .inspector-steps .check-add>svg:first-child{
+ position:absolute;inset-inline-start:8px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted);
+}
+.v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add input{
+ min-width:0;flex:1;min-height:34px;padding-inline-start:26px;font-size:var(--font-body);
+}
+.v3-focus-inspector .inspector-child-toggle{justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:34px;padding-inline:6px;color:var(--muted);border-radius:var(--radius-control)}
+.v3-focus-inspector .v3-inspector-view{min-width:0;padding-top:2px}
+.v3-focus-inspector .v3-inspector-view h2{font-size:21px;margin:7px 0 2px;line-height:1.35;}
+.v3-focus-inspector .v3-inspector-view h2:focus{outline:0}
+.v3-focus-inspector .v3-view-task-name{color:var(--muted);font-size:var(--font-caption);margin:0 0 14px;overflow-wrap:anywhere}
+.v3-focus-inspector .v3-inspector-view-body{min-width:0;display:grid;gap:12px}
+@media(max-width:860px),(pointer:coarse){
+ .v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle),
+ :root[data-visual-profile=studio] .v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){min-height:44px}
+ .v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add input,
+ .v3-focus-inspector .v3-document-notes button.tag-chip,
+ .v3-focus-inspector .v3-inline-actions .v3-time-entry{min-height:44px;min-width:44px}
+}
+
+.v3-focus-inspector .v3-direct-step>.icon-button{
+ display:grid;place-items:center;flex:none;min-width:30px;min-height:32px;color:var(--muted)
+}
+.v3-focus-inspector .v3-direct-step[data-moving=true]{position:relative;z-index:2;background:var(--bg);box-shadow:var(--menu-shadow);border-radius:var(--radius-control)}
+.v3-focus-inspector .v3-direct-step>.icon-button:is(:hover,:focus-visible,[data-state=open]){color:var(--accent-text);background:var(--hover)}
+.property-popover.v3-step-actions{width:fit-content;min-width:132px;display:grid;gap:2px;padding:4px}
+.v3-step-actions>button{display:flex;align-items:center;gap:8px;padding:4px 10px;min-height:32px;border-radius:var(--radius-small)}
+.v3-step-actions>button:is(:hover,:focus-visible){background:var(--hover)}
+@media(max-width:860px),(pointer:coarse){
+ .v3-focus-inspector .v3-direct-step>.icon-button,.v3-step-actions>button{min-width:44px;min-height:44px}
+}

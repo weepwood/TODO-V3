@@ -1,0 +1,128 @@
+/* One reading column, a distinct list toolbar, and a flat task ledger. */
+.v3-shell .task-content[data-task-canvas=editorial]{background:var(--bg)}
+/* The tools belong to this list. Let the whole group wrap, never one icon. */
+.v3-shell .task-content[data-task-canvas=editorial]>.heading[data-editorial-heading=true][data-task-heading=true]{
+ display:flex;flex-direction:row;justify-content:flex-start;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-3);
+ margin-block-end:var(--space-3);padding:0;overflow:visible
+}
+.v3-shell .task-content[data-task-canvas=editorial]>.heading[data-editorial-heading=true][data-task-heading=true] .workspace-title{
+ flex:0 1 auto;min-width:0;max-width:100%
+}
+.v3-shell .v3-task-view-identity{
+ display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--space-1) var(--space-2);min-width:0
+}
+.v3-shell .task-content[data-task-canvas=editorial]>.heading[data-editorial-heading=true][data-task-heading=true] h1{
+ min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:calc(var(--v3-heading-size) - 3px)
+}
+.v3-shell.compact-mobile .task-content[data-task-canvas=editorial]>.heading[data-editorial-heading=true][data-task-heading=true] h1{font-size:var(--v3-heading-size)}
+.v3-shell .v3-task-view-identity small,.v3-shell .v3-task-edition-date{
+ white-space:nowrap;font-size:var(--font-caption);font-variant-numeric:tabular-nums;color:var(--muted)
+}
+.v3-shell .v3-task-view-identity small{font-weight:600;color:var(--accent-text)}
+.v3-shell [data-editorial-heading=true] .v3-task-view-strip{max-width:100%;min-width:0}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .heading[data-editorial-heading=true] .v3-task-view-strip>.view-toolbar{
+ width:max-content;max-width:100%;margin:0;gap:2px;flex-wrap:nowrap;justify-content:flex-start
+}
+:root[data-visual-profile=studio] .v3-shell .heading[data-editorial-heading=true] .view-toolbar>button:is(.icon-button,.v3-filter-trigger){
+ display:inline-flex;align-items:center;justify-content:center;gap:5px;width:auto;flex:none;
+ white-space:nowrap;padding:0 var(--space-2);font-size:13px;font-weight:500
+}
+.v3-shell [data-editorial-heading=true]>.v3-filter-bar{margin:0;min-width:0;flex:1 0 100%}
+@container work-area (max-width:560px){
+ :root[data-visual-profile=studio] .v3-shell .heading[data-editorial-heading=true] .view-toolbar>button:is(.icon-button,.v3-filter-trigger){padding-inline:5px;gap:4px}
+ :root[data-visual-profile=studio] .v3-shell .heading[data-editorial-heading=true] .view-toolbar>.v3-filter-trigger span{display:inline}
+}
+@media(max-width:360px){
+ :root[data-visual-profile=studio] .v3-shell .heading[data-editorial-heading=true] .view-toolbar>button:is(.icon-button,.v3-filter-trigger){padding-inline:3px;gap:3px}
+}
+/* One inline entry row. Keep the semantic region and the original submission path. */
+.v3-shell .v3-editorial-capture{
+ --entry-height:40px;
+ min-width:0;margin-block-end:var(--space-2);border-block-end:1px solid var(--line)
+}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-editorial-capture>.task-capture-toolbar{margin:0}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-editorial-capture .task-capture-toolbar>.quick-add{
+ display:flex;align-items:center;min-width:0;min-height:var(--entry-height);gap:12px;
+ padding:0 8px 0 10px;margin:0;border:0;border-radius:0;box-shadow:none;background:transparent
+}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-editorial-capture .task-capture-toolbar>.quick-add:focus-within{
+ box-shadow:inset 0 -2px var(--accent);background:transparent
+}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-editorial-capture .task-capture-toolbar>.quick-add>svg{flex:none;width:20px;height:20px;color:var(--accent)}
+.v3-shell .v3-editorial-capture .quick-add>input{flex:1;min-width:0;padding:0;min-height:var(--entry-height)}
+.v3-shell .v3-editorial-capture .quick-add>input:placeholder-shown+button:disabled{display:none}
+.v3-shell .v3-editorial-capture .v3-capture-preview{margin:0;padding:6px 8px}
+.v3-shell .v3-editorial-capture>p[role=status]{margin:4px 8px 8px;overflow-wrap:anywhere}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .v3-editorial-capture{--entry-height:44px}
+ .v3-shell .v3-editorial-capture .quick-add>button,.v3-shell .v3-editorial-capture>p[role=status] button{min-height:44px}
+}
+/* The list is the canvas, not another stacked card. Keep the group button
+   functional and line its title up with the task titles underneath. */
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group:not(.drop-active){
+ background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;margin-block-end:var(--space-3)
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group>.list-caption{
+ background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;margin:0 0 2px
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group .group-collapse{
+ min-height:32px;padding-inline:13px 8px;column-gap:var(--task-group-label-gap);font-weight:550
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group .group-collapse>svg{
+ margin-inline-end:7px;color:var(--muted)
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group .group-collapse>span{color:var(--muted);font-weight:550}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group .group-collapse:hover{color:var(--text)}
+@media(max-width:860px),(pointer:coarse){
+ :root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-group .group-collapse{min-height:44px;padding-inline-start:21px}
+}
+
+@media(max-width:860px){
+ .v3-shell.compact-mobile .task-content[data-task-canvas=editorial] .v3-editorial-capture .task-capture-toolbar>.quick-add{
+  padding-inline-start:18px
+ }
+}
+
+/* Picking is a deliberate mode. Selection replaces completion in the same
+   slot, so the two meanings cannot be mistaken for each other. */
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-row[data-picking=true]>.multi-toggle{
+ grid-column:1;grid-row:1;position:static;display:grid;place-items:center;
+ width:var(--control-height);min-width:var(--control-height);height:var(--control-height);
+ margin:0;flex:none;opacity:1;pointer-events:auto;color:var(--muted);
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-row[data-picking=true]>.multi-toggle[aria-pressed=true]{color:var(--accent)}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-row[data-picking=true]>.task-more{visibility:hidden}
+.v3-shell .task-content[data-task-canvas=editorial] button[aria-label="选择任务"][aria-pressed=true]{background:var(--active);color:var(--accent-text)}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-bar[data-pick-mode=true]{margin-block:4px 8px}
+@media(max-width:860px),(pointer:coarse){
+ :root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-task-canvas=editorial] .task-row[data-picking=true]>.multi-toggle{width:44px;min-width:44px;height:44px}
+ .v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-bar[data-pick-mode=true]>.text-link{min-height:44px}
+}
+
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority{min-width:0}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority[open]{flex-basis:100%}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority>summary{
+ min-height:44px;display:flex;align-items:center;gap:4px;cursor:pointer;color:var(--accent-text);font-size:var(--font-caption);padding:0 6px
+}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority>summary::before{content:'›';font-size:16px;color:var(--muted)}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority[open]>summary::before{rotate:90deg}
+.v3-shell .task-content[data-task-canvas=editorial] .v3-bulk-priority>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+/* The date itself is the scheduling entry; no row action menu required. */
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row .task-date-direct{
+ min-height:32px;padding:0 6px;border-radius:var(--radius-control);background:transparent;font:inherit;font-size:var(--font-caption)
+}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row .task-date-direct:hover{
+ background:var(--hover);text-decoration:underline;text-underline-offset:2px
+}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row .task-date-direct:focus-visible{
+ outline:2px solid var(--accent);outline-offset:-2px
+}
+@media(max-width:860px),(pointer:coarse){
+ :root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row .task-date-direct{
+  min-width:44px;min-height:44px;padding-inline:0;text-align:start
+ }
+}
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row>.task-check[aria-disabled=true]{
+ opacity:.55;cursor:default
+}

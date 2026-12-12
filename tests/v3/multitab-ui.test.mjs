@@ -24,7 +24,10 @@ test('shared V3 tabs edit, invalidate and preserve conflicting drafts',async()=>
    for(const p of [a,b]){await row(p,'Tab A task').waitFor();await row(p,'Tab B task').waitFor()}
    // Same task: hold B's draft with manual mode, let A commit, and
    // verify B observes the conflict without overwriting A.
-   await b.locator('.details').getByRole('button',{name:'自动保存：开',exact:true}).click();
+   const detailB=b.locator('.details'),manageB=detailB.getByRole('button',{name:/^任务设置：/});
+   await manageB.click();
+   await detailB.getByRole('button',{name:'自动保存：开',exact:true}).click();
+   await detailB.getByRole('button',{name:'返回任务',exact:true}).click();
    await row(b,'Tab A task').click();await title(b).fill('Tab B conflicting draft');
    await title(a).fill('Tab A newer revision');
    await a.locator('.details').getByText('已保存到本机',{exact:true}).waitFor();
@@ -32,7 +35,10 @@ test('shared V3 tabs edit, invalidate and preserve conflicting drafts',async()=>
    assert.equal(await title(b).inputValue(),'Tab B conflicting draft');
    assert.equal(await b.evaluate(async()=>{const a=window.fixture.app;return (await a.find('40000000-0000-4000-8000-000000000100')).title}),'Tab A newer revision');
    await a.evaluate(()=>window.fixture.close());await a.close();
-   await b.locator('.details').getByRole('button',{name:'自动保存：关',exact:true}).waitFor();
+   await manageB.click();
+   await detailB.getByRole('button',{name:'自动保存：关',exact:true}).waitFor();
+   await detailB.getByRole('button',{name:'返回任务',exact:true}).click();
+   assert.equal(await title(b).inputValue(),'Tab B conflicting draft');
    const c=await context.newPage();await initExisting(c);
    async function initExisting(p){p.setDefaultTimeout(12000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);await row(p,'Tab A newer revision').waitFor();await row(p,'Tab B task').waitFor()}
    await c.evaluate(()=>window.fixture.close());await c.close();await b.evaluate(()=>window.fixture.close());await b.close();

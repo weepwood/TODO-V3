@@ -39,8 +39,7 @@ test('R2 Today action suggestions, dependency states and safe schedule compensat
    await row.getByRole('button',{name:'延期一天',exact:true}).waitFor();
    await row.locator('.review-task-link').click();
    const org=page.locator('[data-detail-section=organization]');
-   await org.waitFor();
-   const expand=org.getByRole('button',{name:'展开组织与状态',exact:true});if(await expand.count())await expand.click();
+   await page.locator('.details').getByRole('button',{name:/^任务设置：/}).click();
    await org.getByRole('button',{name:'执行状态',exact:true}).click();
    const hold=page.getByRole('dialog',{name:'执行状态设置',exact:true});
    await hold.getByRole('combobox',{name:'执行方式'}).selectOption('waiting');

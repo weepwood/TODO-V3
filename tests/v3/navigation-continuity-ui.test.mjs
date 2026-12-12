@@ -19,6 +19,8 @@ test('V3 navigation indicators follow committed selection and fall back during l
     const alignment=kind=>p.waitForFunction(kind=>{const root=document.querySelector(kind==='rail'?'.rail':'.sidebar'),i=root.querySelector('.navigation-indicator'),b=[...root.querySelectorAll(kind==='rail'?':scope > button[aria-pressed=true]':'button.nav-row[aria-current=page]')].find(b=>!b.closest('[inert],[hidden]')&&b.clientWidth);if(!b||!i||root.dataset.navigationReady!=='true')return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return kind==='rail'?Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1:Math.abs(a.y+a.height/2-r.y-r.height/2)<1&&Math.abs(a.x-r.x-4)<1},kind);
     const openSidebar=async()=>{if(mobile)await p.getByRole('button',{name:'打开导航',exact:true}).click();await alignment('sidebar')};
     if(!mobile)await alignment('rail');await openSidebar();
+    const order=await side.locator('.sidebar-section-toggle').allTextContents();
+    assert.ok(order.indexOf('常用')===0&&order.indexOf('我的清单')===1&&order.indexOf('更多筛选')>1,JSON.stringify(order));
     await side.getByRole('button',{name:'今天',exact:true}).click();
     await p.waitForFunction(()=>[...document.querySelectorAll('.sidebar button[aria-current=page]')].some(b=>b.textContent.includes('今天')));
     if(mobile)await openSidebar();else await alignment('sidebar');
@@ -27,7 +29,12 @@ test('V3 navigation indicators follow committed selection and fall back during l
     await filters.click();await alignment('sidebar');
     // Keyboard reordering changes the active row geometry, not selection.
     await side.getByRole('button',{name:'今天',exact:true}).press('Alt+ArrowDown');await alignment('sidebar');
-    if(mobile){await side.getByRole('button',{name:'关闭导航',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.sidebar').dataset.navigationReady===undefined);await rail.getByRole('button',{name:'日历',exact:true}).click();await rail.getByRole('button',{name:'日历',exact:true}).waitFor();assert.equal(await rail.getByRole('button',{name:'日历',exact:true}).getAttribute('aria-pressed'),'true');}
+    if(mobile){await side.getByRole('button',{name:'关闭导航',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.sidebar').dataset.navigationReady===undefined);await rail.getByRole('button',{name:'日历',exact:true}).click();await rail.getByRole('button',{name:'日历',exact:true}).waitFor();assert.equal(await rail.getByRole('button',{name:'日历',exact:true}).getAttribute('aria-pressed'),'true');
+     const more=rail.getByRole('button',{name:'更多',exact:true});await more.click();
+     await p.getByRole('dialog',{name:'工作空间'}).getByRole('button',{name:'统计',exact:true}).click();
+     await more.getByText('统计',{exact:true}).waitFor();
+     await p.waitForFunction(()=>{const b=document.querySelector('.mobile-nav button[aria-pressed=true]'),i=document.querySelector('.mobile-nav-indicator');return b?.textContent==='统计'&&Math.abs(b.getBoundingClientRect().x-i.getBoundingClientRect().x)<2});
+    }
     else{
      // Keep a single shared node while the destination changes rapidly.
      await p.evaluate(()=>{const rail=document.querySelector('.rail');window.navProbe={indicator:rail.querySelector('.navigation-indicator')};rail.querySelector('button[aria-label="日历"]').click()});
@@ -37,6 +44,7 @@ test('V3 navigation indicators follow committed selection and fall back during l
      await more.focus();await more.press('Enter');await p.getByRole('menuitem',{name:'统计',exact:true}).waitFor();
      await p.keyboard.press('Escape');await p.getByRole('menu').waitFor({state:'hidden'});await p.waitForFunction(()=>document.activeElement===document.querySelector('.rail button[aria-label="更多工作台"]'));
      await more.press('Enter');await p.getByRole('menuitem',{name:'统计',exact:true}).click();await alignment('rail');
+     assert.equal(await more.locator('span').textContent(),'统计');
      const range=p.getByRole('combobox',{name:'统计区间',exact:true});await range.focus();await range.press('Enter');await p.getByRole('option',{name:'近 30 天',exact:true}).waitFor();
      await p.keyboard.press('Escape');await p.getByRole('listbox').waitFor({state:'hidden'});await p.waitForFunction(()=>document.activeElement===document.querySelector('[role=combobox][aria-label="统计区间"]'));
 

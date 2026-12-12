@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 const sections=[['plan','计划'],['organization','属性'],['notes','备注'],['checklist','检查'],['children','子任务'],['relations','关联'],['resources','附件'],['activity','记录']];
-export function DetailNavigation({order=sections.map(([id])=>id),onReveal}){
- const ordered=order.map(id=>sections.find(([key])=>key===id)).filter(Boolean);
+export function DetailNavigation({order=sections.map(([id])=>id),onReveal,labels=null}){
+ const ordered=order.map(id=>sections.find(([key])=>key===id)).filter(Boolean).map(([id,label])=>[id,labels?.[id]??label]);
  const nav=useRef(null),[active,setActive]=useState('plan');
  useEffect(()=>{
   const host=nav.current?.closest('.detail-content');if(!host)return;

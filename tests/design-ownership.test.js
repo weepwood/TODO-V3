@@ -44,7 +44,7 @@ test('workbench heading, quick capture and inspector base rules have named owner
 test('V3 stylesheet manifest preserves a single ordered entry point and named feature owners',()=>{
  const dir='features/tasks/v3/',entry=read(dir+'task-workspace.css');
  const names=[...entry.matchAll(/@import "\.\/styles\/([^"]+)";/g)].map(m=>m[1]);
- assert.deepEqual(names,['foundation.css','inspector.css','task-shell.css','life-workspaces.css','planning.css','analysis.css','settings-workflows.css','template-cards.css','navigation-motion.css','secondary-workspaces.css','workspace-controls.css','planning-agenda.css']);
+ assert.deepEqual(names,['foundation.css','inspector.css','task-shell.css','life-workspaces.css','planning.css','analysis.css','settings-workflows.css','template-cards.css','navigation-motion.css','secondary-workspaces.css','workspace-controls.css','planning-agenda.css','editorial-task-canvas.css']);
  assert.deepEqual([...names].sort(),readdirSync(new URL(dir+'styles/',src)).filter(f=>f.endsWith('.css')).sort());
  const sheets=Object.fromEntries(names.map(name=>[name,read(dir+'styles/'+name)]));
  const all=Object.values(sheets).join('\n');
@@ -55,7 +55,8 @@ test('V3 stylesheet manifest preserves a single ordered entry point and named fe
   ['planning-agenda.css','.v3-agenda-drag{'],
   ['navigation-motion.css','.navigation-indicator{'],
   ['secondary-workspaces.css','.v3-workspace-state{'],
-  ['life-workspaces.css','.v3-habit-toolbar{']
+  ['life-workspaces.css','.v3-habit-toolbar{'],
+  ['editorial-task-canvas.css','.v3-task-view-identity{']
  ];
  for(const [owner,selector] of exclusive)for(const [name,css] of Object.entries(sheets))assert.equal(css.includes(selector),name===owner,name+' / '+selector);
  assert.equal(all.split('.v3-shell .planner .planner-overview{').length-1,1);

@@ -1,0 +1,100 @@
+/* The center slot belongs to capture only in hosts that provide it. */
+.v3-shell.compact-mobile .rail.mobile-nav{
+ --nav-gap:0px;
+ --nav-height:52px;
+ --nav-inline:6px;
+}
+.v3-shell.compact-mobile .rail.mobile-nav>button{
+ gap:4px;
+ color:var(--muted);
+ font-weight:500;
+}
+.v3-shell.compact-mobile .rail.mobile-nav>button.active{
+ color:var(--accent-text);
+ font-weight:650;
+}
+.v3-shell.compact-mobile .rail.mobile-nav>button.active svg{stroke-width:2.35}
+.v3-shell.compact-mobile .rail.mobile-nav .mobile-nav-indicator{
+ background:transparent;
+}
+.v3-shell.compact-mobile .mobile-nav-indicator::before{
+ content:"";
+ display:block;
+ margin:0 auto;
+ width:min(100%,48px);
+ height:30px;
+ border-radius:999px;
+ background:var(--active);
+}
+.phone-create{
+ position:relative;
+ z-index:1;
+ display:grid;
+ place-items:center;
+}
+.phone-create>button{
+ display:grid;
+ place-items:center;
+ width:44px;
+ height:44px;
+ padding:0;
+ background:var(--accent);
+ color:var(--accent-contrast,#fff);
+ border-radius:50%;
+}
+@media(max-width:345px){
+ :root .v3-shell.compact-mobile .rail.mobile-nav[data-capture=true]{
+  margin-inline:0;
+  --nav-inline:4px;
+ }
+}
+.mobile-more-sheet .mobile-more-grid.phone-destinations{
+ display:grid;
+ grid-template-columns:1fr;
+ gap:16px;
+ overflow:auto;
+ overscroll-behavior:contain;
+ max-height:calc(100dvh - 132px - env(safe-area-inset-bottom,0px));
+}
+.phone-destinations h3{
+ margin:0 8px 6px;
+ color:var(--muted);
+ font-size:12px;
+ font-weight:550;
+}
+.phone-destinations section>div{
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:4px;
+}
+.mobile-more-sheet .phone-destinations section button{
+ display:flex;
+ flex-direction:row;
+ align-items:center;
+ justify-content:flex-start;
+ gap:8px;
+ min-height:48px;
+ padding:6px 8px;
+ border-radius:var(--radius-control);
+ font-size:13px;
+ text-align:left;
+ background:color-mix(in srgb,currentColor 4%,transparent);
+}
+.phone-destinations section button:only-child{grid-column:1/-1}
+.phone-destinations section button svg{flex:none}
+.phone-destinations section button svg:last-child{margin-inline-start:auto}
+.mobile-more-sheet .phone-destinations section button[aria-pressed=true]{
+ color:var(--accent-text);
+ background:var(--active);
+}
+@media(forced-colors:active){
+ .phone-create>button,.phone-destinations section button{border:1px solid ButtonText}
+}
+/* WebKit rounds percentage translations per slot. Resolve the full
+   travel distance against the dock instead, including the seventh slot. */
+@supports (width:1cqw){
+ .v3-shell.compact-mobile .rail.mobile-nav{container-type:inline-size}
+ .v3-shell.compact-mobile .rail.mobile-nav .mobile-nav-indicator{
+  transform:translateX(calc(var(--nav-index) * 100cqw / var(--nav-count)));
+ }
+}

@@ -162,7 +162,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
    await p.locator('.v3-settings-dialog').waitFor({state:'detached'});
    const mobileSettings=p.locator('.mobile-nav').getByRole('button',{name:'设置',exact:true});await mobileSettings.waitFor();
    assert.equal(await p.locator('.toolbar').getByRole('button',{name:'设置',exact:true}).count(),0);
-   const bounds=await mobileSettings.boundingBox();assert.ok(bounds.x<15&&bounds.width>=44&&bounds.height>=44,JSON.stringify(bounds));
+   const bounds=await mobileSettings.boundingBox();assert.ok(bounds.x>width/2&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=845&&bounds.width>=44&&bounds.height>=44,JSON.stringify(bounds));
    await mobileSettings.click();
    await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).getByRole('navigation',{name:'设置分类'}).waitFor();
 

@@ -77,19 +77,45 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.locator('.task-body').filter({hasText:'整理今天的任务'}).click();
    const detail=page.locator('.details'),title=detail.getByRole('textbox',{name:'任务标题',exact:true});
    await title.waitFor();
+   await checkInspector(detail);
+   assert.equal(await detail.locator('.v3-touch-properties').count(),0);
    const quick=detail.getByRole('group',{name:'任务快捷属性'});
    assert.equal(await quick.getByRole('button',{name:'计划日期',exact:true}).count(),1);
    assert.equal(await quick.getByRole('combobox',{name:'优先级',exact:true}).count(),1);
-   assert.equal(await quick.getByRole('combobox',{name:'移动任务',exact:true}).count(),1);
+   assert.equal(await quick.getByRole('combobox',{name:'移动任务',exact:true}).count(),0);
    assert.equal(await detail.getByRole('button',{name:'计划日期',exact:true}).count(),1);
-   assert.deepEqual(await detail.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['notes','checklist','plan','organization','children','relations','resources','activity']);
-   for(const name of ['时间、提醒与计划','组织与状态','子任务','关联任务','链接与附件','活动与系列历史'])assert.equal(await detail.getByRole('button',{name:'展开'+name,exact:true}).getAttribute('aria-expanded'),'false');
+   assert.deepEqual(await detail.locator('[data-detail-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.detailSection)),['notes','checklist']);
+   const steps=detail.locator('[data-detail-section=checklist]');
+   const tagScope=detail.locator('[data-detail-section=notes]');
+   assert.equal(await detail.getByRole('button',{name:'更多详情',exact:true}).count(),0);
+   const manage=detail.getByRole('button',{name:/^任务设置：/});
+   const back=detail.getByRole('button',{name:'返回任务',exact:true});
+   const setSave=async label=>{await manage.click();await detail.getByRole('button',{name:label,exact:true}).click();await back.click()};
+   await manage.press('Enter');
+   await detail.getByRole('heading',{name:'任务设置',exact:true}).waitFor();
+   const related=detail.getByRole('button',{name:'关联任务',exact:true});
+   assert.equal(await related.getAttribute('aria-expanded'),'false');
+   await related.press('Enter');
+   await detail.getByRole('region',{name:'组织关系',exact:true}).waitFor();
+   assert.equal(await detail.getByRole('textbox',{name:'新标签名称',exact:true}).count(),0);
+   await related.press('Enter');
+   await page.keyboard.press('Escape');
+   await manage.waitFor();
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')?.startsWith('任务设置：'));
+   const tagEdit=tagScope.getByRole('button',{name:'编辑标签',exact:true});
+   await tagEdit.click();
+   await page.getByRole('dialog',{name:'编辑标签设置',exact:true}).getByRole('button',{name:'新建标签',exact:true}).click();
+   await page.getByRole('textbox',{name:'新标签名称',exact:true}).fill('现场联络');
+   await page.getByRole('button',{name:'创建标签',exact:true}).click();
+   const choice=page.getByRole('button',{name:'#现场联络',exact:true});await choice.click();
+   await page.getByRole('button',{name:'完成',exact:true}).click();
+   await tagScope.getByRole('button',{name:'查看标签 现场联络 的待办',exact:true}).waitFor();
    assert.deepEqual(await page.evaluate(()=>window.fixture.detailReads),{children:0,activity:0});
    await quick.getByRole('button',{name:'计划日期',exact:true}).click();await page.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor({state:'hidden'});
    // The task investment scan is opt-in and preserves source detail through
    // a delayed version refresh and failure, using the real IndexedDB model.
    await page.evaluate(()=>{const a=window.fixture.app,original=a.taskFocusModel;window.fixture.focusProbe={calls:0,original};a.taskFocusModel=(...args)=>{window.fixture.focusProbe.calls++;return original(...args)}});
-   await detail.getByRole('button',{name:'展开时间、提醒与计划',exact:true}).click();
+   await detail.getByRole('button',{name:'时间设置',exact:true}).click();
    const focusDisclosure=detail.locator('.v3-task-focus-details');
    await focusDisclosure.locator(':scope > summary').waitFor();
    assert.equal(await page.evaluate(()=>window.fixture.focusProbe.calls),0);
@@ -111,26 +137,28 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await investment.getByRole('button',{name:'重新读取专注投入',exact:true}).click();
    await investment.getByRole('alert').waitFor({state:'hidden'});await investment.getByText('正在更新专注投入…',{exact:true}).waitFor({state:'hidden'});
    assert.equal(await source.getAttribute('open'),'');
-   await focusDisclosure.locator(':scope > summary').click();await detail.getByRole('button',{name:'折叠时间、提醒与计划',exact:true}).click();
+   await focusDisclosure.locator(':scope > summary').click();await back.click();
    console.log('V3_TASK_FOCUS_DETAIL_OK '+engine.name());
-   await detail.getByRole('button',{name:'展开子任务',exact:true}).click();
+   const childrenTab=steps.getByRole('button',{name:'子任务',exact:true});
+   await childrenTab.click();
    const child=detail.getByRole('textbox',{name:'新建子任务',exact:true});await child.fill('Child draft');
    assert.ok((await page.evaluate(()=>window.fixture.detailReads)).children>=1);
-   await detail.getByRole('button',{name:'折叠子任务',exact:true}).click();
-   await child.waitFor({state:'hidden'});
-   await detail.getByRole('button',{name:'展开子任务',exact:true}).click();
-   assert.equal(await child.inputValue(),'Child draft');await child.fill('');
-   await detail.getByRole('button',{name:'折叠子任务',exact:true}).click();
-   await detail.getByRole('button',{name:'展开活动与系列历史',exact:true}).click();
+   await childrenTab.click();await child.waitFor({state:'hidden'});
+   await childrenTab.click();assert.equal(await child.inputValue(),'Child draft');await child.fill('');
+   await childrenTab.click();
+   await manage.click();
+   const historyToggle=detail.getByRole('button',{name:'活动与系列历史',exact:true});
+   await historyToggle.click();
    await detail.getByRole('group',{name:'任务已知时间',exact:true}).waitFor();
    await page.waitForFunction(()=>window.fixture.detailReads.activity>=1);
-   await detail.getByRole('button',{name:'折叠活动与系列历史',exact:true}).click();
+   await historyToggle.click();
+   await back.click();
    const reads=await page.evaluate(()=>({...window.fixture.detailReads}));
    const id=await page.evaluate(()=>document.querySelector('[data-detail-task-id]').dataset.detailTaskId);
    const row=()=>page.evaluate(id=>window.fixture.app.find(id),id);
    const saved=()=>detail.getByText('已保存到本机',{exact:true}).waitFor();
    await title.fill('Automatic title');await detail.getByRole('textbox',{name:'备注',exact:true}).fill('Automatic notes');await saved();
-   assert.equal((await row()).title,'Automatic title');assert.equal((await row()).notes,'Automatic notes');assert.equal((await row()).revision,'2');
+   assert.equal((await row()).title,'Automatic title');assert.equal((await row()).notes,'Automatic notes');assert.equal((await row()).revision,'3');
    assert.deepEqual(await page.evaluate(()=>window.fixture.detailReads),reads);
    await title.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中文'})));
    await title.fill('中文输入中');await page.waitForTimeout(1100);assert.equal((await row()).title,'Automatic title');
@@ -141,16 +169,18 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.evaluate(()=>{window.fixture.app.executeFromView=window.fixture.originalExecute});
    await page.waitForTimeout(1100);assert.equal((await row()).title,'中文输入中');
    await detail.getByRole('button',{name:'重试保存',exact:true}).click();await saved();assert.equal((await row()).title,'Retry retained draft');
-   await detail.getByRole('button',{name:'自动保存：开',exact:true}).click();await title.fill('Manual draft');await page.waitForTimeout(1100);assert.equal((await row()).title,'Retry retained draft');
-   await detail.getByRole('button',{name:'保存任务',exact:true}).click();await saved();assert.equal((await row()).title,'Manual draft');
-   await detail.getByRole('button',{name:'自动保存：关',exact:true}).click();
+   await setSave('自动保存：开');await title.fill('Manual draft');await page.waitForTimeout(1100);assert.equal((await row()).title,'Retry retained draft');
+   await detail.locator('.detail-content').evaluate(el=>{el.scrollTop=el.scrollHeight});
+   const save=detail.locator('.detail-header').getByRole('button',{name:'保存任务',exact:true});
+   assert.ok(await save.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}));
+   await save.click();await saved();assert.equal((await row()).title,'Manual draft');
+   await setSave('自动保存：关');
    // Do not automatically rebase a dirty draft onto a changed view.
    await title.fill('Unsaved stale draft');
    await page.evaluate(async id=>{const app=window.fixture.app,r=await app.find(id),v=await app.catalogVersion();await app.executeFromView({type:'task.edit',id,baseRevision:r.revision,patch:{title:'Competing local view'}},v)},id);
    await detail.getByText('版本已变化',{exact:true}).waitFor();await page.waitForTimeout(1100);assert.equal((await row()).title,'Competing local view');assert.equal(await title.inputValue(),'Unsaved stale draft');
    page.once('dialog',d=>d.accept());await detail.getByRole('button',{name:'载入新版本',exact:true}).click();await saved();
-   await detail.getByRole('button',{name:'拖动 备注与标签',exact:true}).press('ArrowDown');
-   await page.waitForFunction(()=>document.querySelector('.detail-section-stack [data-detail-section]')?.dataset.detailSection==='checklist');
+   assert.equal(await detail.locator('.detail-section-drag').count(),0);
    await title.fill('Save before switching');
    await page.locator('.task-body').filter({hasText:'制定本周计划'}).click();
    await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
@@ -168,14 +198,15 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await title.fill('Save on close');await page.getByRole('button',{name:'切换详情面板',exact:true}).click();await detail.waitFor({state:'detached'});assert.equal((await row()).title,'Save on close');
    await page.locator('.task-body').filter({hasText:'Save on close'}).click();
    await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
-   assert.equal(await detail.locator('.detail-section-stack [data-detail-section]').first().getAttribute('data-detail-section'),'checklist');
+   assert.equal(await detail.locator('[data-detail-section]').first().getAttribute('data-detail-section'),'notes');
    // Shared original property rows: list identity and status/progress geometry.
-   assert.equal(await quick.locator('.v3-quick-list .property-list-value svg').count(),1);
+   await manage.click();
    const organization=detail.locator('[data-detail-section=organization]');
-   const expand=organization.getByRole('button',{name:'展开组织与状态',exact:true});if(await expand.count())await expand.click();
+   assert.equal(await organization.locator('.v3-quick-list .property-list-value svg').count(),1);
    await organization.locator('.property-grid .editable-property').first().waitFor();
-   assert.equal(await organization.locator('.property-grid .editable-property').count(),3);
+   assert.equal(await organization.locator('.property-grid .editable-property').count(),4);
    await organization.getByRole('button',{name:'任务进度',exact:true}).waitFor();
+   await back.click();
    // Tags are visible with notes and can be toggled without opening relation management.
    const notes=detail.locator('[data-detail-section=notes]');
    await notes.getByText('#重要',{exact:true}).waitFor();
@@ -381,6 +412,8 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
     await paged.getByText('批量优先级已保存到本机',{exact:true}).waitFor();
     assert.deepEqual(await paged.evaluate(async()=>{const a=window.fixture.app;const rows=await a.listActiveTasks('40000000-0000-4000-8000-000000000900');return rows.filter(r=>r.priority===3).map(r=>r.title).sort()}),['分页任务 001','分页任务 051']);
     await bar.waitFor({state:'detached'});
+    await paged.getByRole('button',{name:'清单管理',exact:true}).click();
+    await paged.getByRole('menuitem',{name:'选择任务',exact:true}).click();
     await paged.getByRole('button',{name:'选择本页待办',exact:true}).click();await bar.getByText('已选 50 项',{exact:true}).waitFor();
     await next.click();await rowAt(51).waitFor();await paged.getByRole('button',{name:'选择本页待办',exact:true}).click();
     await bar.getByText('已选 100 项（其他页或折叠分组 50 项）',{exact:true}).waitFor();
@@ -392,17 +425,31 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
     await bar.getByText('已选 50 项（其他页或折叠分组 50 项）',{exact:true}).waitFor();
     // Version changes invalidate selections rather than silently rebasing.
     await paged.evaluate(async()=>{const a=window.fixture.app,id='40000000-0000-4000-8000-000000001120',r=await a.find(id);await a.executeFromView({type:'task.edit',id,baseRevision:r.revision,patch:{title:'External edit'}},await a.catalogVersion())});
-    await bar.getByRole('button',{name:'清除选择'}).waitFor({state:'detached'});
+    await bar.getByRole('button',{name:'退出选择'}).waitFor({state:'detached'});
     console.log('V3_CROSS_PAGE_SELECTION_ATOMIC_PRIORITY_LIMIT_OK '+engine.name());
    }finally{await paged.close()}
    const phone=await browser.newPage({viewport:{width:390,height:844},timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});phone.setDefaultTimeout(10000);
    await phone.goto('http://127.0.0.1:'+server.address().port+'/');await phone.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await phone.evaluate(()=>window.fixtureError),undefined);
    await phone.locator('.task-body').filter({hasText:'整理今天的任务'}).click();const mobileDetail=phone.locator('.details');
    await mobileDetail.getByRole('group',{name:'任务快捷属性'}).waitFor();
+   await checkInspector(mobileDetail);
+   assert.equal(await mobileDetail.getByRole('navigation',{name:'任务详情分区'}).count(),0);
+   const attrs=mobileDetail.getByRole('group',{name:'任务快捷属性'});
+   const mobileManage=mobileDetail.getByRole('button',{name:/^任务设置：/});
+   const mobileBack=mobileDetail.getByRole('button',{name:'返回任务',exact:true});
+   for(const target of [mobileManage,attrs.getByRole('button',{name:'计划日期'}),attrs.getByRole('combobox',{name:'优先级'})]){
+    assert.ok((await target.boundingBox()).height>=44);
+   }
+   await mobileManage.click();
+   await mobileDetail.getByRole('combobox',{name:'移动任务'}).waitFor();
+   await mobileDetail.getByRole('button',{name:'自动保存：开'}).click();
+   await mobileBack.click();await mobileManage.click();
+   await mobileDetail.getByRole('button',{name:'自动保存：关'}).click();
+   await mobileBack.click();
    await mobileDetail.getByRole('button',{name:'安排',exact:true}).click();
-   await phone.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor();
-   await phone.keyboard.press('Escape');
-   await phone.getByRole('dialog',{name:'计划日期选择器',exact:true}).waitFor({state:'hidden'});
+   await mobileDetail.getByRole('heading',{name:'安排任务',exact:true}).waitFor();
+   await mobileBack.click();
+   await phone.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='时间设置');
    assert.ok(await phone.evaluate(()=>document.querySelector('.detail-content').scrollWidth<=document.querySelector('.detail-content').clientWidth+1));
    await mobileDetail.getByRole('textbox',{name:'任务标题',exact:true}).fill('Mobile autosave');
    await mobileDetail.getByText('已保存到本机',{exact:true}).waitFor();
@@ -419,3 +466,11 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+async function checkInspector(detail){
+ const header=detail.locator('.detail-header');
+ assert.equal(await header.getByRole('status').count(),1);
+ assert.equal(await detail.locator('.v3-edit-status').count(),1);
+ assert.ok(await header.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ assert.equal(await detail.getByRole('button',{name:/自动保存：/}).count(),0);
+}

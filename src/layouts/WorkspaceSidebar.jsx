@@ -1,6 +1,8 @@
+import {moveDesktopFocus} from './desktop-nav-focus.js';
+import {useStudioProfile} from '../design-system/useStudioProfile.js';
 import {NavigationIndicator} from '../design-system/NavigationIndicator.jsx';
 import React from 'react';
-import {Inbox,Plus,X,Folder,Tag,Copy,ChevronRight,Filter,Workflow,FileText,Target,Activity} from 'lucide-react';
+import {CalendarDays,History,Layers,ListFilter,PanelsTopLeft,Star,Inbox,Plus,X,Folder,Tag,Copy,ChevronRight,Filter,Workflow,FileText,Target,Activity} from 'lucide-react';
 import {Disclosure} from '../design-system/Disclosure.jsx';
 import {SidebarRow} from '../components/SidebarRow.jsx';
 import {SidebarSortable} from './SidebarSortable.jsx';
@@ -9,14 +11,16 @@ import {PanelHandle} from '../panel-layout.jsx';
 import pkg from '../../package.json';
 import './sidebar-sort.css';
 
-export function SidebarSection({id,title,open,toggle,bindings={},actions=null,empty=false,children}){
+const sectionIcons={smart:Filter,favorites:Star,'more-filters':ListFilter,tags:Tag,history:History,planning:CalendarDays,business:PanelsTopLeft,tools:Layers};
+export function SidebarSection({sectionIcon:Icon=undefined,id,title,open,toggle,bindings={},actions=null,empty=false,children}){
  const contentId='sidebar-section-'+id;
  return <><div className="section-label sidebar-section-heading" data-empty-section={empty||undefined}>
-  <button type="button" className="sidebar-section-toggle" {...bindings} aria-expanded={open} aria-controls={contentId} onClick={toggle} title="点击展开或收起，长按拖动排序；Alt+方向键移动"><ChevronRight className="disclosure-chevron" size={13}/><span>{title}</span></button>{actions}
+  <button type="button" className="sidebar-section-toggle" {...bindings} aria-expanded={open} aria-controls={contentId} onClick={toggle} title="点击展开或收起，长按拖动排序；Alt+方向键移动">{Icon&&<Icon className="sidebar-section-symbol" size={15} aria-hidden="true"/>}<ChevronRight className="disclosure-chevron" size={13}/><span>{title}</span></button>{actions}
  </div><Disclosure open={open} id={contentId}><div className="sidebar-section-content">{children}</div></Disclosure></>;
 }
 export function SidebarFrame({hiddenDesktop=false,sidebar=false,setSidebar,layout,children,footer,continuous=false}){
- return <aside inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}>{continuous&&<NavigationIndicator kind="sidebar"/>}<div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
+ const studio=useStudioProfile(continuous);
+ return <aside onKeyDown={studio?moveDesktopFocus:undefined} inert={hiddenDesktop||undefined} className={'sidebar '+(sidebar?'mobile-open':'')}>{continuous&&<NavigationIndicator kind="sidebar"/>}<div className="brand"><div><strong>我的工作空间</strong><small>TODO · 个人计划</small></div><button className="icon-button mobile-menu" onClick={()=>setSidebar(false)} aria-label="关闭导航"><X size={18}/></button></div>
  {children}
  <div className="sidebar-bottom">{footer}</div><PanelHandle kind="sidebar" value={layout.size.sidebar} onChange={v=>layout.change('sidebar',v)}/></aside>;
 }
@@ -37,14 +41,17 @@ export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOp
   ...listItems(data.lists.filter(l=>available(l)&&!l.folderId))
  ];
  const archived=data.lists.filter(l=>archivedIds.includes(l.id));
+ const listsFirst=useStudioProfile(inboxPrimary);
  const sections=[];
- const add=(id,title,children,actions=null,empty=false)=>sections.push({id,label:title,render:bindings=><SidebarSection id={id} title={title} open={!collapsed.includes('sidebar-section:'+id)} toggle={()=>toggle('sidebar-section:'+id)} bindings={bindings} actions={actions} empty={empty}>{children}</SidebarSection>});
+ const add=(id,title,children,actions=null,empty=false)=>sections.push({id,label:title,render:bindings=><SidebarSection sectionIcon={listsFirst?sectionIcons[id]:undefined} id={id} title={title} open={!collapsed.includes('sidebar-section:'+id)} toggle={()=>toggle('sidebar-section:'+id)} bindings={bindings} actions={actions} empty={empty}>{children}</SidebarSection>});
  add('filters',inboxPrimary?'常用':'任务筛选',rows('filters',[...(inboxPrimary&&inbox?[{id:'list:'+inbox.id,label:inbox.name,render:()=>listRow(inbox)}]:[]),...viewItems(views)]));
- if(source?.moreFilters?.length)add('more-filters','更多筛选',rows('more-filters',viewItems(source.moreFilters)));
+ const moreFilters=()=>{if(source?.moreFilters?.length)add('more-filters','更多筛选',rows('more-filters',viewItems(source.moreFilters)))};
+ if(!listsFirst)moreFilters();
  if(source)add('smart','智能清单',<>{rows('smart',source.smartItems)}{source.smartFooter}</>,source.smartActions,!source.smartItems.length);
  else add('smart','智能清单',<>{rows('smart',smartLists.map(f=>({id:'smart:'+f.id,label:f.name,render:()=>nav('smart:'+f.id,f.name,Filter,undefined,undefined,[{label:'编辑智能清单',run:()=>setSmartEditor(f)},{label:'删除智能清单',run:()=>{if(saveSmart(smartLists.filter(x=>x.id!==f.id))&&view==='smart:'+f.id)changeView('today')},danger:true}])})))}{legacySmartLists.some(f=>!data.smartLists?.some(x=>x.id===f.id))&&<button className="text-link save-search" onClick={()=>{const merged=[...smartLists,...legacySmartLists.filter(f=>!smartLists.some(x=>x.id===f.id))];if(saveSmart(merged,true))setToast('旧智能清单已纳入工作空间，原本机副本保留')}}>迁移本机智能清单</button>}</>,<><button className="icon-button" title="高级任务筛选" aria-label="高级任务筛选" onClick={()=>setSmartEditor({temporary:true,status:'all'})}><Filter size={15}/></button><button className="icon-button" aria-label="新建智能清单" onClick={()=>setSmartEditor({})}><Plus size={16}/></button></>,!smartLists.length);
  if(favorites.length)add('favorites','收藏清单',rows('favorites',listItems(favorites)));
  add('lists','我的清单',<>{rows('lists',mine,'我的清单')}{source?.listFooter}{archived.length>0&&<><button className="nav-row archive-toggle" aria-expanded={!collapsed.includes('local-archive')} aria-controls="archive-content" onClick={()=>toggle('local-archive')}><ChevronRight className="disclosure-chevron" size={14}/><span>本机归档</span></button><Disclosure open={!collapsed.includes('local-archive')} id="archive-content"><div className="nested">{rows('archive',listItems(archived))}<small className="muted">仅收纳导航，任务仍参与计划与提醒。</small></div></Disclosure></>}</>,<Menu trigger={<button className="icon-button" aria-label="新建分类"><Plus size={16}/></button>} items={source?source.createActions:[{label:'新建清单',run:()=>editEntity('list')},{label:'新建文件夹',run:()=>editEntity('folder')}]}/>);
+ if(listsFirst)moreFilters();
  add('tags','标签',<>{rows('tags',data.tags.map(t=>({id:'tag:'+t.id,label:t.name,render:()=>nav('tag:'+t.id,t.name,Tag,t.color,undefined,source?source.tagActions(t):[{label:'编辑标签',run:()=>editEntity('tag',t)},{label:'删除标签',run:()=>deleteEntity('tag',t),danger:true}],source?'标签操作 '+t.name:undefined)})))}{source?.tagFooter}</>,<button className="icon-button" aria-label="新建标签" onClick={()=>editEntity('tag')}><Plus size={16}/></button>,!data.tags.length);
  add('history','历史记录',<nav className="history-nav" aria-label="历史记录">{rows('history',viewItems(history))}</nav>);
  if(inboxPrimary){const i=sections.findIndex(r=>r.id==='smart'),j=sections.findIndex(r=>r.id==='lists');if(i>=0&&i<j){const [item]=sections.splice(i,1);sections.splice(j,0,item)}}

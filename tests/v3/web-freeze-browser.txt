@@ -3,11 +3,13 @@ tests/v3/bundle-template-ui.test.mjs
 tests/v3/demo-build-ui.test.mjs
 tests/v3/demo-server.test.mjs
 tests/v3/detail-interaction-ui.test.mjs
+tests/v3/inspector-targets-ui.test.mjs
 tests/v3/entry-loading-ui.test.mjs
 tests/v3/focus-habit-binding-ui.test.mjs
 tests/v3/index-lifecycle-browser.test.mjs
 tests/v3/multitab-ui.test.mjs
 tests/v3/navigation-continuity-ui.test.mjs
+tests/v3/phone-commands-ui.test.mjs
 tests/v3/next-action-ui.test.mjs
 tests/v3/pages-recovery.test.mjs
 tests/v3/plan-baseline-ui.test.mjs
@@ -18,6 +20,7 @@ tests/v3/project-forecast-ui.test.mjs
 tests/v3/project-goals-ui.test.mjs
 tests/v3/recovery-r7-ui.test.mjs
 tests/v3/relative-reminder-ui.test.mjs
+tests/v3/shortcut-reminder-ui.test.mjs
 tests/v3/review-goal-polish-ui.test.mjs
 tests/v3/review-partitions-ui.test.mjs
 tests/v3/running-recovery-ui.test.mjs
@@ -25,6 +28,8 @@ tests/v3/secondary-workspaces-ui.test.mjs
 tests/v3/snapshot-stage-browser.test.mjs
 tests/v3/statistics-evidence-ui.test.mjs
 tests/v3/task-row-geometry-ui.test.mjs
+tests/v3/task-grip-ui.test.mjs
+tests/v3/check-hold-ui.test.mjs
 tests/v3/template-presence-ui.test.mjs
 tests/v3/touch-interaction-ui.test.mjs
 tests/v3/ui-polish-r6.test.mjs
@@ -37,3 +42,5 @@ tests/v3/calendar-touch-r6.test.mjs
 tests/v3/complex-conflict-browser.test.mjs
 tests/v3/parity-attachment-ui.test.mjs
 tests/v3/backup-webkit-stream-fence.test.mjs
+tests/v3/workspace-journey-ui.test.mjs
+tests/v3/checklist-capture-ui.test.mjs

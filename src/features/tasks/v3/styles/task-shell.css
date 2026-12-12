@@ -139,6 +139,23 @@
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta>:is(.muted.small,.task-date,.task-warning,.advanced-column-value){max-width:100%;overflow-wrap:anywhere;white-space:normal}
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]::after{inset-inline:50px 2px}
 
+/* A manual-sort grip lives in the gutter, not over the task's click target.
+   Only the grip consumes touch dragging; swiping the title still scrolls. */
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle{
+ display:flex;pointer-events:auto;opacity:1;color:var(--muted);border-radius:var(--radius-control)
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:is(:hover,:focus-visible,[aria-pressed=true]){
+ color:var(--accent-text);background:var(--active)
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:focus-visible{
+ outline:2px solid var(--accent);outline-offset:-2px
+}
+:root[data-visual-profile=studio] .v3-shell.v3-workspace:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:focus-visible:not([aria-pressed=true])::after{
+ content:attr(title);position:absolute;left:100%;bottom:100%;
+ white-space:nowrap;font-size:var(--font-caption);padding:4px 8px;border-radius:var(--radius-control);
+ color:var(--text);background:var(--bg);box-shadow:0 0 0 1px var(--line);pointer-events:none
+}
+
 /* Desktop: enlarge the actual button, not a pseudo hit overlay. The 16px
    visual indicator and the adjacent row-body click remain independent. */
 .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{
@@ -288,4 +305,79 @@
   outline:1px solid CanvasText;
   outline-offset:-1px;
  }
+}
+
+/* Keep query controls together before selection and list management. */
+.v3-shell .view-toolbar>.v3-filter-trigger{
+ display:inline-flex;align-items:center;justify-content:center;gap:var(--control-gap);
+ flex:none;min-height:var(--control-height,32px);padding:0 var(--space-2);
+ color:inherit;background:transparent;border:0;border-radius:var(--radius-control);
+ font:inherit;font-size:13px;white-space:nowrap;cursor:pointer
+}
+.v3-shell .view-toolbar>.v3-filter-trigger:is(:hover,[data-active=true]){
+ background:var(--active);color:var(--accent-text)
+}
+.v3-shell .view-toolbar>.v3-filter-trigger:disabled{cursor:default;opacity:.5}
+@media(max-width:860px),(pointer:coarse){
+ .v3-shell .view-toolbar>.v3-filter-trigger{min-width:44px;min-height:44px}
+}
+@container work-area (max-width:480px){
+ .v3-shell .view-toolbar>.v3-filter-trigger span{display:none}
+}
+
+/* Narrow screens get one dedicated action row, not a half-width wrap
+   that separates list management from its neighbors. Keep 44px controls. */
+@media(max-width:860px){
+ :root[data-visual-profile=studio] .v3-shell.compact-mobile .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]{
+  align-items:stretch;gap:var(--space-1)
+ }
+ :root[data-visual-profile=studio] .v3-shell.compact-mobile .heading[data-task-heading=true]>.workspace-title{
+  align-self:stretch;text-align:start
+ }
+ :root[data-visual-profile=studio] .v3-shell.compact-mobile .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]>.view-toolbar{
+  width:100%;max-width:none;flex-wrap:nowrap;justify-content:flex-start;margin-inline:0;gap:var(--space-1)
+ }
+ :root[data-visual-profile=studio] .v3-shell.compact-mobile .view-toolbar>.v3-filter-trigger span{display:inline}
+}
+
+/* Phone: keep metadata aligned to the title, with a separate selection affordance. */
+.v3-shell.compact-mobile .task-row-meta[data-row-layout=phone] .task-date,
+.v3-shell.compact-mobile .task-row:has(>[data-row-layout=phone])>.task-body>small{
+ display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;
+}
+.v3-shell.compact-mobile .task-row-meta[data-row-layout=phone] .task-date>svg{flex:none}
+.v3-shell.compact-mobile .task-row:has(>[data-row-layout=phone])>.multi-toggle{
+ display:grid;place-items:center;color:var(--muted);
+}
+.v3-shell.compact-mobile .task-row:has(>[data-row-layout=phone])>.multi-toggle[aria-pressed=true]{color:var(--accent)}
+
+/* Editorial ledger: one shared surface. Reserve the same hit areas in every
+   state so the row doesn't move when the pointer or keyboard enters it. */
+:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row[data-row-id]{
+ background:transparent;box-shadow:none;border-radius:var(--radius-small);
+ margin-block-end:0;
+ &::before{opacity:0}
+ &::after{background:var(--task-separator)}
+ &:is(.selected,.checked){background:color-mix(in srgb,var(--accent) 9%,transparent);box-shadow:none}
+ &.checked{background:color-mix(in srgb,var(--accent) 15%,transparent)}
+ &:is(.selected,.checked)::before{opacity:1;background:var(--accent);height:var(--marker-active)}
+ &:has(>.task-body:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+ &>.task-more{display:grid;place-items:center;padding:0;flex:none;color:var(--muted)}
+ &>.task-more:is([data-state=open],:focus-visible,:hover){color:var(--accent-text);background:var(--hover);opacity:1}
+ &>.task-row-meta .task-date{font-variant-numeric:tabular-nums;line-height:1.4}
+ &>.task-body>small{color:var(--muted);font-variant-numeric:tabular-nums}
+}
+@media(hover:hover) and (pointer:fine){
+ :root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row[data-row-id]:not(.selected):not(.checked):hover{background:var(--hover)}
+}
+:root[data-visual-profile=studio] .v3-shell:not(.compact-mobile) .task-content[data-task-canvas=editorial] .task-row[data-row-id]{
+ --ledger-inset:4px;
+ --ledger-gap:6px;
+ padding-inline:var(--ledger-inset);gap:var(--ledger-gap);align-items:center;
+ &::after{inset-inline:calc(var(--ledger-inset) + 32px + var(--ledger-gap)) var(--ledger-inset)}
+ &>.task-body{padding-inline:0;justify-content:center}
+ &>.task-body>span{line-height:1.45}
+ &>.task-check{margin:0;flex:none;align-self:center}
+ &>.task-row-meta{align-items:center;justify-content:flex-end}
+ &>.task-more{align-self:center}
 }

@@ -17,7 +17,7 @@ import {localDay} from './workspace-metadata.ts';
 
 type Schedule=Awaited<ReturnType<V3Application['taskSchedule']>>;
 type Execute=(command:()=>Command,done?:()=>void)=>void;
-type Props={app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run};
+type Props={contextual?:boolean;app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run};
 const Property=EditableProperty as unknown as ComponentType<{label:string;value:ReactNode;readOnly:boolean;children:ReactNode}>;
 const Popover=PropertyPopover as unknown as ComponentType<{label:string;value:ReactNode;className:string;disabled:boolean;children:(close:()=>void)=>ReactNode}>;
 
@@ -44,8 +44,8 @@ function RelativeRuleEditor({row,task,locked,execute,close}:{row:ReminderRow;tas
   <div className="v3-actions"><button type="button" className="secondary" onClick={close}>取消编辑提醒</button><button type="button" className="primary" disabled={locked||stale||!valid} onClick={()=>execute(()=>({type:'reminder.edit',id:base.id,baseRevision:base.revision,when:rule,enabled:base.enabled}),close)}>保存提醒规则</button></div>
  </div>
 }
-function Reminders({data,locked,execute,page,previous,next,close}:{data:Schedule|null;locked:boolean;execute:Execute;page:number;previous:()=>void;next:()=>void;close:()=>void}){
- const [draft,setDraft]=useState(()=>localDay()+'T09:00'),[editing,setEditing]=useState<EntityId|null>(null);
+function Reminders({contextual,data,locked,execute,page,previous,next,close}:{contextual:boolean;data:Schedule|null;locked:boolean;execute:Execute;page:number;previous:()=>void;next:()=>void;close:()=>void}){
+ const [draft,setDraft]=useState(()=>contextual&&data?.task.start?.kind==='floating'?data.task.start.dateTime:localDay()+'T09:00'),[editing,setEditing]=useState<EntityId|null>(null);
  const [relative,setRelative]=useState(false),[anchor,setAnchor]=useState<RelativeReminder['anchor']>('start'),[offset,setOffset]=useState(15);
  const rule:RelativeReminder={kind:'relative',anchor,beforeMinutes:offset};
  const preview=data?resolveReminder(rule,data.task):null;
@@ -53,7 +53,7 @@ function Reminders({data,locked,execute,page,previous,next,close}:{data:Schedule
  const startLocal=start?.kind==='floating'?start.dateTime:'';
  return <>
   <h4>提醒设置</h4>
-  <small>固定时间提醒不随改期移动；相对提醒跟随计划开始或截止时间。不存在或重复的本地时间不猜测投递。</small>
+  {!contextual&&<small>固定时间提醒不随改期移动；相对提醒跟随计划开始或截止时间。不存在或重复的本地时间不猜测投递。</small>}
   {data?.reminders.map(r=><div key={r.id} className="v3-reminder-row">
    {r.when.kind==='floating'?<DateTime label={'编辑提醒 '+reminderLabel(r.when)} value={r.when.dateTime} required disabled={locked} onChange={value=>{if(!locked&&civilDateTime(value))execute(()=>({type:'reminder.edit',id:r.id,baseRevision:r.revision,when:{kind:'floating',dateTime:value},enabled:r.enabled}))}}/>:<span>{reminderLabel(r.when)} · {r.when.kind==='relative'?(data&&resolveReminder(r.when,data.task)!==null?new Date(resolveReminder(r.when,data.task)!).toLocaleString('zh-CN',{hour12:false}):'等待有效定时锚点'):'保留原时区'}</span>}
    {r.when.kind==='relative'&&editing===r.id&&data?<RelativeRuleEditor row={r} task={data.task} locked={locked} execute={execute} close={()=>setEditing(null)}/>:null}
@@ -61,10 +61,18 @@ function Reminders({data,locked,execute,page,previous,next,close}:{data:Schedule
    {r.when.kind==='floating'&&reminderInstant(r.when)===null&&<small className="task-warning">时间不存在或有歧义，暂不投递。</small>}
    <button type="button" className="secondary compact" aria-label={(r.enabled?'停用':'启用')+'提醒 '+reminderLabel(r.when)} disabled={locked||editing===r.id} onClick={()=>execute(()=>({type:'reminder.edit',id:r.id,baseRevision:r.revision,when:r.when,enabled:!r.enabled}))}>{r.enabled?'停用':'启用'}</button>
   </div>)}
-  {data&&!data.reminders.length&&<small className="muted">本页暂无提醒</small>}
+  {!contextual&&data&&!data.reminders.length&&<small className="muted">本页暂无提醒</small>}
   {(page>1||data?.nextReminder)&&<div className="v3-actions"><small>第 {page} 页</small>{page>1&&<button type="button" className="text-link" disabled={locked} onClick={()=>{setEditing(null);previous()}}>上一页提醒</button>}{data?.nextReminder&&<button type="button" className="text-link" disabled={locked} onClick={()=>{setEditing(null);next()}}>下一页提醒</button>}</div>}
-  <label><input type="checkbox" checked={relative} disabled={locked} onChange={e=>setRelative(e.target.checked)}/> 随任务计划移动</label>
-  {relative?<><label>提醒依据<V3Select aria-label="提醒依据" disabled={locked} value={anchor} onValueChange={v=>setAnchor(v as RelativeReminder['anchor'])}><V3Option value="start">计划开始</V3Option><V3Option value="deadline">截止时间</V3Option></V3Select></label><label>提前时间<V3Select aria-label="提前时间" disabled={locked} value={String(offset)} onValueChange={v=>setOffset(Number(v))}>{[0,5,15,30,60,120,1440,10080].map(m=><V3Option key={m} value={String(m)}>{m} 分钟</V3Option>)}</V3Select></label><small>{preview===null?'锚点没有可唯一解析的时间；规则保留，暂不投递。':'预计提醒：'+new Date(preview).toLocaleString('zh-CN',{hour12:false})}</small></>:<>
+  {contextual?<div className="schedule-reminder-presets" role="group" aria-label="提醒方式">
+   <button type="button" className={!relative?'primary compact':'secondary compact'} aria-pressed={!relative} disabled={locked} onClick={()=>setRelative(false)}>固定时间</button>
+   {(['start','deadline'] as const).map(key=><button key={key} type="button" className={relative&&anchor===key?'primary compact':'secondary compact'} aria-pressed={relative&&anchor===key} disabled={locked} onClick={()=>{setAnchor(key);setRelative(true)}}>{key==='start'?'跟随开始':'跟随截止'}</button>)}
+  </div>:<label><input type="checkbox" checked={relative} disabled={locked} onChange={e=>setRelative(e.target.checked)}/> 随任务计划移动</label>}
+  {relative?<>{contextual?<div className="schedule-reminder-presets" role="group" aria-label="提前时间">
+   {[0,5,15,30,60,120,1440,10080].map(minutes=><button key={minutes} type="button" disabled={locked} className={offset===minutes?'primary compact':'secondary compact'} aria-pressed={offset===minutes} onClick={()=>setOffset(minutes)}>{minutes===0?'准时':minutes<60?minutes+' 分钟':minutes<1440?minutes/60+' 小时':minutes/1440+' 天'}</button>)}
+  </div>:<><label>提醒依据<V3Select aria-label="提醒依据" disabled={locked} value={anchor} onValueChange={v=>setAnchor(v as RelativeReminder['anchor'])}><V3Option value="start">计划开始</V3Option><V3Option value="deadline">截止时间</V3Option></V3Select></label><label>提前时间<V3Select aria-label="提前时间" disabled={locked} value={String(offset)} onValueChange={v=>setOffset(Number(v))}>{[0,5,15,30,60,120,1440,10080].map(m=><V3Option key={m} value={String(m)}>{m} 分钟</V3Option>)}</V3Select></label></>}
+  {contextual&&<small role="status">{reminderLabel(rule)} · 改期时自动调整</small>}
+  <small>{preview===null?'锚点没有可唯一解析的时间；规则保留，暂不投递。':'预计提醒：'+new Date(preview).toLocaleString('zh-CN',{hour12:false})}</small></>:<>
+  {contextual&&<small>改期时保持这个提醒时间不变。</small>}
   {startLocal&&<div className="schedule-reminder-presets">{[0,5,15,60].map(m=>{const value=reminderBefore(startLocal.slice(0,10),startLocal.slice(11),m);return <button key={m} type="button" className="secondary compact" disabled={locked||!value} onClick={()=>setDraft(value)}>{m?'提前 '+m+' 分钟':'准时'}</button>})}</div>}
   <DateTime label="新提醒时间" value={draft} required disabled={locked} onChange={setDraft}/>{civilDateTime(draft)&&reminderInstant({kind:'floating',dateTime:draft})===null&&<small className="task-warning">时间不存在或有歧义，请选择其他时间。</small>}</>}
   <div className="property-popover-actions"><button type="button" className="secondary" onClick={close}>关闭</button><button type="button" className="primary" disabled={locked||!data||!relative&&(!civilDateTime(draft)||reminderInstant({kind:'floating',dateTime:draft})===null)} onClick={()=>{if(data)execute(()=>({type:'reminder.create',id:newEntityId(),taskId:data.task.id,when:relative?rule:{kind:'floating',dateTime:draft}}))}}>添加提醒</button></div>
@@ -88,7 +96,38 @@ function RepeatInstance({data,locked,execute,close}:{data:Schedule|null;locked:b
   <button type="button" className="secondary" onClick={close}>关闭</button>
  </>;
 }
-export function TaskScheduleProperties({app,task,version,visible,disabled,run}:Props){
+// Use the same wall-clock resolver as delivery. Date-only or ambiguous times
+// never produce a shortcut, and an imminent start falls back to on-time.
+function suggestedRule(task:TaskRow,now:number):RelativeReminder|null{
+ for(const anchor of ['start','deadline'] as const){
+  const at=resolveReminder({kind:'relative',anchor,beforeMinutes:0},task);
+  if(at!==null&&at>now)return {kind:'relative',anchor,beforeMinutes:at-now>15*60000?15:0};
+ }
+ return null;
+}
+function ruleDescription(when:ReminderWhen){
+ if(when.kind!=='relative')return temporalLabel(when)+' 提醒';
+ const label=when.anchor==='start'?'开始':'截止';
+ return label+(when.beforeMinutes?'前 '+when.beforeMinutes+' 分钟':'时')+'提醒';
+}
+function ReminderShortcut({task,locked,execute}:{task:TaskRow;locked:boolean;execute:Execute}){
+ const [clock,setClock]=useState(()=>Date.now());
+ const rule=suggestedRule(task,clock);
+ const at=rule?resolveReminder(rule,task):null;
+ useEffect(()=>{
+  if(at===null)return;
+  const timer=setTimeout(()=>setClock(Date.now()),Math.min(2147483647,Math.max(1,at-Date.now()+1)));
+  return()=>clearTimeout(timer);
+ },[at,clock]);
+ if(!rule||at===null)return null;
+ return <button type="button" className="text-link v3-quick-reminder" style={{gridColumn:'1 / -1',justifySelf:'start'}} disabled={locked}
+  onClick={()=>{
+   const now=Date.now();
+   if(at<=now){setClock(now);return}
+   execute(()=>({type:'reminder.create',id:newEntityId(),taskId:task.id,when:rule}));
+  }}>{ruleDescription(rule)}我</button>;
+}
+export function TaskScheduleProperties({contextual=false,app,task,version,visible,disabled,run}:Props){
  const [pages,setPages]=useState<(EntityId|undefined)[]>([undefined]),[retry,setRetry]=useState(0);
  const [result,setResult]=useState<{anchor:EntityId|undefined;retry:number;data:Schedule}|null>(null),[error,setError]=useState('');
  const anchor=pages.at(-1);
@@ -101,12 +140,26 @@ export function TaskScheduleProperties({app,task,version,visible,disabled,run}:P
  const current=result&&result.anchor===anchor&&result.retry===retry&&data?.viewVersion===version?data:null;
  const locked=disabled||!current||!!error;
  const execute:Execute=(fn,done)=>{if(!locked&&current)void run(()=>app.executeFromView(fn(),current.viewVersion),done)};
- const reminderLabel=data?(result?.anchor===undefined&&!data.nextReminder?(data.reminders.length?data.reminders.length+' 项':'未设置'):'本页 '+data.reminders.length+' 项'):'正在读取…';
+ const reminderCount=data?(result?.anchor===undefined&&!data.nextReminder?(data.reminders.length?data.reminders.length+' 项':'未设置'):'本页 '+data.reminders.length+' 项'):'正在读取…';
  const repeatLabel=data?.series?frequencyNames[data.series.frequency]+(data.series.archived?' · 已归档':''):task.occurrence?'重复实例':'无重复';
  if(!visible)return null;
+ const onlyReminder=result?.anchor===undefined&&!data?.nextReminder&&data?.reminders.length===1?data.reminders[0]:null;
+ const emptyPage=data&&result?.anchor===undefined&&!data.nextReminder&&!data.reminders.length;
+ const pending=task.status==='pending';
+ const summary=onlyReminder?(onlyReminder.enabled?'':'已停用 · ')+ruleDescription(onlyReminder.when)
+  :emptyPage?(pending?'添加提醒':'未设置提醒'):data?'提醒 · '+reminderCount:reminderCount;
+ const recurrence=data?.series||task.occurrence?repeatLabel:'不重复';
+ const reminder=<Popover label="提醒" value={contextual?<span title={summary}>{summary}</span>:reminderCount} className="schedule-property-popover" disabled={locked}>{close=><Reminders contextual={contextual} data={data} locked={locked} execute={execute} page={pages.length} previous={()=>setPages(p=>p.slice(0,-1))} next={()=>{if(data?.nextReminder)setPages(p=>[...p,data.nextReminder!])}} close={close}/>}</Popover>;
+ const repeat=<Popover label="重复" value={contextual?recurrence:repeatLabel} className="schedule-property-popover" disabled={locked}>{close=><RepeatInstance data={data} locked={locked} execute={execute} close={close}/>}</Popover>;
  return <>
-  <Property label="提醒" value={reminderLabel} readOnly={task.status!=='pending'}><Popover label="提醒" value={reminderLabel} className="schedule-property-popover" disabled={locked}>{close=><Reminders data={data} locked={locked} execute={execute} page={pages.length} previous={()=>setPages(p=>p.slice(0,-1))} next={()=>{if(data?.nextReminder)setPages(p=>[...p,data.nextReminder!])}} close={close}/>}</Popover></Property>
-  <Property label="重复" value={repeatLabel} readOnly={task.status!=='pending'}><Popover label="重复" value={repeatLabel} className="schedule-property-popover" disabled={locked}>{close=><RepeatInstance data={data} locked={locked} execute={execute} close={close}/>}</Popover></Property>
+  {contextual?<div className="property-grid v3-plan-rules" role="group" aria-label="提醒与重复" style={{gridColumn:'1 / -1'}}>
+   {pending?<>{reminder}{repeat}
+    {emptyPage&&<ReminderShortcut key={data.task.id} task={data.task} locked={locked} execute={execute}/>}
+   </>:<><span className="property-readonly">{summary}</span><span className="property-readonly">{recurrence}</span></>}
+  </div>:<>
+   <Property label="提醒" value={reminderCount} readOnly={task.status!=='pending'}>{reminder}</Property>
+   <Property label="重复" value={repeatLabel} readOnly={task.status!=='pending'}>{repeat}</Property>
+  </>}
   {!current&&!error&&data&&<small role="status" className="v3-schedule-read-error muted">正在更新提醒与重复…</small>}{error&&<p role="alert" className="v3-schedule-read-error">{error} <button type="button" className="text-link" onClick={()=>{setPages([undefined]);setRetry(v=>v+1)}}>重新读取提醒与重复</button></p>}
  </>;
 }

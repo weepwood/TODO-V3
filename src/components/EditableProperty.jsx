@@ -12,6 +12,16 @@ export function EditableProperty({label,value,readOnly=false,children,className=
  </div>
 }
 export function PropertyGrid({children}){return <div className="property-grid">{children}</div>}
+// A custom activator can keep its native drag and keyboard listeners.
+export function PropertyActionPopover({open,onOpenChange,label,trigger,children,className=''}){
+ useTransientPopover(open,()=>onOpenChange(false));
+ return <Popover.Root open={open} onOpenChange={onOpenChange}>
+  <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+  <Popover.Portal><Popover.Content className={'property-popover '+className} aria-label={label} {...popoverGeometry} align="start">
+   <OverlayScope open={open}>{children}</OverlayScope>
+  </Popover.Content></Popover.Portal>
+ </Popover.Root>;
+}
 export function PropertyPopover({label,value,children,className='',chevron=true,triggerClassName='',dialogLabel,disabled=false}){
  const [open,setOpen]=useState(false),[session,setSession]=useState(0);
  const change=next=>{if(next)setSession(n=>n+1);setOpen(next)};

@@ -37,8 +37,10 @@ test('V3 template creation, filtering and dialog presence',async()=>{
   await row.click({button:'right'});await p.getByRole('menuitem',{name:'移动到清单',exact:true}).click();await closePayload('移动任务');
   await p.locator('.sidebar').getByRole('button',{name:'工作项目',exact:true}).click();
   await p.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();await p.getByRole('menuitem',{name:'批量创建',exact:true}).click();await closePayload('批量创建任务');
+  await p.getByRole('button',{name:'清单管理',exact:true}).click();
+  await p.getByRole('menuitem',{name:'选择任务',exact:true}).click();
   await p.getByRole('button',{name:'选择本页待办',exact:true}).click();await p.getByRole('button',{name:'批量属性编辑',exact:true}).click();await closePayload('批量属性编辑');
-  await p.getByRole('button',{name:'清除选择',exact:true}).click();
+  await p.getByRole('button',{name:'退出选择',exact:true}).click();
   await p.getByRole('button',{name:'新建分类',exact:true}).click();await p.getByRole('menuitem',{name:'新建清单',exact:true}).click();await closePayload('新建清单');
  }
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();

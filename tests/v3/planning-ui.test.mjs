@@ -121,6 +121,15 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    await month.getByRole('button',{name:'显示任务栏',exact:true}).click();
    const agenda=month.getByRole('complementary',{name:'日历任务栏',exact:true});
    await agenda.locator('.shared-segment').getByText('待安排',{exact:true}).click();
+   const agendaSearch=agenda.getByRole('textbox',{name:'日历任务搜索',exact:true});
+   await agendaSearch.fill('No-such-agenda-task-87415');
+   const resetAgenda=agenda.getByRole('button',{name:'清空搜索',exact:true});
+   await resetAgenda.waitFor({timeout:4000});
+   await resetAgenda.press('Enter');
+   assert.equal(await agendaSearch.inputValue(),'');
+   assert.equal(await agendaSearch.evaluate(el=>el===document.activeElement),true);
+   await agenda.getByRole('button',{name:'安排 Agenda placement fixture',exact:true}).waitFor();
+   await agenda.getByText('仅安排日期，保留截止时间。',{exact:true}).waitFor();
    // A rejected initial read must surface a retry, not spin through requests.
    await page.evaluate(()=>{const app=window.fixture.app,original=app.planningAgenda;window.fixture.agendaReadProbe={original,calls:0};app.planningAgenda=(query,...args)=>{if(query.text==='Agenda placement fixture'){window.fixture.agendaReadProbe.calls++;return Promise.resolve({status:'restart',viewVersion:'999'})}return original(query,...args)}});
    await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
@@ -354,6 +363,10 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await bulkPage.getByRole('button',{name:'任务操作 Locked fixture',exact:true}).click();
     await bulkPage.getByText('复制任务',{exact:true}).click();
     await waitForState(bulkPage,async()=>{const a=window.fixture.app,rows=await a.taskPage({kind:'browse',view:'all',day:'2026-12-07',timeZone:'Asia/Tokyo',text:'Locked fixture（副本）',priority:null,listId:null,tagId:null},50);return rows.rows.length===1&&rows.rows[0].dependsOn.length===0&&rows.rows[0].plan===undefined});
+    // A committed copy is visible in IndexedDB before its task/list projection
+    // is ready. Wait for the actual selected copy before opening a second editor.
+    await bulkPage.locator('.task-body').filter({hasText:'Locked fixture（副本）'}).waitFor();
+    await bulkPage.waitForFunction(()=>document.querySelector('.details [aria-label="任务标题"]')?.value==='Locked fixture（副本）');
     await bulkPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();
     await bulkPage.getByText('批量创建',{exact:true}).click();
     const batch=bulkPage.getByRole('dialog',{name:'批量创建任务'});

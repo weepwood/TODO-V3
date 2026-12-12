@@ -20,7 +20,7 @@ test('V3 visible settings, stable detail geometry and aligned icon labels',async
  assert.equal(await p.locator('.toolbar').getByRole('button',{name:'设置',exact:true}).count(),0);
  const rail=p.locator('.rail');assert.equal(await rail.getByRole('button',{name:'设置',exact:true}).count(),1);
  const pos=await settings.boundingBox(),nav=await rail.boundingBox();
- assert.ok(viewport.width>=860?nav.y+nav.height-(pos.y+pos.height)<=32:pos.x-nav.x<=12,JSON.stringify({pos,nav}));
+ assert.ok(viewport.width>=860?nav.y+nav.height-(pos.y+pos.height)<=32:Math.abs(nav.x+nav.width-pos.x-pos.width)<=12,JSON.stringify({pos,nav}));
  assert.ok(pos.height>=44);
  if(viewport.width>=860){
   await rail.getByRole('button',{name:'更多工作台',exact:true}).click();
@@ -30,7 +30,13 @@ test('V3 visible settings, stable detail geometry and aligned icon labels',async
   await p.screenshot({path:'/tmp/todo-v3-menu-alignment-'+engine.name()+'.png'});
   await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
  }else{
-  const first=await rail.locator(':scope > button').first().getAttribute('aria-label');assert.equal(first,'设置');
+  const order=()=>rail.locator(':scope > button').evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label')));
+  assert.deepEqual(await order(),['任务','日历','专注','习惯','更多','设置']);
+  const switchProfile=async(profile,first)=>{
+   await p.evaluate(value=>document.documentElement.dataset.visualProfile=value,profile);
+   await p.waitForFunction(label=>document.querySelector('.rail > button')?.getAttribute('aria-label')===label,first);
+  };
+  await switchProfile('legacy','设置');await switchProfile('studio','任务');
   const active=await rail.getByRole('button',{name:'任务',exact:true}).boundingBox(),indicator=await rail.locator('.mobile-nav-indicator').boundingBox();
   assert.ok(Math.abs(active.x+active.width/2-indicator.x-indicator.width/2)<=2,JSON.stringify({active,indicator}));
  }
