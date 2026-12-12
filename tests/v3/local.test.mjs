@@ -3360,6 +3360,33 @@ test('original detail civil controls preserve time semantics and reject conversi
  assert.throws(()=>civilEditorChange(date,'time','25:00'),/invalid floating time/);assert.throws(()=>civilDeadlineChange(null,'2026-02-30'),/invalid civil date/);
 });
 
+test('pending schedule preserves maintained focus queues on unrelated commit against full replay',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const other={...task,id:id(24201),title:'Unrelated'};
+ const focus={kind:'focus',id:id(24202),workspaceId:w,revision:'1',taskId:task.id,ownerDeviceId:d,startedAt:at,endedAt:'2026-12-05T00:02:00.000Z',status:'finished'};
+ try{
+  for(const [i,store] of stores.entries()){
+   const repo=createV3Repository(store,scope,{projection:i?'full':'incremental'});
+   await repo.bootstrap({...initial,rows:[list,task,other,focus]});
+   await p1Finish(repo);await p3Finish(repo);
+   await repo.execute(op(24203),{type:'task.schedule',id:task.id,baseRevision:'1',start:{kind:'date',date:'2026-12-07'},deadline:null,durationMinutes:45},at);
+   const before=new Map(await image(store));
+   for(const family of ['view-list-aggregate','view-p3-aggregate']){
+    assert.equal(JSON.parse(before.get(family+'-state')).phase,'ready');
+    assert.ok(before.has(family+':seen:'+task.id));
+   }
+   assert.ok(!before.has('view-list-aggregate:move:'+task.id)&&!before.has('view-p3-aggregate:queue:'+task.id));
+   // Full replay temporarily removes the unchanged focus owner and queues both repairs.
+   await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...other,revision:'2',title:'Remote'}]});
+  }
+  const oracle=await image(stores[1]);
+  assert.ok(new Map(oracle).has('view-list-aggregate:move:'+task.id));
+  assert.ok(new Map(oracle).has('view-p3-aggregate:queue:'+task.id));
+  assert.deepEqual(await image(stores[0]),oracle);
+ }finally{for(const store of stores)store.destroy()}
+});
+
 test('incremental edit projection matches full replay across interleaved commits, receipts and conflicts',async()=>{
  const stores=[sqliteFixture(),sqliteFixture()];
  const repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
@@ -5846,4 +5873,87 @@ test('R7-03 skip guard rejects non-occurrences, archived, automatic, completion 
  assert.throws(()=>skipFixedOccurrence({...row,options:{...row.options,excludedDays:['2026-12-11']}},'2026-12-11'),/invalid-occurrence-date/);
  assert.throws(()=>validateCommand({type:'task.patch',id:task.id,baseRevision:'1',patch:{occurrence:{seriesId:row.id}}}),/invalid task patch field/);
  assert.throws(()=>validateCommand({type:'series.bindTask',id:task.id,baseRevision:'1',seriesId:row.id,seriesRevision:'1',day:'2026-12-11'}),/unsupported command/);
+});
+test('receipt replay scans once, observes persisted head and rolls back without changing causal order',async()=>{
+ const db=sqliteFixture();
+ let scans=0,onHead;
+ const store={transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+  async scan(prefix,...args){if(prefix==='outbox:')scans++;return t.scan(prefix,...args)},
+  async put(k,v){await t.put(k,v);if(k.startsWith('outbox:')&&onHead){const hook=onHead;onHead=null;await hook(t,k,v)}}
+ }))};
+ try{
+  const repo=createV3Repository(store,scope);
+  await repo.bootstrap(initial);
+  const first=await repo.execute(op(1),{type:'task.edit',id:id(2),baseRevision:'1',patch:{title:'updated'}},at);
+  const second=await repo.execute(op(2),{type:'task.edit',id:id(2),baseRevision:'2',patch:{notes:'tail'}},at);
+  const accepted=ack(first,'1','2');
+  const before=await repo.status();
+  await assert.rejects(repo.receiveReceipt(ack(second,'2','3')),/out-of-order/);
+  onHead=(t,k,v)=>t.put(k,JSON.stringify({...JSON.parse(v),blocked:42}));
+  await assert.rejects(repo.receiveReceipt(accepted),/invalid outbox/);
+  db.failNext();await assert.rejects(repo.receiveReceipt(accepted),/injected/);
+  assert.deepEqual(await repo.status(),before);
+  const input={...accepted};
+  onHead=()=>{input.cursor='0'};
+  scans=0;await repo.receiveReceipt(input);const acceptedScans=scans;
+  assert.deepEqual((await repo.status()).pending[0].receipt,accepted);
+  await repo.receiveReceipt(accepted);
+  await assert.rejects(repo.receiveReceipt({...accepted,cursor:'2'}),/receipt changed/);
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,title:'updated',revision:'2'}]});
+  await repo.receiveReceipt(accepted);
+  assert.deepEqual(await repo.nextPush(),second);
+  const conflict={...ack(second,'1',null),status:'conflict',reason:'stale'};
+  scans=0;await repo.receiveReceipt(conflict);const conflictScans=scans;
+  assert.equal((await repo.status()).pending[0].blocked,'stale');
+  assert.equal((await repo.find(id(2))).notes,'');
+  assert.deepEqual([acceptedScans,conflictScans],[1,1]);
+ }finally{db.destroy()}
+});
+
+for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure edit warm replay matches full: '+phase,async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
+ const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const both=async fn=>{
+  const a=await fn(repos[0]),b=await fn(repos[1]);assert.deepEqual(a,b);
+  assert.deepEqual(await image(stores[0]),await image(stores[1]));return a;
+ };
+ const owner={...task,id:id(24999)},other={...task,id:id(24800),title:'Other'};
+ const focus=overviewFocus(24300,owner.id,'2026-12-05T00:00:00.000Z','finished',120000);
+ try{
+  const rows=[list,owner,other,...(phase==='new-focus'?[]:[focus])];
+  if(phase==='fill')for(let i=0;i<20;i++)rows.push({...task,id:id(24400+i)});
+  await both(async r=>{
+   await r.bootstrap({...initial,rows});
+   if(phase==='fill'){
+    for(let i=0;i<2;i++){await r.maintainListStatisticsAggregate(16);await r.maintainEvidence(16)}
+   }else{await p1Finish(r);await p3Finish(r)}
+  });
+  const before=new Map(await image(stores[0]));
+  for(const family of ['view-list-aggregate','view-p3-aggregate']){
+   assert.equal(JSON.parse(before.get(family+'-state')).phase,phase==='fill'?'fill':'ready');
+   assert.equal(before.has(family+':seen:'+owner.id),phase!=='new-focus');
+  }
+  const reads=async r=>[await p1Query(r,list.id),await p3Forecast(r,p3Today,list.id)];
+  const edit=(n,baseRevision,title)=>both(r=>r.execute(op(n),{type:'task.edit',id:owner.id,baseRevision,patch:{title}},at));
+  const first=await edit(24301,'1',phase==='noop'?owner.title:'A');
+  if(phase==='noop'){await both(r=>r.receiveReceipt(ack(first,'0','1')));return}
+  const second=await edit(24302,'2','B');
+  const frame=(n,row)=>both(r=>r.receiveCommit({workspaceId:w,from:String(n-1),to:String(n),changes:[row]}));
+  if(phase==='frame-first'){
+   await frame(1,{...owner,revision:'2',title:'A'});
+   await both(r=>r.receiveReceipt(ack(first,'1','2')));
+   await frame(2,{...owner,revision:'3',title:'B'});
+   await both(r=>r.receiveReceipt(ack(second,'2','3')));
+  }else{
+   await frame(1,phase==='new-focus'?focus:{...other,revision:'2',title:'Remote'});
+   assert.deepEqual(await both(reads),[null,null]);
+   await both(r=>r.receiveReceipt(ack(first,'2','2')));
+   await frame(2,{...owner,revision:'2',title:'A'});
+   await both(r=>r.receiveReceipt(ack(second,'3','3')));
+   await frame(3,{...owner,revision:'3',title:'B'});
+  }
+  await both(async r=>{await p1Finish(r);await p3Finish(r)});
+  for(const result of await both(reads))assert.notEqual(result,null);
+ }finally{for(const s of stores)s.destroy()}
 });

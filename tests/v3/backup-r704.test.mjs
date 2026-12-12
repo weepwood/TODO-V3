@@ -112,3 +112,43 @@ test('R7-04 10000 task real SQLite streaming export and bounded file round trip'
   console.log('R704_SCALE',JSON.stringify({tasks:10000,verified,records:info.count,bytes:info.bytes,exportMs:Math.round(exportMs),heapBaseline:baseline.heapUsed,exportHeapPeak:exportPeak.heapUsed,exportRssPeak:exportPeak.rss,baselineRss:baseline.rss,roundTripHeapPeak:peak.heapUsed,roundTripRssPeak:peak.rss,sampleEveryFrames:100}));
  }finally{if(fd!==undefined)closeSync(fd);store.destroy();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('R7-04 cleanup markers do not change full archives, including active images',async()=>{
+ const {invalidateDerived}=await import('../../src/services/v3/index-lifecycle.ts');
+ const {activeImageKey,imageTransaction}=await import('../../src/services/v3/image-generation.ts');
+ const {createIsolatedRecovery}=await import('../../src/services/v3/backup-restore.ts');
+ for(const image of [null,id(91)]){
+  const store=sqliteFixture();
+  try{
+   if(image)await store.transact(scope,'readwrite',t=>t.put(activeImageKey,canonical(image)));
+   const repo=createV3Repository(store,source);
+   await repo.bootstrap({workspaceId:w,cursor:'7',rows});
+   const capture=async()=>{
+    const output=[],stage=createBackupValidationStage(store,id(92));
+    try{
+     await exportLocalBackup(store,source,lease,external,id(90),at,async b=>output.push(Buffer.from(b)),undefined,{stage,readAttachment:async()=>new Blob(['proof'])});
+     return Buffer.concat(output);
+    }finally{await stage.clear()}
+   };
+   const clean=await capture();
+   const markers=await store.transact(scope,'readwrite',async t=>{
+    const tx=imageTransaction(t,image);
+    await invalidateDerived(tx);
+    return (await tx.scan('view-')).map(([key])=>key).filter(key=>key.endsWith('-cleanup'));
+   });
+   assert.equal(markers.length,4);
+   const during=await capture();
+   assert.deepEqual(during,clean);
+   const recovery=createIsolatedRecovery(store),key=await recovery.reserve();
+   await recovery.restore(key,chunks(during,65536));
+   const opened=await recovery.open(key);
+   assert.equal((await opened.find(task.id)).title,task.title);
+   for(const marker of markers){
+    assert.equal(classifyBackupRecord(marker),null);
+    assert.throws(()=>classifyBackupRecord(marker+':future'),/unregistered/);
+   }
+   await store.transact(scope,'readwrite',t=>imageTransaction(t,image).put('view-future-ready-cleanup','1'));
+   await assert.rejects(capture(),/unregistered/);
+  }finally{store.destroy()}
+ }
+});

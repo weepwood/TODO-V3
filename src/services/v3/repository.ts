@@ -66,7 +66,7 @@ import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../c
 import {planningMatcher,validatePlanningQuery} from '../../core/v3/planning.ts';
 import type {PlanningQuery} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {validateTaskQuery,browseMatcher,browseStructuralMatcher,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
+import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
@@ -310,14 +310,33 @@ async function planCommand(t:RecordTransaction,c:Command,space:WorkspaceId,at:st
  return {decision:{status:'accepted' as const,rows},original};
 }
 async function rebuild(t:RecordTransaction,identity:Identity,m:Meta,changed:EntityId[]=[],incremental=false){
- const all=await checkedPending(t,identity,m);
+ return replayChecked(t,identity,m,await checkedPending(t,identity,m),changed,incremental);
+}
+async function hasFocusRepairRisk(t:RecordTransaction,ids:Set<EntityId>){
+ // Empty marker families cost one bounded probe, not one read per edit.
+ for(const prefix of [listAggregatePrefix+'seen:',evidencePrefix+'seen:',evidencePrefix+'sample-owner:']){
+  if(ids.size>1&&!(await t.scan(prefix,1)).length)continue;
+  for(const id of ids)if(await t.get(prefix+id)!==undefined)return true;
+ }
+ return false;
+}
+// Only reuse a validated queue inside the transaction that read it.
+async function replayChecked(t:RecordTransaction,identity:Identity,m:Meta,all:Awaited<ReturnType<typeof checkedPending>>,changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
  // Deliberately narrow proof: task.edit only reads its own row, modifies
  // title/notes/priority, and does not mutate any shared business invariant.
  // If even one other command is present, use the full replay oracle.
  // Include settled receipts even if their target was absent from this frame.
  const affectedIds=new Set(changed);
- const isolated=incremental&&all.every(([,p])=>p.operation.command.type==='task.edit');
+ if(receiptTarget!==undefined)affectedIds.add(receiptTarget);
+ let isolated=incremental&&all.every(([,p])=>p.operation.command.type==='task.edit');
  if(isolated)for(const [,p] of all)if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(m.cursor))affectedIds.add(p.operation.command.id);
+ // Full replay briefly removes predicted owners. P1/P3 can queue repairs
+ // even during fill, before the task itself reaches the fill cursor.
+ if(isolated){
+  const omitted=new Set<EntityId>();
+  for(const [,p] of all)if(!affectedIds.has(p.operation.command.id))for(const row of p.predicted)omitted.add(row.id);
+  if(omitted.size)isolated=!await hasFocusRepairRisk(t,omitted);
+ }
  const pending=isolated?all.filter(([,p])=>affectedIds.has(p.operation.command.id)):all;
 
  // Only the affected entities are reconstructed, not the entire workspace.
@@ -592,7 +611,16 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(p.receipt&&canonical(p.receipt)!==canonical(receipt))throw Error('receipt changed');
    p.receipt=receipt;
    if(receipt.status!=='accepted')p.blocked=receipt.reason;
-   await put(t,k,p);await rebuild(t,identity,m,incremental&&pending.every(([,item])=>item.operation.command.type==='task.edit')?[p.operation.command.id]:[],incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   await put(t,k,p);
+   // Only this key changed. Re-read its serialized value to detach the caller's
+   // receipt and revalidate the write without fetching the unchanged tail.
+   const head=await get<Pending>(t,k);
+   if(!head)throw Error('outbox count mismatch');
+   checkPending(k,head,identity);
+   pending[0]=[k,head];
+   // Select the receipt chain without inventing a changed row for a no-op.
+   await replayChecked(t,identity,m,pending,[],incremental,head.operation.command.id);
+   m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
  async function readFragment(t:RecordTransaction):Promise<FragmentProgress|null>{
@@ -717,7 +745,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     }
    }
    for(const row of commit.changes){const old=await get<EntityRow>(t,key('confirmed:',row.id));await observeTaskChange(t,old,row,commit.to);await updateBusiness(t,'confirmed-business:',old,row);await put(t,key('confirmed:',row.id),row)}
-   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),incremental);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
+   // A focus frame can create the first owner marker during reconstruction.
+   const isolateEdits=incremental&&!commit.changes.some(r=>r.kind==='focus');
+   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),isolateEdits);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
   });
  }
  const focusClockState=()=>read(async t=>{
@@ -1188,7 +1218,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if(row.kind!=='smart-list'||row.archived)return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows:[] as TaskRow[],examined:0,next:null};
     resolved={kind:'browse',day:query.day,timeZone:query.timeZone,...row.filter};
    }else resolved=query;
-   const prefix='view-active:'+(resolved.listId===null?'':resolved.listId+':'),match=browseMatcher(resolved);
+   const prefix='view-active:'+(resolved.listId===null?'':resolved.listId+':'),plan=compileBrowsePlan(resolved);
    // Continuation is the last EXAMINED task, not the last match. A sparse
    // search may return an empty page with a continuation; never claim that
    // the whole result is empty until the bounded scan has reached its end.
@@ -1196,15 +1226,17 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(token){const r=await get<EntityRow>(t,key('view:',token.anchor));after=r?lifecycleIndex(r)??undefined:undefined;if(!after||!after.startsWith(prefix))throw Error('invalid page anchor')}
    const indexed=await t.get(browseReady)==='1',status=browseStatus(resolved),statusPrefix=browsePrefix+status+':',physicalPrefix=indexed?statusPrefix+(resolved.listId===null?'':resolved.listId+':'):prefix;
    const physicalAfter=indexed&&after!==undefined?statusPrefix+after.slice('view-active:'.length):after;
-   const useFacts=indexed&&(resolved.priority!==null||resolved.tagId!==null||!['all','completed'].includes(resolved.view)),structural=useFacts?browseStructuralMatcher(resolved):null,candidates=await t.scan(physicalPrefix,BROWSE_BUDGET+1,physicalAfter),rows:TaskRow[]=[];
+   const useFacts=indexed&&(resolved.priority!==null||resolved.tagId!==null||!['all','completed'].includes(resolved.view)),candidates=await t.scan(physicalPrefix,BROWSE_BUDGET+1,physicalAfter),rows:TaskRow[]=[];
    let examined=0,anchor:EntityId|null=null;
    for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
     const candidate=useFacts?browseCandidate(k,raw,status):null,id=candidate?.id??(indexed?browseIdentity(k,status).id:uuid(JSON.parse(raw),'entity'));
     examined++;anchor=id;
-    if(candidate&&structural&&!structural(candidate.facts))continue;
+    if(candidate&&!plan.structural(candidate.facts))continue;
     const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
     if(r.kind!=='task'||(indexed?browseKey(r):lifecycleIndex(r))!==k||candidate&&canonical(browseDocument(r))!==raw)throw Error('invalid browse index');
-    if(match(r))rows.push(r);
+    // Only after the authoritative key and compact facts agree may we reuse
+    // the structural result. The unindexed path still checks the whole row.
+    if(candidate?plan.textMatches(r):plan.matches(r))rows.push(r);
     if(rows.length>=limit)break;
    }
    return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next:examined<candidates.length&&anchor?{viewVersion:m.viewVersion,anchor,query}:null};

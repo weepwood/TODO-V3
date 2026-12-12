@@ -17,9 +17,12 @@ export function validateTaskQuery(q:unknown):asserts q is TaskPageQuery{
  if(exact(q,['kind','id','day','timeZone'])&&q.kind==='smart'){
   uuid(q.id,'entity');if(!civilDay(q.day)||typeof q.timeZone!=='string'||q.timeZone.length>100)throw Error('invalid smart query');formatter(q.timeZone);return;
  }
+ validateBrowseQuery(q);
+}
+function validateBrowseQuery(q:unknown){
  if(!exact(q,['kind','view','day','timeZone','text','priority','listId','tagId'])||q.kind!=='browse'||!civilDay(q.day)||typeof q.timeZone!=='string'||q.timeZone.length>100)throw Error('invalid task query');
  validateSmartFilter({view:q.view,text:q.text,priority:q.priority,listId:q.listId,tagId:q.tagId});
- formatter(q.timeZone);
+ return formatter(q.timeZone);
 }
 function formatter(timeZone:string){
  try{return new Intl.DateTimeFormat('en-CA',{timeZone,calendar:'gregory',numberingSystem:'latn',year:'numeric',month:'2-digit',day:'2-digit'})}catch{throw Error('invalid query time zone')}
@@ -27,8 +30,7 @@ function formatter(timeZone:string){
 export type BrowseFacts=Pick<TaskRow,'status'|'listId'|'tagIds'|'priority'|'start'>&{recurring:boolean};
 export const browseFacts=(r:TaskRow):BrowseFacts=>({status:r.status,listId:r.listId,tagIds:r.tagIds,priority:r.priority,start:r.start,recurring:r.occurrence!==null});
 export function browseStructuralMatcher(q:BrowseQuery):(r:BrowseFacts)=>boolean{
- validateTaskQuery(q);
- const fmt=formatter(q.timeZone),lastDay=shiftDay(q.day,7);
+ const fmt=validateBrowseQuery(q),lastDay=shiftDay(q.day,7);
  const day=(v:TemporalValue|null)=>{
   if(v===null)return null;
   if(v.kind==='date')return v.date;
@@ -47,7 +49,15 @@ export function browseStructuralMatcher(q:BrowseQuery):(r:BrowseFacts)=>boolean{
  };
 }
 
-export function browseMatcher(q:BrowseQuery):(r:TaskRow)=>boolean{
+// Keep compilation page-local: stale facts, notes and labels must never survive
+// into a different view version. Text is evaluated only on the source row.
+export function compileBrowsePlan(q:BrowseQuery){
  const structural=browseStructuralMatcher(q),needle=q.text.normalize('NFC').trim().toLowerCase();
- return r=>structural(browseFacts(r))&&(!needle||r.title.normalize('NFC').toLowerCase().includes(needle)||r.notes.normalize('NFC').toLowerCase().includes(needle));
+ const textMatches=(r:TaskRow)=>!needle||r.title.normalize('NFC').toLowerCase().includes(needle)||r.notes.normalize('NFC').toLowerCase().includes(needle);
+ const matches=(r:TaskRow)=>structural(browseFacts(r))&&textMatches(r);
+ return {structural,textMatches,matches};
+}
+
+export function browseMatcher(q:BrowseQuery):(r:TaskRow)=>boolean{
+ return compileBrowsePlan(q).matches;
 }

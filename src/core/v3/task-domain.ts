@@ -8,7 +8,7 @@ import {lifeDecision} from './life-domain.ts';
 import type {BusinessLookup} from './life-domain.ts';
 export type Decision={status:'accepted';rows:EntityRow[]}|{status:'conflict'|'rejected';reason:string};
 export type Lookup=(id:EntityId)=>EntityRow|undefined;
-const links=(r:TaskRow)=>[...(r.parentId?[r.parentId]:[]),...r.dependsOn];
+const links=(r:TaskRow)=>r.parentId?[r.parentId,...r.dependsOn]:r.dependsOn;
 export const commandTargets=(c:Command)=>c.type==='focus.advance'&&c.credit?[c.id,c.credit.checkinId,c.credit.habitId,...(c.nextId?[c.nextId]:[])]:c.type==='focus.finishHabit'?[c.id,c.checkinId,c.habitId]:c.type==='transaction.apply'?c.commands.map(m=>m.id):c.type==='template.instantiate'&&c.checklistIds?[c.id,...c.checklistIds]:c.type==='checklist.reorderWindow'?[c.id,...c.members.map(m=>m.id),...(c.left?[c.left.id]:[]),...(c.right?[c.right.id]:[])]:(c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='section.migrateDelete')?[c.id,...c.members.map(m=>m.id)]:c.type==='task.completeBatch'?[c.id,...c.others.map(m=>m.id)]:(c.type==='series.advance'||c.type==='focus.advance')&&c.nextId?[c.id,c.nextId]:[c.id];
 export const multiEntityCommand=(c:Command)=>c.type==='template.instantiate'&&!!c.checklistIds||c.type==='transaction.apply'||c.type==='task.completeBatch'||c.type==='series.advance'||c.type==='focus.advance'||c.type==='focus.finishHabit'||c.type==='list.reorder'||c.type==='list.statusConfig'||c.type==='checklist.reorderWindow'||c.type==='section.migrateDelete';
 /** Check references and both relation kinds together, including deleted rows.
@@ -44,8 +44,9 @@ export function directRelationshipError(row:EntityRow,lookup:Lookup):string|null
  if(row.kind==='section')return !kind(row.listId,'list')?'list-not-found':null;
  if(row.kind==='checklist'||row.kind==='reminder')return !kind(row.taskId,'task')?'task-not-found':null;
  if(row.kind!=='task')return null;
- if(!kind(row.listId,'list'))return 'list-not-found';
- const list=lookup(row.listId);if(list?.kind==='list'&&invalidStatusBinding(row,list.statusConfig))return 'invalid custom status binding';
+ const list=lookup(row.listId);
+ if(list?.kind!=='list'||list.workspaceId!==row.workspaceId)return 'list-not-found';
+ if(invalidStatusBinding(row,list.statusConfig))return 'invalid custom status binding';
  if(row.occurrence){const series=lookup(row.occurrence.seriesId);if(series?.kind!=='series'||series.workspaceId!==row.workspaceId||BigInt(series.revision)<BigInt(row.occurrence.ruleRevision))return 'invalid-occurrence-reference';if((series.frequency==='completion')!==(row.occurrence.mode==='completion'))return 'invalid-occurrence-mode';if(row.occurrence.previousId){const prev=lookup(row.occurrence.previousId);if(prev?.kind!=='task'||prev.workspaceId!==row.workspaceId||prev.occurrence?.seriesId!==row.occurrence.seriesId||prev.occurrence.mode!=='completion'||prev.occurrence.completedOn===null)return 'invalid-occurrence-predecessor'}}
  if(row.sectionId){const section=lookup(row.sectionId);if(section?.kind!=='section'||section.listId!==row.listId||section.workspaceId!==row.workspaceId)return 'section-not-found'}
  if(row.tagIds.some(id=>!kind(id,'tag')))return 'tag-not-found';
@@ -53,18 +54,24 @@ export function directRelationshipError(row:EntityRow,lookup:Lookup):string|null
 }
 export function relationshipError(row:EntityRow,lookup:Lookup,visited=new Set<EntityId>()):string|null{
  const issue=directRelationshipError(row,lookup);if(issue||row.kind!=='task')return issue;
+ // A visited task still needs its own direct checks: earlier graph walks
+ // only established the transitive parent/dependency invariant.
+ if(visited.has(row.id))return null;
+ if(!row.parentId&&!row.dependsOn.length){visited.add(row.id);return null}
  const active=new Set<EntityId>();
- const stack:[TaskRow,boolean][]=[[row,false]];
+ // Rows enter a DFS branch; string IDs mark exits. Avoid one tuple per
+ // edge and preserve parent-first validation / last-dependency-first DFS.
+ const stack:(TaskRow|EntityId)[]=[row];
  while(stack.length){
-  const [r,exit]=stack.pop()!;
-  if(exit){active.delete(r.id);visited.add(r.id);continue}
+  const r=stack.pop()!;
+  if(typeof r==='string'){active.delete(r);visited.add(r);continue}
   if(active.has(r.id))return 'relationship-cycle';
   if(visited.has(r.id))continue;
-  active.add(r.id);stack.push([r,true]);
+  active.add(r.id);stack.push(r.id);
   for(const id of links(r)){
    const target=id===row.id?row:lookup(id);
    if(target?.kind!=='task'||target.workspaceId!==row.workspaceId)return 'task-link-not-found';
-   stack.push([target,false]);
+   stack.push(target);
   }
  }
  return null;
