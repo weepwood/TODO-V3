@@ -395,3 +395,35 @@
  :root{--workspace-top:14px;--workspace-task-top:10px}
  :root[data-visual-profile=studio]{--workspace-top:12px;--workspace-task-top:var(--workspace-top);--workspace-heading-gap:var(--space-3)}
 }
+
+/* V3's classic workspace shares its palette with its body-mounted menus.
+   Exclude legacy entry points, galleries, glass and native materials. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])):has(.v3-workspace){
+ --v3-paper-line:color-mix(in srgb,var(--line) 75%,transparent);
+ --v3-paper-shadow:0 1px 2px color-mix(in srgb,var(--text) 4%,transparent),0 3px 10px color-mix(in srgb,var(--text) 2%,transparent);
+ --v3-paper-edge:inset 0 0 0 1px var(--v3-paper-line);
+ --v3-canvas:color-mix(in srgb,var(--panel) 46%,var(--bg));
+ --v3-editor:color-mix(in srgb,var(--panel) 70%,var(--bg));
+ --v3-tint:color-mix(in srgb,var(--active) 56%,var(--bg));
+ --v3-ring:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent);
+ --v3-brand-shadow:0 2px 6px color-mix(in srgb,var(--accent) 18%,transparent);
+ --analytics-metric-surface:var(--v3-tint);
+ --analytics-metric-border:1px solid color-mix(in srgb,var(--accent) 13%,transparent);
+ --planning-column-surface:var(--v3-editor);
+ --calendar-header-surface:var(--v3-editor);
+ --habit-card-border:1px solid var(--v3-paper-line);
+ --settings-nav-gap:var(--space-1);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])):has(.v3-workspace):is([data-theme=light],:not([data-theme])){
+ --panel:#eff2f8;--detail:#f8f9fc;--line:#dce1eb;--text:#202638;--muted:#596477;--hover:#e9edf5;
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-theme=dark]:has(.v3-workspace){
+ --bg:#202431;--panel:#161a25;--detail:#1b202d;--line:#394055;--text:#eef1fa;--muted:#abb6cb;--hover:#2c3345;--input-border:#747d93;
+}
+/* Only refine the default blue swatch; explicit user accent choices win. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-accent=blue][data-theme=light]:has(.v3-workspace){
+ --accent:#515dc5;--accent-text:#3d4aaa;--active:#e3e8ff;
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-accent=blue][data-theme=dark]:has(.v3-workspace){
+ --accent:#a4afff;--accent-text:#c4ccff;--active:#343d65;
+}

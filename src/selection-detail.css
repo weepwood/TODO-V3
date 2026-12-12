@@ -302,5 +302,6 @@ button.custom-field-value{padding:6px 8px;border:var(--control-border);border-ra
 :root[data-visual-profile=studio] .v3-shell .task-row .task-more>svg{width:var(--icon-control);height:var(--icon-control);display:block}
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] .v3-shell .task-row .task-more{width:var(--control-touch-height);height:var(--control-touch-height);min-width:var(--control-touch-height);min-height:var(--control-touch-height)}}
 
-:root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]:not(:hover):not(:focus-within):not(:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:none}
+/* The V3 workspace owns desktop/touch pointer routing in navigation-motion.css. */
+:root[data-visual-profile=studio] :is(.v2,.v3-shell:where(:not(.v3-workspace))) .sidebar .sidebar-row[data-editable=true]:not(:hover):not(:focus-within):not(:has(>.sidebar-row-actions[data-state=open]))>.sidebar-row-actions{pointer-events:none}
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio] :is(.v2,.v3-shell) .sidebar .sidebar-row[data-editable=true]>.sidebar-row-actions{pointer-events:auto}}

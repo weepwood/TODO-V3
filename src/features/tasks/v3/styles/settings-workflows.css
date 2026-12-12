@@ -41,3 +41,12 @@
 .v3-shell .goal-workspace .goal-empty-state{padding:var(--space-3);border:var(--surface-border);border-radius:var(--radius-surface)}
 .v3-shell .goal-workspace .goal-empty-intro p{margin:6px 0 12px;line-height:1.6}
 .v3-shell .goal-workspace .goal-empty-state .goal-version-summary:empty{display:none}
+
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])):where(:has(.v3-workspace)) .v3-settings-dialog .settings-navigation button.active{
+ color:var(--accent-text);
+ background:var(--bg);
+ box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .goal-workspace .goal-empty-state{
+ background:var(--v3-canvas);
+}

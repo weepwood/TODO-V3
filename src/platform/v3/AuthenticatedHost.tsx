@@ -44,7 +44,7 @@ export default function AuthenticatedHost({owner}:{owner:string}){
 }
 function AuthenticatedWorkspace({owner,writer}:{owner:string;writer:BackupWriter}){
  const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage,writer.assertHeld),[owner,writer]);
- const appearance=useAppearance(appearancePort),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
+ const appearance=useAppearance(appearancePort,'studio'),compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [settingsOpen,setSettingsOpen]=useState(false),[settingsRequested,setSettingsRequested]=useState(false),[settingsSection,setSettingsSection]=useState('account'),[captureSignal,setCaptureSignal]=useState(0),[notificationsSignal,setNotificationsSignal]=useState(0);
  const uiPreferences=useMemo(()=>accountUiPreferences(owner,window.localStorage,writer.assertHeld),[owner,writer]);
  // Theme is a V3-only presentation preference, not a V2 domain snapshot.

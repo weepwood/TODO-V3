@@ -61,3 +61,20 @@
 @media(max-width:860px),(pointer:coarse){
  .v3-shell .task-content :is(details.review-section,details.v3-analysis-notes,details.v3-forecast-disclosure,details.goal-history,.goal-workspace details)>summary{min-height:44px;min-width:44px}
 }
+
+/* The value carries visual weight. Keep comparison/status colors semantic. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>strong{
+ font-variant-numeric:tabular-nums;
+ letter-spacing:-.025em;
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div>small{
+ color:var(--muted);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) :is(.stats-overview-metrics,.review-metrics,.v3-focus-metrics).metric-cards>div{
+ background:var(--analytics-metric-surface);
+ background-image:linear-gradient(125deg,transparent,color-mix(in srgb,var(--bg) 72%,transparent));
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-statistics-workspace .stat-card,
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .workspace-surface.task-review-dialog .review-section{
+ box-shadow:var(--v3-paper-shadow);
+}

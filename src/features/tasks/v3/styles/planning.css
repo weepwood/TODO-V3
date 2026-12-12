@@ -158,3 +158,20 @@
 .v3-shell .v3-calendar-day-entry small{color:var(--muted);font-variant-numeric:tabular-nums}
 .v3-shell button.v3-calendar-day-entry:hover:not(:disabled){background:var(--hover)}
 .v3-shell button.v3-calendar-day-entry:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Lane: recessed. Card: raised. Focus/press and drag take priority. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-planning .board-grid .board-task-card:not(:focus-within,[data-dragging=true]){
+ box-shadow:var(--v3-paper-shadow);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-planning .board-grid .board-column h3{
+ font-variant-numeric:tabular-nums;
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-planning .v3-calendar-surface{
+ border-radius:var(--calendar-frame-radius);
+ box-shadow:var(--v3-paper-shadow);
+}
+@media(hover:hover) and (pointer:fine){
+ :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-planning .board-grid .board-task-card:hover:not(:focus-within,[data-dragging=true]){
+  border-color:var(--accent);
+ }
+}

@@ -49,17 +49,23 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  }
  // Verify both extremes of the actual density/font settings.
  await openSettings();await settings.getByRole('button',{name:/^经典/}).click();
+ for(const [profile,profileLabel,compactHeight,relaxedHeight] of [['studio','TODO Studio（新版）',28,36],['legacy','原版（兼容）',32,40]]){
+ await openSettings();
+ await settings.getByRole('combobox',{name:'经典视觉规范'}).click();
+ await p.getByRole('option',{name:profileLabel,exact:true}).click();
+ await p.waitForFunction(profile=>document.documentElement.dataset.visualProfile===profile,profile);
  for(const [density,densityLabel,font,fontLabel] of [['compact','紧凑','small','较小'],['relaxed','舒展','large','较大']]){
  await openSettings();
  await settings.getByRole('combobox',{name:'控件密度',exact:true}).click();await p.getByRole('option',{name:densityLabel,exact:true}).click();
  await settings.getByRole('combobox',{name:'文字大小',exact:true}).click();await p.getByRole('option',{name:fontLabel,exact:true}).click();
  await p.waitForFunction(({density,font})=>document.documentElement.dataset.density===density&&document.documentElement.dataset.font===font,{density,font});
- await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?32:40)-.5);assertGeometry(h);
+ await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?compactHeight:relaxedHeight)-.5);assertGeometry(h);
  const densityFilter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await densityFilter.click();
  const densityPopup=p.locator('.smart-select-content[data-state=open]');await densityPopup.waitFor();
  const optionHeight=await densityPopup.locator('.smart-select-option').first().evaluate(el=>{const s=getComputedStyle(el);return {min:parseFloat(s.minHeight),expected:parseFloat(s.getPropertyValue(innerWidth<860?'--control-touch-height':'--control-height'))}});
  assert.equal(optionHeight.min,optionHeight.expected,JSON.stringify(optionHeight));await p.getByRole('option',{name:'进行中',exact:true}).click();await densityPopup.waitFor({state:'hidden'});
- console.log('V3_DENSITY_OK',engine.name(),viewport.width,density,font);
+ console.log('V3_DENSITY_OK',engine.name(),viewport.width,profile,density,font);
+ }
  }
  // Check dialog fields and actual planning geometry under the large type setting.
  await p.getByRole('button',{name:'新建习惯',exact:true}).click();const dialog=p.getByRole('dialog',{name:'新建习惯',exact:true});await dialog.waitFor();

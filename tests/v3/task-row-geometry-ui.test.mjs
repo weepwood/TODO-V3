@@ -14,7 +14,9 @@ test('V3 task title geometry and independent completion targets',async()=>{
  try{
 for(const engine of [chromium,webkit]){
  const b=await engine.launch();
- try{for(const width of [390,1440]){
+ try{
+ await verifyKeyboardCompletion(b,'http://127.0.0.1:'+server.address().port+'/');
+ for(const width of [390,1440]){
  const p=await b.newPage({viewport:{width,height:width===390?844:1000},timezoneId:'Asia/Tokyo',hasTouch:width===390,isMobile:width===390,deviceScaleFactor:1});
  p.setDefaultTimeout(10000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);await p.locator('.task-body').first().waitFor();
  const side=p.locator('.sidebar'),settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});
@@ -62,3 +64,41 @@ assert.equal(results.length,16);
 
  }finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+async function verifyKeyboardCompletion(browser,url) {
+ const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:'reduce'});
+ try {
+  page.setDefaultTimeout(6000);
+  await page.goto(url);
+  await page.locator('.task-body').first().waitFor();
+  await page.locator('.sidebar').getByRole('button',{name:'今天',exact:true}).click();
+  await page.getByRole('heading',{name:'今天',exact:true}).waitFor();
+  const checks=page.locator('.task-row:not(.historical) .task-check:enabled');
+  await checks.nth(3).waitFor();
+  const complete=async(index,key)=>{
+   const ids=await checks.evaluateAll(nodes=>nodes.map(n=>n.closest('[data-row-id]').dataset.rowId));
+   const id=ids[index],expected=ids[index+1]??ids[index-1]??null;
+   const check=checks.nth(index);
+   await check.focus();
+   await page.keyboard.press(key);
+   await page.locator('[data-row-id="'+id+'"]:not(.historical) .task-check').waitFor({state:'detached'});
+   await page.waitForFunction(()=>!document.querySelector('.task-row:not(.historical) .task-check:disabled'));
+   const target=expected?page.locator('.task-body[data-task-id="'+expected+'"]'):page.getByRole('textbox',{name:'新任务名称'});
+   await target.waitFor();
+   await page.waitForFunction(el=>el===document.activeElement,await target.elementHandle(),{timeout:2000});
+   assert.equal(await page.locator('.details').isVisible(),false);
+  };
+  // A later user focus change during the async save takes precedence.
+  const other=page.locator('.task-row:not(.historical) .task-body').last();
+  await other.evaluate(el=>document.addEventListener('click',()=>el.focus(),{once:true}));
+  const first=checks.first(),firstId=await first.evaluate(el=>el.closest('[data-row-id]').dataset.rowId);
+  await first.focus();await page.keyboard.press('Space');
+  await page.locator('[data-row-id="'+firstId+'"]:not(.historical) .task-check').waitFor({state:'detached'});
+  await checks.nth(2).waitFor();
+  assert.equal(await other.evaluate(el=>el===document.activeElement),true);
+  await complete(1,'Space');
+  await complete(await checks.count()-1,'Enter');
+  while(await checks.count())await complete(0,'Space');
+  console.log('V3_KEYBOARD_COMPLETION_OK',browser.browserType().name());
+ }finally{await page.close()}
+}

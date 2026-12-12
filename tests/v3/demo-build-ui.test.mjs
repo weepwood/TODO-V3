@@ -47,6 +47,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      if(!isHosted){await settings.waitFor();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
      else{assert.equal(await settings.count(),0);await p.getByText('在线演示 · 本机数据',{exact:true}).waitFor()}
      await p.locator('.task-body').filter({hasText:'整理今天的任务'}).waitFor();
+     assert.equal(await p.evaluate(()=>document.documentElement.dataset.visualProfile),'studio');
      const initial=[...requested],raw=initial.reduce((n,f)=>n+statSync(resolve(dir,f)).size,0),gzip=initial.reduce((n,f)=>n+gzipSync(readFileSync(resolve(dir,f))).length,0);
      assert.ok(raw<=1800000&&gzip<=570000,JSON.stringify({raw,gzip,initial}));
      assert.ok(!initial.some(f=>/ActivityWorkspace-|note-workbench-|PlanningWorkspace-|TimelineWorkspace-|BusinessWorkspace-|StatisticsWorkspace-|SmartLists-|WorkflowWorkspace-/.test(f)));
@@ -74,10 +75,19 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const nav=await today.evaluate(el=>({height:el.getBoundingClientRect().height,radius:getComputedStyle(el).borderRadius,iconDelta:Math.abs(el.querySelector('.sidebar-row-icon').getBoundingClientRect().y+el.querySelector('.sidebar-row-icon').getBoundingClientRect().height/2-el.getBoundingClientRect().y-el.getBoundingClientRect().height/2)}));
      assert.equal(nav.height,32);assert.equal(nav.radius,'6px');assert.ok(nav.iconDelta<1,JSON.stringify(nav));
      const headingGeometry=async(locator,expectedTop=20)=>{
-      const g=await locator.evaluate(el=>{
-       const area=el.closest('.task-content'),r=el.getBoundingClientRect(),a=area.getBoundingClientRect(),title=el.querySelector('h1,h2'),ts=getComputedStyle(title);
-       return {top:r.top-a.top,font:ts.fontSize,line:ts.lineHeight,overflow:area.scrollWidth-area.clientWidth,viewport:innerWidth};
-      });
+      // WebKit can hand back an element from an immediately replaced async module.
+      // Re-resolve only detached elements; never retry an actual geometry violation.
+      let g=null;
+      for(let frame=0;frame<20&&!g;frame++){
+       g=await locator.evaluate(el=>{
+        const area=el.closest('.task-content'),title=el.querySelector('h1,h2');
+        if(!el.isConnected||!area||!title)return null;
+        const r=el.getBoundingClientRect(),a=area.getBoundingClientRect(),ts=getComputedStyle(title);
+        return {top:r.top-a.top,font:ts.fontSize,line:ts.lineHeight,overflow:area.scrollWidth-area.clientWidth,viewport:innerWidth};
+       });
+       if(!g)await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+      }
+      assert.ok(g,'Workspace heading never stayed attached for measurement');
       assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.viewport<=860?'22px':'25px')&&g.overflow<=1,JSON.stringify(g));
       return g;
      };
@@ -143,7 +153,17 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       await headingGeometry(region.locator('.v3-planning-heading'));
       if(name==='月历'||name==='周历'){
        const header=region.locator('.v3-calendar-header').first();await header.waitFor();
-       assert.equal(await header.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 247, 248)');
+       // Studio calendars use a recessed surface that must remain distinct from the frame.
+       const palette=await header.evaluate(el=>{
+        const frame=el.closest('.v3-calendar-surface'),probe=document.createElement('span');
+        probe.hidden=true;
+        probe.style.backgroundColor='var(--v3-editor)';
+        el.append(probe);
+        const out={header:getComputedStyle(el).backgroundColor,expected:getComputedStyle(probe).backgroundColor,base:getComputedStyle(frame).backgroundColor};
+        probe.remove();
+        return out;
+       });
+       assert.equal(palette.header,palette.expected);assert.notEqual(palette.header,palette.base);assert.notEqual(palette.expected,'rgba(0, 0, 0, 0)');
        const surface=region.locator('.v3-calendar-surface');
        assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'10px');
        const calendar=await surface.evaluate(el=>{const s=getComputedStyle(el,'::after');return {frame:s.pointerEvents,tint:getComputedStyle(el).getPropertyValue('--calendar-event-tint').trim()}});
@@ -210,6 +230,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await settings.getByRole('button',{name:'外观与布局',exact:true}).click();
      await profile.click();await p.getByRole('option',{name:'原版（兼容）'}).click();
      await p.waitForFunction(()=>document.documentElement.dataset.visualProfile==='legacy');
+     assert.equal(await p.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--v3-canvas').trim()),'');
      await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
      // The isolated demo and authenticated host share the same scoped
      // appearance port; verify an actual page reload, not just a DOM flag.

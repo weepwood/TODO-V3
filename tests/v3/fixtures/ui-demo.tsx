@@ -97,7 +97,7 @@ const offline=async()=>{throw Error('本地隔离演示，不连接远程服务'
 function SettingsFixture({app}:{app:V3Application}){
  const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
  const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage),[]);
- const appearance=useAppearance(appearancePort),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
+ const appearance=useAppearance(appearancePort,'studio'),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
  const compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches);
  useEffect(()=>{const media=matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);

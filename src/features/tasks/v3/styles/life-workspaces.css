@@ -59,3 +59,30 @@
  :root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days{grid-template-columns:repeat(7,minmax(var(--control-touch-height),1fr));overflow-x:auto;scrollbar-width:thin}
  :root[data-visual-profile=studio] .v3-shell .habits-view .habit-progress>.habit-days button{min-width:var(--control-touch-height);min-height:var(--control-touch-height)}
 }
+
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .habits-view .habit-row{
+ background:var(--bg);
+ box-shadow:var(--v3-paper-shadow);
+ border-radius:var(--radius-surface);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .habits-view .habit-management{
+ border-color:var(--v3-paper-line);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .focus-view .focus-card{
+ background-image:radial-gradient(ellipse at 50% 0%,var(--v3-tint),var(--bg) 75%);
+ box-shadow:var(--v3-paper-shadow);
+}
+
+/* Give the date and status a stable label column; a bare flex text node
+   otherwise breaks 打卡日期 after the third character on 390px viewports. */
+@media(max-width:540px){
+ :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-habit-toolbar>label{
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  width:100%;
+ }
+ :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-habit-toolbar>label>:is(.date-control,.smart-select-trigger){
+  width:100%;
+  min-width:0;
+ }
+}

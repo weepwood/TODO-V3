@@ -45,3 +45,21 @@
 }
 
 .v3-reminder-row>.v3-relative-rule-editor,.v3-reminder-row>.task-warning{grid-column:1/-1}
+
+/* A writable property is visibly distinct from a read-only value; keep the
+   editor's original box (including the quick-list 64px label column). */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .v3-detail-quick :is(.smart-select-trigger,.date-trigger):not(:disabled,[aria-disabled=true]){
+ background:var(--bg);
+ box-shadow:var(--v3-paper-edge);
+ border-radius:var(--radius-control);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .v3-detail-quick :is(.smart-select-trigger,.date-trigger):is(:focus-visible,[aria-expanded=true]):not(:disabled,[aria-disabled=true]){
+ box-shadow:inset 0 0 0 1px var(--accent),var(--v3-ring);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .detail-content[data-inspector=true] [data-detail-section=notes] .notes:not(:focus,:read-only){
+ background:var(--bg);
+ border-color:var(--v3-paper-line);
+}
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{
+ box-shadow:var(--v3-ring);
+}

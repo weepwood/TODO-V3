@@ -74,6 +74,9 @@ await click();assert.equal(await row.evaluate(e=>e.classList.contains('checked')
  }
  const toolbar=p.getByRole('button',{name:'打开导航',exact:true});const rect=await toolbar.boundingBox();assert.ok(rect.width>=44&&rect.height>=44);
  await toolbar.click();const actions=p.locator('.sidebar').getByRole('button',{name:'清单操作 工作项目',exact:true});await actions.waitFor();const r=await actions.boundingBox();assert.ok(r.width>=44&&r.height>=44);assert.equal(await actions.evaluate(e=>getComputedStyle(e).pointerEvents),'auto');
+ await actions.tap();
+ const sidebarMenu=p.getByRole('menu');await sidebarMenu.getByRole('menuitem',{name:'重命名清单',exact:true}).waitFor();
+ await p.keyboard.press('Escape');await sidebarMenu.waitFor({state:'hidden'});
  await p.screenshot({path:'/tmp/todo-v3-touch-'+engine.name()+'-390.png'});
  await context.close();
  const desktop=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
