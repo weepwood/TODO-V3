@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {ArrowUp,CalendarDays,Flag,List} from 'lucide-react';
 import type {EntityId,ListRow,Priority} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
@@ -22,6 +22,13 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,ve
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [retry,setRetry]=useState<ReturnType<typeof makeCaptureRequest>>();
  const composing=useRef(false),[composingText,setComposingText]=useState(false);
+ const input=useRef<HTMLTextAreaElement>(null);
+ useLayoutEffect(()=>{
+  const el=input.current!;
+  const resize=()=>{el.style.height='auto';el.style.height=el.scrollHeight+'px'};
+  resize();window.addEventListener('resize',resize);
+  return ()=>window.removeEventListener('resize',resize);
+ },[title]);
  const locked=!!retry||busy;
  const valid=validText(title.trim(),1000,true);
  const readIntent=()=>captureIntent(preferences,list,dayKey(),title,literal,Date.now(),{today:plan,priority});
@@ -55,12 +62,16 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,ve
     <button type="submit" aria-label={retry?'重试添加':'确认添加'} className="phone-send"
      disabled={busy||(!retry&&(!intent||!!intent.error))}>{retry?'重试':<ArrowUp size={22}/>}</button>
    </header>
-   <input data-initial-focus aria-label="任务名称" enterKeyHint="done" placeholder="准备做什么？" value={title} maxLength={2000}
+   <textarea ref={input} rows={1} data-initial-focus aria-label="任务名称" enterKeyHint="done" placeholder="准备做什么？" value={title} maxLength={2000}
     disabled={locked} autoComplete="off"
     onCompositionStart={()=>{composing.current=true;setComposingText(true)}}
     onCompositionEnd={()=>{composing.current=false;setComposingText(false)}}
-    onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229||composing.current))e.preventDefault()}}
-    onChange={event=>{setTitle(event.target.value);setLiteral(false);setError('')}}/>
+    onKeyDown={e=>{
+     if(e.key!=='Enter')return;
+     if(e.nativeEvent.isComposing||e.keyCode===229||composing.current)return;
+     e.preventDefault();void submit();
+    }}
+    onChange={event=>{setTitle(event.target.value.replace(/[\r\n]+/g,' '));setLiteral(false);setError('')}}/>
    {title.trim()&&!valid&&<p role="alert">请检查任务名称，最多 1000 个字符。</p>}
    {preview&&<div className="phone-recognized">
     <div role="status">{literal?'按原文添加':preview.error||[preview.parsed.title,preview.parsed.date,preview.parsed.time,

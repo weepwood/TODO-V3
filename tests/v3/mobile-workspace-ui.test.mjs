@@ -170,3 +170,58 @@ test('手机查询取消过期读取，翻页失败保留已加载内容并按�
  assert.equal(await p.locator('.phone-task').count(),1);
  assert.equal(await p.locator('.phone-app [role=alert]').count(),0);
 },{...phone,search:'?ui=mobile&multipage'}));
+
+test('手机完成可撤销，其他页面已修改该任务时拒绝旧撤销请求',()=>localWorkspace(async p=>{
+ const title='阅读网络编程笔记';
+ await button(p,'完成「'+title+'」').tap();
+ await button(p,'撤销完成').tap();await opened(p,title).waitFor();
+ await p.getByText('已撤销完成',{exact:true}).waitFor();
+ await button(p,'完成「'+title+'」').tap();
+ await opened(p,title).waitFor({state:'hidden'});await button(p,'撤销完成').waitFor();
+ const id=await p.evaluate(async title=>{
+  const app=window.fixture.app;
+  const ws=await app.taskWorkspace({kind:'browse',view:'completed',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null});
+  const task=ws.page.rows.find(t=>t.title===title);
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{notes:'别处更改了已完成任务'}},ws.viewVersion);
+  return task.id;
+ },title);
+ await button(p,'撤销完成').tap();
+ await p.getByText(/任务已有其他修改/).waitFor();
+ const state=await p.evaluate(async id=>{
+  const task=(await window.fixture.app.taskDetail(id)).task;
+  return [task.status,task.notes];
+ },id);
+ assert.deepEqual(state,['completed','别处更改了已完成任务']);
+},phone));
+
+test('独立手机详情与录入面板触控高度、字号、深色和键盘焦点',()=>localWorkspace(async p=>{
+ const check=async()=>{
+  const bad=await p.locator('dialog[open]').evaluate(dialog=>{
+   const failures=[];
+   for(const el of dialog.querySelectorAll('button,input,textarea,select')){
+    const r=el.getBoundingClientRect();
+    if(r.width<44||r.height<44||r.left<0||r.right>innerWidth+1||
+      el.matches('input,select,textarea')&&parseFloat(getComputedStyle(el).fontSize)<16)failures.push([el.outerHTML.slice(0,70),r.width,r.height]);
+   }
+   if(dialog.scrollWidth>dialog.clientWidth+1)failures.push(['dialog overflow']);
+   return failures;
+  });
+  assert.deepEqual(bad,[]);
+ };
+ for(const theme of ['light','dark']){
+  await p.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+  assert.deepEqual(await p.locator('.phone-group').evaluateAll(groups=>groups.map(g=>g.scrollWidth-g.clientWidth)),[0,0]);
+  const opener=opened(p,'检查 V3 索引性能');
+  await opener.focus();await opener.press('Enter');
+  await field(p,'任务备注').waitFor();
+  await check();
+  await p.keyboard.press('Escape');await hideDialog(p);
+  await p.waitForFunction(()=>document.activeElement?.ariaLabel==='查看「检查 V3 索引性能」');
+  await button(p,'添加任务').tap();
+  await p.waitForFunction(()=>document.activeElement?.ariaLabel==='任务名称');
+  const input=field(p,'任务名称');
+  await input.fill('明天下午三点核对项目排期 !3 积分2');
+  assert.equal(await input.evaluate(el=>el.clientHeight>52&&el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),true);
+  await check();await input.fill('');await button(p,'取消').tap();await hideDialog(p);
+ }
+},{...phone,viewport:{width:320,height:568}}));

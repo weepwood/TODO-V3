@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,TimerReset} from 'lucide-react';
-import type {EntityId,TaskRow} from '../../../core/v3/contracts.ts';
+import type {EntityId} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -8,6 +8,7 @@ import {browseQuery} from '../../tasks/v3/browse-query.ts';
 import {memoryPreferences,type UiPreferences} from '../../tasks/v3/ui-preferences.ts';
 import {useFocusCycle} from '../../tasks/v3/useFocusCycle.ts';
 import {useCivilClock,useMobileTasks,type TaskSlice} from './useMobileTasks.ts';
+import {usePhoneCompletion} from './usePhoneCompletion.ts';
 import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
@@ -35,8 +36,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const {route:{screen,layer},guard,back,visit,tab,open}=usePhoneNavigation();
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
- const [busy,setBusy]=useState(false),[notice,say]=useState(''),[issue,setIssue]=useState('');
- const writing=useRef(false),scroller=useRef<HTMLDivElement>(null);
+ const scroller=useRef<HTMLDivElement>(null);
  const [capture,prepare]=useState<TaskSlice>();
  const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
  const nested=name==='search'||name==='collection'||name==='completed';
@@ -53,6 +53,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
  const tasks=useMobileTasks(app,query,name==='lists'?catalog.at(-1):undefined);
  const {data,loading,failure}=tasks;
+ const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
  const captureLists=capture?.lists??[];
  const captureList=captureLists.find(l=>l.id===listId)??selected??captureLists.find(inbox)??captureLists[0];
@@ -61,31 +62,14 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   if(!selected&&!data.lists.length){setIssue('请先在桌面工作区创建清单。');return}
   prepare(data);open({kind:'capture'});
  };
- const complete=async(task:TaskRow)=>{
-  if(!data||writing.current||blocked)return;
-  if(task.occurrence?.mode==='completion'){setIssue('这个任务按完成时间重复，请在桌面工作区推进周期。');return}
-  const done=task.status==='completed';
-  writing.current=true;setBusy(true);setIssue('');
-  try{
-   await app.executeFromView({type:done?'task.reopen':'task.complete',id:task.id,baseRevision:task.revision},data.viewVersion);
-   say(done?'已重新打开任务':'已完成任务');
-  }catch{
-   setIssue('任务状态没有更新。请核对最新内容后重试。');tasks.refresh();
-  }finally{writing.current=false;setBusy(false)}
- };
  useEffect(()=>{
   scroller.current?.scrollTo({top:0});
-  setIssue('');say('');
+  clear();
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
- useEffect(()=>{
-  if(!notice)return;
-  const id=setTimeout(()=>say(''),2600);
-  return ()=>clearTimeout(id);
- },[notice]);
  const showTasks=name!=='lists'&&name!=='more';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
-  <div className="phone-window" inert={!!layer}>
+  <div className="phone-window" data-nested={nested} inert={!!layer}>
    <div ref={scroller} className="phone-scroll">
     <header className="phone-header">
      {nested&&<button className="phone-icon" aria-label="返回" onClick={()=>back()}><ChevronLeft size={26}/></button>}
@@ -103,11 +87,10 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      <button type="submit">搜索</button>
     </form>}
     {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
-    {issue&&<div role="alert">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
     <main aria-label={title} aria-busy={loading}>
      {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
      {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
-      open={id=>open({kind:'detail',id})} complete={task=>void complete(task)}/>}
+      open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
      {name==='lists'&&<>
       <section className="phone-menu">
        <button onClick={()=>visit({name:'collection',title:'全部待办',view:'all'})}><ListTodo/><span>全部待办</span><ChevronRight/></button>
@@ -134,7 +117,11 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       showTasks&&!searching&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
     </main>
    </div>
-   {notice&&!layer&&<div role="status" className="phone-toast">{notice}</div>}
+   {issue&&!layer&&<div role="alert" className="phone-write-error">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
+   {notice&&!layer&&!issue&&<div className="phone-toast" onFocus={()=>pause(true)} onBlur={()=>pause(false)}>
+    <span role="status">{notice.message}</span>
+    {notice.receipt&&<button type="button" aria-label="撤销完成" disabled={busy||loading} onClick={()=>void undo()}>撤销</button>}
+   </div>}
    {!nested&&<nav aria-label="手机导航" className="phone-dock">
     {tabs.map(([key,label,Icon])=><button key={key} aria-current={key===name?'page':undefined}
      onClick={()=>{if(name===key)scroller.current?.scrollTo({top:0});else tab(key)}}><Icon size={22}/>{label}</button>)}

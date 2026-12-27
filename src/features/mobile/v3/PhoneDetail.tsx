@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {CalendarDays,ChevronLeft,Clock3,Flag,List,Timer} from 'lucide-react';
+import {CalendarDays,ChevronLeft,ChevronDown,Clock3,Flag,List,Timer} from 'lucide-react';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import {TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -71,9 +71,9 @@ export default function PhoneDetail({app,id,guard,back,saved}:Props){
        </label>
        {deadline&&<div><span><Timer size={18}/>截止</span><span>{temporalLabel(deadline)}</span></div>}
        <label><span><Flag size={18}/>优先级</span>
-        <select aria-label="优先级" value={draft.fields.priority} onChange={e=>setDraft({...draft,fields:{...draft.fields,priority:priorityFromInput(e.target.value)}})}>
+        <span className="phone-choice"><select aria-label="优先级" value={draft.fields.priority} onChange={e=>setDraft({...draft,fields:{...draft.fields,priority:priorityFromInput(e.target.value)}})}>
          {priorityNames.map((name,i)=><option key={i} value={i}>{name}</option>)}
-        </select>
+        </select><ChevronDown size={18}/></span>
        </label>
        <div><span><Clock3 size={18}/>预计时长</span><span>{timing.durationMinutes} 分钟</span></div>
       </div>

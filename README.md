@@ -11,6 +11,12 @@
 - `node scripts/build-v3-fresh-schema.mjs > /tmp/todo-v3-fresh-review.sql`：生成独立新库初始 schema（仅审查，不自动执行）；旧升级链仅作历史回归。
 - 独立 Supabase、应用包名、OAuth/CLI/更新源尚未启用或验收；禁止直接执行原继承的发布流程。独立 GitHub 源码 Alpha 预发行与正式部署分开；在线演示：https://weepwood.github.io/TODO-V3/（仅合成示例与浏览器本机数据，无账号或云同步）。main 自动部署、支持手动运行 Pages；历史工作流归档至 `.github/legacy-workflows/`。发行附件仅为 localhost 合成数据演示，不是生产安装包。
 
+### 独立手机 Web
+
+运行本地合成数据演示后，可在这台电脑打开 [手机工作区](http://127.0.0.1:4198/?ui=mobile) 或 [桌面工作区](http://127.0.0.1:4198/?ui=desktop)。手机浏览器默认选择手机界面。横竖屏切换、外接键盘和窗口缩放都不会更换页面组件。通过“更多”可以进入完整桌面工作区。演示服务只监听本机，不对局域网开放。
+
+手机入口在 `src/features/mobile/v3/`，通过与桌面相同的 V3 应用接口处理任务、草稿和版本检查。同源的同一浏览器配置与账号可以在两个界面查看同一份本地记录。离线演示不提供跨设备同步。可运行 `node --test tests/v3/mobile-workspace-ui.test.mjs` 复查手机交互，运行 `node --test tests/v3/entry-loading-ui.test.mjs` 检查两个页面各自的加载范围和离线资源。
+
 详细边界见 [分离记录](docs/v3-project-separation.md)。原产品说明保留如下，仅作为继承历史与功能参考。
 
 ---
