@@ -173,7 +173,6 @@ export function createSnapshotStore<M extends ImageMeta>(
    const p=await matchSnapshot(t,checkpoint);
    if(!p.complete)throw Error('incomplete snapshot stage');
    const prior=await activeImage(t),candidate=imageTransaction(t,p.snapshotId);
-   await wallet(candidate);
    const current=imageTransaction(t,prior),old=await priorMeta(current,p.cursor);
    const retired=await validateStagedImage(candidate,p,old?{current,exact:old.cursor===p.cursor}:undefined);
    // The history and outbox are shared. Rebase, publication and the cursor

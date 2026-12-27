@@ -3911,7 +3911,8 @@ test('streamed snapshot graph validation agrees with original whole-image oracle
   if(trial%4===2)rows[1].dependsOn=[id(19999)];
   if(trial%4===3)rows[1].listId=id(19998);
   const map=new Map(rows.map(r=>[r.id,r])),visited=new Set(),oracle=rows.map(r=>relationshipError(r,k=>map.get(k),visited)).find(Boolean);
-  const records=rows.map(r=>['confirmed:'+r.id,JSON.stringify(r)]);
+  const records=rows.flatMap(r=>[['confirmed:'+r.id,JSON.stringify(r)],['view:'+r.id,JSON.stringify(r)]]);
+  records.push(['wallet:balance','0']);
   const tx={async get(k){return records.find(r=>r[0]===k)?.[1]},async scan(prefix,limit,after){assert.ok(limit<=32);return records.filter(([k])=>k.startsWith(prefix)&&(!after||k>after)).slice(0,limit)},async put(){throw Error('unexpected write')},async remove(){throw Error('unexpected remove')}};
   const p={workspaceId:w,snapshotId:id(19099),cursor:'0',total:rows.length,count:rows.length,bytes:rows.reduce((n,r)=>n+jsonBytes(r)+2,0),afterId:rows.at(-1).id,complete:true};
   if(oracle)await assert.rejects(validateStagedImage(tx,p));else await validateStagedImage(tx,p);

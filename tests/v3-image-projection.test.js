@@ -205,3 +205,83 @@ test('候选页内的清单和任务共享正文编码，跨页重复的业务�
  await repo.publishSnapshot(next);
  assert.equal((await repo.list()).length,5);
 });
+
+async function stageRows(repo,data,n=1150){
+ const m=manifest(data.length,n);
+ let p=await repo.beginSnapshot(m);
+ for(let offset=0;offset<data.length;offset+=100){
+  const part=data.slice(offset,offset+100);
+  p=await repo.appendSnapshot(p,page(m,part,offset+part.length<data.length?part.at(-1).id:null));
+ }
+ return p;
+}
+
+test('发布和暂存诊断都检查视图缺行、多行、错行和余额不符，保留旧映像以供重试',async t=>{
+ for(const [key,value,issue] of [
+  ['view:'+id(32),undefined,'snapshot-view-mismatch'],
+  ['view:'+id(33),canonical({...task(33),title:'内容分歧'}),'snapshot-view-mismatch'],
+  ['view:'+id(34),canonical(task(35)),'snapshot-view-mismatch'],
+  ['view:'+id(2000),canonical(task(2000)),'snapshot-view-mismatch'],
+  ['wallet:balance','96','snapshot-wallet-mismatch'],
+ ]){
+  const {repo,store,snapshot}=setup(t);
+  await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+  // The last full page must be followed by an empty page on both sides.
+  const expected=rows.slice(0,64),p=await stageRows(repo,expected);
+  const k='image:'+p.snapshotId+':'+key;
+  const original=new Map(await snapshot()).get(k);
+  const set=raw=>store.transact(scope,'readwrite',tx=>raw===undefined?tx.remove(k):tx.put(k,raw));
+  await set(value);
+  const before=await snapshot(),report=await repo.inspectStaging();
+  assert.deepEqual(report.snapshot.issues,[issue]);
+  await assert.rejects(repo.publishSnapshot(p),/snapshot (view|wallet) mismatch/);
+  store.close();store.reopen();
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await repo.list(),[list]);
+  assert.deepEqual(await repo.snapshotProgress(),p);
+  await set(original);
+  assert.equal((await repo.inspectStaging()).snapshot.state,'complete');
+  await repo.publishSnapshot(p);
+  assert.deepEqual(await repo.list(),expected);
+ }
+});
+
+test('诊断和发布逐页复核视图，等价的键顺序可兼容，无需逐条读取视图',async t=>{
+ const {repo,store,via}=setup(t);
+ await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+ const p=await stageRows(repo,rows),prefix='image:'+p.snapshotId+':';
+ await store.transact(scope,'readwrite',tx=>tx.put(prefix+'view:'+id(2),JSON.stringify(task(2))));
+ const counts={confirmed:0,view:0,gets:0};
+ const reader=via(tx=>({...tx,get(k){
+  if(k.startsWith(prefix+'view:'))counts.gets++;
+  return tx.get(k);
+ },async scan(k,limit,after){
+  const result=await tx.scan(k,limit,after);
+  if(k===prefix+'confirmed:'||k===prefix+'view:'){
+   assert.ok(limit<=32);
+   counts[k===prefix+'confirmed:'?'confirmed':'view']+=result.length;
+  }
+  return result;
+ }}));
+ const report=await reader.inspectStaging();
+ assert.equal(report.snapshot.state,'complete');
+ assert.equal(report.snapshot.checked,rows.length);
+ assert.deepEqual(counts,{confirmed:rows.length,view:rows.length,gets:0});
+ await reader.publishSnapshot(p);
+ assert.deepEqual(counts,{confirmed:2*rows.length,view:2*rows.length,gets:0});
+ assert.deepEqual(await repo.list(),rows);
+});
+
+test('快照中的业务索引必须同时指向确认记录和视图的同一所有者',async t=>{
+ const {repo,store,snapshot}=setup(t);
+ await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+ const habit={...base,kind:'habit',id:id(3),name:'散步',mode:'binary',target:1,unit:'',archived:false};
+ const checkin={...base,kind:'checkin',id:id(4),habitId:habit.id,day:'2027-01-12',amount:1};
+ const p=await stageRows(repo,[list,habit,checkin]);
+ const k='image:'+p.snapshotId+':view-business:checkin:'+habit.id+':'+checkin.day;
+ await store.transact(scope,'readwrite',tx=>tx.put(k,JSON.stringify(id(5))));
+ const before=await snapshot();
+ assert.deepEqual((await repo.inspectStaging()).snapshot.issues,['snapshot-business-index-mismatch']);
+ await assert.rejects(repo.publishSnapshot(p),/business identity|invalid index/);
+ assert.deepEqual(await snapshot(),before);
+});

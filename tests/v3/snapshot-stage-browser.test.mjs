@@ -16,6 +16,30 @@ const scope={workspaceId:w,deviceId:d,generation:'1'};
 const list={kind:'list',id:id(1),workspaceId:w,revision:'1',name:'Inbox',folderId:null};
 const task={kind:'task',id:id(2),workspaceId:w,listId:list.id,revision:'1',sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',start:{kind:'date',date:'2026-12-05'},deadline:null,durationMinutes:30,points:0,occurrence:null,title:'Task',notes:'',priority:0,status:'pending',completedAt:null,deletedAt:null,createdAt:at,updatedAt:at};
 const rows=[list,task,{...task,id:id(3)}],manifest={workspaceId:w,snapshotId:id(100),cursor:'0',total:3};
+window.checkCandidate=async step=>{
+ const store=await openV3IndexedDB(id(999)),repo=createV3Repository(store,scope);
+ const ns=JSON.stringify([w,d,'1']),m={...manifest,snapshotId:id(998),cursor:'1',total:64};
+ const prefix='image:'+m.snapshotId+':';
+ const raw=()=>store.transact(ns,'readonly',tx=>tx.scan(''));
+ try{
+  if(step==='view'){
+   await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list]});
+   const batch=[list,...Array.from({length:63},(_,i)=>({...task,id:id(2+i)}))];
+   await repo.appendSnapshot(await repo.beginSnapshot(m),{...m,status:'ok',rows:batch,next:null});
+   await store.transact(ns,'readwrite',tx=>tx.remove(prefix+'view:'+id(33)));
+  }else if(step==='balance'){
+   await store.transact(ns,'readwrite',async tx=>{
+    await tx.put(prefix+'view:'+id(33),await tx.get(prefix+'confirmed:'+id(33)));
+    await tx.put(prefix+'wallet:balance','1');
+   });
+  }else await store.transact(ns,'readwrite',tx=>tx.put(prefix+'wallet:balance','0'));
+  const p=await repo.snapshotProgress(),before=await raw(),report=await repo.inspectStaging();
+  let error=null;
+  try{await repo.publishSnapshot(p)}catch(e){error=e.message}
+  return {error,issues:report.snapshot.issues,unchanged:JSON.stringify(before)===JSON.stringify(await raw()),
+   cursor:(await repo.status()).cursor,count:(await repo.list()).length,staged:(await repo.snapshotProgress())?.count??null};
+ }finally{store.close()}
+};
 window.readActive=async()=>{
  const store=await openV3IndexedDB(owner),repo=createV3Repository(store,scope);
  try{const initialized=await repo.openLocalFormat(),search=await repo.taskPage({kind:'search',text:'Task'}),browse=await repo.taskPage({kind:'browse',view:'all',day:'2026-12-05',timeZone:'UTC',text:'',priority:0,listId:null,tagId:null});return {initialized,rows:await repo.list(),indexed:await repo.listTasks(list.id),search:search.rows,browse:browse.rows,planning:(await repo.planningPage({mode:'day',day:'2026-12-05',timeZone:'UTC',listId:null})).tasks,statistics:(await repo.statisticsWorkspace('2026-12-05',Intl.DateTimeFormat().resolvedOptions().timeZone,await repo.catalogVersion())).data.tasks}}finally{store.close()}
@@ -87,6 +111,19 @@ test('Chromium and WebKit persist snapshot and frame checkpoints across page rel
    const resumed=await page.evaluate(()=>window.runFragment(false));
    assert.equal(resumed.error,null);assert.equal(resumed.cursor,'1');assert.equal(resumed.stage,0);assert.equal(resumed.diagnostics.fragment.state,'absent');assert.deepEqual(resumed.offsets,[1]);assert.deepEqual(resumed.acks,['1']);assert.equal(resumed.rows.length,4);assert.equal(resumed.indexed.length,3);assert.ok(resumed.rows.some(r=>r.title==='Committed title'));
    console.log('V3_DURABLE_FRAGMENT_INDEXEDDB_OK '+engine.name());
+   for(const [step,issue,message] of [
+    ['view','snapshot-view-mismatch','snapshot view mismatch'],
+    ['balance','snapshot-wallet-mismatch','snapshot wallet mismatch'],
+    ['retry',null,null],
+   ]){
+    await page.reload();
+    await page.waitForFunction(()=>typeof window.checkCandidate==='function');
+    const result=await page.evaluate(step=>window.checkCandidate(step),step);
+    assert.deepEqual(result,issue
+     ?{error:message,issues:[issue],unchanged:true,cursor:'0',count:1,staged:64}
+     :{error:null,issues:[],unchanged:false,cursor:'1',count:64,staged:null});
+   }
+   console.log('V3_SNAPSHOT_PROJECTION_RETRY_OK '+engine.name());
   }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });

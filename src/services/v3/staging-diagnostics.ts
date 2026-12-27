@@ -1,7 +1,7 @@
-import {canonical,counter,uuid,validateRow} from '../../core/v3/contracts.ts';
+import {counter,uuid,validateRow} from '../../core/v3/contracts.ts';
 import type {Cursor,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
-import {businessKey} from '../../core/v3/life-domain.ts';
+import {checkSnapshotContent} from './snapshot-content.ts';
 import {activeImageKey,retiredImageKey,imageTransaction} from './image-generation.ts';
 import {checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds,fragmentRowKey,newFragment} from './fragment-stage.ts';
 import type {FragmentProgress} from './fragment-stage.ts';
@@ -60,26 +60,12 @@ async function snapshot(t:RecordTransaction,space:WorkspaceId,cursor:Cursor|null
  if(cursor!==null&&BigInt(p.cursor)<BigInt(cursor))return report('stale',0,p.count,['snapshot-cursor-behind-live']);
  const candidate=imageTransaction(t,p.snapshotId),wallet=await candidate.get('wallet:balance');
  if(wallet===undefined)return report(legacy?'legacy':'invalid',0,p.count,[legacy?'legacy-snapshot-layout':'snapshot-wallet-missing']);
- try{if(!Number.isSafeInteger(JSON.parse(wallet)))return invalid('snapshot-wallet-invalid',0,p.count)}catch{return invalid('snapshot-wallet-invalid',0,p.count)}
+ let balance:number;
+ try{balance=JSON.parse(wallet)}catch{return invalid('snapshot-wallet-invalid',0,p.count)}
+ if(!Number.isSafeInteger(balance))return invalid('snapshot-wallet-invalid',0,p.count);
  if(legacy)return invalid('mixed-snapshot-layout',0,p.count);
- let after:string|undefined,last:string|null=null,checked=0,bytes=0;
- for(;;){
-  const page=await candidate.scan('confirmed:',32,after);
-  for(const [k,raw] of page){
-   const row=rowFrom(raw,space);
-   if(!row||k!=='confirmed:'+row.id||last!==null&&row.id<=last)return invalid('snapshot-row-invalid',checked,p.count);
-   if(checked>=p.count)return invalid('snapshot-row-count-mismatch',checked,p.count);
-   const view=rowFrom(await candidate.get('view:'+row.id),space);
-   if(!view||canonical(view)!==canonical(row))return invalid('snapshot-view-mismatch',checked,p.count);
-   const business=businessKey(row);
-   if(business!==null&&await candidate.get('confirmed-business:'+business)!==JSON.stringify(row.id))return invalid('snapshot-business-index-mismatch',checked,p.count);
-   bytes+=jsonBytes(row)+2;checked++;last=row.id;
-   if(bytes>p.bytes)return invalid('snapshot-byte-mismatch',checked,p.count);
-  }
-  if(page.length<32)break;after=page.at(-1)![0];
- }
- if(checked!==p.count)return invalid('snapshot-row-count-mismatch',checked,p.count);
- if(bytes!==p.bytes||last!==p.afterId)return invalid('snapshot-checkpoint-mismatch',checked,p.count);
+ const {checked,issue}=await checkSnapshotContent(candidate,p,balance);
+ if(issue)return invalid(issue,checked,p.count);
  return report(p.complete?'complete':'partial',checked,p.count);
 }
 // A consistent local read only. No network authorization, hash authenticity,
