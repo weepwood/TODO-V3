@@ -6887,3 +6887,53 @@ test('统计明细的清单游标同时核对索引前缀和任务排序键所�
  await assert.rejects(page({...next,after}),/invalid drill cursor/);
  assert.equal((await page(next)).rows.length,1);
 }));
+
+test('统计和回顾在同一时区批量建索引、改计划和读明细时复用日期格式器',async()=>p4Use(async repo=>{
+ const rows=Array.from({length:80},(_,i)=>p2Task(49300+i,i%2?p4Today:p4Floating(p4Today+'T10:20'),null));
+ await repo.bootstrap({...initial,rows:[list,...rows]});
+ const Native=Intl.DateTimeFormat,zone=overviewZone(),counts={};let calls=0;
+ Intl.DateTimeFormat=new Proxy(Native,{construct(target,args){
+  const o=args[1];if(o?.timeZone===zone&&o.calendar==='gregory'&&o.numberingSystem==='latn')calls++;
+  return Reflect.construct(target,args);
+ }});
+ const measure=async(name,fn)=>{calls=0;const result=await fn();counts[name]=calls;return result};
+ try{
+  await measure('statistics',()=>p2Finish(repo,16));
+  await measure('review',()=>p4Finish(repo,16));
+  const changes=rows.map((r,i)=>({...r,revision:'2',start:i%2?p4Floating(p4Period.since+'T10:20'):p2Date(p4Period.since)}));
+  await measure('update',()=>repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes}));
+  const version=await repo.catalogVersion();
+  const full=await measure('model',()=>repo.reviewModel(p4Period,p4Previous,p4Today,zone,version));
+  assert.equal(full.commands.length,80);
+  for(const kind of ['planned','action']){
+   const page=p4Exact(await measure(kind,()=>p4Page(repo,kind,100)));
+   assert.equal(page.rows.length,80);
+   if(kind==='planned')assert.ok(page.rows.every(r=>r.date===p4Period.since));
+   else assert.deepEqual(p4Sort(page.rows),p4Sort(full.commands));
+  }
+ }finally{Intl.DateTimeFormat=Native}
+ assert.ok(Object.values(counts).every(n=>n<=4),JSON.stringify(counts));
+}));
+
+test('回顾推迟到明天时跳过跳时、重复时刻和日期上界，保留正常时间与任务版本',async()=>{
+ const saved=process.env.TZ;
+ try{
+  process.env.TZ='America/New_York';
+  for(const [today,blocked,valid] of [
+   ['2026-03-07','02:30','2026-03-08T03:30'],
+   ['2026-10-31','01:30','2026-11-01T03:30'],
+   ['9998-12-31','01:30',null]
+  ])await p4Use(async repo=>{
+   const {shiftDay}=await import('../../src/core/v3/planning.ts');
+   const previous=shiftDay(today,-1),period={since:today,until:today},prior={since:previous,until:previous};
+   const rows=[p2Task(49400,p4Floating(today+'T'+blocked),null),{...p2Task(49401,p4Floating(today+'T03:30'),null),revision:'3'},p2Task(49402,today,null)];
+   await repo.bootstrap({...initial,rows:[list,...rows]});await p4Ready(repo);
+   const full=await repo.reviewModel(period,prior,today,overviewZone(),await repo.catalogVersion());
+   const commands=p4Exact(await p4Page(repo,'action',10,null,period,today)).rows;
+   assert.deepEqual(p4Sort(commands),p4Sort(full.commands));
+   assert.deepEqual(commands.map(c=>[c.id,c.baseRevision,c.start]),valid?[
+    [rows[1].id,'3',p4Floating(valid)],[rows[2].id,'1',p2Date(valid.slice(0,10))]
+   ]:[]);
+  });
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved}
+});

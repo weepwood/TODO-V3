@@ -1,12 +1,12 @@
 import type {EntityRow,EntityId,Cursor,HabitRow,CheckinRow} from '../../core/v3/contracts.ts';
 import {canonical,quantityValue} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {shiftDay} from '../../core/v3/planning.ts';
 import {habitTrendAccumulator} from '../../core/v3/habit-statistics.ts';
 import {taskPoints} from '../../core/points.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
-import {aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
+import {aggregateDayProjector,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
 
 export const partitionState='view-p2-aggregate-state',partitionPrefix='view-p2-aggregate:';
 const scope=(id:EntityId|null)=>partitionPrefix+'task:'+(id??'all')+':';
@@ -22,13 +22,14 @@ function add(d:Deltas,key:string,length:number,i:number,n:number){
 }
 function taskContribution(d:Deltas,r:EntityRow|undefined,zone:string,sign:number){
  if(r?.kind!=='task'||r.status==='deleted')return;
- const plan=dayProjector(zone)(r.start),done=r.status==='completed'&&r.completedAt?aggregateDateOf(zone,r.completedAt):null,p=taskPoints(r);
+ const date=aggregateDayProjector(zone)(r.start),plan=civilDay(date)?date:null;
+ const done=r.status==='completed'&&r.completedAt?aggregateDateOf(zone,r.completedAt):null,p=taskPoints(r);
+ const diff=done&&plan?dayDiff(done,plan):null;
  for(const prefix of [scope(null),scope(r.listId)]){
   const slot=(day:string,i:number,n=1)=>add(d,prefix+'month:'+day.slice(0,7),217,dayIndex(day)*7+i,sign*n);
-  if(plan&&civilDay(plan)){
+  if(plan){
    slot(plan,0);
-   if(done){
-    const diff=dayDiff(done,plan);
+   if(done&&diff!==null){
     if(diff<=0)slot(plan,1);
     else if(diff<90)add(d,prefix+'late:'+plan,89,diff-1,sign);
     slot(done,2);if(done<=plan)slot(done,3);
