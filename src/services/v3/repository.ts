@@ -64,7 +64,7 @@ import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
-import {preferredList} from '../../core/v3/list-selection.ts';
+import {createTaskWorkspaceReader} from './task-workspace-reader.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {createHabitReader,readHabitWeek} from './habit-reader.ts';
@@ -409,8 +409,9 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  // bounded page; never retain notes or build a second workspace snapshot.
  // A page belongs to a particular local view, not merely the server cursor.
  // Any intervening optimistic edit, pull, discard or bootstrap invalidates it.
- const readTaskPage=async(t:RecordTransaction,query:TaskPageQuery,limit:number,token:TaskPageToken|null)=>{
-  const m=await meta(t);
+ const readTaskPage=async(t:RecordTransaction,query:TaskPageQuery,limit:number,token:TaskPageToken|null,
+  snapshot?:Pick<Meta,'cursor'|'viewVersion'>,smart?:import('../../core/v3/contracts.ts').SmartListRow|null)=>{
+  const m=snapshot??await meta(t);
   validateTaskQuery(query);
   if(!Number.isSafeInteger(limit)||limit<1||limit>499)throw Error('invalid task page size');
   if(token!==null){if(!exact(token,['viewVersion','anchor','query'])||canonical(token.query)!==canonical(query))throw Error('invalid page token');counter(token.viewVersion,'cursor');uuid(token.anchor,'entity');if(token.viewVersion!==m.viewVersion)return {status:'restart' as const,viewVersion:m.viewVersion}}
@@ -422,7 +423,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   if(query.kind==='browse'||query.kind==='smart'){
    let resolved:import('../../core/v3/task-query.ts').BrowseQuery;
    if(query.kind==='smart'){
-    const row=await get<EntityRow>(t,key('view:',query.id));validateRow(row,space);
+    const row=smart?.id===query.id?smart:await readView(t,query.id);
     if(row.kind!=='smart-list'||row.archived)return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows:[] as TaskRow[],examined:0,next:null};
     resolved={kind:'browse',day:query.day,timeZone:query.timeZone,...row.filter};
    }else resolved=query;
@@ -431,7 +432,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    // search may return an empty page with a continuation; never claim that
    // the whole result is empty until the bounded scan has reached its end.
    let after:string|undefined;
-   if(token){const r=await get<EntityRow>(t,key('view:',token.anchor));after=r?lifecycleIndex(r)??undefined:undefined;if(!after||!after.startsWith(prefix))throw Error('invalid page anchor')}
+   if(token){const r=await lookup(t,token.anchor);after=r?lifecycleIndex(r)??undefined:undefined;if(!after||!after.startsWith(prefix))throw Error('invalid page anchor')}
    const indexed=await t.get(browseReady)==='1',status=browseStatus(resolved),statusPrefix=browsePrefix+status+':',physicalPrefix=indexed?statusPrefix+(resolved.listId===null?'':resolved.listId+':'):prefix;
    const physicalAfter=indexed&&after!==undefined?statusPrefix+after.slice('view-active:'.length):after;
    const useFacts=indexed&&(resolved.priority!==null||resolved.tagId!==null||!['all','completed'].includes(resolved.view)),candidates=await t.scan(physicalPrefix,BROWSE_BUDGET+1,physicalAfter),rows:TaskRow[]=[];
@@ -810,7 +811,10 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  const dependencyBlockers=async(t:RecordTransaction,task:TaskRow,states:Map<EntityId,boolean>)=>{
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){
-   if(!states.has(id)){const row=await get<EntityRow>(t,key('view:',id));if(row!==undefined)validateRow(row,space);states.set(id,row?.kind==='task'&&row.status==='completed')}
+   if(!states.has(id)){
+    const row=await lookup(t,id);
+    states.set(id,row?.kind==='task'&&row.status==='completed');
+   }
    if(!states.get(id))blockers.push(id);
   }
   return blockers;
@@ -838,46 +842,9 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  // requested list, not the entire workspace or the legacy snapshot.
  const checklistReader=createChecklistReader({readView,queryIndex});
  const {workspaceContext,listWindow,workspaceSummary}=createWorkspaceContext({read,meta,identity,queryIndex});
- const taskWorkspace=pageRequest((query:TaskPageQuery|null,limit:number=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId,signal?:AbortSignal,archived?:readonly string[])=>withReadSignal(read,signal)(async t=>{
-  const m=await meta(t);
-  const {lists,nextList}=await listWindow(t,catalogAfter);
-  const folderPage=await queryIndex(t,'view-kind:folder:',101,folderAfter),tagPage=await queryIndex(t,'view-kind:tag:',101,tagAfter);
-  const folders=new Map(folderPage.slice(0,100).map(r=>[r.id,r]));
-  for(const id of new Set(lists.flatMap(l=>l.folderId?[l.folderId]:[]))){
-   if(folders.has(id))continue;
-   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='folder')throw Error('invalid list folder');folders.set(id,row);
-  }
-  const tags=tagPage.slice(0,100);
-  const initial=query===null?preferredList(lists,archived):undefined;
-  const selected=query??(initial?{kind:'list' as const,listId:initial.id}:null);
-  let selectedList:ListRow|null=null;
-  if(selected?.kind==='list'){
-   const row=await get<EntityRow>(t,key('view:',selected.listId));validateRow(row,space);if(row.kind!=='list')throw Error('invalid selected list');selectedList=row;
-  }
-  let selectedSmart:import('../../core/v3/contracts.ts').SmartListRow|null=null;
-  if(selected?.kind==='smart'){
-   const row=await get<EntityRow>(t,key('view:',selected.id));validateRow(row,space);if(row.kind!=='smart-list')throw Error('invalid selected smart list');selectedSmart=row;
-  }
-  if(!selected&&token)throw Error('missing task query');
-  const page=selected?await readTaskPage(t,selected,limit,token):null;
-  const smartPage=await queryIndex(t,'view-kind:smart-list:',51);
-  const sidebarSmart=smartPage.slice(0,50).map(r=>{if(r.kind!=='smart-list')throw Error('invalid smart list index');return r});
-  const rowLists=new Map<EntityId,ListRow>(lists.map(r=>[r.id,r])),rowTags=new Map<EntityId,CatalogRow>(tags.filter((r):r is CatalogRow=>r.kind==='tag').map(r=>[r.id,r]));
-  const rowSections=new Map<EntityId,CatalogRow>();
-  const rowBlocked:Record<string,boolean>={},dependencyStates=new Map<EntityId,boolean>();
-  if(page?.status==='ok')for(const row of page.rows){
-   if(!rowLists.has(row.listId)){const l=await get<EntityRow>(t,key('view:',row.listId));validateRow(l,space);if(l.kind!=='list')throw Error('invalid row list');rowLists.set(l.id,l)}
-   if(row.sectionId&&!rowSections.has(row.sectionId)){const section=await get<EntityRow>(t,key('view:',row.sectionId));validateRow(section,space);if(section.kind!=='section'||section.listId!==row.listId)throw Error('invalid row section');rowSections.set(section.id,section)}
-   for(const id of row.tagIds)if(!rowTags.has(id)){const tag=await get<EntityRow>(t,key('view:',id));validateRow(tag,space);if(tag.kind!=='tag')throw Error('invalid row tag');rowTags.set(id,tag)}
-   if(row.status==='pending')rowBlocked[row.id]=(await dependencyBlockers(t,row,dependencyStates)).length>0;
-  }
-  const rowChecklist=await checklistReader.summaries(t,page?.status==='ok'?page.rows:[]);
-  return {...await workspaceSummary(t,m),
-   rowSections:[...rowSections.values()],rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,rowBlocked,
-   sidebarSmart,sidebarSmartMore:smartPage.length>50,lists,nextList,folders:[...folders.values()],tags,
-   nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,
-   query:selected,selectedList,selectedSmart,page};
- }));
+ const {taskWorkspace,taskFeed}=createTaskWorkspaceReader({
+  read,meta,queryIndex,readView,readTaskPage,listWindow,workspaceSummary,dependencyBlockers,checklistReader
+ });
  const {calendarSupplement,calendarYear}=createCalendarReader(space,read,meta,queryIndex,boardWindow);
  const timelineWorkspace=(expected:Cursor,scopeId:EntityId|null=null,signal?:AbortSignal)=>read(async t=>{
   counter(expected,'cursor');if(scopeId)uuid(scopeId,'entity');signal?.throwIfAborted();
@@ -1391,5 +1358,5 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusStatus,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,workspaceContext,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,habitPage,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts,conflictResolution,acknowledgeConflict};
+ return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusStatus,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,workspaceContext,taskFeed,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,habitPage,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts,conflictResolution,acknowledgeConflict};
 }

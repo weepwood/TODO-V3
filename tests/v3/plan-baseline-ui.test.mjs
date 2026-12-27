@@ -1,3 +1,4 @@
+import {shiftCivilClock} from './fixtures/shift-civil-clock.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,16 +21,7 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
     // A Monday that is also the first of the month exercises two genuine
     // one-day periods. Thursday separates the four-day week from the month.
     const first=viewport.width===1440;
-    // Shift only civil time. Keep performance timers and native idle budgets
-    // so the real index maintainer can run before the review is opened.
-    await p.addInitScript(iso=>{
-     const Real=Date,offset=Real.parse(iso)-Real.now(),now=()=>Real.now()+offset;
-     window.Date=new Proxy(Real,{
-      construct:(Ctor,args,newTarget)=>Reflect.construct(Ctor,args.length?args:[now()],newTarget),
-      apply:()=>new Real(now()).toString(),
-      get:(Ctor,key)=>key==='now'?now:Reflect.get(Ctor,key)
-     });
-    },first?'2027-02-01T03:00:00Z':'2027-02-11T03:00:00Z');
+    await shiftCivilClock(p,first?'2027-02-01T03:00:00Z':'2027-02-11T03:00:00Z');
     const url='http://127.0.0.1:'+server.address().port+'/';
     const review=p.getByRole('region',{name:'任务回顾',exact:true});
     // Both bounded and full reports render .review-metrics. Require the

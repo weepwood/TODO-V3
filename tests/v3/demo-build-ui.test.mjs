@@ -1,3 +1,4 @@
+import {shiftCivilClock} from './fixtures/shift-civil-clock.mjs';
 import test from 'node:test';
 import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
@@ -32,6 +33,36 @@ async function openStableSelect(page,trigger){
  assert.ok(widths.every(w=>Math.abs(w-box.width)<=1),JSON.stringify({initial:box.width,widths}));
 }
 
+async function verifyCalendarHeaders(region,name,expectedDate){
+ const headers=region.locator('.v3-calendar-header');
+ await headers.first().waitFor();
+ const colors=await headers.evaluateAll(nodes=>nodes.filter(el=>el.getClientRects().length).map(el=>{
+  const frame=el.closest('.v3-calendar-surface'),probe=document.createElement('span');
+  probe.hidden=true;
+  el.append(probe);
+  const read=token=>{probe.style.backgroundColor='var('+token+')';return getComputedStyle(probe).backgroundColor};
+  const result={date:el.dataset.date,chosen:el.classList.contains('todo-selected-day'),
+   color:getComputedStyle(el).backgroundColor,base:getComputedStyle(frame).backgroundColor,
+   normal:read('--v3-editor'),active:read('--active')};
+  probe.remove();
+  return result;
+ }));
+ assert.equal(colors.length,7);
+ const selected=colors.filter(c=>c.chosen);
+ assert.equal(selected.length,name==='周历'?1:0,JSON.stringify(colors));
+ // A Monday can be selected. It must use the active surface, like any other day.
+ for(const c of colors){
+  assert.notEqual(c.normal,c.active);
+  assert.notEqual(c.normal,'rgba(0, 0, 0, 0)');
+  assert.equal(c.color,c.chosen?c.active:c.normal);
+  assert.notEqual(c.color,c.base);
+ }
+ if(expectedDate){
+  if(name==='周历')assert.equal(selected[0].date,expectedDate);
+  else assert.deepEqual(await region.locator('.v3-calendar-day.todo-selected-day').evaluateAll(days=>days.map(d=>d.dataset.date)),[expectedDate]);
+ }
+}
+
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 function response(dir,path){
  const file=resolve(dir,path||'index.html');
@@ -59,7 +90,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
    const browser=await engine.launch();
    try{
     for(const [dir,url,isHosted] of [[local,origin+'/?settings',false],[hosted,hostOrigin+hostBase+'?settings',true]]){
-     const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+     const context=await browser.newContext({timezoneId:isHosted?'Asia/Shanghai':undefined,serviceWorkers:'block',viewport:{width:1440,height:1000},reducedMotion:'reduce'});
      await context.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(isHosted&&u.origin===hostOrigin&&u.pathname.startsWith(hostBase))return r.fulfill(response(hosted,u.pathname.slice(hostBase.length)));
@@ -68,6 +99,8 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      });
      const p=await context.newPage();p.setDefaultTimeout(15000);const requested=new Set(),errors=[];
      p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('.js'))requested.add(isHosted?u.pathname.slice(hostBase.length):u.pathname.slice(1))});
+     // Exercise both a live date and a first-of-month Monday in the isolated hosted build.
+     if(isHosted)await shiftCivilClock(p,'2027-02-01T03:00:00Z');
      await p.goto(url);await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});
      if(!isHosted){await settings.waitFor();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
@@ -177,18 +210,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       await region.waitFor();
       await headingGeometry(region.locator('.v3-planning-heading'));
       if(name==='月历'||name==='周历'){
-       const header=region.locator('.v3-calendar-header').first();await header.waitFor();
-       // Studio calendars use a recessed surface that must remain distinct from the frame.
-       const palette=await header.evaluate(el=>{
-        const frame=el.closest('.v3-calendar-surface'),probe=document.createElement('span');
-        probe.hidden=true;
-        probe.style.backgroundColor='var(--v3-editor)';
-        el.append(probe);
-        const out={header:getComputedStyle(el).backgroundColor,expected:getComputedStyle(probe).backgroundColor,base:getComputedStyle(frame).backgroundColor};
-        probe.remove();
-        return out;
-       });
-       assert.equal(palette.header,palette.expected);assert.notEqual(palette.header,palette.base);assert.notEqual(palette.expected,'rgba(0, 0, 0, 0)');
+       await verifyCalendarHeaders(region,name,isHosted?'2027-02-01':undefined);
        const surface=region.locator('.v3-calendar-surface');
        assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'10px');
        const calendar=await surface.evaluate(el=>{const s=getComputedStyle(el,'::after');return {frame:s.pointerEvents,tint:getComputedStyle(el).getPropertyValue('--calendar-event-tint').trim()}});

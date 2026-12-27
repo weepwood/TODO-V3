@@ -9,9 +9,10 @@ const settled=p=>p.locator('.phone-app main[aria-busy="false"]').waitFor();
 
 test('手机非任务页面刷新跳过今日任务、标签与检查清单，录入和切回今日仍可用',()=>localWorkspace(async p=>{
  await p.evaluate(()=>{
-  const {app}=window.fixture,workspace=app.taskWorkspace,context=app.workspaceContext;
+  const {app}=window.fixture,workspace=app.taskWorkspace,feed=app.taskFeed,context=app.workspaceContext;
   window.reads=[];
-  app.taskWorkspace=async(...args)=>{window.reads.push('tasks');return workspace(...args)};
+  app.taskWorkspace=async(...args)=>{window.reads.push('desktop');return workspace(...args)};
+  app.taskFeed=async(...args)=>{window.reads.push('tasks');return feed(...args)};
   app.workspaceContext=async(...args)=>{window.reads.push(args[0]);return context(...args)};
  });
  const tap=name=>button(p,name).tap();
@@ -28,7 +29,7 @@ test('手机非任务页面刷新跳过今日任务、标签与检查清单，�
  await tap('清单');await button(p,'工作项目').waitFor();await settled(p);
  const reads=await p.evaluate(()=>window.reads);
  assert.ok(reads.includes('catalog')&&reads.includes('summary'));
- assert.equal(reads.includes('tasks'),false,reads.join(','));
+ assert.ok(reads.every(x=>x==='catalog'||x==='summary'),reads.join(','));
  await tap('今天');await opened(p,'检查 V3 索引性能').waitFor();
  assert.equal(await p.evaluate(()=>window.reads.at(-1)),'tasks');
 },phone));

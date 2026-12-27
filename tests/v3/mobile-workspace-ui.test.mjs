@@ -141,12 +141,12 @@ test('手机查询取消过期读取，翻页失败保留已加载内容并按�
  await button(p,'清单').tap();await button(p,'分页测试清单').tap();await settled(p);
  assert.equal(await p.locator('.phone-task').count(),50);
  await p.evaluate(()=>{
-  const {app}=window.fixture,read=app.taskWorkspace;
+  const {app}=window.fixture,read=app.taskFeed;
   let failed=false;
-  app.taskWorkspace=async(...args)=>{
+  app.taskFeed=async(...args)=>{
    if(args[2]&&!failed){failed=true;throw Error('temporary failure')}
    if(args[0].text==='等待旧请求'){
-    window.oldRead=args[6];
+    window.oldRead=args[4];
     await new Promise(resolve=>{window.releaseOldRead=resolve});
     throw Error('late failure');
    }
@@ -417,9 +417,9 @@ test('长清单完成、撤销及详情保存后，仍在原来的段落，翻�
  await row.tap();
  await field(p,'任务标题').fill('分页标题已改');
  await p.evaluate(()=>{
-  const {app}=window.fixture,read=app.taskWorkspace;
+  const {app}=window.fixture,read=app.taskFeed;
   let failed=false;
-  app.taskWorkspace=async(...args)=>{
+  app.taskFeed=async(...args)=>{
    if(args[2]&&!failed){failed=true;throw Error('second page failed')}
    return read(...args);
   };

@@ -4,9 +4,9 @@ import type {RecordTransaction} from './record-store.ts';
 import type {Scope} from './transport.ts';
 import {withReadSignal,type WorkspaceRead} from './workspace-read.ts';
 
-type Meta={viewVersion:Cursor;cursor:Cursor;pendingCount:number};
+export type WorkspaceMeta={viewVersion:Cursor;cursor:Cursor;pendingCount:number};
 type Ports={
- read:WorkspaceRead;identity:Scope;meta:(t:RecordTransaction)=>Promise<Meta>;
+ read:WorkspaceRead;identity:Scope;meta:(t:RecordTransaction)=>Promise<WorkspaceMeta>;
  queryIndex:(t:RecordTransaction,prefix:string,limit:number,after?:EntityId)=>Promise<EntityRow[]>;
 };
 
@@ -22,7 +22,7 @@ export function createWorkspaceContext({read,meta,identity,queryIndex}:Ports){
   return {lists,nextList:catalog.length>100?lists[99].id:null};
  }
 
- async function workspaceSummary(t:RecordTransaction,m:Meta){
+ async function workspaceSummary(t:RecordTransaction,m:WorkspaceMeta){
   const first=await firstPending(t,identity,m);
   const rejection=first?.receipt&&first.receipt.status!=='accepted'?
    {operationId:first.operation.operationId,reason:first.receipt.reason}:null;

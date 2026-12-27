@@ -598,6 +598,18 @@ test('任务日期草稿跨刷新保留，外部改期后拒绝旧选择 · '+vi
 });
 }
 
+// Index readiness can refresh the workspace between a write and a click.
+// Keep the simulated failure in place until the actual Retry gesture.
+async function failCatalogUntilRetry(page,externalWrite){
+ await page.evaluate(async externalWrite=>{
+  const app=window.fixture.app,read=app.taskWorkspace;
+  app.taskWorkspace=async()=>{throw Error('fixture catalog read failed')};
+  document.addEventListener('click',()=>{app.taskWorkspace=read},{capture:true,once:true});
+  if(externalWrite)await app.execute({type:'list.create',id:crypto.randomUUID(),name:'外部清单'});
+  else app.refreshFromPeer();
+ },externalWrite);
+}
+
 test('分类菜单随读取状态禁用，标签草稿可在读取失败后重试',async()=>{
  await localWorkspace(async page=>{
   const add=page.getByRole('button',{name:'新建分类',exact:true});
@@ -628,11 +640,7 @@ test('分类菜单随读取状态禁用，标签草稿可在读取失败后重�
   const dialog=page.getByRole('dialog',{name:'新建标签',exact:true});
   const name=dialog.getByLabel('分类名称'),save=dialog.getByRole('button',{name:'保存分类'});
   await name.fill('季度整理');
-  await page.evaluate(()=>{
-   const app=window.fixture.app,original=app.taskWorkspace;
-   app.taskWorkspace=async()=>{app.taskWorkspace=original;throw Error('fixture catalog read failed')};
-   app.refreshFromPeer();
-  });
+  await failCatalogUntilRetry(page,false);
   const retry=dialog.getByRole('button',{name:'重新读取',exact:true});
   await retry.waitFor();
   assert.equal(await name.inputValue(),'季度整理');
@@ -652,12 +660,13 @@ test('重试分类读取时遇到外部写入，保留输入并禁止旧版本�
   const dialog=page.getByRole('dialog',{name:'新建文件夹',exact:true});
   const name=dialog.getByLabel('分类名称');
   await name.fill('旧草稿');
-  await page.evaluate(async()=>{
-   const app=window.fixture.app,original=app.taskWorkspace;
-   app.taskWorkspace=async()=>{app.taskWorkspace=original;throw Error('fixture catalog read failed')};
-   await app.execute({type:'list.create',id:crypto.randomUUID(),name:'外部清单'});
-  });
-  await dialog.getByRole('button',{name:'重新读取',exact:true}).click();
+  await failCatalogUntilRetry(page,true);
+  const retry=dialog.getByRole('button',{name:'重新读取',exact:true});
+  await retry.waitFor();
+  await page.evaluate(()=>window.fixture.app.refreshFromIndexes());
+  assert.equal(await name.inputValue(),'旧草稿');
+  assert.equal(await dialog.getByRole('button',{name:'保存分类'}).isDisabled(),true);
+  await retry.click();
   await dialog.getByRole('alert').filter({hasText:'工作空间已变化'}).waitFor();
   assert.equal(await name.inputValue(),'旧草稿');
   assert.equal(await dialog.getByRole('button',{name:'保存分类'}).isDisabled(),true);

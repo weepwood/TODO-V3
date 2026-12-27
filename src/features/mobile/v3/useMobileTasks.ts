@@ -7,8 +7,8 @@ import type {Screen} from './usePhoneNavigation.ts';
 import {dayKey} from '../../../core/civil-date.ts';
 
 export type WorkspaceContext=Awaited<ReturnType<V3Application['workspaceContext']>>;
-export type Workspace=Awaited<ReturnType<V3Application['taskWorkspace']>>;
-export type TaskSlice=Workspace&{page:Extract<NonNullable<Workspace['page']>,{status:'ok'}>};
+type Workspace=Awaited<ReturnType<V3Application['taskFeed']>>;
+export type TaskSlice=Workspace&{page:Extract<Workspace['page'],{status:'ok'}>};
 
 function validSlice(data:Workspace):data is TaskSlice{return data.page?.status==='ok'}
 
@@ -85,7 +85,7 @@ export function useMobileTasks(app:V3Application,screen:Screen,query:BrowseQuery
    let cursor=token;
    const count=token?1:place.depth;
    for(let i=0;i<count;i++){
-    const data=await app.taskWorkspace(query,50,cursor,catalogAfter,undefined,undefined,reader.signal);
+    const data=await app.taskFeed(query,50,cursor,catalogAfter,reader.signal);
     if(reader.signal.aborted)return;
     if(!validSlice(data)||cursor&&data.viewVersion!==cursor.viewVersion){
      if(!cursor)throw Error('missing page');

@@ -4,7 +4,7 @@ import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
 type PageArgs=[TaskPageQuery|null,unknown?,(TaskPageToken|null)?,...unknown[]];
 
-// The five page readers share a query and an optional continuation. Copy
+// The page readers share a query and an optional continuation. Copy
 // them and optional list exclusions before queueing. Keep AbortSignal live.
 export function snapshotPageArgs<A extends PageArgs>(args:A):A{
  const snapshot=[...args] as A;
