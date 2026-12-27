@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
+import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Goal,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
 import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
@@ -13,6 +13,8 @@ import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
 import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
 import {usePhoneFocus} from './usePhoneFocus.ts';
+import PhoneHabits from './PhoneHabits.tsx';
+import PhoneHabitEntry from './PhoneHabitEntry.tsx';
 import PhoneListEditor from './PhoneListEditor.tsx';
 import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
@@ -22,7 +24,7 @@ import PhoneDetail from './PhoneDetail.tsx';
 import './phone.css';
 
 type Props={app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onSettings?:()=>void};
-const titles={today:'今天',lists:'清单',calendar:'日历',focus:'专注',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
+const titles={habits:'习惯',today:'今天',lists:'清单',calendar:'日历',focus:'专注',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
 const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['calendar','日历',CalendarRange],['more','更多',Ellipsis]] as const;
 const inbox=(list:{name:string})=>['inbox','收集箱'].includes(list.name.trim().toLowerCase());
 function desktopURL(){
@@ -46,7 +48,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [capture,prepare]=useState<TaskSlice>();
  const [edited,rememberList]=useState<ListRow>();
  const name=screen.name;
- const nested=name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
+ const nested=name==='habits'||name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
  const listId=selected?.id??null;
  const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:name==='search'?'all':'today';
@@ -78,7 +80,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   clear();
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
- const showTasks=name!=='focus'&&name!=='lists'&&name!=='more'&&name!=='calendar';
+ const showTasks=name!=='habits'&&name!=='focus'&&name!=='lists'&&name!=='more'&&name!=='calendar';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
    <header className="phone-header">
@@ -92,9 +94,9 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      </>}
      {visibleList&&<button className="phone-icon" aria-label="重命名清单" disabled={blocked}
       onClick={()=>open({kind:'list-editor',row:visibleList})}><Pencil size={19}/></button>}
-     {name!=='search'&&name!=='focus'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
+     {name!=='search'&&name!=='habits'&&name!=='focus'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
      {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
-     {nested&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
+     {nested&&name!=='habits'&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
     </div>
    </header>
    <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
@@ -108,6 +110,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
      {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
       title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
+     {name==='habits'&&data&&<PhoneHabits app={app} today={today} version={data.viewVersion} blocked={blocked}
+      guard={guard} show={say} refresh={tasks.refresh} edit={entry=>open({kind:'habit-entry',entry})}/>}
      {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
       pick={()=>open({kind:'focus-picker'})} initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
      {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
@@ -137,6 +141,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      </>}
      {name==='more'&&<section className="phone-menu">
       <button onClick={()=>visit({name:'focus'})}><Timer/><span>专注</span><ChevronRight/></button>
+      <button onClick={()=>visit({name:'habits'})}><Goal/><span>习惯</span><ChevronRight/></button>
       {headerActions&&<div className="phone-account">{headerActions}</div>}
       {onSettings&&<button onClick={onSettings}><Settings2/><span>设置</span><ChevronRight/></button>}
       <a href={desktopURL()}><Monitor/><span>切换到桌面工作区</span><ChevronRight/></a>
@@ -158,6 +163,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
    </nav>}
   </div>
+  {layer?.kind==='habit-entry'&&<PhoneHabitEntry app={app} initial={layer.entry} guard={guard}
+   back={()=>back()} saved={message=>{back(true);say(message)}}/>}
   {layer?.kind==='list-editor'&&<PhoneListEditor app={app} row={layer.row} guard={guard} back={()=>back()}
    saved={list=>{
     rememberList(list);

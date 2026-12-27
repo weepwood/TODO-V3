@@ -51,7 +51,7 @@ import type {StatusConfig} from '../../core/v3/contracts.ts';
 import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumulator,workflowCommand,validateWorkflowJournal,workflowCanUndo,workflowLogChanges,WORKFLOW_RUN_LIMIT} from '../../core/v3/workflow.ts';
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {dayProjector} from '../../core/v3/planning.ts';
 import {baselineKey,baselinePrefix} from './plan-baseline-reader.ts';
 import {BASELINE_LIMIT,planBaselineAccumulator} from '../../core/v3/plan-baseline.ts';
 import {reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
@@ -65,6 +65,7 @@ import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/t
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
+import {createHabitReader,readHabitWeek} from './habit-reader.ts';
 import {createFocusReader,runningFocus} from './focus-reader.ts';
 import {commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
@@ -1068,6 +1069,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   if(records.length>31||new Set(records.map(r=>r.day)).size!==records.length)throw Error('duplicate habit day');
   return {status:'ok' as const,viewVersion:m.viewVersion,habit,month,records};
  });
+ const habitPage=createHabitReader(space,read,meta,queryIndex);
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t);
@@ -1077,18 +1079,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   if(kind==='template')for(const id of new Set(page.flatMap(r=>r.kind==='template'?r.content?.tagIds??[]:[]))){
    if(templateTags.some(r=>r.id===id))continue;const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='tag')throw Error('invalid template tag');templateTags.push(row);
   }
-  const checkins:CheckinRow[]=[],habitWeek:CheckinRow[]=[];
-  if(kind==='habit')for(const h of page){
-   if(h.kind!=='habit')throw Error('invalid habit index');
-   for(let i=0;i<7;i++){
-    const date=shiftDay(day,-i);if(!civilDay(date))continue;
-    const id=await get<EntityId>(t,'view-business:checkin:'+h.id+':'+date);
-    if(id===undefined)continue;
-    const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-    if(row.kind!=='checkin'||row.habitId!==h.id||row.day!==date)throw Error('invalid checkin index');
-    habitWeek.push(row);if(i===0)checkins.push(row);
-   }
-  }
+  const {checkins,habitWeek}=kind==='habit'?await readHabitWeek(t,space,page,day):{checkins:[],habitWeek:[]};
   const running=await runningFocus(t,space);
   const focusTasks:TaskRow[]=[];
   if(kind==='focus')for(const id of new Set([...page,...(running?[running]:[])].flatMap(r=>r.kind==='focus'&&r.taskId?[r.taskId]:[]))){
@@ -1398,5 +1389,5 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
   return result;
  });
- return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusStatus,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts,conflictResolution,acknowledgeConflict};
+ return {isInitialized,openLocalFormat,maintainLocalImages,indexMaintenanceStatus,maintainSearchIndex,maintainBrowseIndex,maintainPlanningIndex,maintainStatisticsIndex,maintainStatisticsAggregate,maintainListStatisticsAggregate,maintainPartitions,maintainEvidence,maintainReviewReport,maintainReviewIndex,maintainTaskFocusIndex,maintainSessionIndex,inspectStaging:()=>readRaw(t=>inspectStaging(t,space)),hasAutomaticSeries,focusStatus,focusClockState,focusCycleCandidate,catalogVersion,bootstrap,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot,beginFragment,appendFragment,stagedCommit,execute,nextPush,receiveReceipt,receiveCommit,find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,taskPage,nextActionPage,focusTaskPicker,planningAgenda,taskWorkspace,searchCommands,resolveSearchHit,goalProgress,bundleTemplateModel,saveBundleTemplate,previewBundle,executeBundle,projectGoalModel,saveProjectGoal,reviewModel,reviewReportSummary,reviewReportPage,freezePlanBaseline,statisticsWorkspace,statisticsOverview,statisticsPartitions,habitPartition,activityDrillPage,durationEvidence,focusQueueModel,taskFocusModel,focusSessionHistory,focusRecoveryModel,contentImage,archiveRestoreStatus,restoreArchiveFields,importArchiveTasks,projectArchiveCatalog,readProjectArchive,captureProjectArchive,projectForecast,weeklyPlanning,executeWeeklyReflow,smartPlanning,executeSmartPlanning,workflowWorkspace,saveWorkflow,previewWorkflow,executeWorkflow,undoWorkflow,planningPage,boardWindow,calendarSupplement,calendarYear,timelineWorkspace,smartLists,statusMigration,sectionMigration,taskDetail,prepareChecklistAppend,prepareChecklistOrder,taskChildrenPage,taskActivityPage,taskOrganization,taskGroupPage,taskSchedule,taskResources,taskExtensions,habitPage,modulePage,focusHabitOptions,plannedHabits,habitStatistics,habitMonth,reorderContext,history,pruneConfirmedHistory,inspectUndoRetention,prepareUndoEdit,pointsBalance,reminderPage,reminderCandidate,markReminder,habitReminderPage,habitReminderCandidate,markHabitReminder,followupPage,followupCandidate,markFollowup,notificationHistory,captureStatus,status,syncState,discardRejected,conflicts,conflictResolution,acknowledgeConflict};
 }

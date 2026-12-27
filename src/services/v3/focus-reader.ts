@@ -3,6 +3,7 @@ import type {Command,Cursor,DeviceId,EntityId,EntityRow,FocusRow,HabitRow,Worksp
 import {focusCycleDue,focusNextStage} from '../../core/v3/life-domain.ts';
 import {lookupEntity,entityUnlocked,confirmedUnlocked} from './entity-record.ts';
 import {get} from './record-json.ts';
+import {dailyCheckin} from './habit-reader.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {shiftDay} from '../../core/v3/planning.ts';
@@ -45,14 +46,6 @@ async function queueTasks(t:RecordTransaction,row:CycleTimer){
   }
  }
  return related;
-}
-
-async function dailyCheckin(t:RecordTransaction,space:WorkspaceId,habitId:EntityId,day:string){
- const id=await get<EntityId>(t,'view-business:checkin:'+habitId+':'+day);
- if(id===undefined)return null;
- const record=await lookupEntity(t,id,space);
- if(record?.kind!=='checkin'||record.habitId!==habitId||record.day!==day)throw Error('invalid focus habit checkin');
- return record;
 }
 
 function minuteHabit(row:EntityRow|undefined,day:string):row is HabitRow{
