@@ -8,3 +8,8 @@ export function workspaceUI(search:string,agent:string,mobileHint?:boolean,nativ
  if(choice==='mobile'||choice==='desktop')return choice;
  return mobileHint||/iPhone|iPod|Android.+Mobile|Windows Phone/i.test(agent)?'mobile':'desktop';
 }
+
+export function browserWorkspaceUI(native=false){
+ const agent=navigator as Navigator&{userAgentData?:{mobile:boolean}};
+ return workspaceUI(location.search,agent.userAgent,agent.userAgentData?.mobile,native);
+}
