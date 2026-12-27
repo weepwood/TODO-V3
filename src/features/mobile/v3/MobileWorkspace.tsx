@@ -25,6 +25,7 @@ import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
+import PhoneTags from './PhoneTags.tsx';
 import PhoneMove from './PhoneMove.tsx';
 import PhoneDetail from './PhoneDetail.tsx';
 import './phone.css';
@@ -196,9 +197,12 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}
+  {layer?.kind==='tags'&&<PhoneTags key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
+   saved={()=>{back(true);say('标签已更新')}}/>}
   {layer?.kind==='move'&&<PhoneMove key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已移动任务')}}/>}
   {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app}
+   openTags={()=>open({kind:'tags',id:layer.id})}
    openMove={()=>open({kind:'move',id:layer.id})} openFocus={()=>visit({name:'focus',taskId:layer.id})} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已保存到本机')}}/>}
   {hostTools}

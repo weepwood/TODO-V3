@@ -4,12 +4,16 @@ import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
 
 type Choice={id:EntityId;name:string};
 type Options<T extends Choice>={disabled:boolean;selected:EntityId|null;choose:(row:T)=>void};
-type CatalogProps<T extends Choice>=Options<T>&{rows:T[];label:'清单'|'标签';all?:()=>void};
+type CatalogProps<T extends Choice>=Omit<Options<T>,'selected'>&{rows:T[];label:'清单'|'标签'}&(
+ {selected:EntityId|null;all?:()=>void;max?:never}|{selected:EntityId[];max:number;all?:never}
+);
 const normalize=(s:string)=>s.normalize('NFKC').trim().toLowerCase();
 
-export function PhoneCatalogChoices<T extends Choice>({rows,label,disabled,selected,choose,all}:CatalogProps<T>){
+export function PhoneCatalogChoices<T extends Choice>({rows,label,disabled,selected,choose,all,max}:CatalogProps<T>){
  const [text,type]=useState(''),[limit,expand]=useState(50);
  const needle=normalize(text);
+ const picked=new Set(Array.isArray(selected)?selected:selected?[selected]:[]);
+ const full=max!==undefined&&picked.size>=max;
  const Icon=label==='清单'?List:Tag;
  const matches=useMemo(()=>needle?rows.filter(row=>normalize(row.name).includes(needle)):rows,[rows,needle]);
  return <section className="phone-picker-lists" aria-label={'目标'+label}>
@@ -19,8 +23,8 @@ export function PhoneCatalogChoices<T extends Choice>({rows,label,disabled,selec
    {all&&!needle&&<button type="button" disabled={disabled} aria-pressed={!selected} onClick={all}>
     <Icon/><span>全部{label}</span>{!selected&&<Check/>}
    </button>}
-   {matches.slice(0,limit).map(row=><button type="button" key={row.id} aria-pressed={selected===row.id}
-    disabled={disabled} onClick={()=>choose(row)}><Icon/><span>{row.name}</span>{selected===row.id&&<Check/>}</button>)}
+   {matches.slice(0,limit).map(row=><button type="button" key={row.id} aria-pressed={picked.has(row.id)}
+    disabled={disabled||full&&!picked.has(row.id)} onClick={()=>choose(row)}><Icon/><span>{row.name}</span>{picked.has(row.id)&&<Check/>}</button>)}
   </div>
   {!matches.length&&<p role="status" className="phone-wait">{needle?'没有匹配的'+label:'没有可选的'+label}</p>}
   {matches.length>limit&&<button type="button" className="phone-more" disabled={disabled}

@@ -4,7 +4,7 @@
 .phone-location>svg{flex:none}
 .phone-location span:first-of-type{flex:1;min-width:0}
 .phone-location .phone-move-label{flex:none;font-size:14px}
-.phone-move .phone-bar button:first-child{margin-left:0}
+.phone-detail.phone-move .phone-bar button:first-child{margin-left:0}
 .phone-move-title{font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .phone-move-preview{
  display:flex;gap:6px;align-items:center;margin-block:10px;

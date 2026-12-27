@@ -1,39 +1,19 @@
-import {useEffect,useRef,useState} from 'react';
+import {useRef,useState} from 'react';
 import {ChevronRight} from 'lucide-react';
-import type {Cursor,EntityId,TaskRow} from '../../../core/v3/contracts.ts';
-import type {V3Application} from '../../../services/v3/web-session.ts';
+import type {TaskRow} from '../../../core/v3/contracts.ts';
 import {readMoveCatalog} from '../../tasks/v3/move-catalog.ts';
 import {bulkPropertyPlan} from '../../tasks/v3/task-intents.ts';
-import type {LeaveGuard} from './usePhoneNavigation.ts';
+import {usePhoneOrganization,type OrganizationProps} from './usePhoneOrganization.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 import {PhoneListChoices} from './PhoneListChoices.tsx';
 import './phone-move.css';
 
 type Selection=Pick<TaskRow,'listId'|'sectionId'>;
-type Catalog=Awaited<ReturnType<typeof readMoveCatalog>>;
-type Source={version:Cursor;task:TaskRow;catalog:Catalog};
-type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;saved:()=>void};
-const changed='任务或清单已变化，请重新读取后核对目标。';
 
-export default function PhoneMove({app,id,guard,back,saved}:Props){
- const [source,load]=useState<Source>(),[selection,select]=useState<Selection>();
- const [attempt,retry]=useState(0),[issue,warn]=useState(''),[busy,lock]=useState(false);
- useEffect(()=>{
-  const controller=new AbortController(),{signal}=controller;
-  const read=async()=>{
-   const version=await app.catalogVersion();
-   if(signal.aborted)return;
-   const task=await app.find(id);
-   if(signal.aborted)return;
-   if(task?.kind!=='task'||task.status!=='pending'){warn('任务已完成或移除，无法移动。');return}
-   const catalog=await readMoveCatalog(app,version,signal);
-   if(!signal.aborted)load({task,version,catalog});
-  };
-  read().catch(error=>{
-   if(!signal.aborted)warn(error instanceof Error&&error.message==='view-changed'?changed:'读取任务或清单失败，请重试。');
-  });
-  return ()=>controller.abort();
- },[app,id,attempt]);
+export default function PhoneMove(props:OrganizationProps){
+ const {guard,back}=props;
+ const {source,issue,busy,reload,save}=usePhoneOrganization(props,readMoveCatalog,'移动');
+ const [selection,select]=useState<Selection>();
  const preview=useRef<HTMLDivElement>(null);
  const task=source?.task;
  const listId=selection?.listId??task?.listId;
@@ -43,26 +23,7 @@ export default function PhoneMove({app,id,guard,back,saved}:Props){
  const valid=!!list&&(!sectionId||sections.some(s=>s.id===sectionId));
  const plan=source&&listId&&valid?bulkPropertyPlan([source.task],{listId,sectionId},source.catalog.lists,source.catalog.sections):null;
  guard.current.dirty=!!selection&&(!source||!valid||!!plan?.command);
- const reload=()=>{warn('');load(undefined);retry(n=>n+1)};
- const move=async()=>{
-  if(!source||!plan?.command||issue||guard.current.busy)return;
-  guard.current.busy=true;lock(true);
-  try{
-   try{await app.executeFromView(plan.command,source.version)}
-   catch(error){
-    if(error instanceof Error&&error.message==='batch participant locked'){
-     warn('任务参与了待确认的批量操作，暂时不能移动。');return;
-    }
-    if(error instanceof Error&&error.message==='view-changed'){warn(changed);return}
-    const current=await app.find(id);
-    if(current?.kind!=='task'||current.listId!==listId||current.sectionId!==sectionId||current.status==='deleted'){
-     warn('尚未确认移动结果，请重新读取后核对位置。');return;
-    }
-   }
-   guard.current.dirty=false;saved();
-  }catch{warn('未能核对保存结果，请重新读取任务。')}
-  finally{guard.current.busy=false;lock(false)}
- };
+ const move=()=>save(plan?.command??null,row=>row.listId===listId&&row.sectionId===sectionId);
  return <PhoneDialog title="移动任务" back={back}>
   <section className="phone-detail phone-move">
    <header className="phone-bar">

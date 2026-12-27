@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {ChevronLeft,ChevronRight,List,Timer} from 'lucide-react';
+import {ChevronLeft,ChevronRight,List,Tag,Timer} from 'lucide-react';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import {TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -11,9 +11,9 @@ import {useGrowingInput} from './useGrowingInput.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 
 type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
-type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFocus:()=>void;openMove:()=>void;saved:()=>void};
+type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFocus:()=>void;openMove:()=>void;openTags:()=>void;saved:()=>void};
 
-export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove}:Props){
+export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove,openTags}:Props){
  const [detail,setDetail]=useState<Detail>(),[draft,setDraft]=useState<TaskDraft>();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[attempt,retry]=useState(0);
  const [item,onItem]=useState(''),[checking,setChecking]=useState(false);
@@ -32,6 +32,7 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove}
  const titleInput=useGrowingInput(draft?.fields.title);
  const status=draft&&draftStatus(draft);
  guard.current.dirty=!!status?.dirty||invalid||!!item.trim();
+ const tags=detail?.assignedTags.map(tag=>tag.name).join('、');
  const location=detail&&[detail.list.name,detail.section?.name].filter(Boolean).join(' / ');
  const reload=()=>{
   if(guard.current.dirty&&!window.confirm('放弃当前编辑并读取最新内容？'))return;
@@ -70,6 +71,10 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove}
       {!status?.valid&&<p role="alert">{!status?.validNotes?'请检查备注内容。':'请输入有效的任务标题。'}</p>}
       <PhoneProperties draft={draft} update={setDraft} invalid={invalid} onInvalid={onInvalid}/>
      </fieldset>
+     {detail.task.status==='pending'?<button type="button" className="phone-task-tags" aria-label="编辑标签"
+      aria-description={tags||'未选择标签'} disabled={busy||checking||conflict||guard.current.dirty} onClick={openTags}>
+      <Tag size={18}/>标签<span>{tags||'添加标签'}</span><ChevronRight size={18}/>
+     </button>:tags&&<p className="phone-meta">标签　{tags}</p>}
      {detail.task.status==='pending'&&<button type="button" className="phone-open-focus"
       disabled={busy||checking||guard.current.dirty} onClick={openFocus}>
       <Timer size={18}/>前往专注<ChevronRight size={18}/>
@@ -84,7 +89,6 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove}
       </label>
      </fieldset>
      {detail.blockers.length>0&&<p className="phone-warning">还有 {detail.blockers.length} 项前置任务未完成</p>}
-     {detail.assignedTags.length>0&&<p className="phone-meta">标签　{detail.assignedTags.map(tag=>tag.name).join('、')}</p>}
     </>}
    </div>
   </section>

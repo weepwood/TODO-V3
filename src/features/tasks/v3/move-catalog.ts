@@ -34,6 +34,12 @@ export async function readCaptureLists(app:Source,version:Cursor,signal?:AbortSi
  return lists;
 }
 
+export async function readTaskTags(app:Source,version:Cursor,signal?:AbortSignal){
+ const tags=await readRows(app,'tag',signal);
+ await verify(app,version,signal);
+ return tags;
+}
+
 export async function readSearchCatalog(app:Source,version:Cursor,signal?:AbortSignal){
  const lists=await readRows(app,'list',signal),tags=await readRows(app,'tag',signal);
  await verify(app,version,signal);
