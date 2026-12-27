@@ -22,10 +22,21 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
  const listeners=new Set<(kind:'authority'|'indexes')=>void>(),delivering=new Set<string>();
  let closed=false;const active=new Set<Promise<unknown>>();
  const assertOpen=()=>{if(closed)throw Error('V3 application closed')};
- const run=<A extends unknown[],T>(fn:(...args:A)=>Promise<T>,foreground=true)=>(...args:A):Promise<T>=>{
-  try{assertOpen()}catch(e){return Promise.reject(e)}
-  const p=Promise.resolve().then(()=>foreground&&coordination?.foreground?coordination.foreground(()=>fn(...args)):fn(...args));active.add(p);void p.then(()=>active.delete(p),()=>active.delete(p));return p;
+ // Capture submitted data before the first microtask and any foreground
+ // wait. Queries may contain live signals and delivery calls carry functions.
+ const run=<A extends unknown[],T>(
+  fn:(...args:A)=>Promise<T>,foreground=true,snapshot?:(input:A)=>A
+ )=>(...args:A):Promise<T>=>{
+  try{
+   assertOpen();
+   if(snapshot)args=snapshot(args);
+  }catch(e){return Promise.reject(e)}
+  const p=Promise.resolve().then(()=>foreground&&coordination?.foreground?coordination.foreground(()=>fn(...args)):fn(...args));
+  active.add(p);
+  void p.then(()=>active.delete(p),()=>active.delete(p));
+  return p;
  };
+ const submit=<A extends unknown[],T>(fn:(...args:A)=>Promise<T>)=>run(fn,true,input=>structuredClone(input));
  const notify=(publish=true,kind:'authority'|'indexes'='authority')=>{if(publish){try{coordination?.changed()}catch{/* local transaction is already committed */}}if(closed)return;for(const listener of listeners){try{listener(kind)}catch{/* observer failures cannot reverse a committed write */}}};
  const exclusive=<T>(kind:'sync'|'delivery',work:()=>Promise<T>)=>coordination?coordination.exclusive(kind,async()=>{assertOpen();return work()}):work();
  return {
@@ -45,7 +56,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
    assertOpen();
    const result=await repository.restoreArchiveFields(verified.image,chosen,version,operationId,clock());notify();return result;
   }),
-  execute:run(async(command:Command,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  execute:submit(async(command:Command,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.execute(operationId,command,clock());notify();return result;
   }),
   advanceDueFocus:run(async(now:number=Date.now())=>{
@@ -53,25 +64,25 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
    if(!candidate)return false;assertOpen();
    await repository.execute(uuid(crypto.randomUUID(),'operation'),candidate.command,clock(),'application',candidate.viewVersion);notify();return true;
   }),
-  executeFromView:run(async(command:Command,viewVersion:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  executeFromView:submit(async(command:Command,viewVersion:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.execute(operationId,command,clock(),'application',viewVersion);notify();return result;
   }),
-  executeTransaction:run(async(commands:TransactionMember[],viewVersion:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  executeTransaction:submit(async(commands:TransactionMember[],viewVersion:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.execute(operationId,transactionCommand(commands),clock(),'application',viewVersion);notify();return result;
   }),
-  executeSmartPlanning:run(async(query:SmartQuery,expected:Placement[],selected:import('../../core/v3/contracts.ts').EntityId[],version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  executeSmartPlanning:submit(async(query:SmartQuery,expected:Placement[],selected:import('../../core/v3/contracts.ts').EntityId[],version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.executeSmartPlanning(query,expected,selected,version,operationId,clock());notify();return result;
   }),
-  executeWeeklyReflow:run(async(query:WeeklyQuery,moves:Move[],version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  executeWeeklyReflow:submit(async(query:WeeklyQuery,moves:Move[],version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.executeWeeklyReflow(query,moves,version,operationId,clock());notify();return result;
   }),
-  saveBundleTemplate:run(async(id:EntityId,value:import('../../core/v3/bundle-template.ts').BundleTemplate|null,version:Cursor)=>{await repository.saveBundleTemplate(id,value,version);notify()}),
-  executeBundle:run(async(input:import('../../core/v3/bundle-template.ts').BundleInput,expected:import('../../core/v3/bundle-template.ts').BundlePreview,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{const result=await repository.executeBundle(input,expected,version,operationId,clock());notify();return result}),
-  saveProjectGoal:run(async(id:EntityId,goal:import('../../core/v3/project-goals.ts').ProjectGoal|null,version:Cursor)=>{await repository.saveProjectGoal(id,goal,version);notify()}),
-  captureProjectArchive:run(async(id:EntityId,listId:EntityId,kind:'baseline'|'review',zone:string,marks:import('../../core/v3/project-archive.ts').ProjectMark[],notes:string,version:Cursor)=>{const result=await repository.captureProjectArchive(id,listId,kind,zone,marks,notes,version,clock());notify();return result}),
+  saveBundleTemplate:submit(async(id:EntityId,value:import('../../core/v3/bundle-template.ts').BundleTemplate|null,version:Cursor)=>{await repository.saveBundleTemplate(id,value,version);notify()}),
+  executeBundle:submit(async(input:import('../../core/v3/bundle-template.ts').BundleInput,expected:import('../../core/v3/bundle-template.ts').BundlePreview,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{const result=await repository.executeBundle(input,expected,version,operationId,clock());notify();return result}),
+  saveProjectGoal:submit(async(id:EntityId,goal:import('../../core/v3/project-goals.ts').ProjectGoal|null,version:Cursor)=>{await repository.saveProjectGoal(id,goal,version);notify()}),
+  captureProjectArchive:submit(async(id:EntityId,listId:EntityId,kind:'baseline'|'review',zone:string,marks:import('../../core/v3/project-archive.ts').ProjectMark[],notes:string,version:Cursor)=>{const result=await repository.captureProjectArchive(id,listId,kind,zone,marks,notes,version,clock());notify();return result}),
   freezePlanBaseline:run(async(date:string,zone:string,version:Cursor)=>{const result=await repository.freezePlanBaseline(date,zone,version,clock());notify();return result}),
-  saveWorkflow:run(async(rules:WorkflowRule[],version:Cursor)=>{await repository.saveWorkflow(rules,version);notify()}),
-  executeWorkflow:run(async(rules:WorkflowRule[],day:string,timeZone:string,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
+  saveWorkflow:submit(async(rules:WorkflowRule[],version:Cursor)=>{await repository.saveWorkflow(rules,version);notify()}),
+  executeWorkflow:submit(async(rules:WorkflowRule[],day:string,timeZone:string,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
    const result=await repository.executeWorkflow(rules,day,timeZone,version,operationId,clock());notify();return result;
   }),
   undoWorkflow:run(async(runId:OperationId,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{
@@ -81,7 +92,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
    const command=await repository.prepareUndoEdit(sequence);
    const result=await repository.execute(operationId,command,clock());notify();return result;
   }),
-  capture:run(async(command:Command,operationId:OperationId,expectedView?:Cursor)=>{
+  capture:submit(async(command:Command,operationId:OperationId,expectedView?:Cursor)=>{
    const result=await repository.execute(operationId,command,clock(),'capture',expectedView);notify();return result;
   }),
   habitReminderPage:run(repository.habitReminderPage,false),
