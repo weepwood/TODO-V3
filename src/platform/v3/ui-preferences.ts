@@ -10,7 +10,31 @@ export function accountUiPreferences(owner:string,storage:Storage,guard:()=>void
   // Never collide with old task draft or other V2 domain data.
   return 'todo-v3-ui:'+owner+':'+key;
  };
- return {getItem:key=>storage.getItem(path(key)),setItem:(key,value)=>{guard();storage.setItem(path(key),value)},removeItem:key=>{guard();storage.removeItem(path(key))}};
+ return {
+  getItem:key=>storage.getItem(path(key)),
+  setItem:(key,value)=>{guard();storage.setItem(path(key),value)},
+  removeItem:key=>{guard();storage.removeItem(path(key))},
+  subscribe(key,listener){
+   const name=path(key);
+   if(typeof window==='undefined')return ()=>{};
+   const changed=(event:StorageEvent)=>{
+    if(event.storageArea===storage&&(event.key===name||event.key===null))listener();
+   };
+   window.addEventListener('storage',changed);
+   return ()=>window.removeEventListener('storage',changed);
+  },
+  async compareAndSet(key,expected,value){
+   const name=path(key);
+   const save=()=>{
+    guard();
+    if(storage.getItem(name)!==expected)return false;
+    storage.setItem(name,value);
+    return true;
+   };
+   const locks=globalThis.navigator?.locks;
+   return locks?locks.request(name,{mode:'exclusive',ifAvailable:true},lock=>lock?save():false):save();
+  }
+ };
 }
 
 // Same account-scoped appearance port for the authenticated host and isolated
