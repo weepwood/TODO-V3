@@ -16,6 +16,7 @@ type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFoc
 export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove,openTags,openReminders}:Props){
  const [detail,setDetail]=useState<Detail>(),[draft,setDraft]=useState<TaskDraft>();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[attempt,retry]=useState(0);
+ const [editingStep,stepDirty]=useState(false);
  const [item,onItem]=useState(''),[checking,setChecking]=useState(false);
  const checkPending=(value:boolean)=>{guard.current.busy=value;setChecking(value)};
  const [invalid,onInvalid]=useState(false);
@@ -31,15 +32,15 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove,
  },[app,id,attempt]);
  const titleInput=useGrowingInput(draft?.fields.title);
  const status=draft&&draftStatus(draft);
- guard.current.dirty=!!status?.dirty||invalid||!!item.trim();
+ guard.current.dirty=!!status?.dirty||invalid||!!item.trim()||editingStep;
  const tags=detail?.assignedTags.map(tag=>tag.name).join('、');
  const location=detail&&[detail.list.name,detail.section?.name].filter(Boolean).join(' / ');
  const reload=()=>{
   if(guard.current.dirty&&!window.confirm('放弃当前编辑并读取最新内容？'))return;
-  setError('');setConflict(false);onItem('');onInvalid(false);setDraft(undefined);setDetail(undefined);retry(n=>n+1);
+  setError('');setConflict(false);stepDirty(false);onItem('');onInvalid(false);setDraft(undefined);setDetail(undefined);retry(n=>n+1);
  };
  const save=async()=>{
-  if(!draft||!detail||invalid||!status?.valid||!status.dirty||guard.current.busy||item.trim())return;
+  if(!draft||!detail||editingStep||invalid||!status?.valid||!status.dirty||guard.current.busy||item.trim())return;
   guard.current.busy=true;setBusy(true);setError('');
   try{
    await persistDraft(app,draft,detail.viewVersion);
@@ -55,7 +56,7 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove,
    <header className="phone-bar">
     <button type="button" onClick={back} disabled={busy||checking} aria-label="返回"><ChevronLeft size={24}/>返回</button>
     <h2 data-initial-focus tabIndex={-1}>任务详情</h2>
-    <button type="button" disabled={busy||checking||!!item.trim()||invalid||!status?.valid||!status.dirty||conflict} onClick={()=>void save()}>{busy?'保存中':'保存'}</button>
+    <button type="button" disabled={busy||checking||editingStep||!!item.trim()||invalid||!status?.valid||!status.dirty||conflict} onClick={()=>void save()}>{busy?'保存中':'保存'}</button>
    </header>
    <div className="phone-editor">
     {error&&<div role="alert">{error}{(!draft||conflict)&&<button type="button" disabled={checking} onClick={reload}>{conflict?'读取新版':'重试'}</button>}</div>}
@@ -84,7 +85,8 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove,
       <Timer size={18}/>前往专注<ChevronRight size={18}/>
      </button>}
      <PhoneChecklist key={detail.task.id} app={app} initial={detail} pending={busy||checking}
-      onPending={checkPending} text={item} onText={onItem}/>
+      onPending={checkPending} stepDirty={stepDirty} text={item} onText={onItem}/>
+     {status?.dirty&&editingStep&&<p className="phone-meta">请先保存或取消检查项修改，再保存任务。</p>}
      {status?.dirty&&!!item.trim()&&<p className="phone-meta">先添加或清空新检查项，再保存任务。</p>}
      <fieldset disabled={busy}>
       <label className="phone-note">备注

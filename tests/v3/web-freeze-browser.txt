@@ -20,6 +20,7 @@ tests/v3/mobile-tags-ui.test.mjs
 tests/v3/mobile-advance-ui.test.mjs
 tests/v3/mobile-reminders-ui.test.mjs
 tests/v3/checklist-write-ui.test.mjs
+tests/v3/mobile-checklist-ui.test.mjs
 tests/v3/multitab-ui.test.mjs
 tests/v3/navigation-continuity-ui.test.mjs
 tests/v3/phone-commands-ui.test.mjs

@@ -1,18 +1,21 @@
 import {useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {ArrowUp,Check,ChevronDown,Plus} from 'lucide-react';
+import {PhoneChecklistEdit} from './PhoneChecklistEdit.tsx';
+import {ArrowUp,Check,ChevronDown,Pencil,Plus} from 'lucide-react';
 import {validText,type ChecklistRow,type Command,type EntityId} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {checklistCapture} from '../../tasks/v3/checklist-capture.ts';
 
 type Page=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
-type Props={app:V3Application;initial:Page;pending:boolean;onPending:(value:boolean)=>void;text:string;onText:(value:string)=>void};
+type Props={app:V3Application;stepDirty:(value:boolean)=>void;initial:Page;pending:boolean;onPending:(value:boolean)=>void;text:string;onText:(value:string)=>void};
 
 // Checklist commands have their own revisions. Refreshing them never replaces
 // an unsaved title, note or date in the surrounding task editor.
-export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props){
+export function PhoneChecklist({app,stepDirty,initial,pending,onPending,text,onText}:Props){
  const [page,setPage]=useState(initial);
  const [anchors,setAnchors]=useState<(EntityId|undefined)[]>([undefined]);
  const [expanded,expand]=useState(initial.checklist.length>0);
+ const [editing,edit]=useState<EntityId>(),restore=useRef<EntityId|null>(null);
+ const editorButton=useRef<HTMLButtonElement|null>(null);
  const [message,announce]=useState(''),[problem,warn]=useState('');
  const lock=useRef(false),composing=useRef(false),focus=useRef<HTMLInputElement>(null);
  const top=useRef<HTMLButtonElement>(null);
@@ -30,9 +33,14 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
   top.current?.scrollIntoView({block:'start'});
   if(next==='page')top.current?.focus({preventScroll:true});
  },[pending,page,problem,message]);
+ useLayoutEffect(()=>{
+  if(editing||pending||!restore.current)return;
+  const target=editorButton.current??top.current;
+  restore.current=null;target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest'});
+ },[editing,pending,page]);
  const task=initial.task.id,summary=page.checklistSummary;
  const capture=useMemo(()=>checklistCapture(app,task),[app,task]);
- const disabled=pending||!!problem,valid=validText(text.trim(),1000,true);
+ const disabled=pending||!!problem||!!editing,valid=validText(text.trim(),1000,true);
  const fail=(text:string)=>{
   destination.current='error';
   warn(text);
@@ -80,6 +88,12 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
    announce('已添加到清单末尾');
   }
  });
+ const close=()=>{stepDirty(false);restore.current=editing??null;edit(undefined)};
+ const saved=async()=>{
+  close();
+  await read(anchors,true);
+  if(destination.current!=='error')announce('已更新检查项');
+ };
  const toggle=(row:ChecklistRow)=>write({
   type:'checklist.edit',id:row.id,baseRevision:row.revision,text:row.text,sortKey:row.sortKey,done:!row.done
  });
@@ -89,7 +103,7 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
  };
  const next=page.nextChecklist;
  return <section className="phone-checklist" aria-label="检查清单" aria-busy={pending}>
-  <button type="button" ref={top} className="phone-section-title" aria-expanded={expanded} onClick={()=>expand(!expanded)} disabled={pending}>
+  <button type="button" ref={top} className="phone-section-title" aria-expanded={expanded} onClick={()=>expand(!expanded)} disabled={pending||!!editing}>
    <strong>检查清单</strong>
    <span>{summary?summary.done+' / '+summary.total:'第 '+anchors.length+' 页'}</span>
    {!expanded&&text&&<span>尚未添加</span>}
@@ -99,17 +113,26 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
    {problem&&<div role="alert">{problem}<button type="button" disabled={pending}
     onClick={()=>void reread()}>重新读取</button></div>}
    <ul>
-    {page.checklist.map(row=><li key={row.id}><button type="button" role="checkbox" aria-checked={row.done}
+    {page.checklist.map(row=><li key={row.id}>
+     {editing===row.id?<PhoneChecklistEdit row={row} app={app} anchor={anchors.at(-1)} version={page.viewVersion}
+      updated={setPage} dirty={stepDirty} busy={pending} lock={onPending} done={saved} close={close}/>:<>
+     <button type="button" role="checkbox" aria-checked={row.done}
      disabled={disabled} onClick={()=>void toggle(row)}>
      <span>{row.done&&<Check size={15} strokeWidth={3}/>}</span><span>{row.text}</span>
-    </button></li>)}
+     </button>
+     <button type="button" className="phone-step-open" aria-label={'编辑检查项 '+row.text}
+      ref={restore.current===row.id?editorButton:undefined} disabled={disabled} onClick={()=>{announce('');edit(row.id)}}>
+      <Pencil size={16}/>
+     </button>
+     </>}
+    </li>)}
    </ul>
    {(next||anchors.length>1)&&<div className="phone-pages">
     {anchors.length>1&&<button type="button" disabled={disabled} onClick={()=>void run(()=>read(anchors.slice(0,-1)))}>上一页检查项</button>}
     {next&&<button type="button" disabled={disabled} onClick={()=>void run(()=>read([...anchors,next]))}>下一页检查项</button>}
    </div>}
    <form onSubmit={event=>{event.preventDefault();add()}}>
-    <input ref={focus} aria-label="新检查项" placeholder="添加检查项" value={text} maxLength={2000} readOnly={pending}
+    <input ref={focus} aria-label="新检查项" placeholder="添加检查项" value={text} maxLength={2000} readOnly={pending||!!editing}
      enterKeyHint="done" autoComplete="off" onChange={e=>{onText(e.target.value);announce('')}}
      onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}
      onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||composing.current||e.keyCode===229))e.preventDefault()}}/>
