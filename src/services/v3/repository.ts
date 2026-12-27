@@ -24,7 +24,7 @@ import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
-import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
+import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionPhasePrefix,sessionReady,sessionProgress,sessionPhaseIndex,sessionKeys,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
 import {applyConfirmedCommit} from './confirmed-commit.ts';
 import {clearBootstrapRows,prepareBootstrap,requireEmpty,writeBootstrapRows} from './bootstrap-image.ts';
 import {compareBootstrap} from './image-continuity.ts';
@@ -34,7 +34,7 @@ import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseS
 import {createWorkspaceSearch} from './workspace-search.ts';
 import {searchReady,searchProgress,searchKey,searchDocument} from './search-prefilter.ts';
 import {inspectStaging} from './staging-diagnostics.ts';
-import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
+import {createFocusSessionReader} from './focus-session-reader.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
 import {habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
 import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
@@ -658,90 +658,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
  }
  const {focusQueueModel,taskFocusModel,recoveryBudget}=createFocusQueueReader(space,device,read,meta,reportRows);
- async function focusSessionHistory(expectedVersion:Cursor,after?:EntityId,signal?:AbortSignal){
-  counter(expectedVersion,'cursor');if(after)uuid(after,'entity');
-  const anchor=after?await read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   const r=await get<EntityRow>(t,key('view:',after));validateRow(r,space);
-   if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid session history anchor');return focusTimeIndex(r)!;
-  }):null;
-  // A ready directory supplies exact total and ordered page keys without
-  // decoding unrelated timer bodies. Validate selected roots against rows.
-  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(sessionReady)==='1'});
-  const roots:FocusRow[]=[];let scanned=0,total=0;
-  if(indexed){
-   const rootAnchor=anchor?sessionRootPrefix+anchor.slice('view-focus:'.length):null;
-   let cursor:string|undefined;
-   for(;;){
-    signal?.throwIfAborted();
-    const batch=await read(async t=>{
-     if((await meta(t)).viewVersion!==expectedVersion||await t.get(sessionReady)!=='1')throw Error('view-changed');
-     const keys=await t.scan(sessionRootPrefix,201,cursor);
-     for(const [k,raw] of keys.slice(0,200)){
-      signal?.throwIfAborted();if(++total>100000)throw Error('连续会话历史超过100000条根节点读取预算');
-      const id=uuid(JSON.parse(raw),'entity'),suffix=k.slice(sessionRootPrefix.length);
-      if(!/^\d{16}:/.test(suffix)||suffix.slice(17)!==id)throw Error('invalid session root index');
-      if(roots.length>=21||rootAnchor&&k<=rootAnchor)continue;
-      const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-      if(row.kind!=='focus'||sessionRootIndex(row)!==k)throw Error('invalid session root index');
-      roots.push(row);
-     }
-     return keys.length>200?keys[199][0]:undefined;
-    });
-    if(!batch)break;cursor=batch;
-   }
-  }else for await(const r of reportRows('view-kind:focus:',expectedVersion)){
-   signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
-   if(r.kind!=='focus')throw Error('invalid focus history index');
-   if(r.queuePlan?.sessionId!==r.id)continue;
-   total++;if(anchor&&focusTimeIndex(r)!<=anchor)continue;
-   roots.push(r);roots.sort((a,b)=>focusTimeIndex(a)!.localeCompare(focusTimeIndex(b)!));if(roots.length>21)roots.pop();
-  }
-  const page=roots.slice(0,20),selected=new Map(page.map(r=>[r.id,[] as FocusRow[]]));
-  if(page.length){
-   scanned=0;
-   const prefixes=indexed?page.map(r=>sessionPhasePrefix+r.id+':'):['view-kind:focus:'];
-   for(const prefix of prefixes)for await(const r of reportRows(prefix,expectedVersion)){
-    signal?.throwIfAborted();if(++scanned>100000)throw Error('连续会话历史超过100000条计时读取预算');
-    if(r.kind!=='focus')throw Error('invalid focus history index');
-    const bucket=r.queuePlan&&selected.get(r.queuePlan.sessionId);
-    if(bucket){if(bucket.length>=39)throw Error('invalid focus session phase count');bucket.push(r)}
-   }
-  }
-  const summaries=page.map(root=>focusSessionSummary(root,selected.get(root.id)!)),titles=new Map<EntityId,string>();
-  for(const id of new Set(summaries.flatMap(r=>r.tasks.map(t=>t.id)))){
-   signal?.throwIfAborted();
-   titles.set(id,await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',id));return r?.kind==='task'?r.title:'任务已不可读取'}));
-  }
-  await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,total,next:roots.length>20?page.at(-1)!.id:null,rows:summaries.map(r=>({...r,tasks:r.tasks.map(t=>({...t,title:titles.get(t.id)!}))}))};
- }
- async function focusRecoveryModel(sessionId:EntityId,today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
-  uuid(sessionId,'entity');counter(expectedVersion,'cursor');
-  const root=await read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   if(await get<EntityId>(t,'view-business:focus:running'))throw Error('请先结束当前计时');
-   const r=await get<EntityRow>(t,key('view:',sessionId));validateRow(r,space);
-   if(r.kind!=='focus'||r.queuePlan?.sessionId!==r.id)throw Error('invalid recovery session');return r;
-  });
-  const indexed=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(sessionReady)==='1'});
-  const records:FocusRow[]=[];let scanned=0;
-  for await(const r of reportRows(indexed?sessionPhasePrefix+sessionId+':':'view-kind:focus:',expectedVersion)){
-   signal?.throwIfAborted();if(++scanned>100000)throw Error('会话恢复超过计时读取预算');
-   if(r.kind!=='focus')throw Error('invalid focus index');if(r.queuePlan?.sessionId!==sessionId)continue;
-   if(records.length>=39)throw Error('invalid recovery phase count');
-   await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-    if(canonical(await get<EntityRow>(t,key('confirmed:',r.id))??null)!==canonical(r)||await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined)throw Error('原会话尚未同步确认');
-   });
-   records.push(r);
-  }
-  const summary=focusSessionSummary(root,records);
-  if(summary.status==='running'||summary.status==='goal-reached')throw Error('会话仍在运行或已达计划目标');
-  if(!summary.endedAt)throw Error('invalid recovery end');
-  const model=await recoveryBudget(summary.tasks.map(t=>t.id),today,timeZone,expectedVersion,summary.endedAt,signal);
-  await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
- }
+ const {focusSessionHistory,focusRecoveryModel}=createFocusSessionReader(space,read,meta,reportRows,recoveryBudget);
  // Rules and journals are device/workspace/generation-scoped local
  // metadata; the resulting task operations use the existing sync protocol.
  const workflowState=async(t:RecordTransaction):Promise<RuleState>=>{

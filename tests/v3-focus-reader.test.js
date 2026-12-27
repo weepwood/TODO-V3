@@ -341,3 +341,130 @@ test('队列和任务专注查询在前置读取或历史扫描中取消，停�
   assert.equal(late,0,mode);
  }
 });
+
+function sessionHistoryRows(n){
+ const tasks=Array.from({length:20*n},(_,i)=>task(100+i));
+ const sessions=Array.from({length:n},(_,i)=>{
+  const sessionId=id(3000+i);
+  const members=tasks.slice(i*20,i*20+20).map(t=>({taskId:t.id,revision:t.revision}));
+  return {...focus,id:sessionId,status:'finished',revision:'2',startedAt:stamp(i*600000),endedAt:stamp(i*600000+60000),
+   taskId:members[0].taskId,cycle:{...cycle,rounds:20},queuePlan:{sessionId,members}};
+ });
+ return [list,...tasks,...sessions];
+}
+
+test('连续专注历史分页批量读取标题，完整核对两页与无索引结果',async t=>{
+ const {repo,via}=await setup(t,sessionHistoryRows(27)),v=await repo.catalogVersion();
+ let transactions=0,reads=0,peak=0;
+ const reader=via(tx=>{
+  transactions++;
+  let count=0;
+  return {...tx,get(k){
+   if(k.startsWith('view:')&&Number(k.slice(-12))<3000){
+    reads++;peak=Math.max(peak,++count);
+   }
+   return tx.get(k);
+  }};
+ });
+ const first=await reader.focusSessionHistory(v);
+ assert.equal(first.total,27);
+ assert.equal(first.rows.length,20);
+ assert.equal(first.rows[0].id,id(3026));
+ assert.equal(first.rows[0].tasks[19].title,task(639).title);
+ assert.equal(reads,400);
+ assert.ok(transactions<=42,transactions+' transactions');
+ assert.ok(peak<=25,peak+' title reads per transaction');
+ const second=await reader.focusSessionHistory(v,first.next);
+ assert.equal(second.rows.length,7);
+ assert.equal(second.next,null);
+ assert.equal(second.rows.at(-1).id,id(3000));
+ assert.equal(second.rows.at(-1).tasks[0].title,task(100).title);
+ const fallback=via(tx=>({...tx,get:k=>k==='view-session-ready'?undefined:tx.get(k)}));
+ assert.deepEqual(await fallback.focusSessionHistory(v),first);
+ assert.deepEqual(await fallback.focusSessionHistory(v,first.next),second);
+});
+
+test('连续专注历史拒绝错位的标题和锚点，恢复拒绝错位的场次和确认正文',async t=>{
+ const {repo,via}=await setup(t,sessionHistoryRows(2)),v=await repo.catalogVersion();
+ const first=await repo.find(id(3000)),second=await repo.find(id(3001));
+ const wrong=(key,value)=>via(tx=>({...tx,get:k=>k===key?canonical(value):tx.get(k)}));
+ const broken=wrong('view:'+id(100),task(101));
+ await assert.rejects(broken.focusSessionHistory(v),/identity/);
+ await assert.rejects(wrong('view:'+first.id,second).focusSessionHistory(v,first.id),/identity/);
+ await assert.rejects(wrong('view:'+first.id,second).focusRecoveryModel(first.id,day,'UTC',v),/identity/);
+ await assert.rejects(wrong('confirmed:'+first.id,second).focusRecoveryModel(first.id,day,'UTC',v),/identity/);
+});
+
+test('历史和恢复在存储读取时中止，不再访问下一条记录或返回部分结果',async t=>{
+ const {repo,via}=await setup(t,sessionHistoryRows(3)),v=await repo.catalogVersion();
+ for(const mode of ['history','recovery']){
+  const controller=new AbortController(),reason=Error(mode);
+  let late=0;
+  const reader=via(tx=>({...tx,async get(k){
+   if(controller.signal.aborted)late++;
+   const result=await tx.get(k);
+   if(k===(mode==='history'?'view:'+id(140):'confirmed:'+id(3000)))controller.abort(reason);
+   return result;
+  }}));
+  const result=mode==='history'?reader.focusSessionHistory(v,undefined,controller.signal):
+   reader.focusRecoveryModel(id(3000),day,'UTC',v,controller.signal);
+  await assert.rejects(result,e=>e===reason);
+  assert.equal(late,0);
+ }
+});
+
+test('分页锚点必须仍在当前会话目录中，缺少索引项时拒绝不完整页面',async t=>{
+ const {repo,via}=await setup(t,sessionHistoryRows(3)),v=await repo.catalogVersion();
+ const anchor=id(3001);
+ for(const indexed of [true,false]){
+  const prefix=indexed?'view-session-root:':'view-kind:focus:';
+  const reader=via(tx=>({...tx,
+   get:k=>k==='view-session-ready'&&!indexed?undefined:tx.get(k),
+   async scan(k,...rest){
+    const rows=await tx.scan(k,...rest);
+    return k===prefix?rows.filter(([,value])=>value!==canonical(anchor)):rows;
+   }
+  }));
+  await assert.rejects(reader.focusSessionHistory(v,anchor),/invalid session history anchor/);
+ }
+});
+
+test('跨越 200 条边界时按时间和标识继续，拒绝重复、倒序或多出的会话目录项',async t=>{
+ const records=sessionHistoryRows(1),root=records.pop();
+ for(let i=0;i<204;i++){
+  const sessionId=id(3000+i);
+  records.push({...root,id:sessionId,queuePlan:{...root.queuePlan,sessionId},
+    startedAt:stamp(i*600000),endedAt:stamp(i*600000+60000)});
+ }
+ const {repo,via}=await setup(t,records);
+ const v=await repo.catalogVersion(),first=await repo.focusSessionHistory(v);
+ assert.equal(first.total,204);
+ assert.equal(first.next,id(3184));
+ const last=await repo.focusSessionHistory(v,id(3004));
+ assert.deepEqual(last.rows.map(r=>r.id),[3003,3002,3001,3000].map(id));
+ assert.equal(last.next,null);
+ for(const mode of ['duplicate','order','lookahead','oversized']){
+  const reader=via(tx=>({...tx,async scan(prefix,...args){
+   const rows=await tx.scan(prefix,...args);
+   if(prefix!=='view-session-root:'||rows.length!==201)return rows;
+   if(mode==='duplicate')rows[120]=rows[119];
+   if(mode==='order')[rows[119],rows[120]]=[rows[120],rows[119]];
+   if(mode==='lookahead')rows[200]=rows[199];
+   if(mode==='oversized')rows.push(rows[200]);
+   return rows;
+  }}));
+  await assert.rejects(reader.focusSessionHistory(v),/invalid session root index/,mode);
+ }
+});
+
+test('恢复连续专注时核对索引中的场次归属，索引未就绪时仍可完整回退',async t=>{
+ const {repo,via}=await setup(t,sessionHistoryRows(2)),v=await repo.catalogVersion();
+ const query=r=>r.focusRecoveryModel(id(3000),day,'UTC',v);
+ const expected=await query(repo);
+ for(const indexed of [true,false]){
+  const reader=via(tx=>({...tx,get:k=>!indexed&&k==='view-session-ready'?Promise.resolve(undefined):
+    k.startsWith('view-session-root:')?Promise.resolve(canonical(id(3001))):tx.get(k)}));
+  if(indexed)await assert.rejects(query(reader),/invalid session root index/);
+  else assert.deepEqual(await query(reader),expected);
+ }
+});
