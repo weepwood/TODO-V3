@@ -7,6 +7,30 @@ import {resolve,sep,extname} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {chromium,webkit} from 'playwright';
 
+// The popup follows the trigger's measured box, including CSS transforms.
+async function openStableSelect(page,trigger){
+ await trigger.scrollIntoViewIfNeeded();
+ const box=await trigger.boundingBox();
+ assert.ok(box?.width>0);
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ // Radix hides the trigger from the accessibility tree while open.
+ const anchor=await trigger.elementHandle();
+ const sample=()=>anchor.evaluate(async el=>{
+  const widths=[];
+  for(let i=0;i<6;i++){
+   await new Promise(requestAnimationFrame);
+   widths.push(el.getBoundingClientRect().width);
+  }
+  return widths;
+ });
+ let pressed;
+ await page.mouse.down();
+ try{pressed=await sample()}finally{await page.mouse.up()}
+ await page.locator('.smart-select-content[data-state=open]').waitFor();
+ const widths=[...pressed,...await sample()];
+ assert.ok(widths.every(w=>Math.abs(w-box.width)<=1),JSON.stringify({initial:box.width,widths}));
+}
+
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 function response(dir,path){
  const file=resolve(dir,path||'index.html');
@@ -315,8 +339,11 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       const s=getComputedStyle(document.documentElement),lum=c=>{const h=c.trim().slice(1),rgb=(h.length===3?[...h].map(v=>v+v).join(''):h).match(/../g).slice(0,3).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return rgb.reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)};
       return [['--text','--bg',4.5],['--muted','--detail',4.5],['--accent-text','--active',4.5],['--accent-contrast','--accent',4.5],['--input-border','--bg',3],['--priority-low','--bg',3],['--priority-medium','--bg',3],['--priority-high','--bg',3]].map(([fg,bg,min])=>{const a=lum(s.getPropertyValue(fg)),b=lum(s.getPropertyValue(bg));return {fg,bg,min,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)}});
      });
+     const accentSelect=gallery.getByRole('combobox',{name:'展厅强调色',exact:true});
      for(const accent of ['晴空','松石','鸢尾','蔷薇','石墨']){
-      await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:accent,exact:true}).click();
+      if(accent==='晴空')await openStableSelect(gallery,accentSelect);
+      else await accentSelect.click();
+      await gallery.getByRole('option',{name:accent,exact:true}).click();
       const contrast=await themeContrast();assert.ok(contrast.every(c=>c.ratio>=c.min),JSON.stringify({accent,contrast}));
      }
      await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:'晴空',exact:true}).click();
