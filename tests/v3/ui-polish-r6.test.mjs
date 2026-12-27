@@ -38,7 +38,15 @@ test('R6 disclosure targets, compact dates and board status actions',async()=>{
  const dates=await p.locator('.task-row[data-row-id]').evaluateAll(els=>Object.fromEntries(els.map(e=>[e.querySelector('.task-title-text')?.textContent,e.querySelector('.task-date')?.textContent]).filter(([k,v])=>k&&v)));
  await nav('工作项目');await shot('list');
  await nav('统计','业务模块');await p.locator('.stats').waitFor();await probe('统计口径');await probe('时长预测与回测');await shot('stats');
- await nav('任务回顾','工作台工具');await p.locator('.task-review-dialog').waitFor();await probe('当前计划及专注明细');await shot('review');
+ await nav('任务回顾','工作台工具');await p.locator('.task-review-dialog').waitFor();
+ // These independent sections change the disclosure's vertical position.
+ // Take the edge-hit measurement after their initial results have rendered.
+ const review=p.locator('[data-p4-review=true]');
+ await review.locator('.review-metrics .metric-value').first().waitFor();
+ for(const kind of ['action','completed','outstanding','overdue']){
+  await review.locator('[data-p4-page="'+kind+'"]').getByText('第 1 页',{exact:true}).waitFor();
+ }
+ await probe('当前计划及专注明细');await shot('review');
  await nav('目标管理','工作台工具');await probe('项目关联目标');await shot('goals');
  await nav('看板','规划视图');const board=p.getByRole('region',{name:'看板',exact:true});await board.locator('.board-grid').waitFor();
  const card=board.locator('[data-lane-key=todo] [data-board-task]').filter({hasText:'整理今天的任务'}).first();await card.waitFor();

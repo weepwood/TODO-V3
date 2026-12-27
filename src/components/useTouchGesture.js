@@ -1,6 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
-import {gestureAxis,gestureAction,resumeGestureOffset} from '../core/touch-gesture.js';
+import {useLayoutEffect,useRef,useState} from 'react';
+import {gestureAxis,gestureAction,resumeGestureOffset,isLongPress,longPressMs,longPressDistance} from '../core/touch-gesture.js';
 const idle={offset:0,phase:'idle',release:0};
+const holdReached=(a,e)=>a.canHold&&!a.moved&&isLongPress(a.startedAt,e.nativeEvent.timeStamp,performance.now()-a.started);
 export function useTouchGesture({enabled=true,kind='row',onAction,onHold,onTap,onStart}){
  const active=useRef(null),timer=useRef(null),frame=useRef(null),pending=useRef(idle),quarantine=useRef(false),suppressUntil=useRef(0),[visual,setVisual]=useState(idle);
  const cancelTimer=()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}};
@@ -9,9 +10,9 @@ export function useTouchGesture({enabled=true,kind='row',onAction,onHold,onTap,o
  const reset=()=>{cancelTimer();active.current=null;paint(idle,true)};
  const suppress=()=>{suppressUntil.current=Date.now()+700};
  const abort=()=>{suppress();reset()};
- useEffect(()=>()=>{clearTimeout(timer.current);if(frame.current!==null)cancelAnimationFrame(frame.current)},[]);
+ useLayoutEffect(()=>()=>{clearTimeout(timer.current);if(frame.current!==null)cancelAnimationFrame(frame.current)},[]);
  // Keep the release position while Radix plays its closed-state animation.
- useEffect(()=>{if(active.current){suppress();quarantine.current=true}cancelTimer();active.current=null;cancelFrame();if(enabled)paint(idle,true)},[enabled]);
+ useLayoutEffect(()=>{if(active.current){suppress();quarantine.current=true}cancelTimer();active.current=null;cancelFrame();if(enabled)paint(idle,true)},[enabled]);
  const start=e=>{
   if(e.touches.length!==1||active.current){quarantine.current=true;abort();return}
   // A new touchstart after all previous fingers are lifted is a new gesture.
@@ -28,18 +29,28 @@ export function useTouchGesture({enabled=true,kind='row',onAction,onHold,onTap,o
   if(Math.abs(base)>.5)paint({offset:base,phase:'dragging',release:0},true);
   // A new valid touch owns its own click; only the preceding gesture's synthetic click is suppressed.
   suppressUntil.current=0;
-  const t=e.touches[0],a={id:t.identifier,x:t.clientX,y:t.clientY,axis:null,held:false,moved:false,cancelled:false,base};active.current=a;
-  if(onHold&&Math.abs(base)<=.5)timer.current=setTimeout(()=>{if(active.current===a&&!a.axis&&!a.moved){a.held=true;paint({offset:0,phase:'held',release:0},true)}},500);
+  const t=e.touches[0],a={
+   id:t.identifier,x:t.clientX,y:t.clientY,axis:null,moved:false,cancelled:false,base,
+   canHold:!!onHold&&Math.abs(base)<=.5,startedAt:e.nativeEvent.timeStamp,started:performance.now(),showingHold:false
+  };
+  active.current=a;
+  if(a.canHold)timer.current=setTimeout(()=>{
+   if(active.current===a&&!a.moved){a.showingHold=true;paint({offset:0,phase:'held',release:0},true)}
+  },longPressMs);
  };
  const move=e=>{
   const a=active.current;if(quarantine.current)return;
   if(!a)return;
   if(e.touches.length!==1||e.touches[0].identifier!==a.id){quarantine.current=true;abort();return}
   const t=e.touches[0],dx=t.clientX-a.x,dy=t.clientY-a.y;
-  if(Math.max(Math.abs(dx),Math.abs(dy))>=8){cancelTimer();if(a.held)a.cancelled=true;a.held=false;a.moved=true}
+  if(!a.moved&&Math.max(Math.abs(dx),Math.abs(dy))>=longPressDistance){
+   cancelTimer();
+   a.cancelled=holdReached(a,e);
+   a.moved=true;
+  }
   if(a.cancelled){paint(idle,true);return}
   a.axis=a.axis||gestureAxis(dx,dy);
-  if(a.held)return;
+  if(a.showingHold&&!a.moved)return;
   const offset=a.axis?resumeGestureOffset(a.base,dx,dy,a.axis,kind):a.base;
   paint({offset,phase:offset?'dragging':'idle',release:0});
  };
@@ -50,12 +61,13 @@ export function useTouchGesture({enabled=true,kind='row',onAction,onHold,onTap,o
   if(e.touches.length||e.changedTouches.length!==1||e.changedTouches[0].identifier!==a.id||a.cancelled){if(e.cancelable)e.preventDefault();if(e.touches.length)quarantine.current=true;abort();return}
   const t=e.changedTouches[0],dx=t.clientX-a.x,dy=t.clientY-a.y,axis=a.axis||gestureAxis(dx,dy);
   const distance=Math.max(Math.abs(dx),Math.abs(dy));
-  const action=a.held?null:gestureAction(dx,dy,axis,kind),hold=a.held&&!a.moved&&distance<8;
-  if(hold||action||a.moved||distance>=8){
-   if(e.cancelable)e.preventDefault();suppressUntil.current=Date.now()+700;
+  const reached=holdReached(a,e),still=!a.moved&&distance<longPressDistance;
+  const action=reached?null:gestureAction(dx,dy,axis,kind);
+  const hold=reached&&still,tap=kind==='row'&&onTap&&still&&!hold&&!action;
+  if(hold||tap||action||!still){
+   if(e.cancelable)e.preventDefault();
+   suppress();
   }
-  const tap=kind==='row'&&onTap&&!hold&&!action&&!a.moved&&distance<8;
-  if(tap){if(e.cancelable)e.preventDefault();suppressUntil.current=Date.now()+700}
   const release=action==='dismiss'?resumeGestureOffset(a.base,dx,dy,axis,kind):0;
   paint({offset:0,phase:release?'dismiss':'idle',release},true);
   if(hold)onHold?.();else if(action)onAction?.(action);else if(tap)onTap(e);

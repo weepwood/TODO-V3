@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 touch ownership, scroll cancellation and stable hover targets',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'navigation-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
@@ -110,3 +111,47 @@ await click();assert.equal(await row.evaluate(e=>e.classList.contains('checked')
  }finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('touch release and movement use input timestamps even when delivery order differs from the hold timer',()=>localWorkspace(async(page,engine)=>{
+ const row=page.locator('.task-row').filter({hasText:'整理今天的任务'});
+ const body=row.locator('.task-body'),detail=page.locator('.details');
+ const menu=page.locator('.task-action-menu[data-state=open]');
+ const send=events=>body.evaluate((el,events)=>{
+  for(const [type,at,dx=0] of events){
+   const point={target:el,identifier:8,clientX:120+dx,clientY:240};
+   const event=new Event(type,{bubbles:true,cancelable:true});
+   Object.defineProperties(event,{
+    timeStamp:{value:at},touches:{value:type==='touchend'?[]:[point]},changedTouches:{value:[point]}
+   });
+   el.dispatchEvent(event);
+  }
+ },events);
+ const start=['touchstart',1000];
+ // A blocked renderer can deliver both ends of a long press in one turn.
+ await send([start,['touchend',1600]]);
+ await page.waitForFunction(()=>document.querySelector('.details,.task-row.checked'));
+ assert.equal(await detail.count(),0,engine);
+ assert.equal(await row.locator('.multi-toggle').getAttribute('aria-pressed'),'true');
+ await page.getByRole('button',{name:'退出选择',exact:true}).click();
+ await row.locator('.task-check').waitFor();
+ // A movement after the threshold cancels the hold without opening a menu.
+ await send([start,['touchmove',1550,-95],['touchend',1600,-95]]);
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await menu.count(),0);
+ assert.equal(await detail.count(),0);
+ assert.equal(await row.locator('.multi-toggle').count(),0);
+ // A short drag or tap queued before the threshold can arrive after its hint.
+ const waitForHint=async()=>{
+  await send([start]);
+  await row.and(page.locator('[data-gesture=held]')).waitFor();
+ };
+ await waitForHint();
+ await send([['touchmove',1032,-95],['touchend',1600,-95]]);
+ await menu.waitFor();
+ await page.keyboard.press('Escape');
+ await menu.waitFor({state:'hidden'});
+ await waitForHint();
+ await send([['touchend',1032]]);
+ await detail.waitFor();
+ assert.equal(await page.locator('.task-row.checked').count(),0);
+},{viewport:{width:390,height:844}}));

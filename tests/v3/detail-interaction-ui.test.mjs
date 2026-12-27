@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 default automatic detail save and continuous capture in real IndexedDB',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'detail-ui-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
@@ -50,6 +51,10 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.waitForFunction(()=>window.fixture.navigationProbe.holds.length===1);
    assert.equal(await heading.textContent(),'收集箱');
    assert.equal(await page.locator('.task-content').getAttribute('data-view-changing'),'true');
+   const visibleBody=page.locator('.task-body').first();
+   assert.equal(await visibleBody.isDisabled(),true);
+   await visibleBody.evaluate(el=>el.click());
+   assert.equal(await page.locator('.details').count(),0);
    assert.equal(await page.getByRole('textbox',{name:'新任务名称',exact:true}).isDisabled(),true);
    assert.equal(await page.evaluate(()=>{const p=window.fixture.navigationProbe;return p.sidebar===document.querySelector('.sidebar')&&p.inbox.isConnected&&p.row.isConnected}),true);
    await nav('最近七天').click();
@@ -65,10 +70,12 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.getByRole('alert').filter({hasText:'injected view read failure'}).waitFor();
    assert.equal(await heading.textContent(),'最近七天');
    assert.equal(await page.getByRole('textbox',{name:'新任务名称',exact:true}).isDisabled(),true);
+   assert.equal(await visibleBody.isDisabled(),true);
    await page.evaluate(()=>{window.fixture.app.taskWorkspace=window.fixture.navigationProbe.original});
    await page.getByRole('button',{name:'重新读取',exact:true}).click();
    await page.locator('.task-content > .heading h1').filter({hasText:'收集箱'}).waitFor();
    await page.waitForFunction(()=>!document.querySelector('.task-content')?.dataset.viewChanging);
+   assert.equal(await visibleBody.isEnabled(),true);
    assert.equal(await page.evaluate(()=>{const p=window.fixture.navigationProbe;return p.sidebar===document.querySelector('.sidebar')&&p.inbox.isConnected}),true);
    // Re-selecting the current first page must not start another read.
    await page.evaluate(()=>{const p=window.fixture.navigationProbe;p.count=0;window.fixture.app.taskWorkspace=(...args)=>{p.count++;return p.original(...args)}});
@@ -477,3 +484,42 @@ async function checkInspector(detail){
  assert.ok(await header.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
  assert.equal(await detail.getByRole('button',{name:/自动保存：/}).count(),0);
 }
+
+test('tag choices keep their place during refresh and reject mismatched replies',()=>localWorkspace(async(page,engine)=>{
+ await page.locator('.task-body').filter({hasText:'整理今天的任务'}).click();
+ const notes=page.locator('.details [data-detail-section=notes]');
+ await notes.getByRole('button',{name:'编辑标签',exact:true}).click();
+ const popover=page.getByRole('dialog',{name:'编辑标签设置',exact:true});
+ const choice=popover.getByRole('button',{name:'#开发',exact:true});
+ await choice.waitFor();
+ const size=()=>popover.evaluate(el=>[el.offsetWidth,el.offsetHeight]);
+ const initial=await size();
+ await choice.evaluate(node=>{
+  const app=window.fixture.app,read=app.taskOrganization,write=app.executeFromView;
+  const probe=window.fixture.tagsProbe={node,writes:0,held:[]};
+  app.executeFromView=(...args)=>{probe.writes++;return write(...args)};
+  app.taskOrganization=async(...args)=>{
+   const data=await read(...args);
+   return new Promise(resolve=>probe.held.push(stale=>resolve(stale?{...data,viewVersion:'0'}:data)));
+  };
+ });
+ await choice.click();
+ await page.waitForFunction(()=>window.fixture.tagsProbe.held.length===1);
+ await notes.getByText('#开发',{exact:true}).waitFor();
+ assert.deepEqual(await size(),initial,engine);
+ assert.equal(await choice.evaluate(node=>node===window.fixture.tagsProbe.node&&node.disabled),true);
+ await choice.evaluate(el=>el.click());
+ await page.evaluate(()=>window.fixture.tagsProbe.held[0](true));
+ await popover.getByRole('alert').filter({hasText:'标签版本已变化'}).waitFor();
+ assert.equal(await choice.isDisabled(),true);
+ assert.equal(await page.evaluate(()=>window.fixture.tagsProbe.writes),1);
+ await popover.getByRole('button',{name:'重新读取',exact:true}).click();
+ await page.waitForFunction(()=>window.fixture.tagsProbe.held.length===2);
+ await page.evaluate(()=>window.fixture.tagsProbe.held[1](false));
+ await popover.locator('.tag-chip:not(:disabled)').first().waitFor();
+ assert.equal(await choice.evaluate(node=>node===window.fixture.tagsProbe.node&&!node.disabled),true);
+ assert.equal(await choice.getAttribute('aria-pressed'),'true');
+ assert.deepEqual(await size(),initial);
+ await popover.getByRole('button',{name:'完成',exact:true}).click();
+ await popover.waitFor({state:'hidden'});
+},{reducedMotion:'no-preference'}));
