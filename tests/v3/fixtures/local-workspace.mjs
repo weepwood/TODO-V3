@@ -35,7 +35,7 @@ export async function localWorkspace(run,{engines=[chromium,webkit],viewport={wi
     if(init)throw Error(init);
     await page.locator('.task-body').first().waitFor();
     await run(page,engine.name());
-    if(errors.length)throw new AggregateError(errors,'Workspace page errors');
+    if(errors.length)throw new AggregateError(errors,'Workspace page errors · '+engine.name()+' '+viewport.width+'×'+viewport.height);
     await page.evaluate(()=>window.fixture.close());
    }finally{await browser.close()}
   }

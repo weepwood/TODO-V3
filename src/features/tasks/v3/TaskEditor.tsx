@@ -34,7 +34,7 @@ import {TaskOrganizationEditor,TaskGroupEditor} from './TaskOrganization.tsx';
 import {newEntityId,civilEditorValue,civilEditorChange,civilDeadlineChange,moveTask,temporalLabel,saveTaskTemplate} from './task-intents.ts';
 
 const OriginalDetail=TaskDetail as unknown as ComponentType<{source:Record<string,unknown>}>;
-const OriginalDateTime=TaskDateTimeProperties as unknown as ComponentType<{date:string;time:string;locked:boolean;planLocked:boolean;dateLocked:boolean;timeLocked:boolean;dateLabel:string|null;timeLabel:string|null;onDate:(v:string)=>void;onTime:(v:string)=>void;showDate?:boolean;showTime?:boolean}>;
+const OriginalDateTime=TaskDateTimeProperties as unknown as ComponentType<{date:string;time:string;locked:boolean;retainDate:boolean;planLocked:boolean;dateLocked:boolean;timeLocked:boolean;dateLabel:string|null;timeLabel:string|null;onDate:(v:string)=>void;onTime:(v:string)=>void;showDate?:boolean;showTime?:boolean}>;
 const OriginalDeadline=TaskDeadlineProperty as unknown as ComponentType<{task:{deadline:string;status:string;completedAt:string|null};locked:boolean;patch:(p:{deadline:string})=>void;label:string|null}>;
 const OriginalDuration=TaskDurationProperty as unknown as ComponentType<{duration:number;locked:boolean;max:number;onChange:(v:number)=>void}>;
 const OriginalPoints=TaskPointsProperty as unknown as ComponentType<{points:number;locked:boolean;onChange:(v:number)=>void}>;
@@ -79,7 +79,7 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
   });
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
  const civilStart=civilEditorValue(timing.start),civilDeadline=civilEditorValue(timing.deadline);
- const dateTimeProps={date:civilStart.date,time:civilStart.time,locked:blocked,planLocked:!!task.plan?.locked,dateLocked:civilStart.absolute,timeLocked:civilStart.absolute||!civilStart.date,dateLabel:civilStart.label,timeLabel:civilStart.absolute?'保留绝对时间':!civilStart.date?'请先设置日期':null,onDate:(date:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'date',date)})),onTime:(time:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'time',time)}))};
+ const dateTimeProps={date:civilStart.date,time:civilStart.time,locked:blocked,retainDate:task.status==='pending',planLocked:!!task.plan?.locked,dateLocked:civilStart.absolute,timeLocked:civilStart.absolute||!civilStart.date,dateLabel:civilStart.label,timeLabel:civilStart.absolute?'保留绝对时间':!civilStart.date?'请先设置日期':null,onDate:(date:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'date',date)})),onTime:(time:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'time',time)}))};
 
  const [advancedOpen,setAdvancedOpen]=useState(!!(task.taskPeriod||task.plan||task.points));
  const guardClose=()=>guardLeave(onClose);

@@ -38,8 +38,11 @@ export function useTaskDraft({app,task,version,preferences,run,busy,closing,note
  const failed=failedDraft!==null&&sameDraft(draft,failedDraft);
  const waiting=awaitView!==null&&BigInt(version)<=BigInt(awaitView);
  const changed=useMemo(()=>task!==base&&taskEditFingerprint(task)!==taskEditFingerprint(base),[task,base]);
- const stale=!waiting&&changed;
- const blocked=busy||waiting||stale||task.status!=='pending';
+ // Even a clean draft must stay locked until it adopts the new task.
+ // Only a local edit needs a conflict notice and an explicit decision.
+ const outdated=!waiting&&changed;
+ const stale=outdated&&dirty;
+ const blocked=busy||waiting||outdated||task.status!=='pending';
  const otherDraft=pendingEntry||extensionsDirty||notesExpanded||editingPlan;
  const unsaved=dirty||otherDraft;
  const flight=useRef<Flight|null>(null);
@@ -55,8 +58,8 @@ export function useTaskDraft({app,task,version,preferences,run,busy,closing,note
  useEffect(()=>{
   if(waiting)return;
   if(awaitView!==null)setAwaitView(null);
-  if(!dirty&&stale)reset(task);
- },[task,dirty,stale,waiting,awaitView]);
+  if(!dirty&&outdated)reset(task);
+ },[task,dirty,outdated,waiting,awaitView]);
 
  async function commit(afterSave?:()=>void){
   if(blocked||closing||composing||notesExpanded||!validDraft||!dirty||flight.current)return;

@@ -53,8 +53,10 @@ export function TaskPriorityProperty({priority,locked,onChange}){
  const value=i=><PriorityValue value={i}/>;
  return <EditableProperty label="优先级" value={value(priority)} readOnly={locked}><SmartSelect aria-label="优先级" value={priority} onValueChange={v=>onChange(+v)}>{priorityNames.map((n,i)=><SelectOption key={i} value={i}>{value(i)}</SelectOption>)}</SmartSelect></EditableProperty>;
 }
-export function TaskDateTimeProperties({date,time,locked,planLocked=false,dateLocked=false,timeLocked=false,dateLabel=null,timeLabel=null,required=false,onDate,onTime,showDate=true,showTime=true}){
- return <>{showDate&&<EditableProperty label="计划日期" value={dateLabel??(date||'未安排')} readOnly={locked||dateLocked}>{planLocked?<span>{date||'未安排'} · 已锁定</span>:<DatePicker confirm required={required} value={date} onChange={onDate}/>}</EditableProperty>}
+export function TaskDateTimeProperties({date,time,locked,retainDate=false,planLocked=false,dateLocked=false,timeLocked=false,dateLabel=null,timeLabel=null,required=false,onDate,onTime,showDate=true,showTime=true}){
+ // A pending workspace read must not unmount an open confirmation draft.
+ const datePending=retainDate&&locked&&!planLocked&&!dateLocked;
+ return <>{showDate&&<EditableProperty label="计划日期" value={dateLabel??(date||'未安排')} readOnly={dateLocked||locked&&!datePending}>{planLocked?<span>{date||'未安排'} · 已锁定</span>:<DatePicker confirm pending={datePending} required={required} value={date} onChange={onDate}/>}</EditableProperty>}
  {showTime&&<EditableProperty label="计划时间" value={timeLabel??(time||'未设置')} readOnly={locked||timeLocked}>{planLocked?<span>{time||'未设置'} · 已锁定</span>:<TimeControl commitOnBlur label="计划时间" value={time} onChange={onTime}/>}</EditableProperty>}</>
 }
 export function TaskDeadlineProperty({task,locked,patch,label=null}){

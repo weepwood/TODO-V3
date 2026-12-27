@@ -523,3 +523,147 @@ test('tag choices keep their place during refresh and reject mismatched replies'
  await popover.getByRole('button',{name:'完成',exact:true}).click();
  await popover.waitFor({state:'hidden'});
 },{reducedMotion:'no-preference'}));
+
+for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+test('任务日期草稿跨刷新保留，外部改期后拒绝旧选择 · '+viewport.width,async()=>{
+ await localWorkspace(async page=>{
+  await page.locator('.task-body').filter({hasText:'整理今天的任务'}).first().click();
+  const trigger=page.locator('.details').getByRole('button',{name:'计划日期',exact:true});
+  const dialog=page.getByRole('dialog',{name:'计划日期选择器',exact:true});
+  const button=name=>dialog.getByRole('button',{name,exact:true});
+  await trigger.click();
+  await button('明天').click();
+  assert.equal(await button('明天').getAttribute('aria-pressed'),'true');
+
+  // Hold the workspace read after committing an edit to an unrelated task.
+  const {id,today}=await page.evaluate(async()=>{
+   const app=window.fixture.app,id=document.querySelector('[data-detail-task-id]').dataset.detailTaskId;
+   const other=[...document.querySelectorAll('.task-body[data-task-id]')].map(el=>el.dataset.taskId).find(key=>key&&key!==id);
+   if(!other)throw Error('missing second fixture task');
+   const original=app.taskWorkspace,today=(await app.find(id)).start.date,task=await app.find(other);
+   let release;
+   const gate=new Promise(resolve=>release=resolve);
+   window.dateRefresh={ready:false,release:()=>{app.taskWorkspace=original;release()}};
+   app.taskWorkspace=async(...args)=>{
+    const value=await original(...args);window.dateRefresh.ready=true;await gate;return value;
+   };
+   await app.executeFromView({type:'task.edit',id:other,baseRevision:task.revision,patch:{title:'另一条任务'}},await app.catalogVersion());
+   return {id,today};
+  });
+  const readDate=()=>page.evaluate(async key=>(await window.fixture.app.find(key)).start.date,id);
+  try{
+   await page.waitForFunction(()=>window.dateRefresh.ready);
+   assert.equal(await dialog.isVisible(),true);
+   assert.equal(await trigger.isDisabled(),true);
+   assert.equal(await button('确定').isDisabled(),true);
+   assert.equal(await button('清除').isDisabled(),true);
+   assert.equal(await readDate(),today);
+  }finally{await page.evaluate(()=>window.dateRefresh.release())}
+  await page.locator('.task-body').filter({hasText:'另一条任务'}).first().waitFor();
+  assert.equal(await button('明天').getAttribute('aria-pressed'),'true');
+  await button('确定').click();
+  const next=new Date(today+'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate()+1);
+  const tomorrow=next.toISOString().slice(0,10);
+  await page.locator('.details').getByText('已保存到本机',{exact:true}).waitFor();
+  assert.equal(await readDate(),tomorrow);
+
+  // A concurrent change to this task must remain authoritative.
+  await trigger.filter({hasText:tomorrow}).click();
+  await button('下周').click();
+  await page.evaluate(async({id,today})=>{
+   const app=window.fixture.app,{revision,deadline,durationMinutes}=await app.find(id);
+   // Even a one-frame conflict notice moves the anchor beneath the open
+   // calendar. Observe added nodes, including those removed before polling.
+   const alerts=[];
+   const changes=new MutationObserver(records=>{
+    for(const r of records)for(const node of r.addedNodes){
+     if(node instanceof Element&&(node.matches('[role=alert]')||node.querySelector('[role=alert]')))alerts.push(node.textContent);
+    }
+   });
+   changes.observe(document.querySelector('.details'),{childList:true,subtree:true});
+   window.finishDateProbe=()=>{changes.disconnect();return alerts};
+   await app.executeFromView({type:'task.schedule',id,baseRevision:revision,start:{kind:'date',date:today},deadline,durationMinutes},await app.catalogVersion());
+  },{id,today});
+  await trigger.filter({hasText:today}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.finishDateProbe()),[]);
+  await button('确定').click();
+  await dialog.getByRole('alert').filter({hasText:'日期已变化，请重新打开选择器。'}).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await readDate(),today);
+  assert.equal(await trigger.isVisible(),true);
+ },{viewport});
+});
+}
+
+test('分类菜单随读取状态禁用，标签草稿可在读取失败后重试',async()=>{
+ await localWorkspace(async page=>{
+  const add=page.getByRole('button',{name:'新建分类',exact:true});
+  const newTag=page.getByRole('menuitem',{name:'新建标签',exact:true});
+  await add.click();
+  await newTag.waitFor();
+  await page.evaluate(async()=>{
+   const app=window.fixture.app,original=app.taskWorkspace;
+   let release;
+   const gate=new Promise(resolve=>release=resolve);
+   window.catalogRead={entered:false,release:()=>{app.taskWorkspace=original;release()}};
+   app.taskWorkspace=async(...args)=>{
+    const value=await original(...args);window.catalogRead.entered=true;await gate;return value;
+   };
+   await app.execute({type:'list.create',id:crypto.randomUUID(),name:'另一处创建的清单'});
+  });
+  try{
+   await page.waitForFunction(()=>window.catalogRead.entered);
+   assert.equal(await newTag.isDisabled(),true);
+   for(const label of ['新建文件夹','新建清单']){
+    assert.equal(await page.getByRole('menuitem',{name:label,exact:true}).isDisabled(),true);
+   }
+   assert.equal(await page.locator('.sidebar button[aria-label="新建分类"]').isDisabled(),true);
+   assert.equal(await page.locator('.sidebar button[aria-label="新建标签"]').isDisabled(),true);
+  }finally{await page.evaluate(()=>window.catalogRead.release())}
+
+  await newTag.click();
+  const dialog=page.getByRole('dialog',{name:'新建标签',exact:true});
+  const name=dialog.getByLabel('分类名称'),save=dialog.getByRole('button',{name:'保存分类'});
+  await name.fill('季度整理');
+  await page.evaluate(()=>{
+   const app=window.fixture.app,original=app.taskWorkspace;
+   app.taskWorkspace=async()=>{app.taskWorkspace=original;throw Error('fixture catalog read failed')};
+   app.refreshFromPeer();
+  });
+  const retry=dialog.getByRole('button',{name:'重新读取',exact:true});
+  await retry.waitFor();
+  assert.equal(await name.inputValue(),'季度整理');
+  assert.equal(await save.isDisabled(),true);
+  await retry.click();
+  await save.click();
+  await dialog.waitFor({state:'hidden'});
+  const names=await page.evaluate(async()=>(await window.fixture.app.listCatalog('tag')).map(t=>t.name));
+  assert.equal(names.filter(s=>s==='季度整理').length,1);
+ });
+});
+
+test('重试分类读取时遇到外部写入，保留输入并禁止旧版本保存',async()=>{
+ await localWorkspace(async page=>{
+  await page.getByRole('button',{name:'新建分类',exact:true}).click();
+  await page.getByRole('menuitem',{name:'新建文件夹',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'新建文件夹',exact:true});
+  const name=dialog.getByLabel('分类名称');
+  await name.fill('旧草稿');
+  await page.evaluate(async()=>{
+   const app=window.fixture.app,original=app.taskWorkspace;
+   app.taskWorkspace=async()=>{app.taskWorkspace=original;throw Error('fixture catalog read failed')};
+   await app.execute({type:'list.create',id:crypto.randomUUID(),name:'外部清单'});
+  });
+  await dialog.getByRole('button',{name:'重新读取',exact:true}).click();
+  await dialog.getByRole('alert').filter({hasText:'工作空间已变化'}).waitFor();
+  assert.equal(await name.inputValue(),'旧草稿');
+  assert.equal(await dialog.getByRole('button',{name:'保存分类'}).isDisabled(),true);
+  page.once('dialog',d=>d.accept());
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  const folders=await page.evaluate(()=>window.fixture.app.listCatalog('folder'));
+  assert.equal(folders.some(r=>r.name==='旧草稿'),false);
+ });
+});
