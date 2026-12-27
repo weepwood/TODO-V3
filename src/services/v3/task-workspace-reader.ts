@@ -45,7 +45,14 @@ export function createTaskWorkspaceReader(ports:Ports){
    const m=await meta(t),page=await readTaskPage(t,query,limit,token,m);
    const window=token?{lists:[] as ListRow[],nextList:null}:await listWindow(t,catalogAfter);
    const facts=await rowFacts(t,page.status==='ok'?page.rows:[],window.lists);
-   return {...await workspaceSummary(t,m),...window,...facts,query,page};
+   // A filter remains visible even on an empty result. Resolve just those
+   // names against this snapshot instead of opening the entire directory.
+   const filter=!token&&query.kind==='browse'?query:null;
+   const filterList=filter?.listId?facts.rowLists.find(r=>r.id===filter.listId)??await readView(t,filter.listId):null;
+   const filterTag=filter?.tagId?await readView(t,filter.tagId):null;
+   if(filterList&&filterList.kind!=='list')throw Error('invalid filter list');
+   if(filterTag&&filterTag.kind!=='tag')throw Error('invalid filter tag');
+   return {...await workspaceSummary(t,m),...window,...facts,query,page,filterList,filterTag};
   })
  );
 

@@ -254,3 +254,21 @@ test('轻量任务续页遇到写入返回重启标记，页外依赖和清单�
  assert.equal(next.viewVersion,next.page.viewVersion);
  assert.deepEqual(next.rowLists,[]);assert.deepEqual(next.rowChecklist,{});
 });
+
+test('手机空搜索只按标识读取选中的清单与标签，名称属于同一个版本',async t=>{
+ const {via}=await sidebar(t);
+ const scans=[],gets=[];
+ const reader=via(tx=>({...tx,
+  scan:(prefix,...args)=>{scans.push(prefix);return tx.scan(prefix,...args)},
+  get:k=>{gets.push(k);return tx.get(k)}
+ }));
+ const query={...browse(),listId:id(1),tagId:id(3),text:'无结果'};
+ const result=await reader.taskFeed(query);
+ assert.deepEqual(result.page.rows,[]);
+ assert.equal(result.filterList.id,id(1));assert.equal(result.filterTag.name,'优先');
+ assert.equal(gets.filter(k=>k==='view:'+id(1)).length,1);
+ assert.equal(gets.filter(k=>k==='view:'+id(3)).length,1);
+ assert.ok(!scans.includes('view-kind:tag:'));
+ await assert.rejects(reader.taskFeed({...query,tagId:id(2)}),/invalid filter tag/);
+ await assert.rejects(reader.taskFeed({...query,listId:id(2)}),/invalid filter list/);
+});

@@ -35,3 +35,30 @@
  padding:0 20px;min-width:0;max-width:100%;text-align:end;
 }
 .phone-search-panel+.phone-scroll .phone-group{margin-top:18px}
+.phone-filter-open{
+ display:flex;align-items:center;gap:5px;color:var(--accent-text);
+ padding-inline:8px;font-size:15px;border-radius:9px;
+}
+.phone-filter-chips{display:flex;align-items:center;gap:8px;padding-top:8px}
+.phone-filter-chips button{
+ min-width:44px;max-width:100%;display:flex;gap:6px;align-items:center;justify-content:space-between;
+ padding:6px 9px;background:var(--phone-soft);color:var(--accent-text);border-radius:10px;font-size:14px;
+}
+.phone-filter-chips span,.phone-filter-switch span{
+ min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.phone-filter-chips svg{flex:none}
+.phone-detail.phone-filters .phone-bar button:first-child{margin-left:0}
+.phone-filter-switch{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-inline:var(--phone-gutter);
+ border-bottom:1px solid var(--phone-rule);
+}
+.phone-filter-switch button{
+ padding-block:12px;min-width:0;text-align:start;
+ font-size:14px;color:var(--phone-sub);border-bottom:2px solid transparent;
+}
+.phone-filter-switch span{display:block;font-size:16px;color:var(--text);font-weight:550}
+.phone-filter-switch [aria-pressed=true]{color:var(--accent-text);border-color:currentColor}
+.phone-filter-switch [aria-pressed=true] span{color:inherit}
+.phone-filters .phone-editor{padding-top:10px}
+.phone-filter-chips button:not(:only-child){max-width:calc(50% - 4px)}

@@ -1,12 +1,13 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {ChevronDown,Flag,Search,X} from 'lucide-react';
+import type {Filters} from './PhoneSearchFilters.tsx';
+import {ChevronDown,Flag,List,Search,Tag,X} from 'lucide-react';
 import {validText,type Priority} from '../../../core/v3/contracts.ts';
 import {priorityFromInput} from '../../tasks/v3/task-intents.ts';
 import {priorityNames} from './PhoneRows.tsx';
 import type {Screen} from './usePhoneNavigation.ts';
 import './phone-search.css';
 
-type Values={text:string;term:string;priority:Priority|null;completed:boolean};
+type Values=Filters&{text:string;term:string;priority:Priority|null;completed:boolean};
 const blank:Values={text:'',term:'',priority:null,completed:false};
 
 // Keep the live editor separate from the query. The same navigation entry
@@ -30,10 +31,11 @@ export function usePhoneSearch(screen:Screen){
  return {values,waiting,typing,valid,edit,compose:(active:boolean)=>compose(active?screen:undefined)};
 }
 
-export function PhoneSearch({search}:{search:ReturnType<typeof usePhoneSearch>}){
+export function PhoneSearch({search,listName,tagName}:{search:ReturnType<typeof usePhoneSearch>;listName?:string;tagName?:string}){
  const {values,typing,valid,edit,compose}=search;
- const {text,completed,priority}=values;
+ const {text,completed,priority,list,tag}=values;
  const input=useRef<HTMLInputElement>(null);
+ const listLabel=listName??list?.name,tagLabel=tagName??tag?.name;
  return <div className="phone-search-panel">
   <form className="phone-search" role="search" onSubmit={e=>{
    e.preventDefault();
@@ -69,6 +71,14 @@ export function PhoneSearch({search}:{search:ReturnType<typeof usePhoneSearch>})
     <ChevronDown size={16}/>
    </label>
   </div>
+  {(list||tag)&&<div className="phone-filter-chips" role="group" aria-label="已选条件">
+   {list&&<button type="button" aria-label={'清除清单筛选 '+listLabel} onClick={()=>edit({list:undefined})}>
+    <List size={16}/><span>{listLabel}</span><X size={15}/>
+   </button>}
+   {tag&&<button type="button" aria-label={'清除标签筛选 '+tagLabel} onClick={()=>edit({tag:undefined})}>
+    <Tag size={16}/><span>{tagLabel}</span><X size={15}/>
+   </button>}
+  </div>}
   {!valid&&!typing&&<p role="alert">搜索内容最多 200 个字符。</p>}
  </div>;
 }

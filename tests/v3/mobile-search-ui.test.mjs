@@ -81,3 +81,110 @@ test('手机搜索长列表条件在顶端可用，筛选后不复用前一次�
  assert.equal(await p.locator('.phone-task').count(),50);
  assert.equal(await p.locator('.phone-scroll').evaluate(el=>el.scrollTop),0);
 },{...phone,search:'?ui=mobile&multipage'}));
+
+async function filters(p){
+ await button(p,'筛选清单和标签').tap();
+ const panel=p.getByRole('dialog',{name:'筛选任务'});
+ await panel.waitFor();
+ return panel;
+}
+
+test('手机搜索按清单和标签取交集，允许撤销单一条件和取消改动',()=>localWorkspace(async p=>{
+ await enter(p);
+ const title='整理统计模块测试结果';
+ const d=await filters(p);
+ await button(d,'工作项目').tap();await button(d,'标签').tap();await button(d,'重要').tap();
+ await button(d,'应用').tap();await hideDialog(p);await opened(p,title).waitFor();
+ const list=button(p,'清除清单筛选 工作项目'),tag=button(p,'清除标签筛选 重要');
+ await list.waitFor();await tag.waitFor();
+ assert.equal(await p.locator('.phone-task').count(),1);
+ await filters(p);
+ assert.equal(await button(d,'工作项目').getAttribute('aria-pressed'),'true');
+ await button(d,'全部清单').tap();await button(d,'标签').tap();await button(d,'全部标签').tap();
+ await button(d,'取消').tap();await hideDialog(p);await list.waitFor();await tag.waitFor();
+ await priority(p).selectOption('3');await p.getByText('没有匹配的任务',{exact:true}).waitFor();
+ await priority(p).selectOption('1');await opened(p,title).waitFor();
+ await priority(p).selectOption('');await settled(p);
+ await list.tap();await opened(p,'整理今天的任务').waitFor();
+ assert.equal(await p.locator('.phone-task').count(),4);
+ await button(p,'已完成').tap();await opened(p,'阅读工程设计文档').waitFor();
+ assert.equal(await p.locator('.phone-task').count(),1);
+ await field(p,'搜索已完成任务').fill('回归');await button(p,'搜索').tap();
+ await p.getByText('没有匹配的任务',{exact:true}).waitFor();
+ await tag.tap();await opened(p,'完成数据层回归测试').waitFor();
+ assert.equal(await p.getByRole('group',{name:'已选条件'}).count(),0);
+ assert.equal(await field(p,'搜索已完成任务').inputValue(),'回归');
+ assert.ok(!await p.evaluate(()=>/工作项目|重要|回归/.test(JSON.stringify(history.state)+decodeURIComponent(location.href))));
+},{...phone,viewport:{width:320,height:568}}));
+
+test('手机筛选目录失败不暴露半份选项，重新读取后可正常选择',()=>localWorkspace(async p=>{
+ await enter(p);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.listCatalog;let broken=true;
+  app.listCatalog=async(...args)=>{
+   if(broken&&args[0]==='tag'){broken=false;throw Error('tag-unavailable')}
+   return read(...args);
+  };
+ });
+ const d=await filters(p);
+ await d.getByRole('alert').filter({hasText:'读取筛选条件失败'}).waitFor();
+ assert.equal(await button(d,'工作项目').count(),0);
+ assert.ok(await button(d,'应用').isDisabled());
+ await button(d,'重新读取').tap();
+ await button(d,'工作项目').tap();await button(d,'应用').tap();await hideDialog(p);
+ await button(p,'清除清单筛选 工作项目').waitFor();await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),4);
+},phone));
+
+test('手机搜索能选到第二页清单和标签，长名称不挤掉清除按钮，新任务沿用所选清单',()=>localWorkspace(async p=>{
+ const {manyLists}=await import('./fixtures/many-lists.mjs');
+ const dest=await manyLists(p);
+ const target='检查 V3 索引性能';
+ const name=await p.evaluate(async({dest,target})=>{
+  const {app}=window.fixture;
+  for(let i=0;i<100;i+=50){
+   await app.executeTransaction(Array.from({length:50},(_,j)=>({type:'tag.create',
+    id:'d0000000-0000-4000-8000-'+String(i+j).padStart(12,'0'),name:'主题 '+(i+j+1)})),await app.catalogVersion());
+  }
+  const id='f0000000-0000-4000-8000-000000000002',name='系统架构 ABC '+('专题研读'.repeat(15));
+  await app.execute({type:'tag.create',id,name});
+  if((await app.listCatalog('tag',500)).findIndex(t=>t.id===id)<100)throw Error('missing paged tag');
+  const origin=(await app.listCatalog('list',500)).find(l=>l.name==='工作项目');
+  const t=(await app.listTasks(origin.id)).find(task=>task.title===target);
+  await app.execute({type:'task.organize',id:t.id,baseRevision:t.revision,listId:dest.id,sectionId:null,
+   parentId:t.parentId,tagIds:[id],dependsOn:t.dependsOn,sortKey:t.sortKey});
+  return name;
+ },{dest,target});
+ await settled(p);await enter(p);
+ const d=await filters(p);await field(d,'搜索清单').fill('ＡＢＣ');await button(d,dest.name).tap();
+ await button(d,'标签').tap();await button(d,'加载更多标签').tap();await field(d,'搜索标签').fill('abc');
+ await button(d,name).tap();await button(d,'应用').tap();await hideDialog(p);
+ await button(p,'清除标签筛选 '+name).waitFor();await opened(p,target).waitFor();
+ assert.equal(await p.locator('.phone-task').count(),1);
+ assert.ok(await p.locator('.phone-filter-chips button').evaluateAll(items=>items.length===2&&items.every(el=>{
+  const box=el.getBoundingClientRect();
+  return box.left>=0&&box.right<=innerWidth&&box.width>=44&&box.height>=44&&el.scrollWidth<=el.clientWidth+1;
+ })));
+ await button(p,'添加任务').tap();await button(p,'选择所在清单').getByText(dest.name,{exact:true}).waitFor();
+ await button(p,'取消').tap();await hideDialog(p);
+ await opened(p,target).waitFor();
+},{...phone,viewport:{width:320,height:568}}));
+
+test('筛选条件随清单和标签更名更新，即使当前搜索没有结果',()=>localWorkspace(async p=>{
+ await enter(p);
+ const d=await filters(p);
+ await button(d,'个人学习').tap();await button(d,'标签').tap();await button(d,'开发').tap();await button(d,'应用').tap();
+ await hideDialog(p);await p.getByText('没有匹配的任务',{exact:true}).waitFor();
+ await p.evaluate(async()=>{
+  const {app}=window.fixture;
+  for(const [kind,label,name] of [['list','个人学习','进阶学习'],['tag','开发','测试']]){
+   const row=(await app.listCatalog(kind)).find(item=>item.name===label);
+   await app.execute({type:'catalog.rename',id:row.id,baseRevision:row.revision,name});
+  }
+ });
+ await button(p,'清除清单筛选 进阶学习').waitFor();await button(p,'清除标签筛选 测试').waitFor();
+ await p.getByText('没有匹配的任务',{exact:true}).waitFor();
+ await button(p,'添加任务').tap();
+ assert.equal(await field(p,'所在清单').locator('option:checked').innerText(),'进阶学习');
+ await button(p,'取消').tap();
+},phone));

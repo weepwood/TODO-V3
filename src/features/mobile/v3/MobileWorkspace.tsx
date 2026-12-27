@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Goal,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
+import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Goal,Inbox,List,ListFilter,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
 import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
+import {PhoneSearchFilters} from './PhoneSearchFilters.tsx';
 import {PhoneSearch,usePhoneSearch} from './PhoneSearch.tsx';
 import {preferredList,isInbox} from '../../../core/v3/list-selection.ts';
 import {readSidebar} from '../../tasks/v3/sidebar-preferences.ts';
@@ -50,7 +51,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const {today,zone}=useCivilClock();
  const {route:{screen,layer},guard,back,visit,replace,tab,open}=usePhoneNavigation();
  const search=usePhoneSearch(screen);
- const {term:text,completed,priority}=search.values;
+ const {term:text,completed,priority,list:searchList,tag:searchTag}=search.values;
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const [capture,prepare]=useState<{page:WorkspaceContext;list:ListRow;searchable:boolean}>();
@@ -59,13 +60,14 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const name=screen.name;
  const nested=name==='settings'||name==='habits'||name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
- const listId=selected?.id??null;
+ const listId=selected?.id??searchList?.id??null,tagId=searchTag?.id??null;
  const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:
   name==='search'?(completed?'completed':'all'):'today';
- const query=useMemo(()=>({...browseQuery(view,text,listId),priority,day:today,timeZone:zone}),[view,text,listId,priority,today,zone]);
+ const query=useMemo(()=>({...browseQuery(view,text,listId),priority,tagId,day:today,timeZone:zone}),[view,text,listId,priority,tagId,today,zone]);
  const tasks=useMobileTasks(app,screen,query,name==='lists'||selected?catalog.at(-1):undefined);
  const {data,loading,failure,scroller,showTasks}=tasks;
- const visibleList=selected&&(tasks.pages[0]?.rowLists.find(row=>row.id===listId)??(edited?.id===listId?edited:selected));
+ const first=tasks.pages[0];
+ const visibleList=selected&&(first?.filterList??(edited?.id===listId?edited:selected));
  const title=screen.name==='collection'?visibleList?.name??screen.title:titles[screen.name];
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
@@ -75,7 +77,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const captureLists=capture?.page.lists??[],captureList=capture?.list;
  const add=()=>{
   if(!data||blocked)return;
-  const list=data.lists.find(l=>l.id===listId)??visibleList??preferredList(data.lists,readSidebar(preferences).archived);
+  const list=data.lists.find(l=>l.id===listId)??visibleList??first?.filterList??searchList??preferredList(data.lists,readSidebar(preferences).archived);
   if(!list){open({kind:'list-editor'});return}
   const paged=!!data.nextList||!!((name==='lists'||selected)&&catalog.at(-1));
   prepare({page:data,list,searchable:paged||data.lists.length>10});open({kind:'capture'});
@@ -91,6 +93,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <h1>{title}</h1>
     {name==='today'&&<button className="phone-current-day" aria-label="打开今日日历" onClick={()=>{setCalendarDay(undefined);tab('calendar')}}><time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time></button>}
     <div className="phone-tools">
+     {name==='search'&&<button type="button" className="phone-filter-open" aria-label="筛选清单和标签"
+      disabled={blocked||search.typing} onClick={()=>open({kind:'search-filters'})}><ListFilter size={18}/>筛选</button>}
      {name==='calendar'&&<>
       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
@@ -104,7 +108,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {nested&&name!=='settings'&&name!=='habits'&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
     </div>
    </header>
-   {name==='search'&&<PhoneSearch search={search}/>}
+   {name==='search'&&<PhoneSearch search={search} listName={first?.filterList?.name} tagName={first?.filterTag?.name}/>}
    <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
     {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
     <main aria-label={title} aria-busy={loading}>
@@ -166,6 +170,9 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
    </nav>}
   </div>
+  {layer?.kind==='search-filters'&&name==='search'&&data&&<PhoneSearchFilters app={app} version={data.viewVersion}
+   initial={search.values} blocked={blocked} failure={failure} refresh={tasks.refresh} back={()=>back()}
+   apply={filters=>{search.edit(filters);back()}}/>}
   {layer?.kind==='focus-duration'&&<PhoneFocusDuration initial={layer.snapshot} preferences={preferences}
    guard={guard} back={()=>back()} saved={()=>{back(true);say('默认专注时长已更新')}}/>}
   {layer?.kind==='habit-editor'&&<PhoneHabitEditor app={app} today={today} row={layer.row} guard={guard}

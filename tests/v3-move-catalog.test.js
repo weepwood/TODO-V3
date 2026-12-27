@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readCaptureLists,readMoveCatalog,readListSections} from '../src/features/tasks/v3/move-catalog.ts';
+import {readCaptureLists,readMoveCatalog,readListSections,readSearchCatalog} from '../src/features/tasks/v3/move-catalog.ts';
 
 function catalog(total=101){
  const calls=[];
@@ -66,4 +66,21 @@ test('任务录入只读取清单，目录版本改变时不返回混合结果',
  assert.equal(lists.length,101);assert.equal(lists.at(-1).id,'101');
  assert.deepEqual(calls.map(c=>[c.kind,c.after]),[['list',undefined],['list','100']]);
  await assert.rejects(readCaptureLists(app,'8'),/view-changed/);
+});
+
+test('手机搜索跨页读取清单和标签，不加载分组，核对整个目录快照',async()=>{
+ const {app,calls}=catalog(201);
+ const result=await readSearchCatalog(app,'7');
+ assert.deepEqual(calls.map(c=>[c.kind,c.after]),['list','tag'].flatMap(kind=>[undefined,'100','200'].map(after=>[kind,after])));
+ for(const rows of [result.lists,result.tags]){
+  assert.equal(rows.length,201);assert.equal(rows.at(-1).id,'201');
+ }
+ await assert.rejects(readSearchCatalog(app,'6'),/view-changed/);
+ await assert.rejects(readSearchCatalog({...app,listCatalog:async kind=>kind==='list'?[]:[{kind:'section'}]},'7'),/目录类型/);
+ const controller=new AbortController();
+ await assert.rejects(readSearchCatalog({...app,listCatalog:async(...args)=>{
+  if(args[0]==='tag')controller.abort(Error('close'));
+  return app.listCatalog(...args);
+ }},'7',controller.signal),/close/);
+ assert.equal(calls.at(-1).kind,'tag');assert.equal(calls.at(-1).after,undefined);
 });

@@ -1,23 +1,33 @@
 import {useMemo,useState} from 'react';
-import {Check,List} from 'lucide-react';
+import {Check,List,Tag} from 'lucide-react';
 import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
 
-type Props={lists:ListRow[];disabled:boolean;selected:EntityId;choose:(list:ListRow)=>void};
+type Choice={id:EntityId;name:string};
+type Options<T extends Choice>={disabled:boolean;selected:EntityId|null;choose:(row:T)=>void};
+type CatalogProps<T extends Choice>=Options<T>&{rows:T[];label:'清单'|'标签';all?:()=>void};
 const normalize=(s:string)=>s.normalize('NFKC').trim().toLowerCase();
 
-export function PhoneListChoices({lists,disabled,selected,choose}:Props){
+export function PhoneCatalogChoices<T extends Choice>({rows,label,disabled,selected,choose,all}:CatalogProps<T>){
  const [text,type]=useState(''),[limit,expand]=useState(50);
  const needle=normalize(text);
- const rows=useMemo(()=>needle?lists.filter(row=>normalize(row.name).includes(needle)):lists,[lists,needle]);
- return <section className="phone-picker-lists" aria-label="目标清单">
-  <input type="search" aria-label="搜索清单" autoComplete="off" disabled={disabled}
-   placeholder="搜索清单" maxLength={400} value={text} onChange={e=>{type(e.target.value);expand(50)}}/>
+ const Icon=label==='清单'?List:Tag;
+ const matches=useMemo(()=>needle?rows.filter(row=>normalize(row.name).includes(needle)):rows,[rows,needle]);
+ return <section className="phone-picker-lists" aria-label={'目标'+label}>
+  {(!all||rows.length>10)&&<input type="search" aria-label={'搜索'+label} autoComplete="off" disabled={disabled}
+   placeholder={'搜索'+label} maxLength={400} value={text} onChange={e=>{type(e.target.value);expand(50)}}/>}
   <div className="phone-menu">
-   {rows.slice(0,limit).map(row=><button type="button" key={row.id} aria-pressed={selected===row.id}
-    disabled={disabled} onClick={()=>choose(row)}><List/><span>{row.name}</span>{selected===row.id&&<Check/>}</button>)}
+   {all&&!needle&&<button type="button" disabled={disabled} aria-pressed={!selected} onClick={all}>
+    <Icon/><span>全部{label}</span>{!selected&&<Check/>}
+   </button>}
+   {matches.slice(0,limit).map(row=><button type="button" key={row.id} aria-pressed={selected===row.id}
+    disabled={disabled} onClick={()=>choose(row)}><Icon/><span>{row.name}</span>{selected===row.id&&<Check/>}</button>)}
   </div>
-  {!rows.length&&<p role="status" className="phone-wait">{needle?'没有匹配的清单':'没有可选的清单'}</p>}
-  {rows.length>limit&&<button type="button" className="phone-more" disabled={disabled}
-   onClick={()=>expand(n=>n+50)}>加载更多清单</button>}
+  {!matches.length&&<p role="status" className="phone-wait">{needle?'没有匹配的'+label:'没有可选的'+label}</p>}
+  {matches.length>limit&&<button type="button" className="phone-more" disabled={disabled}
+   onClick={()=>expand(n=>n+50)}>加载更多{label}</button>}
  </section>;
+}
+
+export function PhoneListChoices({lists,...options}:Options<ListRow>&{lists:ListRow[]}){
+ return <PhoneCatalogChoices rows={lists} label="清单" {...options}/>;
 }
