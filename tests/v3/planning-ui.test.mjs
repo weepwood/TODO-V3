@@ -56,6 +56,14 @@ const offline=async()=>{throw Error('fixture has no network transport')};
   return {...r,website_ms:0,website_available:false,websites:[],website_timeline:[],days:r.days.map(d=>({...d,website_ms:0,website_available:false,websites:[]}))};
  }}:undefined;
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,queueTimerId:queueTimer.id,activityCalls};
+ if(new URLSearchParams(location.search).has('holdNavigation')){
+  const app=session.app,read=app.taskWorkspace;
+  const pending=new Promise(resolve=>window.releaseNavigation=resolve);
+  app.taskWorkspace=async(...args)=>{
+   const result=await read(...args);window.navigationWaiting=true;
+   await pending;return result;
+  };
+ }
  const preferences=accountUiPreferences(owner,window.localStorage);preferences.setItem('todo-v3-detail-save-mode','manual');
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={preferences} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
@@ -456,13 +464,33 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
      const source=groupPage.getByRole('button',{name:'拖动 Calendar drag fixture',exact:true});await source.waitFor();
      const dest=target==='empty'?empty:groupPage.locator('.task-body').filter({hasText:'Locked fixture'});
      await source.scrollIntoViewIfNeeded();await dest.scrollIntoViewIfNeeded();
+     const settings=groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true});
+     // The drag can already be committed while the displayed snapshot is
+     // still from before the drop. Hold the new read at that boundary.
+     await groupPage.evaluate(()=>{
+      const app=window.fixture.app,read=app.taskWorkspace;
+      const gate=window.fixture.dropGate={hits:0};
+      gate.pause=()=>{gate.hits=0;gate.pending=new Promise(resolve=>gate.release=resolve)};
+      gate.pause();
+      app.taskWorkspace=async(...args)=>{
+       const data=await read(...args);
+       if(data.page?.rows?.some(t=>t.id===window.fixture.taskId&&t.sectionId)){
+        gate.hits++;await gate.pending;
+       }
+       return data;
+      };
+     });
      const from=await source.boundingBox(),to=await dest.boundingBox();assert.ok(from&&to);
      await groupPage.mouse.move(from.x+from.width/2,from.y+from.height/2);await groupPage.mouse.down();await groupPage.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await groupPage.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:18});await groupPage.mouse.up();
      await waitForState(groupPage,async target=>{const a=window.fixture.app,r=await a.find(window.fixture.taskId);return r.sectionId?.endsWith(target==='empty'?'000000000911':'000000000910')},target);
      const data=await groupPage.evaluate(async()=>({task:await window.fixture.app.find(window.fixture.taskId),locked:await window.fixture.app.find(window.fixture.lockedId),pending:(await window.fixture.app.syncState()).pendingCount}));
      assert.equal(data.pending,1);assert.deepEqual(data.task.deadline,{kind:'date',date:'2026-12-09'});assert.deepEqual(data.locked.plan,{minutes:30,segments:[],locked:true});
      if(target==='row')assert.ok(data.task.sortKey<data.locked.sortKey);
-     await groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
+     await groupPage.waitForFunction(()=>window.fixture.dropGate.hits>0);
+     assert.equal(await settings.isDisabled(),true);
+     assert.equal(await groupPage.getByRole('button',{name:'分组操作 Empty group',exact:true}).isDisabled(),true);
+     await groupPage.evaluate(()=>window.fixture.dropGate.release());
+     await settings.click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
      const create=groupPage.getByRole('dialog',{name:'新建分组'});await create.getByLabel('新分组名称').fill('New group');await create.getByRole('button',{name:'创建分组'}).click();
      await groupPage.getByRole('button',{name:'分组操作 New group',exact:true}).click();await groupPage.getByRole('menuitem',{name:'编辑分组',exact:true}).click();
      const rename=groupPage.getByRole('dialog',{name:'重命名分组'});await rename.getByLabel('分类名称').fill('Renamed group');await rename.getByRole('button',{name:'保存分类'}).click();
@@ -475,6 +503,28 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
      await remove('Renamed group');
      await waitForState(groupPage,async id=>(await window.fixture.app.find(id))?.kind==='section-tombstone',sectionId);
      await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor({state:'detached'});
+     if(target==='empty'){
+      const item=groupPage.getByRole('menuitem',{name:'新建分组',exact:true});
+      await settings.click();await item.waitFor();
+      await groupPage.evaluate(()=>{window.fixture.dropGate.pause();window.fixture.app.refreshFromPeer()});
+      await groupPage.waitForFunction(()=>window.fixture.dropGate.hits>0);
+      await item.waitFor({state:'hidden'});
+      assert.ok(await settings.isDisabled());
+      await groupPage.evaluate(()=>window.fixture.dropGate.release());
+      await groupPage.waitForFunction(()=>document.querySelector('.task-view-trigger:enabled'));
+      assert.equal(await item.isVisible(),false);
+     }else{
+      await groupPage.locator('.task-body').filter({hasText:'Locked fixture'}).click();
+      const title=groupPage.locator('.details').getByRole('textbox',{name:'任务标题',exact:true});
+      await title.fill('Unsaved section draft');
+      await settings.click();
+      for(const name of ['批量创建','新建分组'])assert.ok(await groupPage.getByRole('menuitem',{name,exact:true}).isDisabled());
+      await groupPage.keyboard.press('Escape');
+      assert.equal(await title.inputValue(),'Unsaved section draft');
+      await title.fill('Locked fixture');
+      await settings.click();
+      for(const name of ['批量创建','新建分组'])assert.ok(await groupPage.getByRole('menuitem',{name,exact:true}).isEnabled());
+     }
      console.log('V3_SECTION_DELETE_UI_OK '+target+' '+engine.name());
      console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
     }finally{await groupPage.close()}
@@ -703,8 +753,13 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    }finally{await autoQueuePage.close()}
    const boundQueuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});boundQueuePage.setDefaultTimeout(10000);
    try{
-    await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1');
+    await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1&holdNavigation=1');
     await boundQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await boundQueuePage.evaluate(()=>window.fixtureError),undefined);
+    await boundQueuePage.waitForFunction(()=>window.navigationWaiting);
+    const sidebar=boundQueuePage.locator('.sidebar');
+    assert.ok(await sidebar.getByText('正在读取导航…',{exact:true}).isVisible());
+    assert.equal(await sidebar.getByRole('button',{name:'业务模块',exact:true}).count(),0);
+    await boundQueuePage.evaluate(()=>window.releaseNavigation());
     await expandSidebarSection(boundQueuePage,'业务模块');await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=boundQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){

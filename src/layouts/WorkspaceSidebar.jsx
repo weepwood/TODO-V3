@@ -58,6 +58,7 @@ export function WorkspaceSidebar({canOpenModule=()=>true,showWorkspaceTool=canOp
  if(source){for(const part of source.extraSections)add(part.id,part.title,part.content,part.actions)}
  else if(['workflow','report','goals','activity'].some(showWorkspaceTool))add('tools','工作台工具',<nav aria-label="工作台工具">{rows('tools',[['workflow','自动化工作台',Workflow],['report','回顾报告',FileText],['goals','目标管理',Target],['activity','活动分析',Activity]].filter(([key])=>showWorkspaceTool(key)).map(([key,label,Icon])=>({id:key,label,render:()=> <button type="button" aria-label={'打开'+label} aria-current={module===key?'page':undefined} className={'nav-row '+(module===key?'active':'')} onClick={()=>onOpenWorkspace(key)}><Icon size={16}/><span>{label}</span></button>})))}</nav>);
  return <SidebarFrame continuous={!!source} hiddenDesktop={hiddenDesktop} sidebar={sidebar} setSidebar={setSidebar} layout={layout} footer={source?source.footer:<><SidebarRow label="任务模板" icon={Copy} count={data.templates.length} onClick={()=>setDialog('templates')}/><small>{uid?'云端账号空间':'本地访客空间'} · v{pkg.version}</small></>}>
- <SidebarSortable items={sections} scope="sections" order={sidebarOrder} onOrder={setSidebarOrder} section className="sidebar-sections"/>
+ {source?.loading?<p className="muted small" role="status">正在读取导航…</p>:
+  <SidebarSortable items={sections} scope="sections" order={sidebarOrder} onOrder={setSidebarOrder} section className="sidebar-sections"/>}
  </SidebarFrame>;
 }
