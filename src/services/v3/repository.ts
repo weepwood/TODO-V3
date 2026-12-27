@@ -1631,10 +1631,16 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,hits,matched,examined};
  }
- async function resolveSearchHit(id:EntityId,expectedVersion:Cursor){
-  uuid(id,'entity');counter(expectedVersion,'cursor');
-  return read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   const row=await get<EntityRow>(t,key('view:',id));if(!row)return null;validateRow(row,space);
+ async function resolveSearchHit(id:EntityId,expectedVersion:Cursor,signal?:AbortSignal){
+  uuid(id,'entity');counter(expectedVersion,'cursor');signal?.throwIfAborted();
+  return read(async t=>{
+   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   signal?.throwIfAborted();
+   const row=await get<EntityRow>(t,key('view:',id));
+   signal?.throwIfAborted();
+   if(!row)return null;
+   validateRow(row,space);
+   if(row.id!==id)throw Error('invalid search target');
    if(row.kind==='task'&&row.status!=='deleted'||row.kind==='list'||row.kind==='tag'||row.kind==='smart-list'&&!row.archived)return row;
    return null;
   });

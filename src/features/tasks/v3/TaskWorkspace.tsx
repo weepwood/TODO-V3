@@ -537,16 +537,21 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   return true;
  };
  const railModules=[['tasks','任务',ListTodo],['planning:month','日历',CalendarDays],['planning:board','看板',Kanban],['planning:matrix','四象限',Grid2X2],['planning:timeline','项目时间线',ChartNoAxesGantt],['planning:day','每日规划',Clock],['module:focus','专注',Timer],['module:habit','习惯',CheckCircle2],['module:stats','统计',ChartNoAxesCombined],['goals','目标',Target],['report','回顾',ChartNoAxesCombined],['activity','活动分析',ChartNoAxesCombined],['workflow','自动化工作台',Workflow]];
- const showPalette=()=>{if(!gate.current){setPalettePresent(true);setPalette(true)}};
+ const showPalette=()=>{if(!gate.current){cancelNavigation();setPalettePresent(true);setPalette(true)}};
  const searchAll=(text:string)=>{
   if(gate.current||!permitModuleExit())return false;
   setSearch(text);setPriority(null);return choose({kind:'search',text},true);
  };
- const selectPaletteHit=async(hit:SearchHit,fence:string)=>{
-  if(gate.current||!permitModuleExit()||hit.kind==='task'&&hit.entityId!==selected&&!permitDiscard())return false;
-  const row=await app.resolveSearchHit(hit.entityId,fence as Cursor);
-  if(!mounted.current||gate.current)return false;
-  if(!row||row.kind!==hit.kind)throw Error('搜索结果已变化，请重新搜索');
+ const selectPaletteHit=async(hit:SearchHit,fence:string,signal:AbortSignal)=>{
+  if(gate.current||signal.aborted)return false;
+  const epoch=readEpoch.current;
+  const row=await app.resolveSearchHit(hit.entityId,fence as Cursor,signal);
+  if(signal.aborted||!mounted.current||gate.current)return false;
+  // An authority notification can arrive between the transaction finishing
+  // and React publishing its newer view. Check the synchronous invalidation
+  // before requesting permission to leave a draft or changing the route.
+  if(epoch!==readEpoch.current||!row||row.id!==hit.entityId||row.kind!==hit.kind)throw Error('搜索结果已变化，请重新选择。');
+  if(!permitModuleExit()||row.kind==='task'&&row.id!==selected&&!permitDiscard())return false;
   setSearch('');setPriority(null);
   if(row.kind==='task'){
    choose(row.status==='completed'?browseQuery('completed'):{kind:'list',listId:row.listId},true);

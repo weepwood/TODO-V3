@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
+
+const first='整理今天的任务',second='制定本周计划';
+async function selection(page){
+ const palette=page.getByRole('dialog',{name:'命令面板',exact:true});
+ const input=palette.getByRole('combobox',{name:'搜索命令与任务'});
+ const detail=page.locator('.details');
+ const recent=()=>page.evaluate(()=>JSON.parse(Object.entries(localStorage).find(([k])=>k.endsWith(':todo-command-recent-v1'))?.[1]??'[]'));
+ await page.evaluate(()=>{
+  const app=window.fixture.app,resolve=app.resolveSearchHit;
+  const pending=window.fixture.resolutions=[];
+  app.resolveSearchHit=async(id,version)=>{
+   const row=await resolve(id,version);
+   await new Promise((release,reject)=>pending.push({id,release,reject}));
+   return row;
+  };
+ });
+ const open=async()=>{
+  await page.getByRole('button',{name:'全局搜索',exact:true}).click();
+  await input.waitFor();
+ };
+ const select=async(text,n)=>{
+  await input.fill(text);
+  await palette.getByRole('option').filter({hasText:text}).click();
+  await page.waitForFunction(n=>window.fixture.resolutions.length===n,n);
+ };
+ const settle=async(index,failed=false)=>page.evaluate(async([i,fail])=>{
+  const req=window.fixture.resolutions[i];
+  if(fail)req.reject(Error('late selection'));else req.release();
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+ },[index,failed]);
+ return {open,select,settle,detail,palette,input,recent};
+}
+
+test('an invalidated search selection cannot navigate, remember the hit, or disable a fresh query',()=>localWorkspace(async(page,engine)=>{
+ const {open,select,settle,detail,palette,input,recent}=await selection(page);
+ await open();await select(first,1);
+ await page.evaluate(async()=>{
+  const {app,resolutions}=window.fixture;
+  const {id}=resolutions[0],row=await app.find(id);
+  await app.execute({type:'task.edit',id,baseRevision:row.revision,patch:{title:'Changed during selection'}});
+ });
+ await palette.getByText('没有匹配结果',{exact:true}).waitFor();
+ assert.equal(await input.isEnabled(),true);
+ await page.waitForFunction(()=>document.activeElement?.matches('.palette-search input'));
+ assert.equal(await input.inputValue(),first);
+ assert.equal(await detail.count(),0);
+ await settle(0);
+ assert.equal(await palette.isVisible(),true);
+ assert.deepEqual(await recent(),[]);
+ assert.equal(await detail.count(),0);
+ await select(second,2);
+ await settle(1);
+ await palette.waitFor({state:'hidden'});
+ const title=detail.getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ assert.equal(await title.inputValue(),second);
+ assert.equal((await recent()).length,1);
+ console.log('V3_SEARCH_INVALIDATED_OK',engine);
+}));
+
+test('Escape cancels a pending selection, its late error cannot interrupt a new selection',()=>localWorkspace(async(page,engine)=>{
+ const {open,select,settle,detail,palette,input,recent}=await selection(page);
+ await open();
+ await select(first,1);
+ await page.keyboard.press('Escape');
+ await palette.waitFor({state:'hidden',timeout:4500});
+ assert.equal(await detail.count(),0);
+ await open();
+ await select(second,2);
+ await settle(0,true);
+ assert.equal(await input.isEnabled(),false);
+ assert.equal(await palette.getByRole('alert').count(),0);
+ assert.deepEqual(await recent(),[]);
+ await settle(1);
+ await palette.waitFor({state:'hidden'});
+ const title=detail.getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ assert.equal(await title.inputValue(),second);
+ assert.equal((await recent()).length,1);
+ console.log('V3_SEARCH_CANCEL_REOPEN_OK',engine);
+}));
+
+test('wrong-version results cannot be selected, retry and keyboard navigation recover without losing the query',()=>localWorkspace(async(page,engine)=>{
+ const {open,palette,input,detail,recent,settle}=await selection(page);
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.searchCommands;
+  let wrong=true;
+  app.searchCommands=async(...args)=>{
+   const result=await read(...args);
+   if(wrong&&args[0]){wrong=false;return {...result,viewVersion:'999998'}}
+   return result;
+  };
+ });
+ await open();
+ await input.fill(first);
+ await palette.getByRole('alert').filter({hasText:'搜索结果已变化'}).waitFor();
+ assert.equal(await palette.getByRole('option').count(),0);
+ await input.press('Enter');
+ assert.equal(await page.evaluate(()=>window.fixture.resolutions.length),0);
+ await palette.getByRole('button',{name:'重试',exact:true}).click();
+ await palette.getByRole('option').filter({hasText:first}).waitFor();
+ assert.equal(await input.inputValue(),first);
+ await page.waitForFunction(()=>document.activeElement?.matches('.palette-search input'));
+ await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>window.fixture.resolutions.length===1);
+ await settle(0,true);
+ await palette.getByRole('alert').filter({hasText:'late selection'}).waitFor();
+ assert.deepEqual(await recent(),[]);
+ await page.waitForFunction(()=>document.activeElement?.matches('.palette-search input'),null,{timeout:3000});
+ await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>window.fixture.resolutions.length===2);
+ await settle(1);
+ await palette.waitFor({state:'hidden'});
+ const title=detail.getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ assert.equal(await title.inputValue(),first);
+ console.log('V3_SEARCH_RETRY_KEYBOARD_OK',engine);
+}));
+
+test('a cancelled or stale resolution never asks to discard the current editor draft',()=>localWorkspace(async(page,engine)=>{
+ const {open,select,settle,palette,detail,recent}=await selection(page);
+ await page.locator('.task-body').filter({hasText:first}).click();
+ const title=detail.getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ await detail.getByRole('button',{name:/^任务设置：/}).click();
+ await detail.getByRole('button',{name:'自动保存：开',exact:true}).click();
+ await detail.getByRole('button',{name:'返回任务',exact:true}).click();
+ await title.fill('Protected draft');
+ let prompts=0;
+ page.on('dialog',async dialog=>{prompts++;await dialog.dismiss()});
+ await open();
+ await select(second,1);
+ await page.keyboard.press('Escape');
+ await palette.waitFor({state:'hidden'});
+ await settle(0);
+ assert.equal(prompts,0);
+ assert.equal(await title.inputValue(),'Protected draft');
+ await open();
+ await select(second,2);
+ await page.evaluate(async()=>{
+  const {app,resolutions}=window.fixture;
+  const {id}=resolutions[1],row=await app.find(id);
+  await app.execute({type:'task.edit',id,baseRevision:row.revision,patch:{notes:'Peer changed target'}});
+ });
+ await palette.getByRole('alert').filter({hasText:'搜索结果已变化'}).waitFor();
+ await settle(1);
+ assert.equal(prompts,0);
+ await select(second,3);
+ assert.equal(prompts,0);
+ await settle(2);
+ await palette.getByRole('alert').filter({hasText:'现有编辑已保留'}).waitFor();
+ assert.equal(prompts,1);
+ assert.deepEqual(await recent(),[]);
+ await page.keyboard.press('Escape');
+ await palette.waitFor({state:'hidden'});
+ assert.equal(await title.inputValue(),'Protected draft');
+ console.log('V3_SEARCH_DRAFT_GUARD_OK',engine);
+}));

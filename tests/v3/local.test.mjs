@@ -6134,3 +6134,16 @@ test('P4 earliest legal review keeps six month labels without reading unsupporte
  assert.deepEqual(trend.months,full.visual.months);
  assert.deepEqual(p4Exact(summary.metrics).current,p4Metrics(full));
 }));
+
+test('palette resolution verifies key identity and respects cancellation before and during reads',()=>use(async(repo,store)=>{
+ const version=await repo.catalogVersion(),abort=new AbortController();
+ abort.abort();
+ await assert.rejects(repo.resolveSearchHit(task.id,version,abort.signal),{name:'AbortError'});
+ const pending=new AbortController();
+ const interrupted=createV3Repository({transact:(key,mode,fn)=>store.transact(key,mode,tx=>fn({...tx,async get(k){
+  const raw=await tx.get(k);if(k==='view:'+task.id)pending.abort();return raw;
+ }}))},scope);
+ await assert.rejects(interrupted.resolveSearchHit(task.id,version,pending.signal),{name:'AbortError'});
+ await store.transact(canonical([w,d,'1']),'readwrite',tx=>tx.put('view:'+task.id,canonical({...task,id:id(25800)})));
+ await assert.rejects(repo.resolveSearchHit(task.id,version),/invalid search target/);
+}));
