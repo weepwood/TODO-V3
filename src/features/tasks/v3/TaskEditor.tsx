@@ -1,3 +1,4 @@
+import {useTaskDraft} from './useTaskDraft.ts';
 import {TaskDetailProperties} from './TaskDetailProperties.tsx';
 import {useStudioProfile} from '../../../design-system/useStudioProfile.js';
 import {SharedAction as Button} from '../../../components/TypedControls.ts';
@@ -23,14 +24,14 @@ import {MarkdownNotes} from '../../../detail-tools.jsx';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
 import {PropertyGrid} from '../../../components/EditableProperty.jsx';
-import {canonical,nextCounter} from '../../../core/v3/contracts.ts';
-import type {Command,EntityId,TaskFields,TaskRow,TaskTiming,ListRow,Cursor,Priority,CatalogRow} from '../../../core/v3/contracts.ts';
+import {canonical} from '../../../core/v3/contracts.ts';
+import type {Command,EntityId,TaskRow,ListRow,Cursor,Priority,CatalogRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
 import {TaskScheduleProperties} from './TaskScheduleProperties.tsx';
 import {TaskTags} from './TaskTags.tsx';
 import {TaskOrganizationEditor,TaskGroupEditor} from './TaskOrganization.tsx';
-import {newEntityId,editTask,patchTask,civilEditorValue,civilEditorChange,civilDeadlineChange,taskFields,taskTiming,scheduleTask,moveTask,temporalLabel,taskEditFingerprint,saveTaskTemplate} from './task-intents.ts';
+import {newEntityId,civilEditorValue,civilEditorChange,civilDeadlineChange,moveTask,temporalLabel,saveTaskTemplate} from './task-intents.ts';
 
 const OriginalDetail=TaskDetail as unknown as ComponentType<{source:Record<string,unknown>}>;
 const OriginalDateTime=TaskDateTimeProperties as unknown as ComponentType<{date:string;time:string;locked:boolean;planLocked:boolean;dateLocked:boolean;timeLocked:boolean;dateLabel:string|null;timeLabel:string|null;onDate:(v:string)=>void;onTime:(v:string)=>void;showDate?:boolean;showTime?:boolean}>;
@@ -67,81 +68,20 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
  const entry=useRef<HTMLButtonElement|null>(null),viewTitle=useRef<HTMLHeadingElement>(null),homeScroll=useRef(0);
  const focusBack=useRef(false);
  const execute=(c:Command)=>app.executeFromView(c,detail.viewVersion);
- const [base,setBase]=useState(task),[fields,setFields]=useState<TaskFields>(()=>taskFields(task)),[timing,setTiming]=useState<TaskTiming>(()=>taskTiming(task)),[points,setPoints]=useState(String(task.points)),[progress,setProgress]=useState<number|null>(task.manualProgress??null),[item,setItem]=useState('');
- const fieldsDirty=canonical(fields)!==canonical(taskFields(base)),timingDirty=canonical(timing)!==canonical(taskTiming(base)),pointsDirty=points!==String(base.points),progressDirty=progress!==(base.manualProgress??null);
- const dirty=fieldsDirty||timingDirty||pointsDirty||progressDirty;
- const draftKey=canonical([base.revision,fields,timing,points,progress]);
- const [autoSave,setAutoSave]=useState(()=>{try{return preferences.getItem('todo-v3-detail-save-mode')!=='manual'}catch{return true}}),[failedDraft,setFailedDraft]=useState<string|null>(null),[composing,setComposing]=useState(false);
- const savingRef=useRef(false);
- const setSaveMode=()=>{const next=!autoSave;try{preferences.setItem('todo-v3-detail-save-mode',next?'auto':'manual')}catch{}setAutoSave(next)};
- const validDraft=!!fields.title.trim()&&/^-?[0-9]+$/.test(points)&&Number.isInteger(Number(points))&&Math.abs(Number(points))<=99999;
- const saveKind=()=>{const kinds=(['fields','timing','points','progress'] as const).filter((_,i)=>[fieldsDirty,timingDirty,pointsDirty,progressDirty][i]);return kinds.length===1?kinds[0]:'all' as const};
- const [awaitView,setAwaitView]=useState<Cursor|null>(null);
- const waiting=awaitView!==null&&BigInt(detail.viewVersion)<=BigInt(awaitView);
- const stale=!waiting&&taskEditFingerprint(task)!==taskEditFingerprint(base);
+ const [item,setItem]=useState('');
  const [planEdit,setPlanEdit]=useState<{task:TaskRow;version:Cursor}|null>(null);
  const planPresence=useRetainedDialog(planEdit);
- const unsaved=dirty||!!childDraft.trim()||!!item.trim()||extensionsDirty||notesExpanded||!!planEdit;
+ const {fields,setFields,timing,setTiming,points,setPoints,progress,setProgress,
+  autoSave,setSaveMode,composing,setComposing,dirty,unsaved,validDraft,failed,
+  blocked,waiting,stale,reset,commit,guardLeave}=useTaskDraft({
+   app,task,version:detail.viewVersion,preferences,run,busy,closing,notesExpanded,extensionsDirty,
+   editingPlan:!!planEdit,pendingEntry:!!item.trim()||!!childDraft.trim(),
+  });
  useEffect(()=>{onDirty(unsaved);return()=>onDirty(false)},[unsaved,onDirty]);
- const reset=(row:TaskRow)=>{setFailedDraft(null);setAwaitView(null);setBase(row);setFields(taskFields(row));setTiming(taskTiming(row));setPoints(String(row.points));setProgress(row.manualProgress??null)};
- useEffect(()=>{if(waiting)return;if(awaitView!==null)setAwaitView(null);if(!dirty&&stale)reset(task)},[task,dirty,stale,waiting,awaitView]);
- const blocked=busy||waiting||stale||task.status!=='pending';
  const civilStart=civilEditorValue(timing.start),civilDeadline=civilEditorValue(timing.deadline);
  const dateTimeProps={date:civilStart.date,time:civilStart.time,locked:blocked,planLocked:!!task.plan?.locked,dateLocked:civilStart.absolute,timeLocked:civilStart.absolute||!civilStart.date,dateLabel:civilStart.label,timeLabel:civilStart.absolute?'保留绝对时间':!civilStart.date?'请先设置日期':null,onDate:(date:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'date',date)})),onTime:(time:string)=>setTiming(t=>({...t,start:civilEditorChange(t.start,'time',time)}))};
 
  const [advancedOpen,setAdvancedOpen]=useState(!!(task.taskPeriod||task.plan||task.points));
- // Forms can be saved individually without losing the other draft sections.
- const commit=async(kind:'fields'|'timing'|'points'|'progress'|'all')=>{
-  if(blocked||closing||composing||notesExpanded||!validDraft||!dirty||savingRef.current)return false;
-  savingRef.current=true;
-  try{
-  const ok=await run(async()=>{
-   let command:Command|null=null;
-   if(kind==='fields')command=editTask(base,fields);
-   if(kind==='timing')command=scheduleTask(base,timing);
-   if(kind==='points'){const n=Number(points);if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');if(n!==base.points)command={type:'task.points',id:base.id,baseRevision:base.revision,points:n}}
-   if(kind==='progress'&&progress!==(base.manualProgress??null))command={type:'task.patch',id:base.id,baseRevision:base.revision,patch:{manualProgress:progress}};
-   if(kind==='all'){
-    const n=Number(points);
-    if(!/^-?[0-9]+$/.test(points)||!Number.isInteger(n)||Math.abs(n)>99999)throw Error('积分必须为 -99999 至 99999 的整数');
-    command=patchTask(base,fields,timing,n,progress);
-   }
-   if(!command)return;
-   let savedAgainst=detail.viewVersion;
-   try{await execute(command)}catch(e){
-    // A different tab may have committed an unrelated task since this view
-    // was read. Retry once only after an atomic fresh detail read confirms
-    // this task's original revision and all editable domain fields.
-    if(!(e instanceof Error)||e.message!=='view-changed')throw e;
-    const latest=await app.taskDetail(base.id);
-    if(!latest||taskEditFingerprint(latest.task)!==taskEditFingerprint(base))throw e;
-    await app.executeFromView(command,latest.viewVersion);savedAgainst=latest.viewVersion;
-   }
-   // Only advance to our predicted revision. Do not silently rebase other
-   // unsaved sections onto a newer remote row. The next read validates it.
-   const expected={...base,revision:nextCounter(base.revision,'revision'),...(kind==='all'?{...fields,...timing,points:Number(points)}:kind==='fields'?fields:kind==='timing'?timing:kind==='points'?{points:Number(points)}:{})};
-   if(kind==='progress'||kind==='all'){if(progress===null)delete expected.manualProgress;else expected.manualProgress=progress}
-   setAwaitView(savedAgainst);setBase(expected);
-   if(kind==='fields'||kind==='all')setFields(taskFields(expected));
-   if(kind==='timing'||kind==='all')setTiming(taskTiming(expected));
-   if(kind==='points'||kind==='all')setPoints(String(expected.points));
-   if(kind==='progress'||kind==='all')setProgress(expected.manualProgress??null);
-  });
-  setFailedDraft(ok?null:draftKey);return ok;
-  }finally{savingRef.current=false}
- };
- // Coalesce edits into one local transaction. Do not retry a rejected draft
- // in a loop, save during IME composition, or overwrite a changed revision.
- useEffect(()=>{
-  if(!autoSave||!dirty||blocked||closing||composing||notesExpanded||extensionsDirty||planEdit||!validDraft||failedDraft===draftKey)return;
-  const timer=setTimeout(()=>{void commit(saveKind())},900);
-  return()=>clearTimeout(timer);
- },[autoSave,dirty,blocked,closing,composing,notesExpanded,extensionsDirty,planEdit,validDraft,failedDraft,draftKey,detail.viewVersion]);
- const guardLeave=(next:()=>void)=>{
-  if(savingRef.current||waiting)return;
-  if(autoSave&&dirty&&!blocked&&!composing&&!notesExpanded&&!extensionsDirty&&!item.trim()&&!childDraft.trim()&&!planEdit&&validDraft&&failedDraft!==draftKey){void commit(saveKind()).then(ok=>{if(ok)next()});return}
-  if(!unsaved||window.confirm('放弃尚未保存的任务编辑？'))next();
- };
  const guardClose=()=>guardLeave(onClose);
  useEffect(()=>{closeRequest.current=guardClose;leaveRequest.current=guardLeave;return()=>{if(closeRequest.current===guardClose)closeRequest.current=null;if(leaveRequest.current===guardLeave)leaveRequest.current=null}});
  const [densities,changeDensity,sectionOrder,reorderSection]=useDetailDensity(preferences,contentFirstOrder) as [Record<string,string>,(id:string,mode:string)=>void,string[],(id:string,over:string)=>void];
@@ -177,12 +117,12 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
   {detail.previousChecklist&&<Button compact disabled={busy} onClick={()=>onChecklistPage()}>回到首项</Button>}</>;
  const extensions=<TaskExtensionsEditor attachments={attachments} app={app} task={task} version={detail.viewVersion} disabled={blocked||dirty||!!item.trim()||!!childDraft.trim()} run={run} onDirty={setExtensionsDirty} contextual={studio} visible={!studio||view==='resources'}/>;
  const related=(contextual:boolean)=><TaskOrganizationEditor app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} onFilterTag={onFilterTag} contextual={contextual}/>;
- const SaveIcon=stale||failedDraft===draftKey||dirty&&!validDraft?AlertCircle:dirty||waiting?Clock:Check;
+ const SaveIcon=stale||failed||dirty&&!validDraft?AlertCircle:dirty||waiting?Clock:Check;
  const saveMode=<button type="button" className="text-link" aria-pressed={autoSave} disabled={blocked||closing} onClick={setSaveMode}>{autoSave?'自动保存：开':'自动保存：关'}</button>;
  const saveStatus=task.status==='pending'?<div className="v3-edit-status" data-warning={SaveIcon===AlertCircle||undefined}>
-  <span role="status">{studio&&<SaveIcon size={15} aria-hidden="true"/>}{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failedDraft===draftKey?'保存失败，草稿已保留':dirty?(!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span>
+  <span role="status">{studio&&<SaveIcon size={15} aria-hidden="true"/>}{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failed?'保存失败，草稿已保留':dirty?(!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span>
   <div className="v3-edit-status-actions">
-   {dirty&&<button type="button" className="text-link" disabled={blocked||closing||composing||notesExpanded||!validDraft} onClick={()=>void commit(saveKind())}>{failedDraft===draftKey?'重试保存':'保存任务'}</button>}
+   {dirty&&<button type="button" className="text-link" disabled={blocked||closing||composing||notesExpanded||!validDraft} onClick={()=>void commit()}>{failed?'重试保存':'保存任务'}</button>}
    {!studio&&saveMode}
   </div>
  </div>:null;
@@ -244,7 +184,7 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
   <OriginalDetail source={{task,locked:task.status!=='pending',compactLayout:compact,detailRef,sectionOrder:visibleSections,sensors:inspectorSensors,effectiveDensity:density,changeDensity,reorderSection,revealPlan,focusAvailable:false,quietActions:true,actionsDisabled:lifecycleBlocked,completeDisabled:task.occurrence?.mode==='completion'||task.status==='pending'&&detail.blockers.length>0,reopenDisabled:task.occurrence?.mode==='completion',finish:()=>act('task.complete'),reopen:()=>act('task.reopen'),restore:()=>act('task.restore'),remove:()=>act('task.delete'),saveTemplate:()=>void run(()=>saveTaskTemplate(app,task,detail.viewVersion,newEntityId()),onTemplateSaved),onClose:guardClose,
    onCompositionStartCapture:()=>setComposing(true),onCompositionEndCapture:()=>setComposing(false),
    notice:<>{readNotice}{stale&&<div className="v3-notice" role="alert">任务已更新。保留了你的草稿，请核对后重新编辑。<Button disabled={busy} onClick={()=>{if(window.confirm('放弃当前草稿并载入新版本？')){reset(task);setItem('');setChildDraft('')}}}>载入新版本</Button></div>}{task.status==='deleted'&&<p className="muted">已移入回收站</p>}</>,
-   titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>setFields(f=>({...f,title:e.target.value}))}/>,
+   titleEditor:<TaskTitle maxLength={1000} value={fields.title} readOnly={blocked||task.status!=='pending'} onChange={(e:React.ChangeEvent<HTMLTextAreaElement>)=>{const title=e.target.value;setFields(f=>({...f,title}))}}/>,
    editStatus:studio?null:saveStatus,
    quickProperties:<><TaskDetailProperties studio={studio}
     date={!(studio&&view)?<OriginalDateTime showTime={false} {...dateTimeProps}/>:null}

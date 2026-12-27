@@ -45,3 +45,4 @@ tests/v3/backup-webkit-stream-fence.test.mjs
 tests/v3/workspace-journey-ui.test.mjs
 tests/v3/checklist-capture-ui.test.mjs
 tests/v3/detail-lifecycle-ui.test.mjs
+tests/v3/detail-save-ui.test.mjs
