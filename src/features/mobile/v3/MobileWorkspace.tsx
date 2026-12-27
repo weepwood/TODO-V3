@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Goal,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
 import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
-import {validText} from '../../../core/v3/contracts.ts';
+import {PhoneSearch,usePhoneSearch} from './PhoneSearch.tsx';
 import {preferredList,isInbox} from '../../../core/v3/list-selection.ts';
 import {readSidebar} from '../../tasks/v3/sidebar-preferences.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
@@ -49,7 +49,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  useFocusCycle(app);
  const {today,zone}=useCivilClock();
  const {route:{screen,layer},guard,back,visit,replace,tab,open}=usePhoneNavigation();
- const [search,setSearch]=useState(''),[term,setTerm]=useState('');
+ const search=usePhoneSearch(screen);
+ const {term:text,completed,priority}=search.values;
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const [capture,prepare]=useState<{page:WorkspaceContext;list:ListRow;searchable:boolean}>();
@@ -59,15 +60,9 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const nested=name==='settings'||name==='habits'||name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
  const listId=selected?.id??null;
- const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:name==='search'?'all':'today';
- const text=name==='search'?term:'';
- const searching=name==='search'&&search!==term;
- useEffect(()=>{
-  if(!searching||!validText(search,200))return;
-  const timer=window.setTimeout(()=>setTerm(search),180);
-  return ()=>clearTimeout(timer);
- },[search,searching]);
- const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
+ const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:
+  name==='search'?(completed?'completed':'all'):'today';
+ const query=useMemo(()=>({...browseQuery(view,text,listId),priority,day:today,timeZone:zone}),[view,text,listId,priority,today,zone]);
  const tasks=useMobileTasks(app,screen,query,name==='lists'||selected?catalog.at(-1):undefined);
  const {data,loading,failure,scroller,showTasks}=tasks;
  const visibleList=selected&&(tasks.pages[0]?.rowLists.find(row=>row.id===listId)??(edited?.id===listId?edited:selected));
@@ -88,7 +83,6 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  useEffect(()=>{
   clear();
   if(name!=='habits')pinHabit(undefined);
-  if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
@@ -110,15 +104,10 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {nested&&name!=='settings'&&name!=='habits'&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
     </div>
    </header>
+   {name==='search'&&<PhoneSearch search={search}/>}
    <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
-    {name==='search'&&<form className="phone-search" onSubmit={e=>{e.preventDefault();if(validText(search,200))setTerm(search)}}>
-     <input autoFocus type="search" placeholder="待办标题或备注" aria-label="搜索待办" maxLength={400} enterKeyHint="search"
-      value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value)setTerm('')}}/>
-     <button type="submit">搜索</button>
-    </form>}
     {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
     <main aria-label={title} aria-busy={loading}>
-     {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
      {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
       title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
      {name==='settings'&&<PhoneSettings editing={layer?.kind==='focus-duration'} preferences={preferences}
@@ -128,7 +117,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       guard={guard} show={say} refresh={tasks.refresh} edit={entry=>open({kind:'habit-entry',entry})}/>}
      {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
       pick={()=>open({kind:'focus-picker'})} initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
-     {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
+     {showTasks&&data&&!search.waiting&&<PhoneRows filtering={name==='search'} pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
       open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
      {name==='calendar'&&data&&<PhoneCalendar app={app} weekly={weekly} version={data.viewVersion} today={today}
       zone={zone} selected={calendarDay??today} choose={setCalendarDay} busy={blocked}
@@ -162,7 +151,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       {data&&<p className="phone-meta">{data.pendingCount?'本机有 '+data.pendingCount+' 项操作待确认':'本机没有待确认的操作'}</p>}
      </section>}
      {loading&&<p className="phone-wait" role="status">正在读取…</p>}
-     {showTasks&&!searching&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
+     {showTasks&&!search.waiting&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
     </main>
    </div>
    {failure&&!layer&&<div role="alert" className="phone-write-error">{failure}<button onClick={tasks.retry}>重试</button></div>}

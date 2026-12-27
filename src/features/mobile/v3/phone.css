@@ -76,7 +76,7 @@
 .phone-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:70px 0 28px;font-size:14px;color:var(--phone-sub)}
 .phone-empty svg{color:var(--accent-text);margin-bottom:6px}
 .phone-empty strong{font-size:18px;color:var(--text)}
-.phone-more,.phone-pages button,.phone-search button,.phone-recognized button{color:var(--accent-text);font-weight:550}
+.phone-more,.phone-pages button,.phone-recognized button{color:var(--accent-text);font-weight:550}
 .phone-more{width:100%;margin-top:14px;border-radius:10px;background:var(--phone-soft)}
 .phone-menu{display:flex;flex-direction:column}
 .phone-menu>button,.phone-menu>a{
@@ -88,8 +88,6 @@
 .phone-menu>button>svg:last-child,.phone-menu>a>svg:last-child{width:17px;color:var(--phone-sub)}
 .phone-menu>.phone-meta{padding-top:16px}
 .phone-pages,.phone-account{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
-.phone-search{display:flex;align-items:center;gap:8px;margin-top:16px}
-.phone-search input{flex:1;background:var(--panel);height:46px;border-radius:10px;padding-inline:12px}
 .phone-wait{padding:24px 0;text-align:center;color:var(--phone-sub)}
 .phone-app [role=alert]{margin:12px 0;padding:10px 12px;border-radius:10px;color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--bg));font-size:14px;overflow-wrap:anywhere}
 .phone-app [role=alert] button{font-weight:600;text-decoration:underline;text-underline-offset:3px}

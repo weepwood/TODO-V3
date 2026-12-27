@@ -8,7 +8,7 @@ import type {TaskSlice} from './useMobileTasks.ts';
 export const priorityNames=['无优先级','低优先级','中优先级','高优先级'];
 type Row={task:TaskRow;list?:string;blocked:boolean;checklist:TaskSlice['rowChecklist'][string]};
 type Props={
- pages:TaskSlice[];view:TaskView;today:string;zone:string;disabled:boolean;
+ filtering?:boolean;pages:TaskSlice[];view:TaskView;today:string;zone:string;disabled:boolean;
  open:(id:EntityId)=>void;complete:(task:TaskRow)=>void;
 };
 
@@ -62,8 +62,9 @@ export function PhoneRows({pages,...props}:Props){
   groups.get(key)!.push(row);
  }
  const partial=!!pages.at(-1)?.page.next;
- if(!rows.length)return partial?null:<div className="phone-empty"><CircleCheck size={36} strokeWidth={1.5}/>
-  <strong>{view==='today'?'今天没有待办':view==='completed'?'还没有已完成的任务':'没有匹配的任务'}</strong>
+ if(!rows.length)return partial?<p role="status" className="phone-wait">当前页没有匹配项，可继续加载。</p>:<div className="phone-empty" role="status"><CircleCheck size={36} strokeWidth={1.5}/>
+  <strong>{props.filtering?'没有匹配的任务':view==='today'?'今天没有待办':view==='completed'?'还没有已完成的任务':'没有匹配的任务'}</strong>
+  {props.filtering&&<span>可以修改关键词或筛选条件。</span>}
   {view==='today'&&<span>轻点下方加号，记下新安排。</span>}
  </div>;
  const minutes=rows.reduce((total,{task})=>total+task.durationMinutes,0);
@@ -73,8 +74,9 @@ export function PhoneRows({pages,...props}:Props){
   </p>}
   {[...groups].sort(([a],[b])=>a<b?-1:1).map(([title,items])=>
    <section key={title} className="phone-group">
-    <h2 className={title==='此前未完成'?'phone-late':''}>{view==='upcoming'?taskDateLabel(items[0].task.start,today,zone)?.label.split(' ')[0]:title}
-     <span>{items.length}</span></h2>
+    {props.filtering?<h2><span role="status">{partial?'已显示':'找到'} {items.length} 项</span></h2>:
+     <h2 className={title==='此前未完成'?'phone-late':''}>{view==='upcoming'?taskDateLabel(items[0].task.start,today,zone)?.label.split(' ')[0]:title}
+      <span>{items.length}</span></h2>}
     <ul>{items.map(row=><TaskLine key={row.task.id} row={row} {...props}/>)}</ul>
    </section>)}
  </>;
