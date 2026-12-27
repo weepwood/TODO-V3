@@ -13,17 +13,17 @@ const itemLimit=10000,pageSize=100;
 
 // Determine whether an exact summary is possible before reading item bodies.
 // Retain only the UUID and rank for each entry. One more key proves overflow.
-async function directory(t:RecordTransaction,taskId:EntityId){
+async function directory(t:RecordTransaction,taskId:EntityId,maxItems=itemLimit){
  const prefix=prefixFor(taskId),entries:Entry[]=[],seen=new Set([taskId]);
  let after:string|undefined;
  for(;;){
-  const limit=Math.min(201,itemLimit+1-entries.length);
+  const limit=Math.min(201,maxItems+1-entries.length);
   const page=await t.scan(prefix,limit,after);
   if(page.length>limit)throw Error('invalid checklist index page');
   for(const [k,raw] of page){
    const id=uuid(JSON.parse(raw),'entity'),sortKey=k.slice(prefix.length,prefix.length+16);
    if(seen.has(id)||!validRank(sortKey)||k!==prefix+sortKey+':'+id||k<=(after??prefix))throw Error('invalid checklist index');
-   if(entries.length===itemLimit)return null;
+   if(entries.length===maxItems)return null;
    seen.add(id);
    entries.push({id,sortKey});
    after=k;
@@ -37,6 +37,25 @@ export function createChecklistReader({readView,queryIndex}:Entities){
   const row=await readView(t,entry.id);
   if(row.kind!=='checklist'||row.taskId!==taskId||row.sortKey!==entry.sortKey)throw Error('invalid checklist owner or rank');
   return row;
+ }
+
+ // Task rows share a 1000-entry scan budget. A full probe leaves the
+ // total unknown, so no item bodies are needed for that row. Charging
+ // the probe against the budget keeps subsequent rows deterministic.
+ async function summaries(t:RecordTransaction,tasks:readonly TaskRow[]){
+  const result:Record<string,{total:number;done:number}|null>={};
+  let remaining=1000;
+  for(const task of tasks){
+   if(!remaining){result[task.id]=null;continue}
+   const probe=Math.min(pageSize+1,remaining);
+   const entries=await directory(t,task.id,probe-1);
+   remaining-=entries?.length??probe;
+   if(!entries){result[task.id]=null;continue}
+   let done=0;
+   for(const entry of entries)if((await item(t,task.id,entry)).done)done++;
+   result[task.id]={total:entries.length,done};
+  }
+  return result;
  }
 
  async function detail(t:RecordTransaction,task:TaskRow,after?:EntityId){
@@ -83,5 +102,5 @@ export function createChecklistReader({readView,queryIndex}:Entities){
   for(const target of commandTargets(command))if(!await entityUnlocked(t,target))throw Error('检查项或边界尚有待确认修改，请先同步');
   return command;
  }
- return {detail,order};
+ return {detail,order,summaries};
 }

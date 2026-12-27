@@ -290,3 +290,59 @@ test('移动目录分页读取索引时取消，不再逐条回表读取清单',
  assert.equal(scans,1);
  assert.equal((await repo.listCatalog('list')).length,2);
 });
+
+test('任务行检查进度只为可完整汇总的条目读取正文，百项上限与详情分页独立',async t=>{
+ for(const n of [0,1,99,100,101,250]){
+  const rows=checklistRows(n),{via}=await setup(t,rows);
+  const {repo,counts}=countChecklist(via);
+  const result=await repo.taskWorkspace({kind:'list',listId:list.id});
+  const expected=n>100?null:{total:n,done:Math.ceil(n/2)};
+  assert.deepEqual(result.rowChecklist[target.id],expected,'summary '+n);
+  assert.equal(counts.bodies,n>100?0:n,'bodies '+n);
+  assert.ok(counts.largest<=101);
+  if(n>100){
+   const detail=await repo.taskDetail(target.id);
+   assert.deepEqual(detail.checklistSummary,{total:n,done:Math.ceil(n/2)});
+   assert.equal(detail.checklist.length,100);
+  }
+ }
+});
+
+test('任务行汇总共享千项预算，超出和没有检查项可区分，后续页另算',async t=>{
+ const tasks=Array.from({length:12},(_,i)=>task(100+i));
+ const rows=tasks.flatMap((task,i)=>i===0?[]:Array.from({length:i===11?1:100},(_,j)=>({
+  ...check(j),id:id(10000+i*100+j),taskId:task.id
+ })));
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ t.after(()=>store.destroy());
+ await repo.bootstrap({workspaceId,cursor:'0',rows:[list,...tasks,...rows]});
+ const counted=countChecklist(wrap=>createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn(wrap(tx)))},scope));
+ const query={kind:'list',listId:list.id};
+ const first=await counted.repo.taskWorkspace(query,11);
+ assert.deepEqual(first.rowChecklist[tasks[0].id],{total:0,done:0});
+ for(const r of tasks.slice(1,10))assert.deepEqual(first.rowChecklist[r.id],{total:100,done:50});
+ assert.equal(first.rowChecklist[tasks[10].id],null);
+ assert.equal(counted.counts.bodies,900);
+ const next=await counted.repo.taskWorkspace(query,11,first.page.next);
+ assert.deepEqual(next.rowChecklist[tasks[11].id],{total:1,done:1});
+ assert.equal(counted.counts.bodies,901);
+ const all=await counted.repo.taskWorkspace(query);
+ assert.equal(all.rowChecklist[tasks[11].id],null);
+});
+
+test('任务行检查进度对超过容量的目录也校验末条索引，汇总前核对归属',async t=>{
+ const {via}=await setup(t,checklistRows(101));
+ const index='view-child:'+target.id+':checklist:';
+ const corrupted=via(tx=>({...tx,async scan(prefix,...args){
+  const rows=await tx.scan(prefix,...args);
+  if(prefix===index)rows.at(-1)[1]=rows[0][1];
+  return rows;
+ }}));
+ await assert.rejects(corrupted.taskWorkspace(null),/invalid checklist index/);
+ const fixture=await setup(t,checklistRows(3));
+ const mismatch=fixture.via(tx=>({...tx,async get(k){
+  const raw=await tx.get(k);
+  return k==='view:'+id(10000)?JSON.stringify({...JSON.parse(raw),taskId:third.id}):raw;
+ }}));
+ await assert.rejects(mismatch.taskWorkspace(null),/invalid checklist owner/);
+});

@@ -836,6 +836,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
  // requested list, not the entire workspace or the legacy snapshot.
+ const checklistReader=createChecklistReader({readView,queryIndex});
  const {workspaceContext,listWindow,workspaceSummary}=createWorkspaceContext({read,meta,identity,queryIndex});
  const taskWorkspace=pageRequest((query:TaskPageQuery|null,limit:number=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId,signal?:AbortSignal,archived?:readonly string[])=>withReadSignal(read,signal)(async t=>{
   const m=await meta(t);
@@ -862,21 +863,15 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const smartPage=await queryIndex(t,'view-kind:smart-list:',51);
   const sidebarSmart=smartPage.slice(0,50).map(r=>{if(r.kind!=='smart-list')throw Error('invalid smart list index');return r});
   const rowLists=new Map<EntityId,ListRow>(lists.map(r=>[r.id,r])),rowTags=new Map<EntityId,CatalogRow>(tags.filter((r):r is CatalogRow=>r.kind==='tag').map(r=>[r.id,r]));
-  const rowSections=new Map<EntityId,CatalogRow>(),rowChecklist:Record<string,{total:number;done:number}|null>={};
+  const rowSections=new Map<EntityId,CatalogRow>();
   const rowBlocked:Record<string,boolean>={},dependencyStates=new Map<EntityId,boolean>();
-  let checklistBudget=1000;
   if(page?.status==='ok')for(const row of page.rows){
    if(!rowLists.has(row.listId)){const l=await get<EntityRow>(t,key('view:',row.listId));validateRow(l,space);if(l.kind!=='list')throw Error('invalid row list');rowLists.set(l.id,l)}
    if(row.sectionId&&!rowSections.has(row.sectionId)){const section=await get<EntityRow>(t,key('view:',row.sectionId));validateRow(section,space);if(section.kind!=='section'||section.listId!==row.listId)throw Error('invalid row section');rowSections.set(section.id,section)}
    for(const id of row.tagIds)if(!rowTags.has(id)){const tag=await get<EntityRow>(t,key('view:',id));validateRow(tag,space);if(tag.kind!=='tag')throw Error('invalid row tag');rowTags.set(id,tag)}
    if(row.status==='pending')rowBlocked[row.id]=(await dependencyBlockers(t,row,dependencyStates)).length>0;
-   // Bounded view-specific metadata; unknown is null, not a fabricated empty checklist.
-   if(checklistBudget<=0){rowChecklist[row.id]=null;continue}
-   const cap=Math.min(101,checklistBudget),children=await queryIndex(t,'view-child:'+row.id+':checklist:',cap);
-   checklistBudget-=children.length;
-   let done=0;for(const child of children){if(child.kind!=='checklist'||child.taskId!==row.id)throw Error('invalid row checklist');if(child.done)done++}
-   rowChecklist[row.id]=children.length===cap?null:{total:children.length,done};
   }
+  const rowChecklist=await checklistReader.summaries(t,page?.status==='ok'?page.rows:[]);
   return {...await workspaceSummary(t,m),
    rowSections:[...rowSections.values()],rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,rowBlocked,
    sidebarSmart,sidebarSmartMore:smartPage.length>50,lists,nextList,folders:[...folders.values()],tags,
@@ -941,7 +936,6 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
   return {viewVersion:m.viewVersion,rows:page,next:rows.length>50?page.at(-1)!.id:null,tags:tags.slice(0,100),lists:lists.slice(0,100),tagsTruncated:tags.length>100,listsTruncated:lists.length>100,related:[...refs.values()]};
  });
- const checklistReader=createChecklistReader({readView,queryIndex});
  const sectionMigration=(id:EntityId,expected:Cursor)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
   const section=await readView(t,id);if(section.kind!=='section')throw Error('section-not-found');
