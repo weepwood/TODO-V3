@@ -24,7 +24,7 @@ import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
-import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
+import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {checkImmutable} from './entity-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
@@ -54,6 +54,7 @@ import {BASELINE_LIMIT,planBaselineAccumulator} from '../../core/v3/plan-baselin
 import {reviewPrefix,reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
+import {createEntityReader} from './entity-reader.ts';
 import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
@@ -600,7 +601,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,checkViewRow));
  };
- const checkViewRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid view row identity');return r};
+ const {find,findConfirmed,list,listTasks,listCatalog,listChildren,listCheckins,listActiveTasks,listTrash,
+  lookup,readView,checkViewRow,queryIndex,readFocusPage,readLifecyclePage}=createEntityReader(space,read);
  const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,checkViewRow,reportRows);
  const {weeklyPlanning,smartPlanning,projectForecast}=createScheduleReader({read,meta,checkEntity:checkViewRow,reportRows});
  const {reviewReportSummary,reviewReportPage,reviewModel}=createReviewReader({read,meta,checkEntity:checkViewRow,reportRows,statisticsRows});
@@ -684,35 +686,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   });
  };
  const isInitialized=()=>read(async t=>{const raw=await t.get('meta');if(raw!==undefined){const m=await meta(t);await wallet(t);await firstPending(t,identity,m);return true}await requireEmpty(t);return false});
- const find=(id:EntityId)=>read(async t=>{uuid(id,'entity');const r=await get<EntityRow>(t,key('view:',id));if(r)validateRow(r,space);return r});
- const findConfirmed=(id:EntityId)=>read(async t=>{uuid(id,'entity');const r=await get<EntityRow>(t,key('confirmed:',id));if(r)validateRow(r,space);return r});
- const list=()=>read(async t=>(await entries<EntityRow>(t,'view:')).map(([,r])=>{validateRow(r,space);return r}));
- const listTasks=(listId:EntityId,limit=100,afterId?:EntityId)=>read(async t=>{
-  uuid(listId,'entity');if(afterId!==undefined)uuid(afterId,'entity');
-  if(!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('invalid query limit');
-  const prefix='view-list:'+listId+':';
-  let after:string|undefined;
-  if(afterId!==undefined){const r=await get<EntityRow>(t,key('view:',afterId));if(r?.kind!=='task'||r.listId!==listId)throw Error('invalid page anchor');after=listIndex(r)!}
-  const keys=await t.scan(prefix,limit,after);
-  const rows=[];
-  for(const [k,raw] of keys){
-   const id=uuid(JSON.parse(raw),'entity');
-   const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-   if(r.kind!=='task'||r.listId!==listId||k!==listIndex(r))throw Error('invalid list index');rows.push(r);
-  }
-  return rows;
- });
- const queryIndex=async(t:RecordTransaction,prefix:string,limit:number,afterId?:EntityId)=>{
-  if(!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('invalid query limit');
-  let after:string|undefined;
-  if(afterId!==undefined){uuid(afterId,'entity');const row=await get<EntityRow>(t,key('view:',afterId));if(!row||!(after=viewIndex(row)??undefined)||!after.startsWith(prefix))throw Error('invalid page anchor')}
-  const result:EntityRow[]=[];
-  for(const [k,raw] of await t.scan(prefix,limit,after)){
-   const id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-   if(viewIndex(row)!==k)throw Error('invalid view index');result.push(row);
-  }
-  return result;
- };
  const catalogVersion=()=>read(async t=>(await meta(t)).viewVersion);
  // A single read-only image snapshot: reuse its validated version and fence
  // for all guarded families rather than repeatedly reading metadata.
@@ -727,27 +700,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   flags.push(valid&&await reviewPartitionsReady(t,version,zone));
   return flags;
  });
- const listCatalog=(kind:'list'|'folder'|'tag'|'section'|'habit'|'focus'|'series'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',limit=100,afterId?:EntityId)=>read(t=>{
-  if(!['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(kind))throw Error('invalid catalog kind');
-  return queryIndex(t,'view-kind:'+kind+':',limit,afterId);
- });
- const listChildren=(taskId:EntityId,kind:'checklist'|'reminder'|'field-value'|'attachment',limit=100,afterId?:EntityId)=>read(t=>{
-  uuid(taskId,'entity');if(!['checklist','reminder','field-value','attachment'].includes(kind))throw Error('invalid child kind');
-  return queryIndex(t,'view-child:'+taskId+':'+kind+':',limit,afterId);
- });
- const listCheckins=(habitId:EntityId,limit=100,afterId?:EntityId)=>read(t=>{uuid(habitId,'entity');return queryIndex(t,'view-checkin:'+habitId+':',limit,afterId)});
  const pointsBalance=()=>read(t=>wallet(t));
- const readLifecyclePage=async(t:RecordTransaction,prefix:string,limit:number,afterId?:EntityId)=>{
-  if(!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('invalid query limit');
-  let after:string|undefined;
-  if(afterId!==undefined){uuid(afterId,'entity');const r=await get<EntityRow>(t,key('view:',afterId));after=r?lifecycleIndex(r)??undefined:undefined;if(!after||!after.startsWith(prefix))throw Error('invalid page anchor')}
-  const rows:TaskRow[]=[];
-  for(const [k,raw] of await t.scan(prefix,limit,after)){const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='task'||lifecycleIndex(r)!==k)throw Error('invalid lifecycle index');rows.push(r)}
-  return rows;
- };
- const lifecyclePage=(prefix:string,limit:number,afterId?:EntityId)=>read(t=>readLifecyclePage(t,prefix,limit,afterId));
- const listActiveTasks=(listId:EntityId,limit=100,afterId?:EntityId)=>{uuid(listId,'entity');return lifecyclePage('view-active:'+listId+':',limit,afterId)};
- const listTrash=(limit=100,afterId?:EntityId)=>lifecyclePage('view-trash:',limit,afterId);
  // Resolve labels from the same read transaction. Cache only within a
  // bounded page; never retain notes or build a second workspace snapshot.
  // A page belongs to a particular local view, not merely the server cursor.
@@ -1570,18 +1523,18 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const c:Command={type:'checklist.append',id,taskId,text,sortKey};validateCommand(c);return c;
  });
  const taskDetail=(id:EntityId,checklistAfter?:EntityId)=>read(async t=>{
-  uuid(id,'entity');const m=await meta(t);
-  const task=await get<EntityRow>(t,key('view:',id));if(task===undefined||task.kind==='task-tombstone')return null;
-  validateRow(task,space);if(task.kind!=='task')throw Error('invalid task detail');
-  const list=await get<EntityRow>(t,key('view:',task.listId));validateRow(list,space);if(list.kind!=='list')throw Error('invalid task list');
+  const m=await meta(t);
+  const task=await lookup(t,id);if(task===undefined||task.kind==='task-tombstone')return null;
+  if(task.kind!=='task')throw Error('invalid task detail');
+  const list=await readView(t,task.listId);if(list.kind!=='list')throw Error('invalid task list');
   // Assigned tags are point reads in the same fenced detail transaction.
   // Never load the full tag catalog just to render the note header.
   const assignedTags:CatalogRow[]=[];
-  for(const tagId of task.tagIds){const row=await get<EntityRow>(t,key('view:',tagId));validateRow(row,space);if(row.kind!=='tag')throw Error('invalid task tag');assignedTags.push(row)}
+  for(const tagId of task.tagIds){const row=await readView(t,tagId);if(row.kind!=='tag')throw Error('invalid task tag');assignedTags.push(row)}
   const all=await queryIndex(t,'view-child:'+id+':checklist:',101,checklistAfter);
   const checklist:ChecklistRow[]=all.slice(0,100).map(r=>{if(r.kind!=='checklist')throw Error('invalid checklist');return r});
   const blockers:EntityId[]=[];
-  for(const id of task.dependsOn){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
+  for(const id of task.dependsOn){const r=await readView(t,id);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
   const summary=await checklistSummary(t,id);
   let checklistOrderReady=summary!==null&&task.status!=='deleted'&&await t.get(key('tail:',task.id))===undefined&&await t.get(key('batch-lock:',task.id))===undefined;
   if(checklistOrderReady)for(const r of checklist)if(await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined){checklistOrderReady=false;break}
@@ -1704,14 +1657,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t);
-  const focusPage=async()=>{
-   let anchor:string|undefined;
-   if(after){const row=await get<EntityRow>(t,key('view:',after));validateRow(row,space);if(row.kind!=='focus')throw Error('invalid focus page anchor');anchor=focusTimeIndex(row)!}
-   const result:FocusRow[]=[];
-   for(const [k,raw] of await t.scan('view-focus:',51,anchor)){const id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='focus'||focusTimeIndex(row)!==k)throw Error('invalid focus time index');result.push(row)}
-   return result;
-  };
-  const rows=kind==='focus'?await focusPage():await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
+  const rows=kind==='focus'?await readFocusPage(t,51,after):await queryIndex(t,'view-kind:'+kind+':',51,after),page=rows.slice(0,50);
   const lists=await queryIndex(t,'view-kind:list:',101);
   const templateTags=kind==='template'?await queryIndex(t,'view-kind:tag:',101):[];
   if(kind==='template')for(const id of new Set(page.flatMap(r=>r.kind==='template'?r.content?.tagIds??[]:[]))){
@@ -1740,13 +1686,13 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  // Each detail area requests only its own bounded data; the compatibility
  // aggregate retains the same single-transaction semantics for other callers.
  const readExtensionTask=async(t:RecordTransaction,id:EntityId)=>{
-  uuid(id,'entity');const m=await meta(t),task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);
+  uuid(id,'entity');const m=await meta(t),task=await readView(t,id);
   if(task.kind!=='task')throw Error('invalid task detail');
   return {viewVersion:m.viewVersion,task};
  };
  const schedulePage=async(t:RecordTransaction,task:TaskRow,reminderAfter?:EntityId)=>{
   let series:SeriesRow|null=null;
-  if(task.occurrence){const r=await get<EntityRow>(t,key('view:',task.occurrence.seriesId));validateRow(r,space);if(r.kind!=='series')throw Error('invalid series');series=r}
+  if(task.occurrence){const r=await readView(t,task.occurrence.seriesId);if(r.kind!=='series')throw Error('invalid series');series=r}
   const reminders=await queryIndex(t,'view-child:'+task.id+':reminder:',51,reminderAfter);
   return {series,reminders:reminders.slice(0,50).filter((r):r is ReminderRow=>r.kind==='reminder'),nextReminder:reminders.length>50?reminders[49].id:null};
  };
@@ -1757,7 +1703,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   for(const f of fields.slice(0,50)){
    if(f.kind!=='field')throw Error('invalid field index');
    const vid=await get<EntityId>(t,'view-business:field-value:'+task.id+':'+f.id);
-   if(vid!==undefined){const r=await get<EntityRow>(t,key('view:',vid));validateRow(r,space);if(r.kind!=='field-value'||r.taskId!==task.id||r.fieldId!==f.id)throw Error('invalid field value index');values.push(r)}
+   if(vid!==undefined){const r=await readView(t,vid);if(r.kind!=='field-value'||r.taskId!==task.id||r.fieldId!==f.id)throw Error('invalid field value index');values.push(r)}
   }
   return {fields:fields.slice(0,50).filter((r):r is FieldRow=>r.kind==='field'&&(r.listId===task.listId||values.some(v=>v.fieldId===r.id))),nextField:fields.length>50?fields[49].id:null,values,attachments:attachments.slice(0,50).filter((r):r is AttachmentRow=>r.kind==='attachment'),nextAttachment:attachments.length>50?attachments[49].id:null};
  };
@@ -1774,7 +1720,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return {...base,...await schedulePage(t,base.task,reminderAfter),...await resourcePage(t,base.task,fieldAfter,attachmentAfter)};
  });
  const reorderContext=(listId:EntityId)=>read(async t=>{
-  uuid(listId,'entity');const m=await meta(t),list=await get<EntityRow>(t,key('view:',listId));validateRow(list,space);if(list.kind!=='list')throw Error('invalid list');
+  uuid(listId,'entity');const m=await meta(t),list=await readView(t,listId);if(list.kind!=='list')throw Error('invalid list');
   const rows=await readLifecyclePage(t,'view-active:'+listId+':',101);
   return {viewVersion:m.viewVersion,list,rows:rows.slice(0,100),complete:rows.length<=100};
  });

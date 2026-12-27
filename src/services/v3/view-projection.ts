@@ -18,7 +18,11 @@ import {updateStatisticsAggregate} from './statistics-aggregate.ts';
 // and speculative overlays). They must not open, commit or retry transactions.
 export const listIndex=(row:EntityRow)=>row.kind==='task'?'view-list:'+row.listId+':'+row.sortKey+':'+row.id:null;
 export const childIndex=(row:EntityRow)=>row.kind==='checklist'?'view-child:'+row.taskId+':checklist:'+row.sortKey+':'+row.id:row.kind==='reminder'||row.kind==='field-value'||row.kind==='attachment'?'view-child:'+row.taskId+':'+row.kind+':'+row.id:null;
-const catalogIndex=(row:EntityRow)=>['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
+const catalogs=['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'] as const;
+export type CatalogKind=typeof catalogs[number];
+const catalogKinds:ReadonlySet<string>=new Set(catalogs);
+export const isCatalogKind=(kind:string):kind is CatalogKind=>catalogKinds.has(kind);
+const catalogIndex=(row:EntityRow)=>isCatalogKind(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
 export const lifecycleIndex=(row:EntityRow)=>row.kind==='task'?(row.status==='deleted'?'view-trash:'+row.deletedAt+':'+row.id:'view-active:'+row.listId+':'+row.sortKey+':'+row.id):null;
 export const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.options?.automatic?'view-auto-series:'+r.id:null;
 export const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);

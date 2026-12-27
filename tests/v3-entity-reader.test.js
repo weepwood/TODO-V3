@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createV3Repository} from '../src/services/v3/repository.ts';
+import {sqliteFixture} from './v3/sqlite-fixture.mjs';
+import {viewIndex,lifecycleIndex,focusTimeIndex} from '../src/services/v3/view-projection.ts';
+
+const workspaceId='10000000-0000-4000-8000-000000000001',deviceId='20000000-0000-4000-8000-000000000001';
+const scope={workspaceId,deviceId,generation:'1'},base={workspaceId,revision:'1'};
+const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const day='2027-01-12',at=day+'T09:00:00.000Z';
+const list={...base,id:id(1),kind:'list',name:'工作',folderId:null},other={...list,id:id(2),name:'个人'};
+const tag={...base,id:id(3),kind:'tag',name:'外出'},alt={...tag,id:id(4),name:'等待'};
+const task=n=>({...base,id:id(n),kind:'task',listId:list.id,sectionId:null,parentId:null,tagIds:[],dependsOn:[],sortKey:'7fffffffffffffff',
+ start:null,deadline:null,durationMinutes:30,points:0,occurrence:null,title:'任务 '+n,notes:'',priority:0,status:'pending',
+ completedAt:null,deletedAt:null,createdAt:at,updatedAt:at});
+const blocker=task(5),target={...task(6),tagIds:[tag.id],dependsOn:[blocker.id]},third=task(7);
+const deleted={...task(8),status:'deleted',deletedAt:at};
+const habit={...base,id:id(9),kind:'habit',name:'饮水',mode:'quantity',target:8,unit:'杯',archived:false};
+const checkin=i=>({...base,id:id(20+i),kind:'checkin',habitId:habit.id,day:'2027-01-1'+i,amount:1});
+const check=i=>({...base,kind:'checklist',id:id(100+i),taskId:target.id,text:'检查 '+i,done:i%2===0,sortKey:'7fffffffffffffff'});
+const session=i=>({...base,kind:'focus',id:id(500+i),taskId:target.id,ownerDeviceId:deviceId,startedAt:at,endedAt:day+'T09:10:00.000Z',status:'finished'});
+
+async function setup(t){
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ t.after(()=>store.destroy());
+ const rows=[list,other,tag,alt,blocker,target,third,deleted,habit,checkin(0),checkin(1),check(0),check(1),session(0),session(1)];
+ await repo.bootstrap({workspaceId,cursor:'0',rows});
+ const via=wrap=>createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn(wrap(tx)))},scope);
+ const replace=(from,to,prefix='view:')=>via(tx=>({...tx,get:k=>tx.get(k===prefix+from.id?prefix+to.id:k)}));
+ return {repo,via,replace};
+}
+
+test('按 ID 读取的本机行、确认行和任务详情拒绝同种类的其他记录',async t=>{
+ const {repo,replace}=await setup(t);
+ assert.equal(await repo.find(id(999)),undefined);assert.equal(await repo.taskDetail(id(999)),null);
+ for(const method of ['find','findConfirmed','taskDetail','taskSchedule','taskResources','taskExtensions']){
+  const r=replace(target,third,method==='findConfirmed'?'confirmed:':'view:');
+  await assert.rejects(r[method](target.id),/row identity/,method);
+ }
+ for(const [a,b] of [[list,other],[tag,alt],[blocker,third]]){
+  await assert.rejects(replace(a,b).taskDetail(target.id),/row identity/);
+ }
+});
+
+test('目录快照核对每个存储键与实体身份，拒绝重复行',async t=>{
+ const {via}=await setup(t);
+ const r=via(tx=>({...tx,async scan(...args){
+  const rows=await tx.scan(...args);
+  return args[0]==='view:'?rows.map(([k,v])=>[k,k==='view:'+target.id?JSON.stringify(third):v]):rows;
+ }}));
+ await assert.rejects(r.list(),/row identity/);
+});
+
+function families(){
+ return [
+  [list,viewIndex(list),(r,a)=>r.listCatalog('list',1,a)],
+  [blocker,viewIndex(blocker),(r,a)=>r.listTasks(list.id,1,a)],
+  [blocker,lifecycleIndex(blocker),(r,a)=>r.listActiveTasks(list.id,1,a)],
+  [deleted,lifecycleIndex(deleted),(r,a)=>r.listTrash(1,a)],
+  [checkin(0),viewIndex(checkin(0)),(r,a)=>r.listCheckins(habit.id,1,a)],
+  [check(0),viewIndex(check(0)),(r,a)=>r.listChildren(target.id,'checklist',1,a)],
+  [session(0),focusTimeIndex(session(0)),async(r,a)=>(await r.modulePage('focus',day,a)).rows]
+ ];
+}
+
+test('目录、任务、回收站、检查项和专注的分页位置必须属于当前索引',async t=>{
+ const {via,repo,replace}=await setup(t);
+ for(const [row,key,page] of families()){
+  assert.equal((await page(repo))[0].id,row.id);
+  assert.ok((await page(repo,row.id)).every(r=>r.id!==row.id));
+  for(const body of [undefined,JSON.stringify(id(9000))]){
+   const r=via(tx=>({...tx,async get(k){return k===key?body:tx.get(k)}}));
+   await assert.rejects(page(r,row.id),/anchor/,key);
+  }
+ }
+ await assert.rejects(replace(blocker,third).listTasks(list.id,2,blocker.id),/identity/);
+ await assert.rejects(repo.modulePage('focus',day,''),/entity|uuid/i);
+});
+
+test('索引值指向其他实体键时，即使读回的记录能重建索引也拒绝',async t=>{
+ const {via}=await setup(t);
+ const wrong='view:'+id(9000);
+ for(const [row,key,page] of families()){
+  const r=via(tx=>({...tx,
+   get:k=>tx.get(k===wrong?'view:'+row.id:k),
+   async scan(...args){return (await tx.scan(...args)).map(([k,v])=>[k,k===key?JSON.stringify(id(9000)):v])}
+  }));
+  await assert.rejects(page(r),/row identity/,key);
+ }
+});
+
+test('分页遇到重复、倒序、越界或超过约定数量的索引项时，拒绝整页结果',async t=>{
+ const {via}=await setup(t);
+ for(const corrupt of [rows=>[rows[0],rows[0]],rows=>[...rows].reverse(),rows=>[...rows,rows[1]],rows=>[['other',rows[0][1]]]]){
+  const r=via(tx=>({...tx,async scan(...args){
+   const rows=await tx.scan(...args);
+   return args[0]==='view-list:'+list.id+':'?corrupt(rows):rows;
+  }}));
+  await assert.rejects(r.listTasks(list.id,2),/invalid index order/);
+ }
+});
+
+test('同一排序键下按 ID 接续，所有、活动、回收站任务和习惯记录保留原先范围',async t=>{
+ const {repo}=await setup(t);
+ const collect=async read=>{
+  const ids=[];
+  for(let i=0;i<20;i++){
+   const page=await read(ids.at(-1));
+   if(!page.length)return ids;
+   assert.equal(page.length,1);ids.push(page[0].id);
+  }
+  assert.fail('分页没有结束');
+ };
+ assert.deepEqual(await collect(a=>repo.listTasks(list.id,1,a)),[blocker.id,target.id,third.id,deleted.id]);
+ assert.deepEqual(await collect(a=>repo.listActiveTasks(list.id,1,a)),[blocker.id,target.id,third.id]);
+ assert.deepEqual(await collect(a=>repo.listTrash(1,a)),[deleted.id]);
+ assert.deepEqual(await collect(a=>repo.listCheckins(habit.id,1,a)),[checkin(0).id,checkin(1).id]);
+ assert.deepEqual(await collect(a=>repo.listChildren(target.id,'checklist',1,a)),[check(0).id,check(1).id]);
+ await assert.rejects(repo.listActiveTasks(list.id,10,deleted.id),/anchor/);
+ await assert.rejects(repo.listTasks(other.id,10,target.id),/anchor/);
+ for(const n of [0,-1,1.5,501,Infinity])await assert.rejects(repo.listCatalog('tag',n),/limit/);
+});
