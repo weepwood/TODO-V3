@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {canonical} from '../src/core/v3/contracts.ts';
+import {openV3Application} from '../src/services/v3/application.ts';
 import {createV3Repository} from '../src/services/v3/repository.ts';
 import {sqliteFixture} from './v3/sqlite-fixture.mjs';
 
@@ -259,4 +260,84 @@ test('绑定习惯的候选只属于当前设备的运行计时，计时、习�
  }}));
  await assert.rejects(interrupted.focusHabitOptions(timer.id,day,v,'',abort.signal),e=>e.name==='AbortError');
  assert.equal(postRead,0);
+});
+
+const focusQueue=(reader,ids,v,signal)=>reader.focusQueueModel(ids,day,'UTC','',v,signal);
+
+test('专注队列只保存一次提交的成员和顺序，调用后复用数组不影响成员、候选和时长',async t=>{
+ const done={...focus,taskId:id(2),status:'finished',endedAt:stamp(60000)};
+ const {repo,store}=await setup(t,[list,task(2),task(3),done]);
+ const v=await repo.catalogVersion();
+ const app=await openV3Application(store,identity,{bootstrap:async()=>{throw Error('unexpected bootstrap')}},()=>at);
+ t.after(()=>app.dispose());
+ const expected=await focusQueue(repo,[id(2)],v);
+ assert.equal(expected.rows[0].actualMs,60000);
+ assert.deepEqual(expected.choices.map(r=>r.id),[id(3)]);
+ for(const reader of [repo,app]){
+  const ids=[id(2)],result=focusQueue(reader,ids,v);
+  ids[0]=id(3);
+  assert.deepEqual(await result,expected);
+ }
+});
+
+test('共享前置在一次队列查询中只核对一次，下一次重新读取确认和锁',async t=>{
+ const deps=Array.from({length:15},(_,i)=>({...task(100+i),status:'completed',completedAt:at}));
+ const rows=Array.from({length:23},(_,i)=>({...task(2+i),dependsOn:deps.map(r=>r.id)}));
+ const {repo,via}=await setup(t,[list,...rows,...deps]);
+ const counts=new Map(),v=await repo.catalogVersion(),ids=rows.map(r=>r.id);
+ let locked=false;
+ const reader=via(tx=>({...tx,get(k){
+  counts.set(k,(counts.get(k)??0)+1);
+  return locked&&k==='batch-lock:'+deps[0].id?'locked':tx.get(k);
+ }}));
+ const first=await focusQueue(reader,ids,v);
+ assert.deepEqual(first.rows.map(r=>r.id),ids);
+ assert.ok(first.rows.every(r=>r.confirmed&&!r.blocked));
+ for(const dep of deps)for(const prefix of ['confirmed:','tail:','batch-lock:'])assert.equal(counts.get(prefix+dep.id),1);
+ locked=true;
+ const second=await focusQueue(reader,ids,v);
+ assert.ok(second.rows.every(r=>!r.confirmed&&!r.blocked));
+ assert.equal(counts.get('batch-lock:'+deps[0].id),2);
+});
+
+test('专注队列遇到错位的任务、前置、确认正文及计时索引时拒绝返回操作资格',async t=>{
+ const dep={...task(3),status:'completed',completedAt:at},row={...task(2),dependsOn:[dep.id]};
+ const {repo,via}=await setup(t,[list,row,dep,focus]);
+ const v=await repo.catalogVersion();
+ for(const [key,wrong] of [
+  ['view:'+row.id,dep],['view:'+dep.id,{...dep,id:id(99)}],['confirmed:'+row.id,dep],
+  ['view:'+focus.id,{...focus,id:id(99)}],['view-business:focus:running',row.id]
+ ]){
+  const reader=via(tx=>({...tx,get:k=>k===key?canonical(wrong):tx.get(k)}));
+  await assert.rejects(focusQueue(reader,[row.id],v),/identity|focus index/,key);
+ }
+});
+
+test('队列和任务专注查询在前置读取或历史扫描中取消，停止下一次存储访问',async t=>{
+ const dep={...task(3),status:'completed',completedAt:at},row={...task(2),dependsOn:[dep.id]};
+ const done={...focus,taskId:row.id,status:'finished',endedAt:stamp(60000)};
+ const {repo,via}=await setup(t,[list,row,dep,done]);
+ const v=await repo.catalogVersion();
+ for(const mode of ['pre','dependency','history','detail']){
+  const ctrl=new AbortController(),reason=Error('cancel '+mode);
+  let late=0;
+  const reader=via(tx=>({...tx,
+   async get(k){
+    if(ctrl.signal.aborted)late++;
+    const value=await tx.get(k);
+    if(mode==='dependency'&&k==='view:'+dep.id)ctrl.abort(reason);
+    return value;
+   },
+   async scan(...args){
+    if(ctrl.signal.aborted)late++;
+    const entries=await tx.scan(...args);
+    if(['history','detail'].includes(mode)&&args[0].startsWith('view-task-focus:'))ctrl.abort(reason);
+    return entries;
+   }
+  }));
+  if(mode==='pre')ctrl.abort(reason);
+  const pending=mode==='detail'?reader.taskFocusModel(row.id,v,ctrl.signal):focusQueue(reader,[row.id],v,ctrl.signal);
+  await assert.rejects(pending,e=>e===reason,mode);
+  assert.equal(late,0,mode);
+ }
 });

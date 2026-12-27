@@ -1,7 +1,7 @@
-import {canonical,counter,habitCanRecord,HABIT_JOURNAL_LIMIT,uuid,validFocusHabitBinding} from '../../core/v3/contracts.ts';
+import {counter,habitCanRecord,HABIT_JOURNAL_LIMIT,uuid,validFocusHabitBinding} from '../../core/v3/contracts.ts';
 import type {Command,Cursor,DeviceId,EntityId,EntityRow,FocusRow,HabitRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {focusCycleDue,focusNextStage} from '../../core/v3/life-domain.ts';
-import {lookupEntity} from './entity-record.ts';
+import {lookupEntity,entityUnlocked,confirmedUnlocked} from './entity-record.ts';
 import {get} from './record-json.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
@@ -12,11 +12,7 @@ import {readAtVersion,type ReportRows,type WorkspaceRead,type ViewMeta} from './
 type Advance=Extract<Command,{type:'focus.advance'}>;
 type CycleTimer=FocusRow&Required<Pick<FocusRow,'cycle'|'targetMinutes'>>;
 
-async function unlocked(t:RecordTransaction,id:EntityId){
- return await t.get('tail:'+id)===undefined&&await t.get('batch-lock:'+id)===undefined;
-}
-
-async function runningFocus(t:RecordTransaction,space:WorkspaceId){
+export async function runningFocus(t:RecordTransaction,space:WorkspaceId){
  const id=await get<EntityId>(t,'view-business:focus:running');
  if(id===undefined)return null;
  const row=await lookupEntity(t,id,space);
@@ -34,7 +30,7 @@ async function queueTasks(t:RecordTransaction,row:CycleTimer){
  const related=new Map<EntityId,EntityRow|undefined>();
  async function load(id:EntityId){
   if(related.has(id))return true;
-  if(!await unlocked(t,id))return false;
+  if(!await entityUnlocked(t,id))return false;
   related.set(id,await lookupEntity(t,id,row.workspaceId));
   return true;
  }
@@ -65,7 +61,7 @@ function minuteHabit(row:EntityRow|undefined,day:string):row is HabitRow{
 
 async function habitChoice(t:RecordTransaction,habit:HabitRow,day:string){
  const checkin=await dailyCheckin(t,habit.workspaceId,habit.id,day);
- const ready=await unlocked(t,habit.id)&&(!checkin||await unlocked(t,checkin.id));
+ const ready=await entityUnlocked(t,habit.id)&&(!checkin||await entityUnlocked(t,checkin.id));
  return {habit,checkin,ready};
 }
 
@@ -73,9 +69,9 @@ async function cycleCredit(t:RecordTransaction,row:CycleTimer):Promise<Advance['
  if(!row.habitBinding||row.cycle.phase!=='focus')return undefined;
  const {habitId,day}=row.habitBinding;
  const h=await lookupEntity(t,habitId,row.workspaceId);
- if(!minuteHabit(h,day)||!await unlocked(t,habitId))return null;
+ if(!minuteHabit(h,day)||!await entityUnlocked(t,habitId))return null;
  const r=await dailyCheckin(t,row.workspaceId,habitId,day);
- if(r&&(r.amount>1000000000-row.targetMinutes||(r.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT||!await unlocked(t,r.id)))return null;
+ if(r&&(r.amount>1000000000-row.targetMinutes||(r.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT||!await entityUnlocked(t,r.id)))return null;
  return {habitId,day,habitRevision:h.revision,checkinId:r?.id??uuid(crypto.randomUUID(),'entity'),checkinRevision:r?.revision??null};
 }
 
@@ -92,8 +88,7 @@ export function createFocusReader(space:WorkspaceId,device:DeviceId,read:Workspa
   uuid(nextId,'entity');
   const {viewVersion}=await meta(t),row=await runningFocus(t,space);
   if(!ownedCycle(row,device)||focusCycleDue(row,now)===null)return null;
-  const confirmed=await lookupEntity(t,row.id,space,'confirmed:');
-  if(!confirmed||canonical(confirmed)!==canonical(row)||!await unlocked(t,row.id))return null;
+  if(!await confirmedUnlocked(t,row))return null;
   const related=await queueTasks(t,row);
   if(!related)return null;
   const next=focusNextStage(row,id=>related.get(id)),stamp=new Date(now).toISOString();
@@ -117,7 +112,7 @@ export function createFocusReader(space:WorkspaceId,device:DeviceId,read:Workspa
    if(!timer||timer.id!==focusId||timer.ownerDeviceId!==device||timer.cycle)throw Error('当前计时不可联动习惯');
    const start=timer.startedAt.slice(0,10);
    if(timer.habitBinding&&day!==timer.habitBinding.day||day<shiftDay(start,-1)||day>shiftDay(start,1))throw Error('invalid focus habit day');
-   const fence=await unlocked(t,timer.id),habitId=timer.habitBinding?.habitId;
+   const fence=await entityUnlocked(t,timer.id),habitId=timer.habitBinding?.habitId;
    if(!habitId)return {fence,bound:null};
 
    // A binding is exclusive. Check its directory entry and record together

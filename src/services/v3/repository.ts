@@ -19,7 +19,7 @@ import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleC
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../core/v3/project-goals.ts';
-import {executionHeld} from '../../core/v3/next-action.ts';
+import {createFocusQueueReader} from './focus-queue-reader.ts';
 import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
@@ -28,7 +28,7 @@ import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskF
 import {applyConfirmedCommit} from './confirmed-commit.ts';
 import {clearBootstrapRows,prepareBootstrap,requireEmpty,writeBootstrapRows} from './bootstrap-image.ts';
 import {compareBootstrap} from './image-continuity.ts';
-import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
+import {statisticsReady,statisticsProgress,statisticsRecord} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {createWorkspaceSearch} from './workspace-search.ts';
@@ -36,7 +36,7 @@ import {searchReady,searchProgress,searchKey,searchDocument} from './search-pref
 import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
-import {focusActiveMs,habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
+import {habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
 import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {createArchiveWriter} from './archive-writer.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
@@ -657,131 +657,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   signal?.throwIfAborted();await checkReportVersion(initial.viewVersion);signal?.throwIfAborted();
   return {workspaceId:space,cursor:initial.cursor,viewVersion:initial.viewVersion,pendingCount:initial.pendingCount,rows};
  }
- // Use the same fenced reader for detail, queue and recovery budget.
- // During incremental upgrade, a complete fallback scan is mandatory.
- async function* taskFocusRows(ids:EntityId[],expectedVersion:Cursor,signal?:AbortSignal){
-  if(!ids.length)return;
-  signal?.throwIfAborted();
-  const ready=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return await t.get(taskFocusReady)==='1'});
-  const wanted=new Set(ids);
-  for(const prefix of ready?ids.map(id=>taskFocusPrefix+id+':'):['view-kind:focus:']){
-   for await(const r of reportRows(prefix,expectedVersion)){
-    signal?.throwIfAborted();if(r.kind!=='focus')throw Error('invalid focus index');
-    // Yield examined rows as well so both paths retain their scan budget.
-    yield {row:r,matched:!!r.taskId&&wanted.has(r.taskId)&&r.status==='finished'&&!!r.endedAt&&r.cycle?.phase!=='break'};
-   }
-  }
- }
- // Compact statistics facts preserve list/rank/id order. Only skip rows
- // proven irrelevant to BOTH title matches and the independent backlog count.
- // Hold status is absent from these facts: verify all possible contributors.
- async function* focusCandidateRows(today:string,day:ReturnType<typeof dayProjector>,wanted:Set<EntityId>,needle:string,expectedVersion:Cursor,signal?:AbortSignal){
-  signal?.throwIfAborted();
-  const flags=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return {stats:needle!==''&&await t.get(statisticsReady)==='1',browse:await t.get(browseReady)==='1'}});
-  if(!flags.stats){
-   for await(const r of reportRows(flags.browse?browsePrefix+'pending:':'view-active:',expectedVersion)){
-    signal?.throwIfAborted();if(r.kind!=='task')throw Error('invalid focus task index');yield r;
-   }
-   return;
-  }
-  // Both indexes share the list/rank/id suffix. When both are ready,
-  // enumerate only pending keys and point-read their compact statistics facts.
-  // This narrows the existing scan budget rather than increasing it.
-  const statPrefix=statisticsPrefix+'task:',pendingPrefix=browsePrefix+'pending:',prefix=flags.browse?pendingPrefix:statPrefix;let after:string|undefined;
-  for(;;){
-   signal?.throwIfAborted();
-   const page=await read(async t=>{
-    if((await meta(t)).viewVersion!==expectedVersion||await t.get(statisticsReady)!=='1'||flags.browse&&await t.get(browseReady)!=='1')throw Error('view-changed');
-    const keys=await t.scan(prefix,201,after),rows:(TaskRow|null)[]=[];
-    for(const [indexKey,indexRaw] of keys.slice(0,200)){
-     signal?.throwIfAborted();
-     const k=flags.browse?statPrefix+indexKey.slice(pendingPrefix.length):indexKey;
-     const raw=flags.browse?await t.get(k):indexRaw;
-     if(raw===undefined)throw Error('missing focus candidate fact');
-     const f=readStatisticsTask(k,raw);
-     if(flags.browse){
-      const candidate=browseCandidate(indexKey,indexRaw,'pending');
-      if(f.status!=='pending'||candidate.id!==f.id||candidate.facts.listId!==f.listId||canonical(candidate.facts.start)!==canonical(f.start))throw Error('inconsistent focus candidate indexes');
-     }
-     const date=day(f.start),matches=f.title.normalize('NFC').toLocaleLowerCase().includes(needle);
-     if(f.status!=='pending'||wanted.has(f.id)||!matches&&(!date||date>today)){rows.push(null);continue}
-     const r=await get<EntityRow>(t,key('view:',f.id));validateRow(r,space);
-     const fact=statisticsRecord(r);
-     if(r.kind!=='task'||fact?.key!==k||canonical(fact.value)!==raw)throw Error('invalid focus candidate fact');
-     rows.push(r);
-    }
-    return {rows,next:keys.length>200?keys[199][0]:undefined};
-   });
-   yield* page.rows;
-   if(!page.next)break;after=page.next;
-  }
- }
- const focusQueueModel=(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string)=>readFocusQueue(ids,today,timeZone,text,expectedVersion,signal,since,true);
- async function readFocusQueue(ids:EntityId[],today:string,timeZone:string,text:string,expectedVersion:Cursor,signal?:AbortSignal,since?:string,includeCandidates=true){
-  counter(expectedVersion,'cursor');if(!civilDay(today)||!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||typeof text!=='string'||text.length>200)throw Error('invalid focus queue query');
-  for(const id of ids)uuid(id,'entity');const day=dayProjector(timeZone),wanted=new Set(ids),needle=text.normalize('NFC').trim().toLocaleLowerCase();
-  const snapshot=await read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   const rows=[];
-   for(const id of ids){
-    signal?.throwIfAborted();const row=await get<EntityRow>(t,key('view:',id));
-    if(!row||row.kind!=='task'){rows.push({id,title:'已移除任务',status:'missing' as const,budget:0,blocked:true,revision:null,confirmed:false});continue}
-    validateRow(row,space);let blocked=false;
-    const confirmedRow=async(r:EntityRow)=>canonical(await get<EntityRow>(t,key('confirmed:',r.id))??null)===canonical(r)&&await t.get(key('tail:',r.id))===undefined&&await t.get(key('batch-lock:',r.id))===undefined;
-    let confirmed=await confirmedRow(row);
-    const held=row.status==='pending'&&executionHeld(row,today);
-    for(const dep of row.dependsOn){const r=await get<EntityRow>(t,key('view:',dep));if(r?.kind!=='task'||r.status!=='completed'){blocked=true;break}if(!await confirmedRow(r))confirmed=false}
-    rows.push({id,title:row.title,status:row.status,budget:row.durationMinutes*60,blocked,held,revision:row.revision,confirmed});
-
-   }
-   const runningId=await get<EntityId>(t,'view-business:focus:running');let switchReady=false;
-   if(runningId){
-    const confirmed=await get<EntityRow>(t,key('confirmed:',runningId)),current=await get<EntityRow>(t,key('view:',runningId));
-    switchReady=confirmed?.kind==='focus'&&current?.kind==='focus'&&current.status==='running'&&current.ownerDeviceId===device&&canonical(confirmed)===canonical(current)&&await t.get(key('tail:',runningId))===undefined&&await t.get(key('batch-lock:',runningId))===undefined;
-   }
-   return {rows,switchReady};
-  });
-  const choices:{id:EntityId;title:string;day:string|null}[]=[],backlog:EntityId[]=[],totals=new Map<EntityId,number>(),subsequent=new Map<EntityId,number>();let matched=0,backlogCount=0,examined=0;
-  const count=()=>{if(++examined>100000)throw Error('专注队列超过安全读取上限，请缩小工作空间；未生成不完整预算')};
-  if(includeCandidates)for await(const r of focusCandidateRows(today,day,wanted,needle,expectedVersion,signal)){
-   signal?.throwIfAborted();count();
-   if(!r||r.status!=='pending'||wanted.has(r.id)||executionHeld(r,today))continue;
-   const date=day(r.start);if(date&&date<=today){backlogCount++;if(backlog.length<100)backlog.push(r.id)}
-   if(!r.title.normalize('NFC').toLocaleLowerCase().includes(needle))continue;
-   matched++;if(choices.length<100)choices.push({id:r.id,title:r.title,day:date});
-  }
-  for await(const {row:r,matched} of taskFocusRows(ids,expectedVersion,signal)){
-   count();
-   if(matched&&r.taskId){
-    const ms=focusActiveMs(r);totals.set(r.taskId,(totals.get(r.taskId)??0)+ms);
-    if(since&&r.startedAt>=since)subsequent.set(r.taskId,(subsequent.get(r.taskId)??0)+ms);
-   }
-  }
-  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,switchReady:snapshot.switchReady,rows:snapshot.rows.map(r=>({...r,actual:Math.floor((totals.get(r.id)??0)/1000),actualMs:totals.get(r.id)??0,...(since?{subsequentMs:subsequent.get(r.id)??0}:{})})),choices,matched,backlog,backlogCount};
- }
- // Explicit task-detail query: all saved effective focus, with only the
- // newest 20 source rows retained. Same budget semantics as the focus queue.
- async function taskFocusModel(id:EntityId,expectedVersion:Cursor,signal?:AbortSignal){
-  uuid(id,'entity');counter(expectedVersion,'cursor');signal?.throwIfAborted();
-  const task=await read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='task')throw Error('invalid focus task');
-   return {id:row.id,revision:row.revision,budgetMs:row.durationMinutes*60000};
-  });
-  type Source={id:EntityId;startedAt:string;endedAt:string;activeMs:number;habitCredit:FocusRow['habitCredit']|null};
-  const recent:Source[]=[];let actualMs=0,count=0,examined=0;
-  for await(const {row:r,matched} of taskFocusRows([id],expectedVersion,signal)){
-   if(++examined>100000)throw Error('任务专注超过100000条读取预算，未生成不完整结果');
-   if(!matched||!r.endedAt)continue;
-   const activeMs=focusActiveMs(r);actualMs+=activeMs;count++;
-   if(!Number.isSafeInteger(actualMs))throw Error('专注累计溢出');
-   recent.push({id:r.id,startedAt:r.startedAt,endedAt:r.endedAt,activeMs,habitCredit:r.habitCredit??null});
-   recent.sort((a,b)=>b.startedAt.localeCompare(a.startedAt)||a.id.localeCompare(b.id));if(recent.length>20)recent.pop();
-  }
-  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,...task,actualMs,count,remainingMs:Math.max(0,task.budgetMs-actualMs),overrunMs:Math.max(0,actualMs-task.budgetMs),recent};
- }
+ const {focusQueueModel,taskFocusModel,recoveryBudget}=createFocusQueueReader(space,device,read,meta,reportRows);
  async function focusSessionHistory(expectedVersion:Cursor,after?:EntityId,signal?:AbortSignal){
   counter(expectedVersion,'cursor');if(after)uuid(after,'entity');
   const anchor=after?await read(async t=>{
@@ -862,7 +738,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const summary=focusSessionSummary(root,records);
   if(summary.status==='running'||summary.status==='goal-reached')throw Error('会话仍在运行或已达计划目标');
   if(!summary.endedAt)throw Error('invalid recovery end');
-  const model=await readFocusQueue(summary.tasks.map(t=>t.id),today,timeZone,'',expectedVersion,signal,summary.endedAt,false);
+  const model=await recoveryBudget(summary.tasks.map(t=>t.id),today,timeZone,expectedVersion,summary.endedAt,signal);
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
  }

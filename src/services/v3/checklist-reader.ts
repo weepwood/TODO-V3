@@ -4,7 +4,7 @@ import {checklistRankWindow,checklistWindowCommand} from '../../core/v3/checklis
 import {commandTargets} from '../../core/v3/task-domain.ts';
 import type {createEntityReader} from './entity-reader.ts';
 import type {RecordTransaction} from './record-store.ts';
-import {key} from './record-json.ts';
+import {entityUnlocked} from './entity-record.ts';
 
 type Entry=Pick<ChecklistRow,'id'|'sortKey'>;
 type Entities=Pick<ReturnType<typeof createEntityReader>,'readView'|'queryIndex'>;
@@ -30,10 +30,6 @@ async function directory(t:RecordTransaction,taskId:EntityId){
   }
   if(page.length<limit)return entries;
  }
-}
-
-async function unlocked(t:RecordTransaction,id:EntityId){
- return await t.get(key('tail:',id))===undefined&&await t.get(key('batch-lock:',id))===undefined;
 }
 
 export function createChecklistReader({readView,queryIndex}:Entities){
@@ -68,8 +64,8 @@ export function createChecklistReader({readView,queryIndex}:Entities){
    }
    following=page[pageSize]?.id??null;
   }
-  let ready=summary!==null&&task.status!=='deleted'&&await unlocked(t,task.id);
-  if(ready)for(const row of checklist)if(!await unlocked(t,row.id)){ready=false;break}
+  let ready=summary!==null&&task.status!=='deleted'&&await entityUnlocked(t,task.id);
+  if(ready)for(const row of checklist)if(!await entityUnlocked(t,row.id)){ready=false;break}
   return {checklist,checklistSummary:summary,checklistOrderReady:ready,previousChecklist:after??null,
    followingChecklist:following,nextChecklist:following?checklist.at(-1)!.id:null};
  }
@@ -84,7 +80,7 @@ export function createChecklistReader({readView,queryIndex}:Entities){
   const members=[];
   for(const {row,sortKey} of window.members)members.push({row:await item(t,task.id,row),sortKey});
   const command=checklistWindowCommand(task,{left,right,members});
-  for(const target of commandTargets(command))if(!await unlocked(t,target))throw Error('检查项或边界尚有待确认修改，请先同步');
+  for(const target of commandTargets(command))if(!await entityUnlocked(t,target))throw Error('检查项或边界尚有待确认修改，请先同步');
   return command;
  }
  return {detail,order};
