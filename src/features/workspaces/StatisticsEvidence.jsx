@@ -8,15 +8,19 @@ import {WorkspaceMetrics} from './WorkspaceMetrics.jsx';
 const PAGE_SIZE=50;
 // Every page belongs to one version, scope, cursor and attempt. Only the
 // drill pages depend on the selected scope's aggregate as well as evidence.
-function useEvidenceRead(source,kind,date,estimate,cursor,enabled){
+function useEvidenceRead(source,kind,date,estimate,cursor,enabled,visible=true){
  const {app,version,today,zone,scope,indexes}=source;
  const [attempt,retry]=useState(0),[result,setResult]=useState(null);
  const begin=enabled?indexes?.begin:undefined,ready=indexes?.evidence;
  const overview=kind==='forecast'?undefined:scope===null?indexes?.overview:indexes?.listOverview;
  const request=useMemo(()=>({app,version,today,zone,scope,kind,date,estimate,cursor,attempt,begin,ready,overview}),
   [app,version,today,zone,scope,kind,date,estimate,cursor,attempt,begin,ready,overview]);
+ // A completed forecast can stay mounted across close/reopen. An index
+ // transition while hidden creates a new request, read only once visible.
+ const retained=kind==='forecast'&&result?.request===request&&!!result.model&&!result.model.unavailable;
  useEffect(()=>{
-  if(!request.begin)return;
+  if(!request.begin||!visible||retained)return;
+  let settled=false;
   const {app,version,today,zone,scope,kind,date,estimate,cursor}=request;
   const controller=new AbortController(),{signal}=controller,finish=request.begin();
   const load=async()=>{
@@ -25,9 +29,9 @@ function useEvidenceRead(source,kind,date,estimate,cursor,enabled){
    if(model&&(model.viewVersion!==version||model.zone!==zone||model.scopeListId!==scope||(kind==='forecast'?model.today!==today||!model.unavailable&&model.estimate!==estimate:model.date!==date||model.kind!==kind)))throw Error('统计证据范围不一致');
    setResult({request,model});
   };
-  load().catch(e=>{if(!signal.aborted)setResult({request,model:null,error:String(e)||'统计证据读取失败'})}).finally(finish);
-  return()=>{controller.abort();finish()};
- },[request]);
+  load().catch(e=>{if(!signal.aborted)setResult({request,model:null,error:String(e)||'统计证据读取失败'})}).finally(()=>{settled=true;finish()});
+  return()=>{if(!settled)controller.abort();finish()};
+ },[request,visible,retained]);
  return {result:begin&&result?.request===request?result:null,reload:()=>retry(v=>v+1)};
 }
 function usePage(source,date,kind,enabled){
@@ -54,13 +58,19 @@ export function EvidenceDrill({source,date,onDate,onOpen,onOpenReport,hidden=fal
  <div className="activity-drill-grid"><RecordPage state={task} kind="task" onOpen={onOpen} blocked={blocked}/><RecordPage state={focus} kind="focus" onOpen={onOpen} blocked={blocked}/></div></section>;
 }
 const EMPTY_DATA={tasks:[],sessions:[],frozenEstimates:[]};
-export function EvidenceForecast({source,blocked=false}){
+function EvidenceForecast({source,blocked,visible}){
  const [estimate,setEstimate]=useState(30);
- const {result,reload}=useEvidenceRead(source,'forecast',null,estimate,null,!blocked);
+ const {result,reload}=useEvidenceRead(source,'forecast',null,estimate,null,!blocked,visible);
  const model=result?.model;
  return <div className="p3-forecast" data-p3-forecast="true">{model&&!model.unavailable?<DurationForecast data={EMPTY_DATA} today={source.today} list={source.scope??'all'} traceAvailable={false} partition={model} controlledEstimate={estimate} onEstimate={setEstimate}/>:<section className="stat-card duration-forecast" id="duration-forecast"><div className="stat-card-heading"><h3>效率趋势与时长参考</h3><small className="muted">近180天 · 当前清单范围</small></div><p role="status">{result?.error?'预测证据读取失败：'+result.error:model?.unavailable==='budget'?'预测证据超过安全读取预算，未生成不完整分位数或回测。':result?'预测证据尚未就绪、迁移处理中或已失效，后台维护完成后自动刷新。':'正在读取预测证据…'}</p><div className="forecast-input"><NumberField label="参考任务预计分钟" min={1} max={1440} value={estimate} onCommit={setEstimate} unit="分钟"/></div>{result&&<button className="secondary compact" disabled={blocked} onClick={reload}>重新读取预测证据</button>}</section>}</div>;
 }
+export function ForecastDisclosure({source,blocked=false,hidden=false,children}){
+ const [open,setOpen]=useState(null);
+ return <details className="v3-forecast-disclosure" data-analysis-section="overview" hidden={hidden} onToggle={e=>setOpen(e.currentTarget.open)}>
+  <summary>时长预测与回测</summary>
+  {open!==null&&(source?<EvidenceForecast source={source} blocked={blocked} visible={open&&!hidden}/>:children)}
+ </details>;
+}
 export function EvidenceOverview({source,selectedDay,onDay,onOpen,onOpenReport,blocked}){
- const [visited,setVisited]=useState(false);
- return <><EvidenceDrill key={source.scope+':'+source.zone+':'+selectedDay} source={source} date={selectedDay} onDate={onDay} onOpen={onOpen} onOpenReport={onOpenReport} blocked={blocked}/><details className="v3-forecast-disclosure" onToggle={e=>{if(e.currentTarget.open)setVisited(true)}}><summary>时长预测与回测</summary>{visited&&<EvidenceForecast source={source} blocked={blocked}/>}</details></>;
+ return <><EvidenceDrill key={source.scope+':'+source.zone+':'+selectedDay} source={source} date={selectedDay} onDate={onDay} onOpen={onOpen} onOpenReport={onOpenReport} blocked={blocked}/><ForecastDisclosure source={source} blocked={blocked}/></>;
 }

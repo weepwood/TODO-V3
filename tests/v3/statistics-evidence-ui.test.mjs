@@ -168,3 +168,79 @@ test('统计工作区合并索引通知并拒绝过期或跨清单的数据',()=
  await p.waitForFunction(()=>document.querySelector('.stats')&&!document.querySelector('.stats').parentElement.inert&&!document.querySelector('[data-aggregate-overview]'));
  assert.equal(await alert.count(),0);
 },{search:'?r58-p3=1'}));
+
+test('时长预测收起或离开概览会取消读取，未变化时保留输入和结果',()=>localWorkspace(async p=>{
+ await p.evaluate(async()=>{
+  const app=window.fixture.app;
+  for(const method of ['maintainStatisticsAggregate','maintainEvidence']){
+   for(let n=0;n<300;n++){
+    if(await app[method](32))break;
+    if(n===299)throw Error(method+' not ready');
+   }
+  }
+  const state=window.fixture.predictionProbe={calls:[],ready:true,checks:0,aborted:false};
+  const read=app.durationEvidence,status=app.indexMaintenanceStatus;
+  app.indexMaintenanceStatus=async()=>{
+   const flags=await status();
+   flags[10]=state.ready;state.checks++;
+   return flags;
+  };
+  app.durationEvidence=async(...args)=>{
+   state.calls.push(args[3]);
+   if(state.pause){
+    args[4].addEventListener('abort',()=>{state.aborted=true},{once:true});
+    await new Promise(resolve=>{state.release=resolve});
+   }
+   return state.ready?read(...args):null;
+  };
+ });
+ const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await side.getByRole('button',{name:'统计',exact:true}).click();
+ const stats=p.getByRole('region',{name:'统计',exact:true});
+ const tabs=stats.getByRole('group',{name:'统计视图',exact:true});
+ const panel=stats.locator('.v3-forecast-disclosure'),summary=panel.locator('summary');
+ const metrics=panel.locator('.duration-forecast .insight-metrics');
+ const input=panel.locator('.forecast-input input');
+ const calls=()=>p.evaluate(()=>window.fixture.predictionProbe.calls);
+ const change=async ready=>{
+  await p.evaluate(value=>{
+   const {app,predictionProbe}=window.fixture;
+   predictionProbe.checks=0;predictionProbe.ready=value;
+   app.refreshFromIndexes();
+  },ready);
+  await p.waitForFunction(()=>window.fixture.predictionProbe.checks>0);
+  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ };
+ await tabs.waitFor();assert.deepEqual(await calls(),[]);
+ await summary.click();await metrics.waitFor();
+ await input.fill('47');await input.press('Enter');
+ await p.waitForFunction(()=>window.fixture.predictionProbe.calls.includes(47));
+ await metrics.waitFor();
+ const node=await metrics.elementHandle();
+ await summary.click();await summary.click();await metrics.waitFor();
+ assert.equal(await metrics.evaluate((e,original)=>e===original,node),true);
+ assert.deepEqual(await calls(),[30,47]);
+ await p.evaluate(()=>{window.fixture.predictionProbe.pause=true});
+ await change(false);await p.waitForFunction(()=>!!window.fixture.predictionProbe.release);
+ await summary.click();
+ await p.waitForFunction(()=>window.fixture.predictionProbe.aborted);
+ await p.evaluate(()=>{
+  const probe=window.fixture.predictionProbe;probe.pause=false;probe.release();
+ });
+ const pending=await calls();
+ await change(true);await change(false);await change(true);
+ assert.deepEqual(await calls(),pending);
+ await summary.click();await metrics.waitFor();
+ assert.equal(await input.inputValue(),'47');
+ assert.deepEqual(await calls(),[...pending,47]);
+ await tabs.getByRole('button',{name:'活动分析',exact:true}).click();
+ await panel.waitFor({state:'hidden'});
+ const inactive=await calls();
+ await change(false);await change(true);
+ assert.deepEqual(await calls(),inactive);
+ await tabs.getByRole('button',{name:'任务概览',exact:true}).click();
+ await metrics.waitFor();
+ assert.equal(await input.inputValue(),'47');
+ assert.deepEqual(await calls(),[...inactive,47]);
+},{search:'?r58-p3=1'}));

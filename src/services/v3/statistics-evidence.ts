@@ -14,7 +14,8 @@ const ownerMarker=(id:EntityId)=>evidencePrefix+'seen:'+id;
 export const ownerPrefix=(id:EntityId)=>evidencePrefix+'owner:'+id+':';
 const queuePrefix=evidencePrefix+'queue:';
 const sampleOwner=(id:EntityId)=>evidencePrefix+'sample-owner:'+id;
-const samplePrefix=(scope:EntityId|null,day:string)=>evidencePrefix+'sample:'+(scope??'all')+':'+day+':';
+const sampleScope=(scope:EntityId|null)=>evidencePrefix+'sample:'+(scope??'all')+':';
+const samplePrefix=(scope:EntityId|null,day:string)=>sampleScope(scope)+day+':';
 const activeScope=(r:EntityRow|undefined)=>r?.kind==='task'&&r.status!=='deleted'?r.listId:null;
 const eligible=(r:EntityRow|undefined):r is TaskRow&{completedAt:string}=>r?.kind==='task'&&r.status==='completed'&&!!r.completedAt&&r.durationMinutes>0;
 const taskKeys=(r:EntityRow|undefined,zone:string)=>eligible(r)?[null,r.listId].map(list=>drillPrefix('task',list,aggregateDateOf(zone,r.completedAt))+r.listId+':'+r.sortKey+':'+r.id):[];
@@ -176,22 +177,58 @@ export class EvidenceBudget{
  private count=0;private bytes=0;
  take(k:string,raw:string|undefined){if(++this.count>100000||(this.bytes+=(k.length+(raw?.length??0))*4)>24*1024*1024)throw new EvidenceBudgetExceeded('预测证据超过安全读取预算')}
 }
+// The store supports a prefix and an exclusive lower bound. Use a month
+// prefix up to each complete month end. Split the final partial month into
+// complete groups of days (01–09, 10–19, 20–29) and single days. This never
+// reads records from the future, even for a historical report.
+function* sampleRanges(scope:string,since:string,today:string){
+ const end=shiftDay(today,1);
+ for(let date=since;date<end;){
+  const month=date.slice(0,8),nextMonth=shiftDay(month+'01',31).slice(0,8)+'01';
+  if(nextMonth<=end){
+   yield {prefix:scope+month,after:scope+date};
+   date=nextMonth;
+   continue;
+  }
+  const group=date.slice(0,9);
+  if(group+'9'<=today){
+   yield {prefix:scope+group,after:scope+date};
+   date=shiftDay(group+'9',1);
+   continue;
+  }
+  yield {prefix:scope+date+':',after:undefined};
+  date=shiftDay(date,1);
+ }
+}
+
 export async function readDurationEvidence(t:RecordTransaction,today:string,zone:string,listId:EntityId|null,budget:EvidenceBudget,signal?:AbortSignal){
  const samples:DurationEvidence[]=[];
- for(let i=179;i>=0;i--){
-  signal?.throwIfAborted();const day=shiftDay(today,-i),prefix=samplePrefix(listId,day);let after:string|undefined;
+ const scope=sampleScope(listId),since=shiftDay(today,-179);
+ let previous='',inDay=0;
+ for(const range of sampleRanges(scope,since,today)){
+  let after=range.after;
   for(;;){
-   const page=await t.scan(prefix,201,after);
+   signal?.throwIfAborted();
+   const page=await t.scan(range.prefix,200,after);
+   signal?.throwIfAborted();
    for(const [k,raw] of page){
+    const day=k.slice(scope.length,scope.length+10);
+    if(day!==previous){previous=day;inDay=0}
+    // Preserve the existing logical budget, including the one-row
+    // lookahead at each per-day page boundary (rows 201, 401, ...).
+    if(inDay>0&&inDay%200===0)budget.take(k,raw);
     budget.take(k,raw);
-   }
-   for(const [k,raw] of page.slice(0,200)){
-    signal?.throwIfAborted();const v=JSON.parse(raw) as DurationEvidence;
+    inDay++;
+    const v=JSON.parse(raw) as DurationEvidence;
     uuid(v.id,'entity');
-    if(v.date!==day||!Number.isSafeInteger(v.completedAt)||!Number.isSafeInteger(v.firstFocus)||v.firstFocus>=v.completedAt||!Number.isInteger(v.estimate)||v.estimate<1||v.estimate>10080||!Number.isFinite(v.actual)||v.actual<=0||!instant(new Date(v.completedAt).toISOString())||aggregateDateOf(zone,new Date(v.completedAt).toISOString())!==day||k!==prefix+new Date(v.completedAt).toISOString()+':'+v.id)throw Error('invalid P3 duration evidence');
+    if(day<since||day>today||v.date!==day||!Number.isSafeInteger(v.completedAt)||!Number.isSafeInteger(v.firstFocus)||v.firstFocus>=v.completedAt||
+       !Number.isInteger(v.estimate)||v.estimate<1||v.estimate>10080||!Number.isFinite(v.actual)||v.actual<=0)throw Error('invalid P3 duration evidence');
+    const at=new Date(v.completedAt).toISOString();
+    if(!instant(at)||aggregateDateOf(zone,at)!==day||k!==samplePrefix(listId,day)+at+':'+v.id)throw Error('invalid P3 duration evidence');
     samples.push(v);
    }
-   if(page.length<=200)break;after=page[199][0];
+   if(page.length<200)break;
+   after=page[page.length-1][0];
   }
  }
  // Preserve exact old ordering, including UTC ties and unusual zone history.
