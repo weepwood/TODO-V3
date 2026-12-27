@@ -25,6 +25,7 @@ import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
 import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
+import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
 import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {checkImmutable} from './entity-continuity.ts';
@@ -105,28 +106,6 @@ function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
  if(!exact(r,['workspaceId','deviceId','generation','operationId','status','cursor','reason','entityRevision'])||r.workspaceId!==op.workspaceId||r.deviceId!==op.deviceId||r.generation!==op.generation||r.operationId!==op.operationId||typeof r.status!=='string'||!['accepted','conflict','rejected'].includes(r.status)||(r.status==='accepted'?r.reason!==null:typeof r.reason!=='string'||!r.reason))throw Error('invalid receipt');
  counter(r.cursor,'cursor');
  if(r.status==='accepted')counter(r.entityRevision,'revision');else if(r.entityRevision!==null)throw Error('invalid rejection revision');
-}
-const observedFields=['title','notes','priority','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','points','manualProgress','taskPeriod','executionHold','plan','stage','customStage','status','occurrence','completedAt','deletedAt'] as const;
-type ObservedField=typeof observedFields[number]|'created';
-type ObservedActivity={cursor:Cursor;revision:EntityRow['revision'];at:string;fields:ObservedField[]};
-const observedPrefix=(id:EntityId)=>'observed-task:'+id+':';
-async function observeTaskChange(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,cursor:Cursor){
- const prefix=observedPrefix(row.id);
- if(row.kind==='task-tombstone'){for(const [k] of await t.scan(prefix,31))await t.remove(k);return}
- if(row.kind!=='task')return;
- const fields:ObservedField[]=old?.kind==='task'?observedFields.filter(f=>canonical(old[f]??null)!==canonical(row[f]??null)):['created'];
- if(!fields.length)return;
- // Only metadata; no duplicate historical title/notes or guessed actor. The
- // confirmed task's updatedAt is the authority's last-modified timestamp.
- const value:ObservedActivity={cursor,revision:row.revision,at:row.updatedAt,fields};
- await put(t,prefix+cursor.padStart(19,'0'),value);
- const recent=await t.scan(prefix,31);
- for(const [k] of recent.slice(0,Math.max(0,recent.length-30)))await t.remove(k);
-}
-function readObserved(raw:string):ObservedActivity{
- const value=JSON.parse(raw);
- if(!exact(value,['cursor','revision','at','fields'])||!instant(value.at)||!Array.isArray(value.fields)||value.fields.length<1||value.fields.length>observedFields.length||new Set(value.fields).size!==value.fields.length||!value.fields.every(f=>f==='created'||observedFields.includes(f)))throw Error('invalid observed task activity');
- counter(value.cursor,'cursor');counter(value.revision,'revision');return value as ObservedActivity;
 }
 async function requireEmpty(t:RecordTransaction){
  for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
@@ -2623,7 +2602,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    const types=commands.filter(c=>c.id===id||c.type==='task.create'&&c.parent?.id===id||c.type==='task.completeBatch'&&c.others.some(m=>m.id===id)||c.type==='list.reorder'&&c.members.some(m=>m.id===id)||c.type==='list.statusConfig'&&c.members.some(m=>m.id===id)||c.type==='series.advance'&&c.nextId===id||'taskId' in c&&c.taskId===id).map(c=>c.type==='task.patch'&&Object.hasOwn(c.patch,'executionHold')?'task.executionHold':c.type);
    if(types.length)items.push({sequence:counter(BigInt(k.slice(8)).toString(),'cursor'),at:h.at,outcome:h.outcome,types:[...new Set(types)]});
   }
-  const observed=(await t.scan(observedPrefix(id),30)).map(([k,raw])=>{const r=readObserved(raw);if(k!==observedPrefix(id)+r.cursor.padStart(19,'0')||BigInt(r.cursor)>BigInt(m.cursor))throw Error('invalid observed task cursor');return r}).reverse();
+  const observed=await readObservedActivity(t,id,m.cursor);
   return {status:'ok' as const,viewVersion:m.viewVersion,observed,items,examined:page.length,next:entries.length>100?counter(BigInt(page.at(-1)![0].slice(8)).toString(),'cursor'):null};
  });
  const pruneConfirmedHistory=(through:Cursor,limit=100,after?:Cursor)=>write(async t=>{

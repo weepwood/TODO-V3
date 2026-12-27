@@ -5957,3 +5957,19 @@ for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure 
   for(const result of await both(reads))assert.notEqual(result,null);
  }finally{for(const s of stores)s.destroy()}
 });
+
+test('confirmed activity rejects unknown fields, mismatched keys and future cursors',async()=>{
+ const {readObservedActivity}=await import('../../src/services/v3/observed-task-activity.ts');
+ const row={cursor:'2',revision:'1',at,fields:['title']};
+ const read=(value,suffix='2',through='2')=>readObservedActivity({
+  scan:async(prefix,limit)=>{
+   assert.equal(prefix,'observed-task:'+task.id+':');assert.equal(limit,30);
+   return [[prefix+suffix.padStart(19,'0'),JSON.stringify(value)]];
+  }
+ },task.id,through);
+ assert.deepEqual(await read(row),[row]);
+ await assert.rejects(read({...row,fields:['bogus']}),/invalid observed task activity/);
+ await assert.rejects(read({...row,notes:'not metadata'}),/invalid observed task activity/);
+ await assert.rejects(read(row,'1'),/invalid observed task cursor/);
+ await assert.rejects(read(row,'2','1'),/invalid observed task cursor/);
+});
