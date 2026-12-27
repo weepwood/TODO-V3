@@ -1,27 +1,19 @@
-import {uuid,validateRow} from '../../core/v3/contracts.ts';
+import {uuid} from '../../core/v3/contracts.ts';
 import type {EntityId,EntityRow,TaskRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import type {RecordTransaction} from './record-store.ts';
 import type {WorkspaceRead} from './workspace-read.ts';
+import {checkEntityRecord,lookupEntity} from './entity-record.ts';
+import type {EntitySource} from './entity-record.ts';
 import {get,key} from './record-json.ts';
 import type {CatalogKind} from './view-projection.ts';
 import {viewIndex,lifecycleIndex,focusTimeIndex,isCatalogKind} from './view-projection.ts';
 
 const children=['checklist','reminder','field-value','attachment'] as const;
 type Index=(row:EntityRow)=>string|null;
-type Source='view:'|'confirmed:';
 
 export function createEntityReader(space:WorkspaceId,read:WorkspaceRead){
- function checked(value:unknown,k:string,source:Source){
-  validateRow(value,space);
-  if(key(source,value.id)!==k)throw Error(source==='view:'?'invalid view row identity':'invalid confirmed row identity');
-  return value;
- }
- const checkViewRow=(value:unknown,k:string)=>checked(value,k,'view:');
- async function lookup(t:RecordTransaction,id:EntityId,source:Source='view:'){
-  uuid(id,'entity');
-  const k=key(source,id),value=await get<unknown>(t,k);
-  return value===undefined?undefined:checked(value,k,source);
- }
+ const checkViewRow=(value:unknown,k:string)=>checkEntityRecord(value,k,space);
+ const lookup=(t:RecordTransaction,id:EntityId,source:EntitySource='view:')=>lookupEntity(t,id,space,source);
  async function readView(t:RecordTransaction,id:EntityId){
   const k=key('view:',id);
   return checkViewRow(await get(t,k),k);

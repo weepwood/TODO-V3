@@ -1,8 +1,9 @@
-import {key,get} from './record-json.ts';
+import {lookupEntity} from './entity-record.ts';
+import {get} from './record-json.ts';
 import {listIndex,childIndex,lifecycleIndex,wallet,writeView} from './view-projection.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
 import type {StatusConfig} from '../../core/v3/contracts.ts';
-import {uuid,validateRow} from '../../core/v3/contracts.ts';
+import {uuid} from '../../core/v3/contracts.ts';
 import type {Command,DeviceId,EntityId,EntityRow,WorkspaceId,TaskRow} from '../../core/v3/contracts.ts';
 import {businessKey,requestedBusinessKey} from '../../core/v3/life-domain.ts';
 import {decide,commandTargets} from '../../core/v3/task-domain.ts';
@@ -17,8 +18,8 @@ export async function affectedStatusTasks(t:RecordTransaction,space:WorkspaceId,
    const keys=await t.scan(prefix,201,after);
    for(const [k,raw] of keys.slice(0,200)){
     if(++examined>10000)return null;
-    const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(raw),'entity')));validateRow(row,space);
-    if(row.kind!=='task'||listIndex(row)!==k)throw Error('invalid status list index');
+    const row=await lookupEntity(t,uuid(JSON.parse(raw),'entity'),space);
+    if(row?.kind!=='task'||listIndex(row)!==k)throw Error('invalid status list index');
     if(invalidStatusBinding(row,config)){affected.push(row);if(affected.length>100)return null}
    }
    if(keys.length<=200)return affected;after=keys[199][0];
@@ -32,8 +33,8 @@ export async function checklistTail(t:RecordTransaction,id:EntityId,space:Worksp
   if(page.length<=200)break;after=page[199][0];
  }
  if(!last)return null;
- const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(last[1]),'entity')));validateRow(row,space);
- if(row.kind!=='checklist'||row.taskId!==id||childIndex(row)!==last[0])throw Error('invalid checklist tail');
+ const row=await lookupEntity(t,uuid(JSON.parse(last[1]),'entity'),space);
+ if(row?.kind!=='checklist'||row.taskId!==id||childIndex(row)!==last[0])throw Error('invalid checklist tail');
  return row.sortKey;
 }
 // Includes completed and deleted rows; never infer membership from a page.
@@ -44,8 +45,8 @@ export async function sectionMembers(t:RecordTransaction,space:WorkspaceId,listI
   const page=await t.scan(prefix,201,after);
   for(const [k,raw] of page.slice(0,200)){
    if(++examined>10000)return undefined;
-   const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-   if(r.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
+   const id=uuid(JSON.parse(raw),'entity'),r=await lookupEntity(t,id,space);
+   if(r?.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
    if(r.sectionId===sectionId){members.push(r);if(members.length>=limit)return members}
   }
   if(page.length<=200)return members;
@@ -54,7 +55,12 @@ export async function sectionMembers(t:RecordTransaction,space:WorkspaceId,listI
 }
 async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
  const found=new Map<EntityId,EntityRow>();
- const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
+ const load=async(id:EntityId)=>{
+  if(found.has(id))return found.get(id);
+  const row=await lookupEntity(t,id,space);
+  if(row)found.set(id,row);
+  return row;
+ };
  for(const id of commandTargets(c))await load(id);
  if(c.type==='template.create'||c.type==='template.edit'||c.type==='field.create')await load(c.listId);
  if(c.type==='template.create'||c.type==='template.edit'){const row=found.get(c.id),content=c.content===undefined&&row?.kind==='template'?row.content:c.content;for(const id of content?.tagIds??[])await load(id)}
@@ -90,7 +96,14 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
   for(let i=0;i<queue.length;i++){const id=queue[i];if(seen.has(id))continue;seen.add(id);const r=await load(id);if(r?.kind==='task')queue.push(...(r.parentId?[r.parentId]:[]),...r.dependsOn)}
  }
  const business=new Map<string,EntityRow>(),k=c.type==='focus.advance'&&c.credit?'checkin:'+c.credit.habitId+':'+c.credit.day:c.type==='focus.finishHabit'?'checkin:'+c.habitId+':'+c.day:requestedBusinessKey(c,id=>found.get(id));
- if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
+ if(k){
+  const id=await get<EntityId>(t,'view-business:'+k);
+  if(id!==undefined){
+   const r=await load(id);
+   if(!r||businessKey(r)!==k)throw Error('invalid business index');
+   business.set(k,r);
+  }
+ }
  let listMembers:EntityId[]|undefined;
  if(c.type==='section.delete'||c.type==='section.migrateDelete'){
   const section=found.get(c.id);
@@ -101,10 +114,12 @@ async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
   const prefix='view-child:'+c.id+':checklist:',left=c.left?found.get(c.left.id):null;
   const after=left?childIndex(left):undefined;
   if(!c.left||after?.startsWith(prefix)){
+   if(after&&await get(t,after)!==c.left?.id)throw Error('invalid checklist left boundary');
    const scanned=await t.scan(prefix,51,after??undefined);
    const right=c.right?found.get(c.right.id):null;
    const rightKey=right?childIndex(right):null;
    const boundary=scanned.findIndex(([k])=>k===rightKey);
+   if(boundary>=0&&JSON.parse(scanned[boundary][1])!==c.right?.id)throw Error('invalid checklist right boundary');
    if(c.right?boundary>=0:scanned.length<=50){
     listMembers=[];
     for(const [k,raw] of c.right?scanned.slice(0,boundary):scanned){
@@ -138,9 +153,11 @@ export async function planCommand(t:RecordTransaction,c:Command,space:WorkspaceI
   async remove(k){writes.set(k,undefined)},
   async scan(){throw Error('unbounded transaction member')}
  };
- const original=await get<EntityRow>(t,key('view:',c.id));
+ // The validated transaction is anchored to its first, unique member.
+ let original:EntityRow|undefined;
  for(const member of c.commands){
-  const {decision}=await leaf(overlay,member);
+  const {decision,original:before}=await leaf(overlay,member);
+  if(member.id===c.id)original=before;
   if(decision.status!=='accepted')return {decision,original};
   for(const row of decision.rows){
    if(row.id!==member.id)throw Error('unexpected transaction target');

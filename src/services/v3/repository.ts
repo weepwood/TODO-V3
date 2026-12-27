@@ -1474,7 +1474,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const checklistReader=createChecklistReader({readView,queryIndex});
  const sectionMigration=(id:EntityId,expected:Cursor)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
-  const section=await get<EntityRow>(t,key('view:',id));validateRow(section,space);if(section.kind!=='section')throw Error('section-not-found');
+  const section=await readView(t,id);if(section.kind!=='section')throw Error('section-not-found');
   const rows=await sectionMembers(t,space,section.listId,id,101);
   if(!rows||rows.length>100)throw Error('分组迁移超过100个任务或10000项扫描预算');
   const command:Command=rows.length?{type:'section.migrateDelete',id,baseRevision:section.revision,members:rows.map(r=>({id:r.id,baseRevision:r.revision}))}:{type:'section.delete',id,baseRevision:section.revision};
@@ -1483,7 +1483,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const statusMigration=(listId:EntityId,config:StatusConfig,expected:Cursor)=>read(async t=>{
   uuid(listId,'entity');validateStatusConfig(config);counter(expected,'cursor');
   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
-  const list=await get<EntityRow>(t,key('view:',listId));validateRow(list,space);if(list.kind!=='list')throw Error('list-not-found');
+  const list=await readView(t,listId);if(list.kind!=='list')throw Error('list-not-found');
   const tasks=await affectedStatusTasks(t,space,listId,config);
   if(!tasks)throw Error('状态迁移超过100个受影响任务或10000项扫描预算');
   return {type:'list.statusConfig' as const,id:listId,baseRevision:list.revision,config:structuredClone(config),members:tasks.map(r=>({id:r.id,baseRevision:r.revision}))};
