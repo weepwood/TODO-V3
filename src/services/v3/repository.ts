@@ -27,7 +27,7 @@ import {key,get,put} from './record-json.ts';
 import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
 import {applyConfirmedCommit} from './confirmed-commit.ts';
 import {createTaskReferenceGraph} from '../../core/v3/reference-graph.ts';
-import {checkImmutable} from './entity-continuity.ts';
+import {compareBootstrap} from './image-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
@@ -61,7 +61,7 @@ import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
-import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
+import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
 import {directRelationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
@@ -107,12 +107,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {planningPage,boardWindow}=createPlanningReader(space,read,meta);
  const {beginFragment,appendFragment,stagedCommit,clearFragment}=createFragmentStore(space,{read,write,meta});
  const {maintainLocalImages,replaceCurrent,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot}
-  =createSnapshotStore(space,{readRaw,writeRaw,meta,clearFragment,
-   async rebase(current,candidate,p){
-    const {old,retired}=await validatePriorImage(current,p.cursor,p.count,id=>lookup(candidate,id,'confirmed:'));
-    await finishBootstrap(candidate,p.cursor,old,retired);
-   }
-  });
+  =createSnapshotStore(space,{readRaw,writeRaw,meta,clearFragment,priorMeta,finishBootstrap});
  async function bootstrap(b:Bootstrap){
   await replaceCurrent(async t=>{
    if(!exact(b,['workspaceId','cursor','rows'])||b.workspaceId!==space||!Array.isArray(b.rows))throw Error('invalid bootstrap');
@@ -130,28 +125,15 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     graph.add(row);
    }
    graph.check();
-   return validatePriorImage(t,cursor,rows.size,async id=>rows.get(id));
+   const old=await priorMeta(t,cursor);
+   const retired=old?await compareBootstrap(space,{current:t,exact:old.cursor===cursor},rows):[];
+   return {old,retired};
  }
- async function validatePriorImage(t:RecordTransaction,cursor:Cursor,size:number,lookup:(id:EntityId)=>Promise<EntityRow|undefined>){
-   const raw=await t.get('meta'),old=raw===undefined?null:await meta(t);
+ async function priorMeta(t:RecordTransaction,cursor:Cursor){
+   const old=await t.get('meta')===undefined?null:await meta(t);
    if(!old)await requireEmpty(t);
    if(old&&BigInt(cursor)<BigInt(old.cursor))throw Error('stale bootstrap');
-   let after:string|undefined,count=0;const retired:EntityRow[]=[];
-   for(;;){
-    const page=await t.scan('confirmed:',100,after);
-    for(const [,raw] of page){
-     const r:unknown=JSON.parse(raw);validateRow(r,space);count++;
-     const n=await lookup(r.id);
-     if(old&&cursor===old.cursor&&canonical(n??null)!==canonical(r))throw Error('divergent bootstrap');
-     if(!n||(n.kind!==r.kind&&retiredKind(n.kind)!==r.kind)||BigInt(n.revision)<BigInt(r.revision)||n.revision===r.revision&&canonical(n)!==canonical(r))throw Error('bootstrap loses confirmed data');
-     checkImmutable(r,n,true);
-     if(retiredKind(n.kind)===r.kind&&(r.kind==='reminder'||r.kind==='field-value')&&(await lookup(r.taskId))?.kind!=='task-tombstone')throw Error('child retirement requires parent retirement');
-     if(n.kind==='task-tombstone'&&r.kind==='task')retired.push(n);
-    }
-    if(page.length<100)break;after=page.at(-1)![0];
-   }
-   if(old&&cursor===old.cursor&&count!==size)throw Error('divergent bootstrap');
-   return {old,retired};
+   return old;
  }
  async function finishBootstrap(t:RecordTransaction,cursor:Cursor,old:Meta|null,retired:EntityRow[]){
    for(const r of retired)await observeTaskChange(t,undefined,r,cursor);

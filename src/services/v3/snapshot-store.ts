@@ -1,5 +1,5 @@
 import {canonical,counter,uuid} from '../../core/v3/contracts.ts';
-import type {Cursor,WorkspaceId} from '../../core/v3/contracts.ts';
+import type {Cursor,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
 import {derivedStageCount,derivedVersion,invalidateDerived,markImageIndexesReady} from './index-lifecycle.ts';
 import {get,key,put} from './record-json.ts';
@@ -10,15 +10,19 @@ import {validateStagedImage} from './snapshot-validation.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
 import {updateBusiness,wallet,writeView} from './view-projection.ts';
 
-type Storage={
+type ImageMeta={cursor:Cursor;viewVersion:Cursor};
+type Storage<M extends ImageMeta>={
  readRaw:ScopedTransaction;
  writeRaw:ScopedTransaction;
- meta:(t:RecordTransaction)=>Promise<{cursor:Cursor;viewVersion:Cursor}>;
+ meta:(t:RecordTransaction)=>Promise<M>;
  clearFragment:(t:RecordTransaction)=>Promise<void>;
- rebase:(current:RecordTransaction,candidate:RecordTransaction,p:SnapshotProgress)=>Promise<void>;
+ priorMeta:(t:RecordTransaction,cursor:Cursor)=>Promise<M|null>;
+ finishBootstrap:(t:RecordTransaction,cursor:Cursor,old:M|null,retired:EntityRow[])=>Promise<void>;
 };
 
-export function createSnapshotStore(space:WorkspaceId,{readRaw,writeRaw,meta,clearFragment,rebase}:Storage){
+export function createSnapshotStore<M extends ImageMeta>(
+ space:WorkspaceId,{readRaw,writeRaw,meta,clearFragment,priorMeta,finishBootstrap}:Storage<M>,
+){
  async function readSnapshot(t:RecordTransaction){
   const p=await get<unknown>(t,snapshotMeta);
   if(p===undefined){
@@ -169,10 +173,11 @@ export function createSnapshotStore(space:WorkspaceId,{readRaw,writeRaw,meta,cle
    if(!p.complete)throw Error('incomplete snapshot stage');
    const prior=await activeImage(t),candidate=imageTransaction(t,p.snapshotId);
    await wallet(candidate);
-   await validateStagedImage(candidate,p);
+   const current=imageTransaction(t,prior),old=await priorMeta(current,p.cursor);
+   const retired=await validateStagedImage(candidate,p,old?{current,exact:old.cursor===p.cursor}:undefined);
    // The history and outbox are shared. Rebase, publication and the cursor
    // change are committed together, before reclaiming any old records.
-   await rebase(imageTransaction(t,prior),candidate,p);
+   await finishBootstrap(candidate,p.cursor,old,retired);
    if(await candidate.get(derivedStageCount)!==JSON.stringify(p.count))await invalidateDerived(candidate);
    await candidate.remove(derivedStageCount);
    await put(candidate,derivedVersion,(await meta(candidate)).viewVersion);

@@ -224,3 +224,99 @@ test('回收旧快照只处理目标前缀，异常返回回滚本批并保留�
  assert.ok(!after.has('image-retired')&&!after.has(prefix+'view:'+list.id));
  assert.deepEqual(await repo.find(list.id),list);
 });
+
+async function prepareSnapshot(repo,name,cursor,rows){
+ const m={...snapshotManifest(name,rows.length),cursor};
+ let p=await repo.beginSnapshot(m);
+ for(let i=0;i<rows.length||i===0;i+=100){
+  const chunk=rows.slice(i,i+100);
+  p=await repo.appendSnapshot(p,snapshotPage(m,chunk,i+chunk.length<rows.length?chunk.at(-1).id:null));
+ }
+ return p;
+}
+
+test('发布按顺序对照两份映像，新增记录可穿插，旧任务不再逐个点查候选副本',async t=>{
+ const {repo,store,via}=await setup(t);
+ const prior=Array.from({length:400},(_,i)=>task(20+i*2));
+ await repo.bootstrap({workspaceId,cursor:'1',rows:[list,...prior]});
+ const rows=[list,...Array.from({length:820},(_,i)=>task(10+i))];
+ const p=await prepareSnapshot(repo,3600,'2',rows);
+ const prefix='image:'+p.snapshotId+':confirmed:',calls={prior:0,candidate:0,gets:0};
+ const reader=via(tx=>({...tx,
+  get(k){if(k.startsWith(prefix))calls.gets++;return tx.get(k)},
+  async scan(k,limit,after){
+   const page=await tx.scan(k,limit,after);
+   if(k===prefix){calls.candidate+=page.length;assert.ok(limit<=32)}
+   if(k==='confirmed:'&&await tx.get('image-active')===undefined){calls.prior+=page.length;assert.ok(limit<=32)}
+   return page;
+  }
+ }));
+ await reader.publishSnapshot(p);
+ assert.deepEqual(calls,{prior:401,candidate:821,gets:1});
+ store.close();store.reopen();
+ assert.deepEqual(await repo.list(),rows);
+ assert.equal((await repo.status()).cursor,'2');
+});
+
+test('首项、分页交界、末项缺失和同游标分歧都会阻止切换并保留旧数据',async t=>{
+ const {repo,snapshot}=await setup(t);
+ const prior=[list,...Array.from({length:70},(_,i)=>task(i+50))];
+ await repo.bootstrap({workspaceId,cursor:'1',rows:prior});
+ let n=0;
+ for(const [cursor,rows,reason] of [
+  ...[1,31,32,33,70].map(i=>['2',prior.filter((_,j)=>i!==j),/loses confirmed/]),
+  ['2',prior.map((r,i)=>i===32?{...r,title:'未升版本'}:r),/loses confirmed/],
+  ['1',[...prior,task(200)],/divergent/],
+  ['1',[list,task(4),...prior.slice(1)],/divergent/],
+  ['1',prior.slice(0,-1),/divergent/],
+  ['1',prior.map((r,i)=>i===60?{...r,revision:'2',title:'不同'}:r),/divergent/],
+ ]){
+  const p=await prepareSnapshot(repo,3700+n++,cursor,rows),before=await snapshot();
+  await assert.rejects(repo.publishSnapshot(p),reason);
+  assert.deepEqual(await snapshot(),before);
+  await repo.discardSnapshot(p);
+ }
+ await repo.publishSnapshot(await prepareSnapshot(repo,3900,'1',prior));
+ assert.deepEqual(await repo.list(),prior);
+});
+
+test('全量导入和候选快照核对旧映像的键、身份与顺序，错位不能被静默覆盖',async t=>{
+ for(const mode of ['identity','order'])for(const direct of [true,false]){
+  const {repo,via,snapshot}=await setup(t);
+  const rows=[list,task(7),task(8)];
+  await repo.bootstrap({workspaceId,cursor:'1',rows});
+  const stage=direct?null:await prepareSnapshot(repo,3800,'2',rows);
+  const before=await snapshot();
+  const reader=via(tx=>({...tx,async scan(prefix,...args){
+   const page=await tx.scan(prefix,...args);
+   if(prefix!=='confirmed:'||!page.length)return page;
+   if(mode==='order')return [page[0],...page];
+   return page.map(([k,v])=>[k,k==='confirmed:'+id(7)?canonical(task(8)):v]);
+  }}));
+  const call=direct?reader.bootstrap({workspaceId,cursor:'2',rows}):reader.publishSnapshot(stage);
+  await assert.rejects(call,/confirmed row identity|confirmed.*order/);
+  assert.deepEqual(await snapshot(),before);
+ }
+});
+
+test('连续发布两代快照时，排序靠前的提醒仍需与父任务一起永久删除',async t=>{
+ const {repo,snapshot}=await setup(t);
+ const parent={...task(900),revision:'2',status:'deleted',deletedAt:at};
+ const reminder={...base,id:id(6),kind:'reminder',taskId:parent.id,when:{kind:'floating',dateTime:'2027-01-13T10:00'},enabled:true};
+ const mark=r=>({kind:r.kind+'-tombstone',id:r.id,workspaceId,revision:String(BigInt(r.revision)+1n)});
+ const middle=Array.from({length:70},(_,i)=>task(i+50));
+ const initial=[list,reminder,...middle,parent];
+ await repo.publishSnapshot(await prepareSnapshot(repo,3990,'1',initial));
+ const wrong=await prepareSnapshot(repo,3991,'2',[list,mark(reminder),...middle,parent]);
+ const before=await snapshot();
+ await assert.rejects(repo.publishSnapshot(wrong),/child retirement requires parent retirement/);
+ assert.deepEqual(await snapshot(),before);
+ await repo.discardSnapshot(wrong);
+ const retired=[list,mark(reminder),...middle,mark(parent)];
+ await repo.publishSnapshot(await prepareSnapshot(repo,3992,'2',retired));
+ assert.deepEqual(await repo.list(),retired);
+ assert.deepEqual(await repo.findConfirmed(parent.id),mark(parent));
+ const reverse=await prepareSnapshot(repo,3993,'3',initial);
+ await assert.rejects(repo.publishSnapshot(reverse),/loses confirmed data|retired identity/);
+ assert.deepEqual(await repo.list(),retired);
+});
