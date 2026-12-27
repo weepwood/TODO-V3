@@ -1,3 +1,4 @@
+import {v3ReviewTime,reviewDeviation} from '../../core/review-duration.ts';
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
 import {canonical,uuid} from '../../core/v3/contracts.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
@@ -189,26 +190,29 @@ export async function readReviewDetail(t:RecordTransaction,version:Cursor,zone:s
 // Review's recorded-focus bias is NOT P3 prediction: overlapping valid
 // sessions are summed, not excluded; no 180-day history cutoff.
 export async function readReviewDeviation(t:RecordTransaction,version:Cursor,zone:string,p:ReviewRange,validate:Validate,signal?:AbortSignal){
- let estimated=0,actual=0;const errors:number[]=[];
+ const deviation=reviewDeviation(v3ReviewTime.perMinute);
  for(let date=p.since;date<=p.until;date=shiftDay(date,1)){
   let cursor:DrillCursor|null=null;
   do{
    const page=await readDrillPage(t,version,zone,date,null,'task',100,cursor,validate,signal);
    for(const task of page.rows){
     if(!('duration' in task)||!task.completedAt)throw Error('invalid completed review fact');
-    let after:string|undefined;const sessions:{id:string;seconds:number}[]=[];
+    let after:string|undefined,elapsedMs=0;
     for(;;){
      signal?.throwIfAborted();const prefix=ownerPrefix(task.id),batch=await t.scan(prefix,201,after);
-     for(const [k,raw] of batch.slice(0,200)){const {fact}=parseOwned(k,raw,task.id);if(aggregateDateOf(zone,fact.startedAt)<=date&&Date.parse(fact.endedAt)<=Date.parse(task.completedAt))sessions.push(fact)}
+     for(const [k,raw] of batch.slice(0,200)){
+      const {fact}=parseOwned(k,raw,task.id);
+      if(aggregateDateOf(zone,fact.startedAt)<=date&&Date.parse(fact.endedAt)<=Date.parse(task.completedAt)){
+       elapsedMs+=v3ReviewTime.units(fact.seconds);
+      }
+     }
      if(batch.length<=200)break;after=batch[199][0];
     }
-    const seconds=sum(sessions.sort((a,b)=>a.id.localeCompare(b.id)).map(f=>f.seconds));if(seconds<=0)continue;
-    const minutes=seconds/60;estimated+=task.duration;actual+=minutes;errors.push(Math.abs(minutes-task.duration));
+    deviation.add(task.duration,elapsedMs);
    }
    cursor=page.next;
   }while(cursor);
   if(date===p.until)break;
  }
- errors.sort((a,b)=>a-b);const mid=Math.floor(errors.length/2),median=errors.length?(errors[mid]+errors[(errors.length-1)>>1])/2:null;
- return {matched:errors.length,estimated:Math.round(estimated),actual:Math.round(actual),bias:Math.round(actual-estimated),medianError:median===null?null:Math.round(median*10)/10};
+ return deviation.result();
 }

@@ -1,3 +1,4 @@
+import {reviewTimeScale} from './review-duration.ts';
 import {insightsMarkdown} from './review-insights.js';
 import {dayKey,shiftDay,validDate,civilWeekday} from './domain.js';
 import {summarizePoints,signedPoints} from './points.ts';
@@ -18,10 +19,11 @@ export function buildReview(data,period,precomputedConflicts=/** @type {Set<stri
  const planned=tasks.filter(t=>inRange(t.date)&&t.status!=='skipped');
  const outstanding=planned.filter(t=>t.status==='pending');
  const overdue=tasks.filter(t=>t.status==='pending'&&t.date&&t.date<since);
+ const {units,perMinute}=reviewTimeScale(data.reviewEvidence);
  const sessions=data.sessions.filter(s=>s.mode!=='break'&&inRange(timestampDay(s.startedAt)));
  const habits=data.habits.map(h=>({id:h.id,name:h.name,count:new Set(h.days.filter(inRange)).size}));
  const conflictIds=precomputedConflicts??taskConflicts([...tasks,...calendarBusy(data.calendarEvents||[])]);
- return {since,until,completed,planned,outstanding,overdue,plannedMinutes:planned.reduce((n,t)=>n+t.duration,0),focusMinutes:Math.round(sessions.reduce((n,s)=>n+s.seconds,0)/60),habitCount:habits.reduce((n,h)=>n+h.count,0),habits,points:summarizePoints(tasks,{since,today:until}).period.net,conflictCount:outstanding.filter(t=>conflictIds.has(t.id)).length};
+ return {since,until,completed,planned,outstanding,overdue,plannedMinutes:planned.reduce((n,t)=>n+t.duration,0),focusMinutes:Math.round(sessions.reduce((n,s)=>n+units(s.seconds),0)/perMinute),habitCount:habits.reduce((n,h)=>n+h.count,0),habits,points:summarizePoints(tasks,{since,today:until}).period.net,conflictCount:outstanding.filter(t=>conflictIds.has(t.id)).length};
 }
 const md=value=>String(value??'').replace(/[\r\n]+/g,' ').replace(/[\\`*_{}\[\]<>#|!]/g,'\\$&');
 // Use the report's own civil dates and rounded values, never regroup by host timezone.

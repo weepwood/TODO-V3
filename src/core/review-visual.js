@@ -1,3 +1,4 @@
+import {reviewTimeScale} from './review-duration.ts';
 import {reviewInsights,validInsights} from './review-insights.js';
 import {dayKey,shiftDay,validDate} from './domain.js';
 import {taskPoints} from './points.ts';
@@ -15,23 +16,24 @@ const civilDay=value=>{
  const ms=Date.parse(value);
  return Number.isFinite(ms)?dayKey(new Date(ms)):'';
 };
-const minutes=({seconds,...row})=>({...row,focusMinutes:Math.round(seconds/60)});
 
 // All three charts share one traversal. The reporting period limits daily/list
 // buckets, while monthly buckets include earlier dates up to the same cutoff.
-function collectCharts({tasks,sessions,lists=[]},{since,until}){
+function collectCharts({tasks,sessions,lists=[],reviewEvidence},{since,until}){
+ const {units,perMinute}=reviewTimeScale(reviewEvidence);
+ const minutes=({elapsed,...row})=>({...row,focusMinutes:Math.round(elapsed/perMinute)});
  const days=new Map(),months=new Map(),byList=new Map(),taskLists=new Map();
  if(validDate(since)&&validDate(until)&&since<=until){
   for(let date=since;date<=until&&days.size<31;date=shiftDay(date,1)){
-   days.set(date,{date,completed:0,seconds:0,points:0});
+   days.set(date,{date,completed:0,elapsed:0,points:0});
   }
  }
  for(let i=0;i<6;i++){
   const month=dayKey(new Date(Number(until.slice(0,4)),Number(until.slice(5,7))-6+i,1,12)).slice(0,7);
-  months.set(month,{month,completed:0,seconds:0,points:0});
+  months.set(month,{month,completed:0,elapsed:0,points:0});
  }
- for(const {id,name} of lists)byList.set(id,{id,name,planned:0,seconds:0});
- const unknown={id:'unknown',name:'未绑定或已移除任务',planned:0,seconds:0};
+ for(const {id,name} of lists)byList.set(id,{id,name,planned:0,elapsed:0});
+ const unknown={id:'unknown',name:'未绑定或已移除任务',planned:0,elapsed:0};
  byList.set(unknown.id,unknown);
  const inPeriod=date=>date&&date>=since&&date<=until;
  const recordCompletion=(bucket,points)=>{
@@ -50,19 +52,19 @@ function collectCharts({tasks,sessions,lists=[]},{since,until}){
   recordCompletion(months.get(date.slice(0,7)),points);
  }
  for(const session of sessions){
-  if(session.mode==='break')continue;
+  if(session.mode==='break'||!Number.isFinite(session.seconds)||session.seconds<0)continue;
   const date=civilDay(session.startedAt);
   if(!date||date>until)continue;
-  const day=days.get(date),month=months.get(date.slice(0,7));
-  if(day&&Number.isFinite(session.seconds)&&session.seconds>=0)day.seconds+=session.seconds;
-  if(month)month.seconds+=session.seconds;
-  if(inPeriod(date))(taskLists.get(session.taskId)??unknown).seconds+=session.seconds;
+  const day=days.get(date),month=months.get(date.slice(0,7)),elapsed=units(session.seconds);
+  if(day)day.elapsed+=elapsed;
+  if(month)month.elapsed+=elapsed;
+  if(inPeriod(date))(taskLists.get(session.taskId)??unknown).elapsed+=elapsed;
  }
  return {
   trend:Array.from(days.values(),minutes),
   months:Array.from(months.values(),minutes),
-  lists:[...byList.values()].filter(r=>r.planned||r.seconds)
-   .map(({seconds,...r})=>({...r,actual:Math.round(seconds/60)}))
+  lists:[...byList.values()].filter(r=>r.planned||r.elapsed)
+   .map(({elapsed,...r})=>({...r,actual:Math.round(elapsed/perMinute)}))
    .sort((a,b)=>b.actual-a.actual||b.planned-a.planned)
  };
 }

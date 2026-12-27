@@ -6088,3 +6088,17 @@ test('mixed schedule chains stay byte-identical through interleaved confirmation
   for(const row of rows)assert.deepEqual(await both(r=>r.find(row.id)),row);
  }finally{for(const s of stores)s.destroy()}
 });
+
+test('V3 full and partitioned reviews round once at 390000 ms across six valid focus sessions',()=>p4Use(async(repo,store)=>{
+ const date='2026-12-05',done=p2Task(25500,date,new Date(2026,11,5,14).toISOString(),6);
+ const sessions=[64996,64996,64996,64996,64996,65020].map((ms,i)=>overviewFocus(25501+i,done.id,new Date(2026,11,5,10,i*2).toISOString(),'finished',ms));
+ await repo.bootstrap({...initial,rows:[list,done,...sessions]});
+ await p4Ready(repo);
+ const {actual,expected}=await p4Oracle(repo,store);
+ assert.equal(actual.metrics.value.current.focusMinutes,7);
+ assert.equal(actual.metrics.value.current.trend.find(d=>d.date===date).focusMinutes,7);
+ assert.equal(actual.longTrend.value.goalProgress.yearlyFocus,7);
+ assert.equal(actual.deviation.value.actual,7);
+ assert.equal(actual.deviation.value.bias,7-done.durationMinutes);
+ assert.equal(expected.visual.lists.find(l=>l.id===list.id).actual,7);
+}));

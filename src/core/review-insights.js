@@ -1,3 +1,4 @@
+import {reviewTimeScale,reviewDeviation} from './review-duration.ts';
 import {deadlineStatus} from './deadline.ts';
 import {dayKey,shiftDay,validDate} from './domain.js';
 const timestampDay=value=>Number.isFinite(Date.parse(value))?dayKey(new Date(value)):'';
@@ -36,24 +37,37 @@ export function habitAssociation(days,counts){
  return {days:n,checked:yes.length,unchecked:no.length,checkedMean:a,uncheckedMean:b,r:variance>0?Math.max(-1,Math.min(1,(a-b)/Math.sqrt(variance)*Math.sqrt(yes.length*no.length)/n)):null}
 }
 export function goalProgressAt(data,until){
+ const {units,perMinute}=reviewTimeScale(data.reviewEvidence);
  const monthStart=until.slice(0,7)+'-01',yearStart=until.slice(0,4)+'-01-01';
- let monthlyCompleted=0,yearlyCompleted=0,monthlySeconds=0,yearlySeconds=0;
+ let monthlyCompleted=0,yearlyCompleted=0,monthlyElapsed=0,yearlyElapsed=0;
  for(const t of data.tasks){if(t.deletedAt||t.status!=='completed')continue;const date=timestampDay(t.completedAt);if(date>=yearStart&&date<=until){yearlyCompleted++;if(date>=monthStart)monthlyCompleted++}}
- for(const s of data.sessions){if(s.mode==='break'||!Number.isFinite(s.seconds)||s.seconds<0)continue;const date=timestampDay(s.startedAt);if(date>=yearStart&&date<=until){yearlySeconds+=s.seconds;if(date>=monthStart)monthlySeconds+=s.seconds}}
- return {month:until.slice(0,7),monthlyCompleted,yearlyCompleted,monthlyFocus:Math.round(monthlySeconds/60),yearlyFocus:Math.round(yearlySeconds/60)};
+ for(const s of data.sessions){if(s.mode==='break'||!Number.isFinite(s.seconds)||s.seconds<0)continue;const date=timestampDay(s.startedAt);if(date>=yearStart&&date<=until){const elapsed=units(s.seconds);yearlyElapsed+=elapsed;if(date>=monthStart)monthlyElapsed+=elapsed}}
+ return {month:until.slice(0,7),monthlyCompleted,yearlyCompleted,monthlyFocus:Math.round(monthlyElapsed/perMinute),yearlyFocus:Math.round(yearlyElapsed/perMinute)};
 }
 export function reviewInsights(data,r){
- const {since,until}=r,windowStart=shiftDay(until,-89),tasks=data.tasks.filter(t=>!t.deletedAt),counts=new Map(),boundSeconds=new Map(),completedIds=new Set(r.completed.map(t=>t.id));
- for(const t of tasks){if(t.status!=='completed')continue;const date=timestampDay(t.completedAt);if(date>=windowStart&&date<=until)counts.set(date,(counts.get(date)||0)+1)}
- const completionDays=new Map(r.completed.map(t=>[t.id,timestampDay(t.completedAt)])),completionInstants=new Map(r.completed.map(t=>[t.id,Date.parse(t.completedAt)]));
- for(const s of data.sessions){if(s.mode==='break'||!Number.isFinite(s.seconds)||s.seconds<0)continue;const date=timestampDay(s.startedAt);if(!date||date>until)continue;if(completedIds.has(s.taskId)&&date<=completionDays.get(s.taskId)&&(data.reviewEvidence!=='v3'||Number.isFinite(Date.parse(s.endedAt))&&Date.parse(s.endedAt)<=completionInstants.get(s.taskId)))boundSeconds.set(s.taskId,(boundSeconds.get(s.taskId)||0)+s.seconds)}
+ const {units,perMinute}=reviewTimeScale(data.reviewEvidence);
+ const {since,until}=r,windowStart=shiftDay(until,-89),counts=new Map(),bound=new Map();
+ for(const t of data.tasks){
+  if(t.deletedAt||t.status!=='completed')continue;
+  const date=timestampDay(t.completedAt);
+  if(date>=windowStart&&date<=until)counts.set(date,(counts.get(date)||0)+1);
+ }
+ const completions=new Map(r.completed.map(t=>[t.id,{date:timestampDay(t.completedAt),at:Date.parse(t.completedAt)}]));
+ for(const s of data.sessions){
+  if(s.mode==='break'||!Number.isFinite(s.seconds)||s.seconds<0)continue;
+  const task=completions.get(s.taskId);
+  if(!task)continue;
+  const date=timestampDay(s.startedAt);
+  if(!date||date>until||date>task.date)continue;
+  if(data.reviewEvidence==='v3'&&!(Date.parse(s.endedAt)<=task.at))continue;
+  bound.set(s.taskId,(bound.get(s.taskId)||0)+units(s.seconds));
+ }
  const efficiency=efficiencySummary(data.tasks,since,until);
  const dueCompleted=r.completed.filter(t=>t.deadline&&['on-time','late-completed'].includes(deadlineStatus(t))),deadlineMet=dueCompleted.filter(t=>deadlineStatus(t)==='on-time').length;
- const errors=[];let estimated=0,actual=0;
- for(const t of r.completed){if(!boundSeconds.has(t.id)||boundSeconds.get(t.id)<=0)continue;const minutes=boundSeconds.get(t.id)/60;estimated+=t.duration;actual+=minutes;errors.push(Math.abs(minutes-t.duration))}
- errors.sort((a,b)=>a-b);const mid=Math.floor(errors.length/2),median=errors.length?(errors[mid]+errors[(errors.length-1)>>1])/2:null;
+ const deviation=reviewDeviation(perMinute);
+ for(const t of r.completed)deviation.add(t.duration,bound.get(t.id)??0);
  const habits=data.habits.slice(0,30).map(h=>{const recorded=h.days.filter(d=>d<=until).sort(),start=recorded.length?[recorded[0],windowStart].sort().at(-1):null,checked=new Set(recorded),days=[];if(Array.isArray(h.sampleDays)){for(const d of h.sampleDays)if(d>=windowStart&&d<=until)days.push({date:d,checked:checked.has(d)})}else if(start)for(let d=start;d<=until&&days.length<90;d=shiftDay(d,1))days.push({date:d,checked:checked.has(d)});return {id:h.id,name:h.name,...habitAssociation(days,counts)}});
- return {version:1,...(data.reviewEvidence==='v3'?{evidence:'v3'}:{}),...goalProgressAt(data,until),...efficiency,deadlineTotal:dueCompleted.length,deadlineMet,matched:errors.length,estimated:Math.round(estimated),actual:Math.round(actual),bias:Math.round(actual-estimated),medianError:median===null?null:Math.round(median*10)/10,habits,habitTotal:data.habits.length};
+ return {version:1,...(data.reviewEvidence==='v3'?{evidence:'v3'}:{}),...goalProgressAt(data,until),...efficiency,deadlineTotal:dueCompleted.length,deadlineMet,...deviation.result(),habits,habitTotal:data.habits.length};
 }
 export function validInsights(v){
  const nonnegative=['monthlyCompleted','monthlyFocus','planned','plannedDone','dated','onTime','matched','estimated','actual','habitTotal'];
