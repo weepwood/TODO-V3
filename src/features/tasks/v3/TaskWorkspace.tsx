@@ -1,3 +1,6 @@
+import {workspaceRequest} from './workspace-request.ts';
+import {EditCatalog} from './EditCatalog.tsx';
+import {planCatalogEdit,type CatalogDialog,type CatalogInput} from './catalog-edit.ts';
 import {TaskEditorialCapture,TaskEditorialHeader} from './TaskEditorialHeader.tsx';
 import {useStudioProfile} from '../../../design-system/useStudioProfile.js';
 import {SharedAction as Button} from '../../../components/TypedControls.ts';
@@ -7,10 +10,6 @@ import {WorkspaceLoadBoundary} from './WorkspaceLoadBoundary.tsx';
 import {WorkspaceState} from './WorkspaceState.tsx';
 import {NextActionPanel} from './NextActionPanel.tsx';
 import {useRetainedDialog,type DialogPresentation} from './useRetainedDialog.ts';
-import {ListIconPicker} from '../../../components/ListIconPicker.jsx';
-import {ColorControl} from '../../../components/ColorControl.jsx';
-import {validListAppearance} from '../../../core/v3/contracts.ts';
-import type {ListAppearance} from '../../../core/v3/contracts.ts';
 import {DatePicker} from '../../../components/DatePicker.jsx';
 import {TimeControl} from '../../../components/TimeControl.jsx';
 import {useFocusCycle} from './useFocusCycle.ts';
@@ -83,27 +82,6 @@ import type {BrowseQuery,TaskView} from '../../../core/v3/task-query.ts';
 import {newEntityId,organizeTask,scheduleTask,priorityFromInput,taskEditFingerprint,completeSelected,reorderList,saveTaskTemplate,bulkPriority,duplicateTaskFromView} from './task-intents.ts';
 import './task-workspace.css';
 
-type CatalogDialog={kind:'list'|'folder'|'tag'|'section';listId?:EntityId;mode:'create'|'rename'|'move'|'appearance';row?:ListRow|CatalogRow;version:Cursor};
-function EditCatalog({dialog,folders,busy,stale,onSave,onClose,open,onExited,onPresented}:DialogPresentation&{dialog:CatalogDialog;folders:CatalogRow[];busy:boolean;stale:boolean;onSave:(name:string,folder:EntityId|null,appearance?:ListAppearance|null,firstTask?:string)=>void;onClose:()=>void}){
- const [name,setName]=useState(dialog.row?.name??''),[folder,setFolder]=useState<EntityId|null>(dialog.row?.kind==='list'?dialog.row.folderId:null);
- const label={list:'清单',folder:'文件夹',tag:'标签',section:'分组'}[dialog.kind];
- const row=dialog.row;
- const baseAppearance=row&&row.kind!=='section'&&row.color!==undefined?{color:row.color,icon:row.kind==='list'?row.icon??'':''}:null;
- const [appearance,setAppearance]=useState<ListAppearance|null>(baseAppearance),[firstTask,setFirstTask]=useState(''),[appearanceOpen,setAppearanceOpen]=useState(dialog.mode==='appearance');
- const editAppearance=dialog.kind!=='section'&&(dialog.mode==='create'||dialog.mode==='appearance');
- const setColor=(color:string)=>setAppearance(v=>({color,icon:v?.icon??''}));
- const setIcon=(icon:string)=>setAppearance(v=>({color:v?.color??'#778396',icon}));
- const dirty=dialog.mode==='appearance'?canonical(appearance)!==canonical(baseAppearance):dialog.mode==='move'?dialog.row?.kind==='list'&&folder!==dialog.row.folderId:name!==(dialog.row?.name??'')||dialog.mode==='create'&&(!!firstTask||canonical(appearance)!==canonical(baseAppearance));
- const close=()=>{if(!busy&&(!dirty||window.confirm('放弃未保存的分类编辑？')))onClose()};
- return <Modal open={open} onClose={close} title={dialog.mode==='appearance'?label+'外观':(dialog.mode==='create'?'新建':dialog.mode==='move'?'移动':'重命名')+label} className="entity-dialog" description={undefined} onCloseAutoFocus={undefined} onExited={onExited} onPresented={onPresented}><form onSubmit={e=>{e.preventDefault();if(name.trim()&&!busy&&!stale&&dirty&&(!appearance||validListAppearance(appearance)))onSave(name.trim(),folder,editAppearance?appearance:undefined,firstTask.trim())}}>
-  {stale&&<p role="alert">工作空间已变化，请关闭后重新打开此编辑。</p>}
-  {dialog.mode==='move'?<label className="field"><span>文件夹</span><SharedSelect aria-label="所属文件夹" value={folder??''} disabled={busy||stale} onValueChange={v=>setFolder(v?folders.find(f=>f.id===v)?.id??null:null)}><Option value="">无</Option>{folder&&!folders.some(f=>f.id===folder)&&<Option value={folder}>当前文件夹</Option>}{folders.map(f=><Option key={f.id} value={f.id}>{f.name}</Option>)}</SharedSelect></label>:dialog.mode==='appearance'?<p className="muted small">{name}</p>:<label className="field"><span>名称</span><input className="dialog-input" aria-label={dialog.kind==='list'&&dialog.mode==='create'?'新清单名称':dialog.kind==='section'&&dialog.mode==='create'?'新分组名称':'分类名称'} autoFocus value={name} maxLength={200} disabled={busy||stale} onChange={e=>setName(e.target.value)} required/></label>}
-  {dialog.kind==='list'&&dialog.mode==='create'&&<label className="field"><span>首个任务（可选）</span><input className="dialog-input" aria-label="清单首个任务（可选）" value={firstTask} maxLength={1000} disabled={busy||stale} onChange={e=>setFirstTask(e.target.value)}/></label>}
-  {editAppearance&&dialog.mode==='create'&&<button type="button" className="text-link" aria-expanded={appearanceOpen} onClick={()=>setAppearanceOpen(v=>!v)}>图标与颜色</button>}
-  {editAppearance&&appearanceOpen&&<fieldset disabled={busy||stale} className="v3-appearance-fields">{dialog.kind==='list'&&<div className="entity-list-icon"><span className="muted">清单图标</span><ListIconPicker value={appearance?.icon??''} onChange={setIcon} color={appearance?.color??'#778396'} listId={dialog.row?.id} allowCustom={false}/></div>}<label className="field"><span>颜色</span><ColorControl value={appearance?.color??'#778396'} onChange={setColor}/></label><Button type="button" disabled={!appearance||busy||stale} onClick={()=>setAppearance(null)}>恢复默认外观</Button><p className="muted small">{dialog.kind==='list'?'颜色与内置图标随清单同步。自定义 Emoji 暂不支持。':'颜色随分类同步。'}</p></fieldset>}
-  <div className="dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy||stale||!name.trim()||!dirty}>{dialog.kind==='list'&&dialog.mode==='create'?'创建清单':dialog.kind==='section'&&dialog.mode==='create'?'创建分组':'保存分类'}</button></div>
- </form></Modal>;
-}
 function OrderRow({row,index,count,disabled,move}:{row:TaskRow;index:number;count:number;disabled:boolean;move:(i:number,delta:number)=>void}){
  const sortable=useSortable({id:row.id,disabled});
  return <div ref={sortable.setNodeRef} className="v3-history-row task-row" style={{transform:CSS.Translate.toString(sortable.transform),transition:sortable.transition}}><button type="button" className="icon-button drag-handle" aria-label={'拖动 '+row.title} ref={sortable.setActivatorNodeRef} {...sortable.attributes} {...sortable.listeners}><GripVertical size={15}/></button><span>{row.title}</span><Button compact disabled={disabled||index===0} aria-label={'上移 '+row.title} onClick={()=>move(index,-1)}>↑</Button><Button compact disabled={disabled||index===count-1} aria-label={'下移 '+row.title} onClick={()=>move(index,1)}>↓</Button></div>
@@ -208,9 +186,12 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [version,refresh]=useState(0),[loading,setReading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[readError,setReadError]=useState(''),[notice,setNotice]=useState(''),[title,setTitle]=useState('');
  // The requested address and the published image are separate. A view
  // never mixes a new filter/page token with rows from an earlier read.
- const requestKey=canonical([requestedQuery,requestedTokens,catalogAnchors.at(-1)??null,folderAnchors.at(-1)??null,tagAnchors.at(-1)??null,version]);
+ const catalogAfter=catalogAnchors.at(-1),folderAfter=folderAnchors.at(-1),tagAfter=tagAnchors.at(-1);
+ const request=useMemo(()=>workspaceRequest(requestedQuery,requestedTokens,version,catalogAfter,folderAfter,tagAfter),
+  [requestedQuery,requestedTokens,version,catalogAfter,folderAfter,tagAfter]);
+ const requestKey=request.key;
  const lastPublished=useRef<{app:V3Application;key:string;indexVersion:number}|null>(null),readEpoch=useRef(0);
- const viewChanging=!!snapshot&&(canonical(query)!==canonical(requestedQuery)||canonical(tokens)!==canonical(requestedTokens));
+ const viewChanging=!!snapshot&&!request.matchesPage(query,tokens);
  const reading=loading||(published?.app!==app||requestKey!==published.key)&&!readError;
  const [scheduleUndo,setScheduleUndo]=useState<{app:V3Application;receipt:ReturnType<typeof scheduleUndoReceipt>}|null>(null);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<HistoryRows>([]),[historyAfter,setHistoryAfter]=useState<Cursor>();
@@ -280,7 +261,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   const soft=!!same&&!!snapshot&&!loading&&!readError;
   let active=true;const epoch=readEpoch.current;if(!soft){setReading(true);setReadError('')}
   const current=()=>active&&epoch===readEpoch.current;
-  app.taskWorkspace(requestedQuery,PAGE_SIZE,requestedTokens.at(-1)??null,catalogAnchors.at(-1),folderAnchors.at(-1),tagAnchors.at(-1)).then(data=>{
+  app.taskWorkspace(requestedQuery,PAGE_SIZE,...request.args).then(data=>{
    if(!current())return;
    if(soft&&(data.viewVersion!==snapshot?.viewVersion||data.page?.status==='restart')){invalidateAuthority();return}
    if(data.page?.status==='restart'){
@@ -290,7 +271,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     return;
    }
    const resolved=data.query;
-   const key=canonical([resolved,requestedTokens,catalogAnchors.at(-1)??null,folderAnchors.at(-1)??null,tagAnchors.at(-1)??null,version]);
+   const key=request.resolvedKey(resolved);
    lastPublished.current={app,key,indexVersion};
    setPublished({app,data,tokens:requestedTokens,key});
    if(requestedQuery===null&&resolved!==null)setQuery(resolved);
@@ -373,22 +354,22 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const addTask=(e:FormEvent)=>{e.preventDefault();submitCapture(false)};
  const captureKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key==='Escape'&&preview&&!literal&&!captureComposing&&!captureRetry){e.preventDefault();e.stopPropagation();setLiteralCapture(title);return}if(e.key!=='Enter')return;if(e.nativeEvent.isComposing||e.keyCode===229||compositionRef.current||captureComposing){e.preventDefault();return}e.preventDefault();submitCapture(true)};
  const openCatalog=(kind:CatalogDialog['kind'],mode:CatalogDialog['mode'],row?:CatalogDialog['row'])=>{if(snapshot&&!busy&&!reading)setCatalogDialog({kind,mode,row,version:snapshot.viewVersion})};
- const saveCatalog=(name:string,folder:EntityId|null,appearance?:ListAppearance|null,firstTask='')=>{
-  if(!catalogDialog||!snapshot||reading||catalogDialog.kind==='section'&&draftDirty.current)return;const {kind,row,mode,version,listId}=catalogDialog;
-  if(kind==='list'&&mode==='create'){
-   if(!permitModuleExit()||firstTask&&!permitDiscard())return;
-   const id=newEntityId(),taskId=newEntityId(),create:Command={type:'list.create',id,name,...(appearance?{appearance}:{})};
-   void run(()=>firstTask?app.executeTransaction([create,{type:'task.create',id:taskId,listId:id,title:firstTask,notes:'',priority:0}],version):app.executeFromView(create,version),()=>{setCatalogDialog(null);choose({kind:'list',listId:id},true);if(firstTask)open(taskId,true)});return;
-  }
+ const saveCatalog=(input:CatalogInput)=>{
+  if(!catalogDialog||!snapshot||reading||catalogDialog.kind==='section'&&draftDirty.current)return;
+  if(catalogDialog.kind==='list'&&catalogDialog.mode==='create'&&(!permitModuleExit()||input.firstTask&&!permitDiscard()))return;
+  let destination:ReturnType<typeof planCatalogEdit>['destination'];
   void run(async()=>{
-   if(mode==='appearance'&&row?.kind==='list')await app.executeFromView({type:'list.appearance',id:row.id,baseRevision:row.revision,appearance:appearance??null},version);
-   else if(mode==='appearance'&&(row?.kind==='folder'||row?.kind==='tag'))await app.executeFromView({type:'catalog.color',id:row.id,baseRevision:row.revision,color:appearance?.color??null},version);
-   else if(mode==='move'&&row?.kind==='list')await app.executeFromView({type:'list.organize',id:row.id,baseRevision:row.revision,folderId:folder},version);
-   else if(mode==='rename'&&row)await app.executeFromView({type:'catalog.rename',id:row.id,baseRevision:row.revision,name},version);
-   else if(mode==='create'&&kind==='section'&&listId)await app.executeFromView({type:'section.create',id:newEntityId(),listId,name},version);
-   else if(mode==='create'&&kind!=='section')await app.executeFromView(kind==='list'?{type:'list.create',id:newEntityId(),name,...(appearance?{appearance}:{})}:{type:kind==='folder'?'folder.create':'tag.create',id:newEntityId(),name,...(appearance?{color:appearance.color}:{})},version);
-   else throw Error('invalid catalog action');
-  },()=>setCatalogDialog(null));
+   const edit=planCatalogEdit(catalogDialog,input);
+   const {commands,version}=edit;
+   if(commands.length===2)await app.executeTransaction(commands,version);
+   else await app.executeFromView(commands[0],version);
+   destination=edit.destination;
+  },()=>{
+   setCatalogDialog(null);
+   if(!destination)return;
+   choose({kind:'list',listId:destination.listId},true);
+   if(destination.taskId)open(destination.taskId,true);
+  });
  };
  const activePage=snapshot?.page?.status==='ok'?snapshot.page:null;
  const [sectionCatalog,setSectionCatalog]=useState<{listId:EntityId;version:Cursor;rows:CatalogRow[]}|null>(null),[sectionError,setSectionError]=useState('');
