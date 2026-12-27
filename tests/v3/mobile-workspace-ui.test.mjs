@@ -531,3 +531,34 @@ test('手机清单改名遇到其他页面修改，保留输入并要求核对',
  await button(p,'返回').tap();await button(p,'本机修改').waitFor();
  assert.equal(await button(p,'工作项目').count(),0);
 },phone));
+
+test('手机切换到桌面优先收集箱，不会打开排序更早的空清单，归档后按可用清单回退',()=>localWorkspace(async p=>{
+ const another='00000000-0000-4000-8000-000000000079';
+ const inbox=await p.evaluate(async id=>{
+  const {app}=window.fixture;
+  await app.execute({type:'list.create',id,name:'新建空清单'});
+  return (await app.taskWorkspace(null)).lists.find(row=>row.name==='收集箱').id;
+ },another);
+ await button(p,'添加任务').tap();
+ assert.equal(await field(p,'所在清单').inputValue(),inbox);
+ await button(p,'取消').tap();await hideDialog(p);
+ await button(p,'更多').tap();await p.getByRole('link',{name:'切换到桌面工作区'}).tap();
+ await p.locator('.v3-workspace').waitFor();
+ await p.locator('.task-body').filter({hasText:'整理今天的任务'}).first().waitFor();
+ const key=await p.evaluate(()=>Object.keys(localStorage).find(k=>k.endsWith(':todo-v3-sidebar-v1')));
+ assert.ok(key);
+ await p.evaluate(({key,inbox})=>{
+  const value=JSON.parse(localStorage.getItem(key));
+  localStorage.setItem(key,JSON.stringify({...value,archived:[inbox]}));
+ },{key,inbox});
+ await p.reload();
+ await p.getByText('暂无任务',{exact:true}).first().waitFor();
+ assert.ok((await p.locator('body').innerText()).includes('新建空清单'));
+ await p.goto(new URL('?ui=mobile',p.url()).href);
+ await button(p,'添加任务').tap();
+ assert.equal(await field(p,'所在清单').inputValue(),another);
+ await button(p,'取消').tap();await hideDialog(p);
+ await button(p,'清单').tap();await button(p,'个人学习').tap();await button(p,'添加任务').tap();
+ const current=field(p,'所在清单');
+ assert.equal(await current.locator('option:checked').textContent(),'个人学习');
+},phone));

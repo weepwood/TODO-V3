@@ -2,6 +2,8 @@ import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Goal,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
 import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
+import {preferredList,isInbox} from '../../../core/v3/list-selection.ts';
+import {readSidebar} from '../../tasks/v3/sidebar-preferences.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {browseQuery} from '../../tasks/v3/browse-query.ts';
@@ -27,14 +29,13 @@ import './phone.css';
 type Props={app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onSettings?:()=>void};
 const titles={habits:'习惯',today:'今天',lists:'清单',calendar:'日历',focus:'专注',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
 const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['calendar','日历',CalendarRange],['more','更多',Ellipsis]] as const;
-const inbox=(list:{name:string})=>['inbox','收集箱'].includes(list.name.trim().toLowerCase());
 function desktopURL(){
  const url=new URL(location.href);url.searchParams.set('ui','desktop');return url.href;
 }
 function catalogItems(data:TaskSlice,visit:(screen:Screen)=>void){
  return data.lists.map(list=><button type="button" key={list.id}
   onClick={()=>visit({name:'collection',view:'all',list,title:list.name})}>
-  {inbox(list)?<Inbox/>:<List/>}<span>{list.name}</span><ChevronRight/>
+  {isInbox(list)?<Inbox/>:<List/>}<span>{list.name}</span><ChevronRight/>
  </button>);
 }
 
@@ -46,7 +47,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
- const [capture,prepare]=useState<TaskSlice>();
+ const [capture,prepare]=useState<{page:TaskSlice;list:ListRow}>();
  const [createdHabit,pinHabit]=useState<EntityId>();
  const [edited,rememberList]=useState<ListRow>();
  const name=screen.name;
@@ -71,12 +72,12 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [binding,bind]=useState<{screen:Screen;id:EntityId|null}>();
  const focusTask=screen.name==='focus'?(binding?.screen===screen?binding.id:screen.taskId??null):null;
  const focus=usePhoneFocus(app,name==='today'||name==='focus'?data?.viewVersion:undefined,focusTask);
- const captureLists=capture?.lists??[];
- const captureList=captureLists.find(l=>l.id===listId)??visibleList??captureLists.find(inbox)??captureLists[0];
+ const captureLists=capture?.page.lists??[],captureList=capture?.list;
  const add=()=>{
   if(!data||blocked)return;
-  if(!selected&&!data.lists.length){open({kind:'list-editor'});return}
-  prepare(data);open({kind:'capture'});
+  const list=data.lists.find(l=>l.id===listId)??visibleList??preferredList(data.lists,readSidebar(preferences).archived);
+  if(!list){open({kind:'list-editor'});return}
+  prepare({page:data,list});open({kind:'capture'});
  };
  useEffect(()=>{
   clear();
@@ -185,7 +186,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   {layer?.kind==='focus-picker'&&screen.name==='focus'&&data&&<PhoneFocusPicker app={app}
    version={data.viewVersion} id={focusTask} blocked={blocked} running={!!focus.status?.timer}
    choose={id=>{bind({screen,id});back()}} back={()=>back()} refresh={tasks.refresh}/>}
-  {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.viewVersion}
+  {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.page.viewVersion}
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}

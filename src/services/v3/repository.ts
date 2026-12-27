@@ -63,6 +63,7 @@ import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
+import {preferredList} from '../../core/v3/list-selection.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {createHabitReader,readHabitWeek} from './habit-reader.ts';
@@ -834,7 +835,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
  // requested list, not the entire workspace or the legacy snapshot.
- const taskWorkspace=pageRequest((query:TaskPageQuery|null,limit:number=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId,signal?:AbortSignal)=>withReadSignal(read,signal)(async t=>{
+ const taskWorkspace=pageRequest((query:TaskPageQuery|null,limit:number=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId,signal?:AbortSignal,archived?:readonly string[])=>withReadSignal(read,signal)(async t=>{
   const m=await meta(t);
   const catalog=await queryIndex(t,'view-kind:list:',101,catalogAfter);
   const lists=catalog.slice(0,100).map(r=>{if(r.kind!=='list')throw Error('invalid list catalog');return r});
@@ -845,7 +846,8 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!=='folder')throw Error('invalid list folder');folders.set(id,row);
   }
   const tags=tagPage.slice(0,100);
-  const selected=query??(lists[0]?{kind:'list' as const,listId:lists[0].id}:null);
+  const initial=query===null?preferredList(lists,archived):undefined;
+  const selected=query??(initial?{kind:'list' as const,listId:initial.id}:null);
   let selectedList:ListRow|null=null;
   if(selected?.kind==='list'){
    const row=await get<EntityRow>(t,key('view:',selected.listId));validateRow(row,space);if(row.kind!=='list')throw Error('invalid selected list');selectedList=row;

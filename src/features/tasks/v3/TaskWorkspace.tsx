@@ -1,3 +1,5 @@
+import {isInbox,preferredList} from '../../../core/v3/list-selection.ts';
+import {readSidebar} from './sidebar-preferences.ts';
 import {workspaceRequest} from './workspace-request.ts';
 import {EditCatalog} from './EditCatalog.tsx';
 import {planCatalogEdit,type CatalogDialog,type CatalogInput} from './catalog-edit.ts';
@@ -152,17 +154,6 @@ function RowActionDialog({dialog,app,busy,stale,run,onClose,onSaved,open,onExite
  </Modal>;
 }
 type RailTool='capture'|'settings'|'notifications';
-type SidebarPrefs={layoutVersion:2;hidden:boolean;collapsed:string[];order:Record<string,string[]>;favorites:string[];archived:string[]};
-const quietSections=['sidebar-section:smart','sidebar-section:tags','sidebar-section:history','sidebar-section:planning','sidebar-section:business','sidebar-section:tools','sidebar-section:more-filters'];
-const defaultSidebar=():SidebarPrefs=>({layoutVersion:2,hidden:false,collapsed:[...quietSections],order:{},favorites:[],archived:[]});
-function readSidebar(p:UiPreferences):SidebarPrefs{
- try{const v=JSON.parse(p.getItem('todo-v3-sidebar-v1')??'null');
-  if(!v||typeof v!=='object'||typeof v.hidden!=='boolean'||!Array.isArray(v.collapsed)||!v.order||typeof v.order!=='object'||Array.isArray(v.order))return defaultSidebar();
-  const order:Record<string,string[]>={};for(const [k,items] of Object.entries(v.order).slice(0,30))if(Array.isArray(items)&&items.every(i=>typeof i==='string'&&i.length<=100))order[k]=[...new Set(items.slice(0,150))];
-  const ids=(raw:unknown)=>Array.isArray(raw)?[...new Set<string>(raw.filter((id:unknown)=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id)))].slice(-300):[];
-  return {layoutVersion:2,favorites:ids(v.favorites),archived:ids(v.archived),hidden:v.hidden,collapsed:[...new Set<string>([...(v.layoutVersion===2?[]:quietSections),...v.collapsed.filter((i:unknown)=>typeof i==='string').map((id:string)=>['filters','smart','lists','tags','history','planning','business','tools'].includes(id)?'sidebar-section:'+id:id)].slice(0,100))],order};
- }catch{return defaultSidebar()}
-}
 export function V3TaskWorkspace({app,preferences:providedPreferences,headerActions,hostTools,onRailTool,onSettings,attachments,shortcuts=rowShortcuts,activityScope,activityPort}:{app:V3Application;activityScope?:string;activityPort?:ActivityPort;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onRailTool?:(tool:RailTool)=>void;onSettings?:()=>void;attachments?:AttachmentPort;shortcuts?:ReturnType<typeof shortcutDefaults>}){
  const preferences=useMemo(()=>providedPreferences??memoryPreferences(),[providedPreferences]);
  useFocusCycle(app);
@@ -257,7 +248,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   const controller=new AbortController();
   let active=true;const epoch=readEpoch.current;if(!soft){setReading(true);setReadError('')}
   const current=()=>active&&epoch===readEpoch.current;
-  app.taskWorkspace(requestedQuery,PAGE_SIZE,...request.args,controller.signal).then(data=>{
+  app.taskWorkspace(requestedQuery,PAGE_SIZE,...request.args,controller.signal,requestedQuery===null?sidebarPrefs.archived:undefined).then(data=>{
    if(!current())return;
    if(soft&&(data.viewVersion!==snapshot?.viewVersion||data.page?.status==='restart')){invalidateAuthority();return}
    if(data.page?.status==='restart'){
@@ -322,7 +313,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  };
  const captureInput=useRef<HTMLInputElement>(null),restoreCaptureFocus=useRef(false);
  useEffect(()=>{if(!busy&&!reading&&restoreCaptureFocus.current){restoreCaptureFocus.current=false;const node=captureInput.current,active=document.activeElement;if(node&&(active===document.body||active===document.documentElement||active===node))node.focus({preventScroll:true})}},[busy,reading]);
- const captureList=snapshot?.selectedList??(query?.kind==='browse'&&query.listId?snapshot?.rowLists.find(l=>l.id===query.listId):snapshot?.lists.find(l=>['inbox','收集箱'].includes(l.name.trim().toLowerCase())));
+ const captureList=snapshot?.selectedList??(query?.kind==='browse'&&query.listId?snapshot?.rowLists.find(l=>l.id===query.listId):preferredList(snapshot?.lists??[],sidebarPrefs.archived));
  const [literalCapture,setLiteralCapture]=useState<string|null>(null),[captureComposing,setCaptureComposing]=useState(false),[,refreshCapturePreview]=useState(0);
  const captureContext=query?.kind==='browse'?{today:query.view==='today',...(query.tagId?{tagId:query.tagId}:{}),...(query.priority===null?{}:{priority:query.priority})}:undefined;
  const captureDay=localDay(),literal=literalCapture===title;
@@ -605,7 +596,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   // The initial lists and folders determine the positions of every section.
   // Keep existing navigation mounted during subsequent reads.
   loading:!snapshot&&!readError,
-  inboxPrimary:true,inboxId:(snapshot?.lists??[]).find(l=>!sidebarPrefs.archived.includes(l.id)&&['收集箱','inbox'].includes(l.name.trim().toLowerCase()))?.id??null,smartItems,smartFooter:<><SidebarRow label="管理智能清单" viewKey="smart" icon={Filter} active={smart} pressed={smart} disabled={busy} onClick={()=>navigate('smart')}/>{snapshot?.sidebarSmartMore&&<small className="muted">更多智能清单请在管理中查看</small>}</>,
+  inboxPrimary:true,inboxId:(snapshot?.lists??[]).find(l=>!sidebarPrefs.archived.includes(l.id)&&isInbox(l))?.id??null,smartItems,smartFooter:<><SidebarRow label="管理智能清单" viewKey="smart" icon={Filter} active={smart} pressed={smart} disabled={busy} onClick={()=>navigate('smart')}/>{snapshot?.sidebarSmartMore&&<small className="muted">更多智能清单请在管理中查看</small>}</>,
   smartActions:<button className="icon-button" aria-label="新建智能清单" disabled={busy} onClick={()=>navigate('smart',undefined,true)}><Plus size={16}/></button>,
   catalogDisabled,
   createActions:[catalogAction('新建清单','list','create'),catalogAction('新建文件夹','folder','create'),catalogAction('新建标签','tag','create')],

@@ -112,3 +112,25 @@ test('五类任务分页在调用前取消均不打开事务，读取中取消�
  assert.equal(firstScan,reads.length);
  assert.equal(afterAbort,0);
 });
+
+for(const entry of ['app','repo']){
+ test('默认清单优先可用收集箱，显式选择优先且读取前固定归档范围 · '+entry,async t=>{
+  const {app,repo}=await setup(t),reader=entry==='app'?app:repo;
+  const create=(id,name)=>app.execute({type:'list.create',id,name});
+  const initial=await reader.taskWorkspace(null);
+  assert.equal(initial.selectedList.id,list.id);
+  await create(id(21),'  InBox ');
+  assert.equal((await reader.taskWorkspace(null)).selectedList.id,id(21));
+  await create(id(33),'收集箱');
+  const archived=[id(21)];
+  const load=()=>reader.taskWorkspace(null,50,null,undefined,undefined,undefined,undefined,archived);
+  const first=load();archived.push(id(33));
+  assert.equal((await first).selectedList.id,id(33));
+  assert.equal((await load()).selectedList.id,list.id);
+  archived.push(list.id);
+  assert.equal((await load()).selectedList.id,id(4));
+  archived.push(id(4));
+  const empty=await load();assert.equal(empty.query,null);assert.equal(empty.page,null);
+  assert.deepEqual((await reader.taskWorkspace(listQuery(),50,null,undefined,undefined,undefined,undefined,archived)).query,listQuery());
+ });
+}
