@@ -57,7 +57,7 @@ import {DndContext,PointerSensor,KeyboardSensor,useSensor,useSensors,closestCent
 import {SortableContext,useSortable,verticalListSortingStrategy,sortableKeyboardCoordinates,arrayMove} from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
 import {usePanelLayout,PanelHandle} from '../../../panel-layout.jsx';
-import {detailCloseDuration,useDetailMotion} from '../../../components/useDetailMotion.js';
+import {useTaskInspector} from './useTaskInspector.ts';
 import {memoryPreferences} from './ui-preferences.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
@@ -88,7 +88,6 @@ function OrderRow({row,index,count,disabled,move}:{row:TaskRow;index:number;coun
 }
 
 type Workspace=Awaited<ReturnType<V3Application['taskWorkspace']>>;
-type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
 type HistoryRows=Awaited<ReturnType<V3Application['history']>>;
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 const PAGE_SIZE=50;
@@ -179,7 +178,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [catalogDialog,setCatalogDialog]=useState<CatalogDialog|null>(null);
  const reorderSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:sortableKeyboardCoordinates}));
 
- const [published,setPublished]=useState<{app:V3Application;data:Workspace;tokens:(TaskPageToken|null)[];key:string}|null>(null),[selected,setSelected]=useState<EntityId|null>(null),[detailTarget,setDetailTarget]=useState<EntityId|null>(null),[detail,setDetail]=useState<Detail|null>(null),[checklistAfter,setChecklistAfter]=useState<EntityId>();
+ const [published,setPublished]=useState<{app:V3Application;data:Workspace;tokens:(TaskPageToken|null)[];key:string}|null>(null);
  const snapshot=published?.app===app?published.data:null,tokens=published?.app===app?published.tokens:FIRST_PAGE;
  const query=snapshot?.query??null;
  const [indexVersion,refreshIndexes]=useState(0);
@@ -229,20 +228,15 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [reorder,setReorder]=useState<Awaited<ReturnType<V3Application['reorderContext']>>|null>(null);
  const [orderRows,setOrderRows]=useState<TaskRow[]>([]);
 
- const [detailUnavailable,setDetailUnavailable]=useState(false),[detailClosing,setDetailClosing]=useState(false);
- const closeTimer=useRef<ReturnType<typeof setTimeout>|null>(null),closeFocus=useRef<number|null>(null),closeRequest=useRef<(()=>void)|null>(null),leaveRequest=useRef<((next:()=>void)=>void)|null>(null);
- useEffect(()=>()=>{if(closeTimer.current!==null)clearTimeout(closeTimer.current);if(closeFocus.current!==null)cancelAnimationFrame(closeFocus.current)},[]);
- const cancelDetailClose=()=>{if(closeTimer.current!==null)clearTimeout(closeTimer.current);if(closeFocus.current!==null)cancelAnimationFrame(closeFocus.current);closeTimer.current=null;closeFocus.current=null;setDetailClosing(false)};
+ const closeRequest=useRef<(()=>void)|null>(null),leaveRequest=useRef<((next:()=>void)=>void)|null>(null);
+ const inspector=useTaskInspector({app,version,indexVersion,compact,scope:canonical(query),contentRef});
+ const {detail:currentDetail,selected,target:detailTarget,pending:detailPending,closing:detailClosing,motion:detailMotion,checklistPage:setChecklistAfter}=inspector;
  const goalZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
  const goalSource=useMemo(()=>(dates:string[],version:string)=>app.goalProgress(dates,goalZone,version as Cursor),[app,goalZone]);
- const currentDetail=detail?.task.id===selected?detail:null,detailPending=detailTarget!==selected;
- const detailReadEpoch=useRef(0);
  const boundedReview=useMemo(()=>({app,zone:goalZone}),[app,goalZone]);
  const reviewSource=useMemo(()=>(q:{period:ReviewRange;previous:ReviewRange;today:string},version:string,signal?:AbortSignal)=>app.reviewModel(q.period,q.previous,q.today,goalZone,version as Cursor,signal),[app,goalZone]);
 
  const layout=usePanelLayout(preferences,{module:'tasks',detailVisible:!!currentDetail,sidebarVisible:!sidebarPrefs.hidden});
- const detailMotion=useDetailMotion(contentRef,{id:selected,visible:!!currentDetail,closing:detailClosing,compact,scope:canonical(query)});
-
  const gate=useRef(false),mounted=useRef(true),draftDirty=useRef(false),moduleDirty=useRef(false);
  const onDirty=useRef((dirty:boolean)=>{draftDirty.current=dirty}).current;
  const onModuleDirty=useRef((dirty:boolean)=>{moduleDirty.current=dirty}).current;
@@ -251,7 +245,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(draftDirty.current||moduleDirty.current){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[]);
  const [capacity,setCapacity]=useState(()=>app.capacityStatus());
  useEffect(()=>{setCapacity(app.capacityStatus());return app.subscribeCapacity(()=>setCapacity(app.capacityStatus()))},[app]);
- const invalidateAuthority=()=>{readEpoch.current++;setReading(true);setChecklistAfter(undefined);setCatalogAnchors([undefined]);setFolderAnchors([undefined]);setTagAnchors([undefined]);clearSelection();setReorder(null);refresh(v=>v+1)};
+ const invalidateAuthority=()=>{readEpoch.current++;inspector.invalidate();setReading(true);setCatalogAnchors([undefined]);setFolderAnchors([undefined]);setTagAnchors([undefined]);clearSelection();setReorder(null);refresh(v=>v+1)};
  useEffect(()=>{mounted.current=true;const off=app.subscribe(kind=>{if(kind==='indexes')refreshIndexes(v=>v+1);else invalidateAuthority()});return()=>{mounted.current=false;off()}},[app]);
  useEffect(()=>{
   const same=lastPublished.current?.app===app&&lastPublished.current.key===requestKey;
@@ -285,17 +279,6 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   return()=>{active=false};
  },[app,requestKey,indexVersion]);
  useEffect(()=>{
-  let active=true;const epoch=detailReadEpoch.current;
-  if(!detailTarget)return;
-  app.taskDetail(detailTarget,checklistAfter).then(d=>{
-   if(!active||epoch!==detailReadEpoch.current)return;
-   if(!d){if(detailTarget===selected)setDetailUnavailable(true);else{setDetailTarget(selected);setNotice('目标任务已不可用，保留当前详情')}return}
-   if(detailTarget!==selected)detailMotion.prepare(currentDetail?'switch':'open',detailTarget,true);
-   setDetailUnavailable(false);setDetail(d);setSelected(detailTarget);
-  }).catch(e=>{if(active&&epoch===detailReadEpoch.current){setDetailTarget(selected);setReadError(message(e))}});
-  return()=>{active=false};
- },[app,detailTarget,checklistAfter,version,indexVersion]);
- useEffect(()=>{
   if(!historyOpen){setHistoryFeedback(null);return}let active=true;setHistoryLoading(true);setHistoryReadError('');
   app.history(50,historyAfter).then(h=>{if(active)setHistory(h)}).catch(e=>{if(active)setHistoryReadError(message(e))}).finally(()=>{if(active)setHistoryLoading(false)});
   return()=>{active=false};
@@ -326,7 +309,15 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(same)refresh(v=>v+1);
   return true;
  };
- const open=(id:EntityId,approved=false)=>{if(id===detailTarget&&!detailClosing||!approved&&(gate.current||viewChanging||!!readError))return;if(!approved&&!detailClosing&&draftDirty.current){if(leaveRequest.current){leaveRequest.current(()=>{if(mounted.current)open(id,true)});return}if(!permitDiscard())return}cancelDetailClose();if(id===detailTarget)return;void TaskEditorLoad.load().catch(()=>{});detailReadEpoch.current++;setDetailTarget(id);if(id===selected)return;setDetailUnavailable(false);setChecklistAfter(undefined)};
+ const open=(id:EntityId,approved=false)=>{
+  if(id===detailTarget&&!detailClosing||!approved&&(gate.current||viewChanging||!!readError))return;
+  if(!approved&&!detailClosing&&id!==selected&&draftDirty.current){
+   if(leaveRequest.current){leaveRequest.current(()=>{if(mounted.current)open(id,true)});return}
+   if(!permitDiscard())return;
+  }
+  void TaskEditorLoad.load().catch(()=>{});
+  inspector.show(id);
+ };
  const captureInput=useRef<HTMLInputElement>(null),restoreCaptureFocus=useRef(false);
  useEffect(()=>{if(!busy&&!reading&&restoreCaptureFocus.current){restoreCaptureFocus.current=false;const node=captureInput.current,active=document.activeElement;if(node&&(active===document.body||active===document.documentElement||active===node))node.focus({preventScroll:true})}},[busy,reading]);
  const captureList=snapshot?.selectedList??(query?.kind==='browse'&&query.listId?snapshot?.rowLists.find(l=>l.id===query.listId):snapshot?.lists.find(l=>['inbox','收集箱'].includes(l.name.trim().toLowerCase())));
@@ -610,17 +601,17 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const openBatchCapture=()=>{if(snapshot?.selectedList&&!busy&&!reading&&!readError&&!draftDirty.current&&!inlineId)setCaptureDialog({listId:snapshot.selectedList.id,version:snapshot.viewVersion,day:localDay()})};
  const layoutMenu=allLoaded&&!trash&&<SharedViewMenu triggerLabel={studioTools?'视图':undefined} onBatchCapture={snapshot?.selectedList?openBatchCapture:undefined} onAddGroup={snapshot?.selectedList?()=>openSection():undefined} presets={listPresets} savePreset={saveLayoutPreset} applyPreset={(preset:ListPreset)=>updateLayout(preset.layout)} deletePreset={(name:string)=>persistPresets(listPresets.filter(p=>p.name!==name))} sort={listLayout.sort} group={listLayout.group} order={listLayout.order} compact={compact} fields={listLayout.fields} completed={snapshot?.selectedList?listLayout.completed:undefined} inheritCompleted={false} onSort={(sort:ListLayout['sort'])=>updateLayout({sort,order:sort==='priority'||sort==='created'?'desc':'asc'})} onGroup={(group:ListLayout['group'])=>updateLayout({group})} onOrder={(order:ListLayout['order'])=>updateLayout({order})} onFields={(fields:string[])=>updateLayout({fields})} onCompleted={(completed:string)=>updateLayout({completed:completed==='hide'?'hide':'show'})}/>;
  const finishDetailClose=(approved=false)=>{
-  if(!currentDetail||gate.current||closeTimer.current!==null||!approved&&!permitDiscard())return;
-  const id=currentDetail.task.id;
-  if(detailPending){detailReadEpoch.current++;setDetailTarget(selected)}
-  const finish=()=>{closeTimer.current=null;setDetailClosing(false);detailReadEpoch.current++;setDetailTarget(null);setSelected(null);setDetailUnavailable(false);setDetail(null);
-   closeFocus.current=requestAnimationFrame(()=>{closeFocus.current=null;const active=document.activeElement;if(document.querySelector('.dialog[data-state=open],.dropdown[data-state=open],.smart-select-content[data-state=open]')||active&&active!==document.body&&active!==document.documentElement&&!active.closest('.details'))return;
-    ([...document.querySelectorAll<HTMLElement>('.task-body[data-task-id]')].find(n=>n.dataset.taskId===id)||document.querySelector<HTMLElement>('.global-search-trigger'))?.focus({preventScroll:true});
-   });
-  };
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return}
-  detailMotion.prepare('close',id,false);setDetailClosing(true);closeTimer.current=setTimeout(finish,detailCloseDuration(compact));
+  if(!gate.current&&(approved||permitDiscard()))inspector.close();
  };
+ const detailIssue=inspector.issue;
+ const detailAlert=detailIssue&&<div role="alert" className="v3-notice">
+  {detailIssue.message===null?'目标任务已不可用。':'任务详情读取失败：'+explain(detailIssue.message)}
+  {detailIssue.request.id===selected?' 已保留当前内容，重新读取前暂不可编辑。':currentDetail?' 已保留原任务详情。':''}
+  <Button disabled={busy||reading||!!readError||detailPending} onClick={()=>{
+   if(detailIssue.request.id===selected)inspector.retryCurrent();
+   else open(detailIssue.request.id);
+  }}>重试读取详情</Button>
+ </div>;
  const closeSelectedDetail=()=>{if(detailClosing&&selected){open(selected);return}if(closeRequest.current)closeRequest.current();else finishDetailClose()};
 
  const filterTrigger=useRef<HTMLButtonElement>(null);
@@ -700,7 +691,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     }
    }}>{hostTools}
     {capacity.mode!=='normal'&&<div role="status" className="v3-notice">本机存储容量紧张，部分统计、预测及回顾索引暂停重建。已有数据未删除；建议释放存储空间或先导出备份，容量恢复后自动继续。请勿直接清除站点数据。</div>}
-    {detailUnavailable&&<div role="alert" className="v3-notice">所选任务已不可用（可能已永久删除）。详情仅供核对未提交草稿，禁止继续写入。</div>}
+    {!currentDetail&&detailAlert}
     {readError&&<div role="alert" className="v3-notice">读取失败：{explain(readError)}{snapshot?'（保留上次读取结果，暂不可编辑）':''}<Button disabled={busy} onClick={()=>{setReading(true);setTokens([null]);setChecklistAfter(undefined);refresh(v=>v+1)}}>重新读取</Button></div>}
     {error&&<div role="alert" className="v3-notice">{error}</div>}
 
@@ -786,6 +777,6 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   {captureViewPayload&&<BatchCapture key={captureView.session} open={captureView.open} data={{lists:snapshot?.lists??[],tasks:[]}} today={captureViewPayload.day} defaultList={captureViewPayload.listId} blocked={!captureView.open||busy||reading||!!readError||snapshot?.viewVersion!==captureViewPayload.version} onClose={()=>{if(!busy)setCaptureDialog(null)}} onApply={undefined} onExited={captureView.onExited} onPresented={captureView.onPresented} defaults={undefined} v3={{preview:(text:string,listId:EntityId)=>parsedCapturePreview(preferences,listId,captureViewPayload.day,text),apply:async(text:string,listId:EntityId)=>run(()=>{if(draftDirty.current||inlineId||snapshot?.viewVersion!==captureViewPayload.version)throw Error('view-changed');return app.executeFromView(parsedCaptureCommand(preferences,listId,captureViewPayload.day,text,newEntityId),captureViewPayload.version)},()=>{setCaptureDialog(null);setTokens([null]);setNotice('批量任务已保存到本机')})}}/>}
   {rowViewPayload&&<RowActionDialog key={rowView.session} open={rowView.open} onExited={rowView.onExited} onPresented={rowView.onPresented} dialog={rowViewPayload} app={app} busy={!rowView.open||busy} stale={reading||!!readError||snapshot?.viewVersion!==rowViewPayload.version} run={(work,done)=>run(()=>{if(draftDirty.current||inlineId)throw Error('请先保存任务草稿');return work()},done)} onClose={()=>setRowDialog(null)} onSaved={()=>{setRowDialog(null);setNotice('任务已保存到本机')}}/>}
   {catalogViewPayload&&<EditCatalog key={catalogView.session} open={catalogView.open} onExited={catalogView.onExited} onPresented={catalogView.onPresented} dialog={catalogViewPayload} folders={folders} busy={!catalogView.open||busy||reading} stale={snapshot?.viewVersion!==catalogViewPayload.version} onSave={saveCatalog} onClose={()=>setCatalogDialog(null)}/>}
-  {currentDetail&&<WorkspaceLoadBoundary key={currentDetail.task.id} title="任务详情" onBack={()=>finishDetailClose(true)} fallback={<DetailSurface compact={compact} closing={detailClosing} onClose={()=>finishDetailClose(true)} onMotionTouch={detailMotion.interruptTouch} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} className="v3-inspector"><WorkspaceState kind="error" title="任务详情暂不可用" hint="可关闭详情继续使用任务列表。请先保存其他编辑，再刷新页面重新加载。"/></DetailSurface>}><Suspense fallback={<DetailSurface compact={compact} closing={detailClosing} onClose={()=>finishDetailClose(true)} onMotionTouch={detailMotion.interruptTouch} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} className="v3-inspector"><LoadingTaskDetail task={currentDetail.task}/></DetailSurface>}><TaskEditor app={app} detail={currentDetail} closing={detailClosing} onOpen={open} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} busy={busy||reading||!!readError||detailUnavailable||detailPending} run={run} onTemplateSaved={()=>setNotice('模板已保存到本机')} onGroupCatalog={row=>{if(busy||reading||readError||draftDirty.current||inlineId||snapshot?.viewVersion!==currentDetail.viewVersion)return;if(row&&(row.kind!=='section'||row.listId!==currentDetail.task.listId))return;setCatalogDialog({kind:'section',mode:row?'rename':'create',row,listId:currentDetail.task.listId,version:currentDetail.viewVersion})}} onClose={()=>finishDetailClose(true)} closeRequest={closeRequest} leaveRequest={leaveRequest} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/></Suspense></WorkspaceLoadBoundary>}
+  {currentDetail&&<WorkspaceLoadBoundary key={currentDetail.task.id} title="任务详情" onBack={()=>finishDetailClose(true)} fallback={<DetailSurface compact={compact} closing={detailClosing} onClose={()=>finishDetailClose(true)} onMotionTouch={detailMotion.interruptTouch} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} className="v3-inspector"><WorkspaceState kind="error" title="任务详情暂不可用" hint="可关闭详情继续使用任务列表。请先保存其他编辑，再刷新页面重新加载。"/></DetailSurface>}><Suspense fallback={<DetailSurface compact={compact} closing={detailClosing} onClose={()=>finishDetailClose(true)} onMotionTouch={detailMotion.interruptTouch} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} className="v3-inspector"><LoadingTaskDetail task={currentDetail.task}/></DetailSurface>}><TaskEditor app={app} detail={currentDetail} closing={detailClosing} onOpen={open} compact={compact} preferences={preferences} attachments={attachments} resizeHandle={<PanelHandle kind="detail" value={layout.size.detail} onChange={(v:number)=>layout.change("detail",v)}/>} onMotionTouch={detailMotion.interruptTouch} lists={snapshot?.lists??[]} readNotice={detailAlert} busy={busy||reading||!!readError||inspector.locked} run={run} onTemplateSaved={()=>setNotice('模板已保存到本机')} onGroupCatalog={row=>{if(busy||reading||readError||draftDirty.current||inlineId||snapshot?.viewVersion!==currentDetail.viewVersion)return;if(row&&(row.kind!=='section'||row.listId!==currentDetail.task.listId))return;setCatalogDialog({kind:'section',mode:row?'rename':'create',row,listId:currentDetail.task.listId,version:currentDetail.viewVersion})}} onClose={()=>finishDetailClose(true)} closeRequest={closeRequest} leaveRequest={leaveRequest} onChecklistPage={setChecklistAfter} onDirty={onDirty} onFilterTag={id=>{setSearch('');setPriority(null);choose({...browseQuery('all'),tagId:id})}}/></Suspense></WorkspaceLoadBoundary>}
  </WorkspaceFrame>;
 }
