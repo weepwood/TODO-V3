@@ -67,15 +67,16 @@ export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false
 // owns aggregate construction and publishes the balance before replay.
 export async function insertImageBatch(t:RecordTransaction,rows:readonly EntityRow[],balance:number){
  for(const row of rows){
-  await put(t,key('confirmed:',row.id),row);
+  const raw=canonical(row);
+  await t.put(key('confirmed:',row.id),raw);
   await updateBusiness(t,'confirmed-business:',undefined,row);
-  await projectView(t,undefined,row,'initial');
+  await projectView(t,undefined,row,{initialBody:raw});
   balance=applyWalletDelta(balance,walletContribution(row));
  }
  return balance;
 }
 
-type ProjectionMode='incremental'|'base'|'initial';
+type ProjectionMode='incremental'|'base'|{initialBody:string};
 async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,mode:ProjectionMode='incremental'){
  const baseOnly=mode==='base';
  const oldIndex=old?viewIndex(old):null,index=viewIndex(row);
@@ -94,7 +95,7 @@ async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:Entit
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
  await updateBusiness(t,'view-business:',old,row);
- if(mode!=='initial')await updateWallet(t,old,row);
+ if(typeof mode==='string')await updateWallet(t,old,row);
  if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
  if(index&&oldIndex!==index)await put(t,index,row.id);
  if(baseOnly){await put(t,key('view:',row.id),row);return}
@@ -113,13 +114,15 @@ async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:Entit
  const priorReview=old?reviewRecord(old):null,nextReview=reviewRecord(row);
  if(priorReview&&priorReview.key!==nextReview?.key)await t.remove(priorReview.key);
  if(nextReview&&(!priorReview||priorReview.key!==nextReview.key||canonical(priorReview.value)!==canonical(nextReview.value)))await put(t,nextReview.key,nextReview.value);
- if(mode==='incremental'){
-  await updateStatisticsAggregate(t,old,row);
-  await updateListStatisticsAggregate(t,old,row);
-  await updateStatisticsPartitions(t,old,row);
-  await updateStatisticsEvidence(t,old,row);
-  await updateReviewPartitions(t,old,row);
+ if(typeof mode==='object'){
+  await t.put(key('view:',row.id),mode.initialBody);
+  return;
  }
+ await updateStatisticsAggregate(t,old,row);
+ await updateListStatisticsAggregate(t,old,row);
+ await updateStatisticsPartitions(t,old,row);
+ await updateStatisticsEvidence(t,old,row);
+ await updateReviewPartitions(t,old,row);
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId,space:WorkspaceId){

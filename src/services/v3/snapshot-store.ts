@@ -8,7 +8,7 @@ import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotMeta
 import type {SnapshotProgress} from './snapshot-stage.ts';
 import {validateStagedImage} from './snapshot-validation.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
-import {updateBusiness,wallet,writeView} from './view-projection.ts';
+import {insertImageBatch,wallet} from './view-projection.ts';
 
 type ImageMeta={cursor:Cursor;viewVersion:Cursor};
 type Storage<M extends ImageMeta>={
@@ -144,14 +144,15 @@ export function createSnapshotStore<M extends ImageMeta>(
    const current=await matchSnapshot(t,checkpoint),next=advanceSnapshot(current,page);
    if(page.status!=='ok'||current.complete&&page.rows.length)throw Error('invalid snapshot append');
    const candidate=imageTransaction(t,current.snapshotId);
-   await wallet(candidate);
-   for(const row of page.rows){
-    const k=key('confirmed:',row.id);
-    if(await candidate.get(k)!==undefined)throw Error('duplicate staged row');
-    await put(candidate,k,row);
-    await updateBusiness(candidate,'confirmed-business:',undefined,row);
-    await writeView(candidate,row);
+   const balance=await wallet(candidate);
+   // advanceSnapshot guarantees strictly increasing IDs. Both ranges
+   // beyond the checkpoint must be empty before we insert the whole page.
+   for(const prefix of ['confirmed:','view:']){
+    const after=current.afterId===null?undefined:key(prefix,current.afterId);
+    if((await candidate.scan(prefix,1,after)).length)throw Error('duplicate staged row');
    }
+   const updated=await insertImageBatch(candidate,page.rows,balance);
+   if(updated!==balance)await put(candidate,'wallet:balance',updated);
    if(await candidate.get(derivedStageCount)===JSON.stringify(current.count))await put(candidate,derivedStageCount,next.count);
    else await candidate.remove(derivedStageCount);
    await put(t,snapshotMeta,next);

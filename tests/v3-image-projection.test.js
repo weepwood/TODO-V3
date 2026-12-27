@@ -119,3 +119,89 @@ test('切换到新映像前必须确认原正文清理完成，未删除的记�
   assert.deepEqual(await snapshot(),before);
  }
 });
+
+const manifest=(count,n=1001)=>({workspaceId,snapshotId:id(n),cursor:'2',total:count});
+const page=(m,rows,next=null)=>({status:'ok',...m,rows,next});
+
+test('候选快照按页校验空区间，任务正文和积分不再逐条点查',async t=>{
+ const {repo,store,via}=setup(t);
+ await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+ const m=manifest(rows.length),prefix='image:'+m.snapshotId+':';
+ const calls={confirmed:0,view:0,state:0,walletReads:0,walletWrites:0,scans:0};
+ const importer=via(tx=>({...tx,get(k){
+  if(k.startsWith(prefix+'confirmed:'))calls.confirmed++;
+  if(k.startsWith(prefix+'view:'))calls.view++;
+  if(k.endsWith('aggregate-state'))calls.state++;
+  if(k===prefix+'wallet:balance')calls.walletReads++;
+  return tx.get(k);
+ },put(k,v){
+  if(k===prefix+'wallet:balance')calls.walletWrites++;
+  return tx.put(k,v);
+ },scan(k,limit,after){
+  if(k===prefix+'view:'||k===prefix+'confirmed:'){
+   assert.equal(limit,1);
+   calls.scans++;
+  }
+  return tx.scan(k,limit,after);
+ }}));
+ let p=await repo.beginSnapshot(m);
+ for(let i=0;i<rows.length;i+=100){
+  const batch=rows.slice(i,i+100);
+  p=await importer.appendSnapshot(p,page(m,batch,i+batch.length<rows.length?batch.at(-1).id:null));
+  store.close();store.reopen();
+  assert.deepEqual(await repo.snapshotProgress(),p);
+  assert.deepEqual(await repo.list(),[list]);
+ }
+ assert.deepEqual(calls,{confirmed:0,view:0,state:0,walletReads:3,walletWrites:3,scans:6});
+ await repo.publishSnapshot(p);
+ assert.deepEqual(await repo.list(),rows);
+ assert.equal(await overview(repo),null);
+ let ready=false;
+ for(let i=0;i<8&&!ready;i++)ready=await repo.maintainStatisticsAggregate(100);
+ assert.equal(ready,true);
+ const reference=setup(t);
+ await reference.repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+ await reference.repo.bootstrap({...input,cursor:'2'});
+ assert.deepEqual(await overview(repo),await overview(reference.repo));
+});
+
+test('断点后的旧正文或旧视图禁止追加，原进度、余额和当前数据都不变',async t=>{
+ for(const prefix of ['confirmed:','view:'])for(const existing of [3,99]){
+  const {repo,store,snapshot}=setup(t);
+  await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+  const m=manifest(4),k='image:'+m.snapshotId+':'+prefix+id(existing);
+  const p=await repo.appendSnapshot(await repo.beginSnapshot(m),page(m,[list,task(2)],id(2)));
+  await store.transact(scope,'readwrite',tx=>tx.put(k,canonical(task(existing))));
+  const before=await snapshot();
+  const next=page(m,[completed(3),completed(4)]);
+  await assert.rejects(repo.appendSnapshot(p,next),/duplicate staged row/);
+  store.close();store.reopen();
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await repo.snapshotProgress(),p);
+  await store.transact(scope,'readwrite',tx=>tx.remove(k));
+  await repo.publishSnapshot(await repo.appendSnapshot(p,next));
+  assert.deepEqual(await repo.find(id(3)),completed(3));
+ }
+});
+
+test('候选页内的清单和任务共享正文编码，跨页重复的业务身份仍须回滚',async t=>{
+ const {repo,snapshot,store}=setup(t);
+ await repo.bootstrap({workspaceId,cursor:'1',rows:[list]});
+ const habit={...base,kind:'habit',id:id(3),name:'散步',mode:'binary',target:1,unit:'',archived:false};
+ const checkin={...base,kind:'checkin',id:id(4),habitId:habit.id,day:'2027-01-12',amount:1};
+ const m=manifest(5);
+ const p=await repo.appendSnapshot(await repo.beginSnapshot(m),page(m,[list,completed(2),habit,checkin],checkin.id));
+ const before=await snapshot();
+ await assert.rejects(repo.appendSnapshot(p,page(m,[{...checkin,id:id(5)}])),/duplicate business identity/);
+ assert.deepEqual(await snapshot(),before);
+ const next=await repo.appendSnapshot(p,page(m,[{...checkin,id:id(5),day:'2027-01-13'}]));
+ const prefix='image:'+m.snapshotId+':';
+ await store.transact(scope,'readonly',async tx=>{
+  for(const [k,v] of await tx.scan(prefix+'confirmed:')){
+   assert.equal(v,await tx.get(prefix+'view:'+k.slice(-36)));
+  }
+  assert.equal(await tx.get(prefix+'wallet:balance'),'3');
+ });
+ await repo.publishSnapshot(next);
+ assert.equal((await repo.list()).length,5);
+});
