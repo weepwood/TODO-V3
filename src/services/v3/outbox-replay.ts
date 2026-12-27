@@ -1,3 +1,8 @@
+import {searchReady} from './search-prefilter.ts';
+import {browseReady} from './browse-index.ts';
+import {planningReady} from './planning-index.ts';
+import {statisticsReady} from './statistics-index.ts';
+import {reviewReady} from './review-index.ts';
 import {evidencePrefix} from './statistics-evidence.ts';
 import {listAggregatePrefix} from './list-statistics-aggregate.ts';
 import {key,get,put} from './record-json.ts';
@@ -146,6 +151,24 @@ async function hasFocusRepairRisk(t:RecordTransaction,ids:Set<EntityId>){
  return false;
 }
 
+// Only a single ordinary edit or scheduling operation can retain a matching
+// projection. A focus owner may need redistribution even when its task data
+// is unchanged. Incomplete indexes and pending successors use full rebuilds.
+async function retainableOwners(t:RecordTransaction,m:ReplayMeta,p:Pending,changed:EntityId[]){
+ if(m.pendingCount!==1||p.blocked!==null||p.receipt&&p.receipt.status!=='accepted')return;
+ const command=p.operation.command;
+ const members=command.type==='transaction.apply'?command.commands:[command];
+ if(!members.every(c=>c.type==='task.edit'||c.type==='task.schedule'))return;
+ const settled=p.receipt!==null&&BigInt(p.receipt.cursor)<=BigInt(m.cursor);
+ const arrived=new Set(changed);
+ const owners=new Set(p.predicted.filter(r=>r.kind==='task'&&(settled||arrived.has(r.id))).map(r=>r.id));
+ if(!owners.size)return;
+ for(const flag of [searchReady,browseReady,planningReady,statisticsReady,reviewReady]){
+  if(await t.get(flag)!=='1')return;
+ }
+ if(!await hasFocusRepairRisk(t,owners))return owners;
+}
+
 // Reconstruct the selected operations from this transaction's scan.
 async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,all:ReplayEntry[],changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
  const selected=await selectReplay(t,all,m.cursor,changed,incremental,receiptTarget);
@@ -157,7 +180,8 @@ async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,
  // Confirmed rows are stable for the rest of this transaction. The bounded
  // reader also serves the receipt checks after optimistic views are restored.
  const confirmed=confirmedReferenceReader(t,identity.workspaceId);
- await restoreConfirmedViews(t,identity.workspaceId,affected,confirmed);
+ const retain=incremental&&pending.length===1?await retainableOwners(t,m,pending[0][1],changed):undefined;
+ await restoreConfirmedViews(t,identity.workspaceId,affected,confirmed,retain);
  const blocked=new Set<EntityId>(),unavailable=new Set<EntityId>();
  for(const [k,p] of pending){
   const o=p.operation,c=o.command;

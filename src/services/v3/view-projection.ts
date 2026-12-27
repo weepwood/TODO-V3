@@ -101,8 +101,11 @@ async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:Entit
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId,space:WorkspaceId){
- const old=await lookupEntity(t,id,space),index=old?viewIndex(old):null;
- if(!old)return;
+ const old=await lookupEntity(t,id,space);
+ if(old)await removeProjection(t,old);
+}
+async function removeProjection(t:RecordTransaction,old:EntityRow){
+ const id=old.id,index=viewIndex(old);
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
  if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);const taskFocus=taskFocusIndex(old);if(taskFocus)await t.remove(taskFocus);
  for(const k of sessionKeys(old))await t.remove(k);
@@ -124,9 +127,23 @@ export async function removeView(t:RecordTransaction,id:EntityId,space:Workspace
 export async function restoreConfirmedViews(
  t:RecordTransaction,space:WorkspaceId,affected:ReadonlySet<EntityId>,
  readConfirmed:(id:EntityId)=>Promise<EntityRow|undefined> = id=>lookupEntity(t,id,space,'confirmed:'),
+ retain?:ReadonlySet<EntityId>,
 ){
- for(const id of affected)await removeView(t,id,space);
+ const kept=new Set<EntityId>();
  for(const id of affected){
+  const old=await lookupEntity(t,id,space);
+  if(!old)continue;
+  if(retain?.has(id)&&old.kind==='task'&&old.status==='pending'&&!old.occurrence){
+   const row=await readConfirmed(id);
+   if(row?.kind==='task'&&canonical(row)===canonical(old)
+    &&await get(t,listIndex(old)!)===id&&await get(t,lifecycleIndex(old)!)===id){
+    kept.add(id);continue;
+   }
+  }
+  await removeProjection(t,old);
+ }
+ for(const id of affected){
+  if(kept.has(id))continue;
   const row=await readConfirmed(id);
   if(row)await projectView(t,undefined,row);
  }
