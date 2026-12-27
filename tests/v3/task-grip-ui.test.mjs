@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -5,11 +6,6 @@ import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-async function waitForState(page,predicate,arg){
- const until=Date.now()+10000;
- do{if(await page.evaluate(predicate,arg))return;await new Promise(resolve=>setTimeout(resolve,50))}while(Date.now()<until);
- throw Error('Timed out waiting for persisted browser state: '+predicate.toString());
-}
 
 const fixture=`
 import {createRoot} from 'react-dom/client';

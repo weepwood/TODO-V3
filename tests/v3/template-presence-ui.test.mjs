@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -67,7 +68,7 @@ test('V3 template creation, filtering and dialog presence',async()=>{
  await panel.getByLabel('搜索本页模板',{exact:true}).fill('no match');assert.equal(await card.count(),0);
  await panel.getByLabel('搜索本页模板',{exact:true}).fill('Fixture');await card.waitFor();
  await card.getByRole('button',{name:'从模板创建 Fixture template',exact:true}).click();
- await p.waitForFunction(async()=>{const app=window.fixture.app;const list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');const result=await app.listTasks(list.id);return JSON.stringify(result).includes('Fixture task')});
+ await waitForState(p,async()=>{const app=window.fixture.app;const list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');const result=await app.listTasks(list.id);return JSON.stringify(result).includes('Fixture task')});
  await panel.getByRole('button',{name:'新建模板',exact:true}).click();await modal.waitFor();assert.equal(await modal.getByLabel('业务名称',{exact:true}).inputValue(),'');
  await track('.v3-template-create-dialog[data-state=open]');
  await modal.getByRole('button',{name:'关闭',exact:true}).click();await p.waitForFunction(()=>!window.exitProbe.el.isConnected);

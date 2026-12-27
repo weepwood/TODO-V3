@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -83,7 +84,7 @@ test('R3 running queue interruption and editing remaining confirmed plan',async(
     assert.match(await dialog.locator('.record-row').first().innerText(),/散步与运动/);
     await second.uncheck();assert.equal(await dialog.getByRole('button',{name:'确认启动新计划',exact:true}).isEnabled(),false);
     await second.check();await dialog.getByRole('button',{name:'确认启动新计划',exact:true}).click();
-    await p.waitForFunction(async()=>{const r=(await window.fixture.app.modulePage('focus',new Date().toLocaleDateString('en-CA'))).running;return r?.taskId==='40000000-0000-4000-8000-000000000108'});
+    await waitForState(p,async()=>{const r=(await window.fixture.app.modulePage('focus',new Date().toLocaleDateString('en-CA'))).running;return r?.taskId==='40000000-0000-4000-8000-000000000108'},undefined,{timeout:12000});
     const old=await p.evaluate(()=>window.fixture.app.find('40000000-0000-4000-8000-000000000480'));assert.equal(old.status,'finished');
     await p.evaluate(()=>window.fixture.close());
     console.log('V3_RECOVERY_EDIT_OK',engine.name(),viewport.width);

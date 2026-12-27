@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -180,7 +181,7 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
     await detail.waitFor({state:'hidden'});
     const complete=p.getByRole('button',{name:'完成 '+title,exact:true});
     await complete.press('Space');
-    await p.waitForFunction(async id=>(await window.fixture.app.find(id))?.status==='completed',created.id);
+    await waitForState(p,async id=>(await window.fixture.app.find(id))?.status==='completed',created.id,{timeout:12000});
     await p.reload();await ready();
     const persisted=await rows();assert.equal(persisted.length,1);
     assert.equal(persisted[0].status,'completed');assert.equal(persisted[0].id,created.id);

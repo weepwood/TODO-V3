@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -33,7 +34,7 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
      // This case verifies baseline freeze/history, not maintenance interleaving.
      // Settle the real readiness flags before navigation so background index
      // publication cannot race a pointer click or invalidate the report.
-     await p.waitForFunction(async()=> (await window.fixture.app.indexMaintenanceStatus()).every(Boolean));
+     await waitForState(p,async()=> (await window.fixture.app.indexMaintenanceStatus()).every(Boolean),undefined,{timeout:12000});
      if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
      const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
      if(await section.getAttribute('aria-expanded')==='false')await section.click();

@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -32,9 +33,9 @@ test('R2 Today action suggestions, dependency states and safe schedule compensat
    await row.getByRole('button',{name:'延期一天',exact:true}).waitFor();
    const original=await page.evaluate(()=>window.fixture.app.find('40000000-0000-4000-8000-000000000100'));
    await row.getByRole('button',{name:'延期一天',exact:true}).click();
-   await page.waitForFunction(async start=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='2'&&r.start.date!==start.date},original.start);
+   await waitForState(page,async start=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='2'&&r.start.date!==start.date},original.start);
    await panel.getByRole('button',{name:'撤销改期',exact:true}).click();
-   await page.waitForFunction(async start=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='3'&&r.start.date===start.date},original.start);
+   await waitForState(page,async start=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='3'&&r.start.date===start.date},original.start);
    assert.deepEqual((await page.evaluate(()=>window.fixture.app.find('40000000-0000-4000-8000-000000000100'))).deadline,original.deadline);
    await row.getByRole('button',{name:'延期一天',exact:true}).waitFor();
    await row.locator('.review-task-link').click();
@@ -46,11 +47,11 @@ test('R2 Today action suggestions, dependency states and safe schedule compensat
    assert.equal(await hold.getByRole('button',{name:'保存执行状态'}).isDisabled(),true);
    await hold.getByRole('textbox',{name:'执行搁置原因'}).fill('等待回复');
    await hold.getByRole('button',{name:'保存执行状态'}).click();
-   await page.waitForFunction(async()=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.executionHold?.kind==='waiting'});
+   await waitForState(page,async()=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.executionHold?.kind==='waiting'});
    const follow=panel.locator('section').filter({has:page.getByRole('heading',{name:'待跟进',exact:false})});
    await follow.getByText('整理今天的任务',{exact:true}).waitFor();
    await follow.getByRole('button',{name:'恢复执行',exact:true}).click();
-   await page.waitForFunction(async()=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='5'&&!r.executionHold});
+   await waitForState(page,async()=>{const r=await window.fixture.app.find('40000000-0000-4000-8000-000000000100');return r.revision==='5'&&!r.executionHold});
    await panel.locator('summary').click();assert.equal(await panel.getAttribute('open'),null);
    assert.deepEqual(errors,[]);
    console.log('V3_R2_NEXT_ACTION_OK '+engine.name());

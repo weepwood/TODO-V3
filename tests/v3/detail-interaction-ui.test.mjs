@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -225,7 +226,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    const development=tags.getByRole('button',{name:'#开发',exact:true});
    await development.waitFor();await development.click();
    await notes.getByText('#开发',{exact:true}).waitFor();
-   await page.waitForFunction(async id=>{const app=window.fixture.app;const d=await app.taskDetail(id);return d.assignedTags.some(t=>t.name==='开发')&&d.assignedTags.some(t=>t.name==='重要')},id);
+   await waitForState(page,async id=>{const app=window.fixture.app;const d=await app.taskDetail(id);return d.assignedTags.some(t=>t.name==='开发')&&d.assignedTags.some(t=>t.name==='重要')},id);
    await development.click();
    await notes.getByText('#开发',{exact:true}).waitFor({state:'detached'});
    await tags.getByRole('button',{name:'完成',exact:true}).click();

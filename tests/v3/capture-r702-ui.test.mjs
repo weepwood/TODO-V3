@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -17,7 +18,7 @@ test('R7-02 capture parity, date confirmation, paging, IME and idempotency',asyn
     await p.goto('http://127.0.0.1:'+server.address().port);await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
     const main=p.getByLabel('新任务名称'),dialog=p.getByRole('dialog',{name:'快捷录入'}),quick=p.getByLabel('快捷任务标题');
     const count=()=>p.evaluate(async()=> (await window.fixture.app.contentImage()).rows.filter(r=>r.kind==='task').length);
-    const waitCount=n=>p.waitForFunction(async n=>(await window.fixture.app.contentImage()).rows.filter(r=>r.kind==='task').length===n,n);
+    const waitCount=n=>waitForState(p,async n=>(await window.fixture.app.contentImage()).rows.filter(r=>r.kind==='task').length===n,n,{timeout:12000});
     const open=async()=>{await p.getByRole('button',{name:'快捷录入',exact:true}).click();await dialog.waitFor();try{await p.getByRole('combobox',{name:'快捷任务清单'}).getByText('收集箱',{exact:true}).waitFor()}catch(e){console.log('R702_DEFAULT_DOM',await dialog.innerHTML());console.log('R702_CATALOG',await p.evaluate(async()=>{const a=window.fixture.app;return {version:await a.catalogVersion(),rows:(await a.listCatalog('list',101)).slice(0,3)}}));await p.screenshot({path:'/tmp/todo-r702/default-'+engine.name()+'-'+width+'.png'});throw e}};
     const save=()=>dialog.getByRole('button',{name:'保存快捷任务'}).click();
     const closed=()=>dialog.waitFor({state:'hidden'});
