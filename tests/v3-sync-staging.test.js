@@ -320,3 +320,153 @@ test('连续发布两代快照时，排序靠前的提醒仍需与父任务一�
  await assert.rejects(repo.publishSnapshot(reverse),/loses confirmed data|retired identity/);
  assert.deepEqual(await repo.list(),retired);
 });
+
+test('直接导入在入队时固定游标和嵌套数据，核对期间修改原对象也不影响入库',async t=>{
+ for(const when of ['queued','checking']){
+  const {repo,store,via}=await setup(t);
+  const input={workspaceId,cursor:'1',rows:[structuredClone(list),task(7),task(8)]};
+  const expected=structuredClone(input);
+  let changed=false;
+  const mutate=()=>{
+   changed=true;
+   input.cursor='4';
+   input.rows[1].title='已经被修改';
+   input.rows[2].tagIds.push(id(9));
+   input.rows.push(task(10));
+  };
+  const reader=via(tx=>({...tx,async scan(prefix,...args){
+   if(prefix==='confirmed:'&&when==='checking'&&!changed)mutate();
+   return tx.scan(prefix,...args);
+  }}));
+  const pending=reader.bootstrap(input);
+  if(when==='queued')mutate();
+  await pending;
+  assert.equal(changed,true);
+  store.close();store.reopen();
+  assert.equal((await repo.status()).cursor,expected.cursor);
+  assert.deepEqual(await repo.list(),expected.rows);
+  for(const row of expected.rows)assert.deepEqual(await repo.findConfirmed(row.id),row);
+ }
+});
+
+test('仓库创建后修改设备参数，不能更改命令身份、历史和回执所属范围',async t=>{
+ const {repo,store}=await setup(t),source={...identity};
+ const bound=createV3Repository(store,source);
+ await bound.bootstrap({workspaceId,cursor:'1',rows:[list,task(7)]});
+ Object.assign(source,{workspaceId:id(11),deviceId:id(12),generation:'2'});
+ const cmd={type:'task.edit',id:id(7),baseRevision:'1',patch:{title:'真实修改'}};
+ const pending=await bound.execute(id(600),cmd,at);
+ for(const [k,v] of Object.entries(identity))assert.equal(pending[k],v);
+ const first=await repo.nextPush();
+ assert.deepEqual(first,pending);
+ assert.deepEqual(await repo.status(),await bound.status());
+ const change=await repo.find(id(7));
+ await bound.receiveReceipt({...identity,operationId:pending.operationId,status:'accepted',cursor:'2',reason:null,entityRevision:'2'});
+ await bound.receiveCommit({workspaceId,from:'1',to:'2',changes:[change]});
+ store.close();store.reopen();
+ assert.deepEqual(await repo.status(),{cursor:'2',pending:[]});
+ assert.deepEqual(await repo.findConfirmed(id(7)),change);
+});
+
+test('直接替换分批清理已知索引，保留待发命令、历史及未知记录，重开后仍可重放',async t=>{
+ for(const staged of [false,true]){
+  const {repo,store,via,snapshot}=await setup(t);
+  const rows=[list,...Array.from({length:205},(_,i)=>task(10+i))];
+  if(staged)await repo.publishSnapshot(await prepareSnapshot(repo,6123,'1',rows));
+  else await repo.bootstrap({workspaceId,cursor:'1',rows});
+  const cmd={type:'task.edit',id:id(10),baseRevision:'1',patch:{title:'离线更新'}};
+  const pending=await repo.execute(id(601),cmd,at);
+  const image=staged?'image:'+id(6123)+':':'';
+  const unknown=image+'view-future:data';
+  await store.transact(scope,'readwrite',tx=>tx.put(unknown,'true'));
+  const before=new Map(await snapshot());
+  const sizes=[];
+  const reader=via(tx=>({...tx,async scan(k,limit,after){
+   const page=await tx.scan(k,limit,after);
+   if(k===image+'confirmed:'||k===image+'view:'||k.startsWith(image+'view-')){
+    assert.ok(limit>=1&&limit<=100,'无界索引扫描 '+k);
+    if(k===image+'view:')sizes.push(page.length);
+   }
+   return page;
+  }}));
+  await reader.bootstrap({workspaceId,cursor:'2',rows:[...rows,task(800)]});
+  assert.ok(sizes.length>=3&&Math.max(...sizes)<=100);
+  store.close();store.reopen();
+  const after=new Map(await snapshot());
+  assert.equal(after.get(unknown),'true');
+  for(const [k,v] of before)if(/^(history|identity|outbox|tail|prediction):/.test(k))assert.equal(after.get(k),v);
+  assert.deepEqual(await repo.nextPush(),pending);
+  assert.equal((await repo.find(id(10))).title,'离线更新');
+  assert.deepEqual(await repo.findConfirmed(id(10)),task(10));
+  assert.deepEqual(await repo.find(id(800)),task(800));
+ }
+});
+
+test('替换的清理页如有越界键、倒序或中途写失败，所有数据连同未完成下载一起回滚',async t=>{
+ const {repo,via,snapshot,store}=await setup(t);
+ const rows=[list,...Array.from({length:107},(_,i)=>task(i+10))];
+ await repo.bootstrap({workspaceId,cursor:'1',rows});
+ const p=await prepareSnapshot(repo,6125,'2',rows);
+ const before=await snapshot();
+ for(const fault of ['outside','order','failed']){
+  let removed=0;
+  const reader=via(tx=>({...tx,async scan(k,...args){
+   const page=await tx.scan(k,...args);
+   if(k!=='view:'||!page.length)return page;
+   if(fault==='outside')return [['meta','{}'],...page.slice(1)];
+   if(fault==='order')return [...page].reverse();
+   return page;
+  },async remove(k){
+   if(fault==='failed'&&k.startsWith('view:')&&++removed===103)throw Error('write failed');
+   return tx.remove(k);
+  }}));
+  await assert.rejects(reader.bootstrap({workspaceId,cursor:'2',rows}),/invalid bootstrap (key|order)|write failed/);
+  store.close();store.reopen();
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await repo.snapshotProgress(),p);
+ }
+ await repo.bootstrap({workspaceId,cursor:'2',rows});
+ assert.equal(await repo.snapshotProgress(),null);
+ assert.deepEqual(await repo.list(),rows);
+});
+
+test('缺失元数据时保留未知映像，导入已有空间仅清除精确的索引状态和清理标志',async t=>{
+ const store=sqliteFixture();t.after(()=>store.destroy());
+ const repo=createV3Repository(store,identity),unknown='view-future:data';
+ await store.transact(scope,'readwrite',tx=>tx.put(unknown,'true'));
+ const input={workspaceId,cursor:'0',rows:[list]};
+ await assert.rejects(repo.isInitialized(),/incomplete local workspace/);
+ await assert.rejects(repo.bootstrap(input),/incomplete local workspace/);
+ await store.transact(scope,'readwrite',async tx=>{
+  assert.equal(await tx.get(unknown),'true');
+  await tx.remove(unknown);
+ });
+ await repo.bootstrap(input);
+ const extra=['view-stat-ready-later','view-derived-version-2','view-search-progress-extra','view-aggregate-state-2'];
+ await store.transact(scope,'readwrite',async tx=>{
+  for(const k of extra)await tx.put(k,'true');
+  await tx.put('view-stat-ready-cleanup','1');
+  await tx.put('view-stat-progress','1');
+ });
+ await repo.bootstrap(input);
+ await store.transact(scope,'readonly',async tx=>{
+  for(const k of extra)assert.equal(await tx.get(k),'true');
+  assert.equal(await tx.get('view-stat-ready-cleanup'),undefined);
+  assert.equal(await tx.get('view-stat-progress'),undefined);
+  assert.equal(await tx.get('view-stat-ready'),'1');
+ });
+});
+
+test('切换过快照的空间在清理前核对实际命名空间，其他映像同名键不能混入',async t=>{
+ const {repo,via,snapshot}=await setup(t);
+ const rows=[list,task(5)],p=await prepareSnapshot(repo,7100,'1',rows);
+ await repo.publishSnapshot(p);
+ const prefix='image:'+p.snapshotId+':',before=await snapshot();
+ const reader=via(tx=>({...tx,async scan(k,...args){
+  const page=await tx.scan(k,...args);
+  if(k!==prefix+'view:')return page;
+  return page.map(([key,raw])=>[key.replace(p.snapshotId,id(7101)),raw]);
+ }}));
+ await assert.rejects(reader.bootstrap({workspaceId,cursor:'2',rows}),/invalid image scan key/);
+ assert.deepEqual(await snapshot(),before);
+});

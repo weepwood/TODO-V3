@@ -1,6 +1,6 @@
-import {searchReady} from './search-prefilter.ts';
-import {browseReady} from './browse-index.ts';
-import {planningReady} from './planning-index.ts';
+import {searchPrefix,searchReady,searchProgress} from './search-prefilter.ts';
+import {browsePrefix,browseReady,browseProgress} from './browse-index.ts';
+import {planningPrefix,planningReady,planningProgress} from './planning-index.ts';
 import {reviewPartitionState} from './review-partitions.ts';
 import {evidenceState} from './statistics-evidence.ts';
 // Derived indexes are disposable. Older writers advance the authoritative
@@ -19,8 +19,29 @@ const indexes=[
  {ready:taskFocusReady,progress:taskFocusProgress,prefixes:[taskFocusPrefix]},
  {ready:sessionReady,progress:sessionProgress,prefixes:[sessionRootPrefix,sessionPhasePrefix]}
 ];
+const imageIndexes=[
+ {ready:searchReady,progress:searchProgress,prefixes:[searchPrefix]},
+ {ready:browseReady,progress:browseProgress,prefixes:[browsePrefix]},
+ {ready:planningReady,progress:planningProgress,prefixes:[planningPrefix]},
+ ...indexes,
+];
+export const imageIndexPrefixes:readonly string[]=imageIndexes.flatMap(index=>index.prefixes);
+
+// A full import replaces the index contents, so no cleanup from an earlier
+// repair should run against the new records. Markers are exact keys.
+export async function resetImageIndexState(t:RecordTransaction){
+ for(const {ready,progress} of imageIndexes){
+  await t.remove(ready);
+  await t.remove(progress);
+ }
+ for(const {ready} of indexes)await t.remove(ready+'-cleanup');
+ for(const k of [derivedVersion,derivedStageCount,aggregateState,listAggregateState,partitionState,evidenceState,reviewPartitionState]){
+  await t.remove(k);
+ }
+}
+
 export async function markImageIndexesReady(t:RecordTransaction){
- for(const k of [searchReady,browseReady,planningReady,...indexes.map(i=>i.ready)])await t.put(k,'1');
+ for(const {ready} of imageIndexes)await t.put(ready,'1');
 }
 const version=(raw:string)=>JSON.stringify(JSON.parse(raw).viewVersion);
 export async function invalidateDerived(t:RecordTransaction){

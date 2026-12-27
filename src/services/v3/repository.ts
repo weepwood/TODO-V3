@@ -1,17 +1,17 @@
 import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConflictResolution,hasUnresolvedConflicts} from './conflict-resolution.ts';
 import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
-import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
+import {reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
 import {stageConfirmedSchedule} from './schedule-write.ts';
 import {createScheduleReader} from './schedule-reader.ts';
 import {createReviewReader} from './review-reader.ts';
-import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
+import {evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
 import {createStatisticsReader} from './statistics-reader.ts';
-import {partitionState,partitionPrefix,maintainStatisticsPartitions} from './statistics-partitions.ts';
-import {listAggregateState,listAggregatePrefix,listAggregateReady,maintainListAggregate} from './list-statistics-aggregate.ts';
+import {partitionState,maintainStatisticsPartitions} from './statistics-partitions.ts';
+import {listAggregateReady,maintainListAggregate} from './list-statistics-aggregate.ts';
 import {aggregateState,aggregatePrefix,newAggregateState,currentAggregateState,localZone,addAggregateBatch} from './statistics-aggregate.ts';
 import {checkedIndexBatch} from './index-batch.ts';
-import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,markImageIndexesReady,cleanDerived} from './index-lifecycle.ts';
+import {derivedVersion,guardDerivedRead,guardDerivedWrite,markImageIndexesReady,cleanDerived} from './index-lifecycle.ts';
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
 import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts';
@@ -24,15 +24,15 @@ import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
-import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
+import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
 import {applyConfirmedCommit} from './confirmed-commit.ts';
-import {createTaskReferenceGraph} from '../../core/v3/reference-graph.ts';
+import {clearBootstrapRows,prepareBootstrap,requireEmpty,writeBootstrapRows} from './bootstrap-image.ts';
 import {compareBootstrap} from './image-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {createWorkspaceSearch} from './workspace-search.ts';
-import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument} from './search-prefilter.ts';
+import {searchReady,searchProgress,searchKey,searchDocument} from './search-prefilter.ts';
 import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
@@ -52,7 +52,7 @@ import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {baselineKey,baselinePrefix} from './plan-baseline-reader.ts';
 import {BASELINE_LIMIT,planBaselineAccumulator} from '../../core/v3/plan-baseline.ts';
-import {reviewPrefix,reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
+import {reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
 import {createChecklistReader} from './checklist-reader.ts';
@@ -63,8 +63,8 @@ import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/t
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
-import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
-import {directRelationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
+import {focusNextStage} from '../../core/v3/life-domain.ts';
+import {commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {createSnapshotStore} from './snapshot-store.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
@@ -88,14 +88,10 @@ const meta=async(t:RecordTransaction):Promise<Meta>=>{
  const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');validateMeta(m,5);return m;
 };
 const entries=async<T>(t:RecordTransaction,prefix:string)=> (await t.scan(prefix)).map(([k,v])=>[k,JSON.parse(v) as T] as const);
-async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:',baselinePrefix,'plan-baseline-count','project-goals','bundle-templates','project-archive:']){
-  if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
- }
-}
-export function createV3Repository(store:RecordStore,identity:Identity,policy:{projection?:'full'|'incremental'}={}){
+export function createV3Repository(store:RecordStore,source:Identity,policy:{projection?:'full'|'incremental'}={}){
  const incremental=policy.projection!=='full';
- const {workspaceId:space,deviceId:device,generation}=identity;
+ const {workspaceId:space,deviceId:device,generation}=source;
+ const identity:Identity={workspaceId:space,deviceId:device,generation};
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
  const replay=createOutboxReplay(identity,incremental);
@@ -108,26 +104,18 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {beginFragment,appendFragment,stagedCommit,clearFragment}=createFragmentStore(space,{read,write,meta});
  const {maintainLocalImages,replaceCurrent,snapshotProgress,beginSnapshot,appendSnapshot,discardSnapshot,publishSnapshot}
   =createSnapshotStore(space,{readRaw,writeRaw,meta,clearFragment,priorMeta,finishBootstrap});
- async function bootstrap(b:Bootstrap){
+ async function bootstrap(input:Bootstrap){
+  const {cursor,rows}=prepareBootstrap(space,input);
   await replaceCurrent(async t=>{
-   if(!exact(b,['workspaceId','cursor','rows'])||b.workspaceId!==space||!Array.isArray(b.rows))throw Error('invalid bootstrap');
-   const rows=new Map<EntityId,EntityRow>();
-   for(const r of b.rows){validateRow(r,space);if(rows.has(r.id))throw Error('duplicate bootstrap row');rows.set(r.id,r)}
-   await applyBootstrap(t,counter(b.cursor,'cursor'),rows);
-  });
- }
- async function validateBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
-   const graph=createTaskReferenceGraph(),unique=new Set<string>();
-   for(const row of rows.values()){
-    const k=businessKey(row);
-    if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}
-    const issue=directRelationshipError(row,id=>rows.get(id));if(issue)throw Error(issue);
-    graph.add(row);
-   }
-   graph.check();
    const old=await priorMeta(t,cursor);
    const retired=old?await compareBootstrap(space,{current:t,exact:old.cursor===cursor},rows):[];
-   return {old,retired};
+   if(old)await clearBootstrapRows(t);
+   const version=nextCounter(old?.viewVersion??counter('0','cursor'),'cursor');
+   await writeBootstrapRows(t,rows.values(),version);
+   await finishBootstrap(t,cursor,old,retired);
+   await put(t,derivedVersion,(await meta(t)).viewVersion);
+   await markImageIndexesReady(t);
+  });
  }
  async function priorMeta(t:RecordTransaction,cursor:Cursor){
    const old=await t.get('meta')===undefined?null:await meta(t);
@@ -138,16 +126,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  async function finishBootstrap(t:RecordTransaction,cursor:Cursor,old:Meta|null,retired:EntityRow[]){
    for(const r of retired)await observeTaskChange(t,undefined,r,cursor);
    const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await replay.rebuild(t,m);await put(t,'meta',m);
- }
- async function applyBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
-   const {old,retired}=await validateBootstrap(t,cursor,rows);
-   for(const [k] of await t.scan('confirmed:'))await t.remove(k);
-   for(const [k] of await t.scan('view:'))await t.remove(k);
-   for(const prefix of ['view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:'])for(const [k] of await t.scan(prefix))await t.remove(k);
-   await put(t,'wallet:balance',0);
-   await put(t,aggregateState,newAggregateState(nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),'ready'));
-   for(const r of rows.values()){await put(t,key('confirmed:',r.id),r);await updateBusiness(t,'confirmed-business:',undefined,r);await writeView(t,r)}
-   await finishBootstrap(t,cursor,old,retired);await put(t,derivedVersion,(await meta(t)).viewVersion);await markImageIndexesReady(t);
  }
  async function execute(operationId:OperationId,command:Command,at:string,source:'application'|'capture'='application',expectedView?:Cursor){
   const snapshot=structuredClone(command);
