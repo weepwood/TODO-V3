@@ -193,6 +193,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    version={data.viewVersion} id={focusTask} blocked={blocked} running={!!focus.status?.timer}
    choose={id=>{bind({screen,id});back()}} back={()=>back()} refresh={tasks.refresh}/>}
   {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.page.viewVersion}
+   tag={first?.filterTag??searchTag} initialPriority={priority??undefined}
    searchable={capture.searchable} picking={!!layer.picker} pick={()=>open({kind:'capture',picker:true})} refresh={tasks.refresh}
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}

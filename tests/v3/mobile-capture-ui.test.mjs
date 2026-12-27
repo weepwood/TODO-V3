@@ -100,3 +100,62 @@ test('手机快速添加遇到另一个窗口先写入时允许重新核对，�
  assert.equal(names.filter(t=>t==='确认后的标题').length,1);
  assert.equal(names.includes('初稿'),false);
 },phone));
+
+test('手机录入支持自选闰日，单独的时刻可以改期，清空日期不能意外保存',()=>localWorkspace(async p=>{
+ const dest=await manyLists(p);await settled(p);
+ await button(p,'添加任务').tap();
+ const input=field(p,'任务名称'),plan=field(p,'计划日期'),custom=field(p,'指定日期');
+ await input.fill('09:30 复核月报');
+ assert.equal(await plan.isEnabled(),true);assert.equal(await plan.inputValue(),'today');
+ await plan.selectOption('custom');await custom.fill('2028-02-29');
+ await p.getByText(/复核月报 · 2028-02-29 · 09:30/).waitFor();
+ await custom.fill('');
+ assert.ok(await button(p,'确认添加').isDisabled());
+ await p.getByRole('alert').filter({hasText:'指定有效日期'}).waitFor();
+ await p.getByText('请选择日期后核对识别结果').waitFor();
+ await input.press('Enter');assert.equal(await input.inputValue(),'09:30 复核月报');
+ await custom.fill('2028-02-29');
+ await openPicker(p);await field(p,'搜索清单').fill('abc');await button(p,dest.name).tap();
+ await input.waitFor();assert.equal(await custom.inputValue(),'2028-02-29');
+ await input.fill('明天下午三点复核月报');
+ assert.ok(await plan.isDisabled());assert.equal(await plan.inputValue(),'parsed');assert.equal(await custom.count(),0);
+ await button(p,'保留原文').tap();assert.equal(await custom.inputValue(),'2028-02-29');
+ await input.fill('09:30 复核月报');
+ await button(p,'确认添加').tap();await field(p,'任务标题').waitFor();
+ await button(p,'调整计划开始').tap();
+ assert.equal(await field(p,'计划日期').inputValue(),'2028-02-29');
+ assert.equal(await field(p,'计划时间').inputValue(),'09:30');
+ const rows=await p.evaluate(id=>window.fixture.app.listTasks(id),dest.id);
+ assert.deepEqual(rows.map(r=>r.title),['复核月报']);
+},{...phone,viewport:{width:320,height:568}}));
+
+test('手机从筛选结果录入时沿用清单、标签和优先级，标签可在提交前取消',()=>localWorkspace(async p=>{
+ await button(p,'搜索待办').tap();await field(p,'搜索待办').waitFor();
+ await field(p,'按优先级筛选').selectOption('3');await settled(p);
+ await button(p,'筛选清单和标签').tap();
+ const panel=p.getByRole('dialog',{name:'筛选任务'});
+ await button(panel,'工作项目').tap();await button(panel,'标签').tap();await button(panel,'开发').tap();
+ await button(panel,'应用').tap();await hideDialog(p);await p.getByText('没有匹配的任务').waitFor();
+ for(const tagged of [true,false]){
+  await button(p,'添加任务').tap();
+  const form=p.getByRole('dialog',{name:'添加任务'});
+  const toggle=button(form,'同时添加标签 开发');
+  assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+  assert.equal(await field(form,'所在清单').locator('option:checked').textContent(),'工作项目');
+  assert.equal(await field(form,'优先级').inputValue(),'3');
+  if(!tagged)await toggle.tap();
+  const name=tagged?'联调归档':'安排演练';
+  await field(form,'任务名称').fill(name);
+  await field(form,'计划日期').selectOption('custom');await field(form,'指定日期').fill('2027-03-12');
+  await button(form,'确认添加').tap();
+  const detail=p.getByRole('dialog',{name:'任务详情'});
+  await field(detail,'任务标题').waitFor();
+  assert.equal(await field(detail,'任务标题').inputValue(),name);
+  assert.equal(await field(detail,'优先级').inputValue(),'3');
+  await button(detail,'编辑标签').getByText(tagged?'开发':'添加标签',{exact:true}).waitFor();
+  await button(detail,'返回').tap();await hideDialog(p);await settled(p);
+  await button(p,'查看「联调归档」').waitFor();
+  assert.equal(await p.locator('.phone-task').count(),1);
+  assert.equal(await button(p,'查看「安排演练」').count(),0);
+ }
+},phone));
