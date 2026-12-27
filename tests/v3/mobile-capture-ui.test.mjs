@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {manyLists} from './fixtures/many-lists.mjs';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
+
+const phone={phone:true,viewport:{width:390,height:844},search:'?ui=mobile',timezoneId:'Asia/Shanghai'};
+const button=(p,name)=>p.getByRole('button',{name,exact:true});
+const field=(p,name)=>p.getByLabel(name,{exact:true});
+const settled=p=>p.locator('.phone-app main[aria-busy="false"]').waitFor();
+const hideDialog=p=>p.locator('dialog[open]').waitFor({state:'hidden'});
+const listButton=p=>button(p,'选择所在清单');
+const openPicker=async p=>{
+ await listButton(p).tap();await field(p,'搜索清单').waitFor();
+};
+
+test('手机录入选择百份以外的清单，返回不丢名称、手动日期和优先级',()=>localWorkspace(async p=>{
+ const dest=await manyLists(p);await settled(p);
+ await button(p,'添加任务').tap();
+ const name='安排下一次产品设计讨论，整理一份供团队预览的移动端原型';
+ const input=field(p,'任务名称');
+ await input.fill(name);
+ await field(p,'计划日期').selectOption('tomorrow');await field(p,'优先级').selectOption('2');
+ const check=async()=>{
+  assert.equal(await input.inputValue(),name);
+  assert.equal(await field(p,'计划日期').inputValue(),'tomorrow');
+  assert.equal(await field(p,'优先级').inputValue(),'2');
+  assert.ok(await input.evaluate(el=>el.clientHeight>=el.scrollHeight-1));
+  assert.ok(await p.locator('.phone-compose').evaluate(el=>el.scrollWidth<=el.clientWidth));
+ };
+ await check();await openPicker(p);
+ await field(p,'搜索清单').fill('个人学习');
+ await p.goBack();await check();
+ assert.equal((await listButton(p).textContent()).trim(),'收集箱');
+ await openPicker(p);await field(p,'搜索清单').fill('ａｂＣ');await button(p,dest.name).tap();
+ await check();
+ assert.equal((await listButton(p).textContent()).trim(),dest.name);
+ await button(p,'确认添加').tap();await field(p,'任务标题').waitFor();
+ await button(p,'移动任务').getByText(dest.name).waitFor();
+ const saved=await p.evaluate(id=>window.fixture.app.listTasks(id),dest.id);
+ assert.equal(saved.length,1);assert.equal(saved[0].title,name);assert.equal(saved[0].priority,2);
+ assert.equal(saved[0].start.kind,'date');
+ await button(p,'返回').tap();await hideDialog(p);
+ await button(p,'清单').tap();await button(p,'下一页清单').tap();
+ await button(p,dest.name).waitFor();await settled(p);
+ await button(p,'添加任务').tap();await openPicker(p);
+ await button(p,'工作项目').tap();await listButton(p).getByText('工作项目').waitFor();
+ await button(p,'取消').tap();await hideDialog(p);
+},{...phone,viewport:{width:320,height:568}}));
+
+test('手机录入清单读取失败可重试，返回编辑器保留原文，只在真正离开草稿时询问',()=>localWorkspace(async p=>{
+ const dest=await manyLists(p);await settled(p);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.listCatalog;
+  window.pagesRead=[];
+  app.listCatalog=async(...args)=>{
+   window.pagesRead.push(args[0]);
+   if(window.pagesRead.length===2)throw Error('simulated page two failure');
+   return read(...args);
+  };
+ });
+ await button(p,'添加任务').tap();
+ const input=field(p,'任务名称'),title='明天三点讨论方案 !3';
+ await input.fill(title);await button(p,'保留原文').tap();
+ await listButton(p).tap();
+ await p.getByRole('alert').filter({hasText:'读取清单失败'}).waitFor();
+ assert.equal(await button(p,'工作项目').count(),0);
+ await button(p,'重新读取').tap();await field(p,'搜索清单').fill('ABC');
+ await button(p,dest.name).waitFor();
+ assert.deepEqual(await p.evaluate(()=>window.pagesRead),['list','list','list','list']);
+ const prompt=p.waitForEvent('dialog');
+ await p.evaluate(()=>history.go(-2));
+ const ask=await prompt;assert.match(ask.message(),/放弃/);await ask.dismiss();
+ await button(p,dest.name).waitFor();
+ await button(p,'返回').tap();await input.waitFor();
+ assert.equal(await input.inputValue(),title);
+ await button(p,'恢复识别').waitFor();
+ p.once('dialog',d=>d.accept());await button(p,'取消').tap();await hideDialog(p);
+},phone));
+
+test('手机快速添加遇到另一个窗口先写入时允许重新核对，未提交的请求不锁住输入',()=>localWorkspace(async p=>{
+ await button(p,'添加任务').tap();const name=field(p,'任务名称');
+ await name.fill('初稿');
+ await p.evaluate(()=>{
+  const {app}=window.fixture,write=app.capture;
+  let first=true;
+  app.capture=async(...args)=>{
+   if(first){
+    first=false;await app.execute({type:'list.create',id:crypto.randomUUID(),name:'新清单'});
+   }
+   return write(...args);
+  };
+ });
+ await button(p,'确认添加').tap();
+ await p.getByRole('alert').filter({hasText:'核对清单'}).waitFor();
+ assert.equal(await name.inputValue(),'初稿');assert.ok(await name.isEnabled());
+ await name.fill('确认后的标题');await settled(p);await button(p,'确认添加').tap();
+ await field(p,'任务标题').waitFor();
+ assert.equal(await field(p,'任务标题').inputValue(),'确认后的标题');
+ const names=await p.evaluate(async()=>(await window.fixture.app.taskWorkspace(null)).page.rows.map(r=>r.title));
+ assert.equal(names.filter(t=>t==='确认后的标题').length,1);
+ assert.equal(names.includes('初稿'),false);
+},phone));

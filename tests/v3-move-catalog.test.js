@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readMoveCatalog,readListSections} from '../src/features/tasks/v3/move-catalog.ts';
+import {readCaptureLists,readMoveCatalog,readListSections} from '../src/features/tasks/v3/move-catalog.ts';
 
 function catalog(total=101){
  const calls=[];
@@ -58,4 +58,12 @@ test('目录读取把取消信号传给存储层，分页或最后一次版本�
   assert.equal(calls.length,stage==='before'?0:stage==='page'?1:4);
   assert.ok(calls.every(c=>c.signal===ctrl.signal));
  }
+});
+
+test('任务录入只读取清单，目录版本改变时不返回混合结果',async()=>{
+ const {app,calls}=catalog();
+ const lists=await readCaptureLists(app,'7');
+ assert.equal(lists.length,101);assert.equal(lists.at(-1).id,'101');
+ assert.deepEqual(calls.map(c=>[c.kind,c.after]),[['list',undefined],['list','100']]);
+ await assert.rejects(readCaptureLists(app,'8'),/view-changed/);
 });

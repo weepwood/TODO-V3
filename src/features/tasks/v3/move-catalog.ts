@@ -28,6 +28,12 @@ async function verify(app:Source,version:Cursor,signal?:AbortSignal){
  if(actual!==version)throw Error('view-changed');
 }
 
+export async function readCaptureLists(app:Source,version:Cursor,signal?:AbortSignal){
+ const lists=await readRows(app,'list',signal);
+ await verify(app,version,signal);
+ return lists;
+}
+
 export async function readMoveCatalog(app:Source,version:Cursor,signal?:AbortSignal){
  const lists=await readRows(app,'list',signal),sections=await readRows(app,'section',signal);
  await verify(app,version,signal);

@@ -52,7 +52,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
- const [capture,prepare]=useState<{page:TaskSlice;list:ListRow}>();
+ const [capture,prepare]=useState<{page:TaskSlice;list:ListRow;searchable:boolean}>();
  const [createdHabit,pinHabit]=useState<EntityId>();
  const [edited,rememberList]=useState<ListRow>();
  const name=screen.name;
@@ -82,7 +82,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   if(!data||blocked)return;
   const list=data.lists.find(l=>l.id===listId)??visibleList??preferredList(data.lists,readSidebar(preferences).archived);
   if(!list){open({kind:'list-editor'});return}
-  prepare({page:data,list});open({kind:'capture'});
+  const paged=!!data.nextList||!!((name==='lists'||selected)&&catalog.at(-1));
+  prepare({page:data,list,searchable:paged||data.lists.length>10});open({kind:'capture'});
  };
  useEffect(()=>{
   clear();
@@ -196,6 +197,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    version={data.viewVersion} id={focusTask} blocked={blocked} running={!!focus.status?.timer}
    choose={id=>{bind({screen,id});back()}} back={()=>back()} refresh={tasks.refresh}/>}
   {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.page.viewVersion}
+   searchable={capture.searchable} picking={!!layer.picker} pick={()=>open({kind:'capture',picker:true})} refresh={tasks.refresh}
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}

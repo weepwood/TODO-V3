@@ -1,6 +1,6 @@
 import {useRef,useState} from 'react';
 import {ArrowUp,CalendarDays,Flag,List} from 'lucide-react';
-import type {EntityId,ListRow,Priority} from '../../../core/v3/contracts.ts';
+import type {Cursor,EntityId,ListRow,Priority} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
 import {dayKey,shiftDay} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -9,21 +9,24 @@ import {captureIntent,captureDefaultFields,makeCaptureRequest} from '../../tasks
 import {priorityFromInput} from '../../tasks/v3/task-intents.ts';
 import type {LeaveGuard} from './usePhoneNavigation.ts';
 import {useGrowingInput} from './useGrowingInput.ts';
+import {PhoneCaptureList} from './PhoneCaptureList.tsx';
 import {PhoneDialog} from './PhoneDialog.tsx';
 import {priorityNames} from './PhoneRows.tsx';
 
 type Props={
+ searchable:boolean;picking:boolean;pick:()=>void;refresh:()=>void;
  app:V3Application;preferences:UiPreferences;lists:ListRow[];initialList:ListRow;today:boolean;date?:string;
- version:Parameters<V3Application['capture']>[2];guard:LeaveGuard;back:()=>void;saved:(id:EntityId)=>void;
+ version:Cursor;guard:LeaveGuard;back:()=>void;saved:(id:EntityId)=>void;
 };
 
-export default function PhoneCapture({app,preferences,lists,initialList,today,date,version,guard,back,saved}:Props){
- const [title,setTitle]=useState(''),[list,setList]=useState(initialList.id),[plan,setPlan]=useState(date?'selected':today?'today':'default');
+export default function PhoneCapture({app,preferences,lists,initialList,today,date,version,guard,back,saved,searchable,picking,pick,refresh}:Props){
+ const [title,setTitle]=useState(''),[choice,setList]=useState(initialList),[plan,setPlan]=useState(date?'selected':today?'today':'default');
  const [priority,setPriority]=useState<Priority>(),[literal,setLiteral]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [retry,setRetry]=useState<ReturnType<typeof makeCaptureRequest>>();
  const composing=useRef(false),[composingText,setComposingText]=useState(false);
- const input=useGrowingInput(title);
+ const list=choice.id;
+ const input=useGrowingInput(picking?undefined:title);
  const locked=!!retry||busy;
  const valid=validText(title.trim(),1000,true);
  const readIntent=()=>{
@@ -49,10 +52,15 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,da
    }
    await app.capture(request.command,request.operationId,version);
    guard.current.dirty=false;saved(request.id);
-  }catch{
+  }catch(reason){
+   if(!retry&&reason instanceof Error&&reason.message==='view-changed'){
+    setRetry(undefined);refresh();setError('本机内容已变化，请核对清单后重新添加。');return;
+   }
    setError('还没有确认添加结果。请重试，同一笔请求只会添加一次。');
   }finally{guard.current.busy=false;setBusy(false)}
  };
+ if(picking)return <PhoneCaptureList app={app} version={version} selected={list} back={back}
+  refresh={refresh} choose={row=>{setList(row);setError('');back()}}/>;
  return <PhoneDialog title="添加任务" sheet back={back}>
   <form className="phone-compose" onSubmit={event=>{event.preventDefault();void submit()}}>
    <header className="phone-bar">
@@ -79,10 +87,13 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,da
     <button type="button" disabled={locked} onClick={()=>setLiteral(!literal)}>{literal?'恢复识别':'保留原文'}</button>
    </div>}
    <div className="phone-choices">
-    <label><List size={18}/><select aria-label="所在清单" value={list} disabled={locked}
-     onChange={e=>{const next=lists.find(l=>l.id===e.target.value);if(next)setList(next.id)}}>
+    {searchable?<button type="button" aria-label="选择所在清单" aria-description={choice.name}
+     disabled={locked||composingText} onClick={pick}>
+     <List size={18}/><span>{choice.name}</span>
+    </button>:<label><List size={18}/><select aria-label="所在清单" value={list} disabled={locked}
+     onChange={e=>{const next=lists.find(l=>l.id===e.target.value);if(next)setList(next)}}>
      {lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
-    </select></label>
+    </select></label>}
     <label><CalendarDays size={18}/><select aria-label="计划日期" value={parsedDay?'parsed':plan} disabled={locked||!!parsedDay}
      onChange={e=>setPlan(e.target.value)}>
       {parsedDay&&<option value="parsed">{parsedDay.slice(5).replace('-','/')}</option>}

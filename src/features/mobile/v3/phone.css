@@ -157,8 +157,11 @@
 .phone-bar .phone-send{display:grid;place-items:center;background:var(--accent);color:var(--accent-contrast);width:44px;border-radius:50%}
 .phone-compose>textarea{width:100%;flex:none;min-height:52px;max-height:5.75em;margin:3px 0 14px;font-size:20px;font-weight:500;line-height:1.5;padding:9px 0;resize:none;overflow-wrap:anywhere}
 .phone-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.phone-choices label{position:relative;display:flex;align-items:center;flex:1;min-width:90px;background:var(--panel);border-radius:10px}
+.phone-choices>button,.phone-choices label{position:relative;display:flex;align-items:center;flex:1;min-width:90px;background:var(--panel);border-radius:10px}
 .phone-choices label:first-child{flex:1.2}
+.phone-choices>button{flex-basis:100%;text-align:start;padding:6px 12px 6px 32px}
+.phone-choices>button span{min-width:0;overflow-wrap:anywhere}
+.phone-editor>.phone-picker-lists:first-child{margin-top:0}
 .phone-choices label:last-child{min-width:105px}
 .phone-choices svg{position:absolute;left:8px;pointer-events:none}
 .phone-choices select{flex:1;min-width:0;padding:0 6px 0 32px;background:transparent;appearance:none;border:0;overflow:hidden;text-overflow:ellipsis}

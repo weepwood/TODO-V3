@@ -6,7 +6,7 @@ import type {HabitDay} from './phone-habit.ts';
 
 type Root='today'|'lists'|'calendar'|'more';
 export type Screen={name:Root|'settings'|'habits'|'upcoming'|'search'|'completed'}|{name:'focus';taskId?:EntityId}|{name:'collection';title:string;view:TaskView;list?:ListRow};
-export type Layer={kind:'focus-duration';snapshot:FocusSnapshot}|{kind:'habit-editor';row?:HabitRow}|{kind:'habit-entry';entry:HabitDay}|{kind:'list-editor';row?:ListRow}|{kind:'focus-picker'}|{kind:'capture'}|{kind:'move';id:EntityId}|{kind:'detail';id:EntityId};
+export type Layer={kind:'focus-duration';snapshot:FocusSnapshot}|{kind:'habit-editor';row?:HabitRow}|{kind:'habit-entry';entry:HabitDay}|{kind:'list-editor';row?:ListRow}|{kind:'focus-picker'}|{kind:'capture';picker?:boolean}|{kind:'move';id:EntityId}|{kind:'detail';id:EntityId};
 type Route={screen:Screen;layer?:Layer};
 type Entry={route:Route;opener?:HTMLElement};
 
@@ -17,17 +17,28 @@ export function usePhoneNavigation(){
  const [route,render]=useState<Route>({screen:{name:'today'}});
  const stack=useRef<Entry[]>([{route}]),position=useRef(0),leaving=useRef(false);
  const guard=useRef({dirty:false,busy:false});
- const permit=()=>!guard.current.busy&&(!guard.current.dirty||window.confirm('放弃还没保存的内容？'));
+ // A list picker is a child of the current editor. Going back to its
+ // draft leaves the editor mounted. Skipping both entries discards it.
+ const permit=(index:number)=>{
+  const from=stack.current[position.current].route,to=stack.current[index]?.route;
+  const sameDraft=from.screen===to?.screen&&from.layer?.kind==='capture'&&to.layer?.kind==='capture';
+  return !guard.current.busy&&(sameDraft||!guard.current.dirty||window.confirm('放弃还没保存的内容？'));
+ };
  const state=(index:number)=>({...history.state,todoPhone:{session,index}});
  useEffect(()=>{
   history.replaceState(state(0),'');
   const pop=(event:PopStateEvent)=>{
    const authorized=leaving.current;leaving.current=false;
    const target=event.state?.todoPhone;
-   const index=target?.session===session&&stack.current[target.index]?target.index:0;
+   const known=target?.session===session&&Number.isSafeInteger(target.index)&&!!stack.current[target.index];
+   const index:number=known?target.index:0;
    const previous=position.current;
-   if(!authorized&&!permit()){
-    history.pushState(state(previous),'');
+   // A cancelled multi-step traversal must restore every intermediate
+   // history entry. Pushing only the current one would drop the editor.
+   if(known&&index===previous)return;
+   if(!authorized&&!permit(index)){
+    if(known)history.go(previous-index);
+    else history.pushState(state(previous),'');
     return;
    }
    const opener=stack.current[previous].opener;
@@ -54,7 +65,7 @@ export function usePhoneNavigation(){
   guard.current={dirty:false,busy:false};render(next);
  };
  const back=(saved=false)=>{
-  if(leaving.current||!position.current||!saved&&!permit())return;
+  if(leaving.current||!position.current||!saved&&!permit(position.current-1))return;
   guard.current={dirty:false,busy:false};leaving.current=true;history.back();
  };
  return {route,guard,back,tab:(name:Root)=>navigate({screen:{name}},false),
