@@ -6464,3 +6464,28 @@ test('planning restarts a whole window after a peer write and suppresses a resul
   assert.equal(fresh.tasks.at(-1).title,'Changed by peer');
  }finally{db.destroy()}
 });
+
+test('跨午夜的浮动时间在提交读取前切换本机时区时拒绝发布旧匹配',async()=>{
+ const before=process.env.TZ,db=sqliteFixture();
+ try{
+  const base=createV3Repository(db,scope);
+  const row={...task,start:{kind:'floating',dateTime:'2026-12-05T23:45'},durationMinutes:30};
+  const q={mode:'day',day:'2026-12-06',timeZone:'America/New_York',listId:null};
+  const repo=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   process.env.TZ=process.env.TZ==='UTC'?q.timeZone:'UTC';
+   return result;
+  }},scope);
+  process.env.TZ=q.timeZone;
+  await base.bootstrap({...initial,rows:[list,row]});
+  assert.deepEqual((await base.planningPage(q)).tasks.map(r=>r.id),[task.id]);
+  await assert.rejects(repo.planningPage(q),/时区已变化/);
+  assert.deepEqual((await base.planningPage(q)).tasks,[]);
+  await assert.rejects(repo.planningPage(q),/时区已变化/);
+  // Board membership does not depend on resolving floating wall times.
+  assert.equal((await repo.planningPage({...q,mode:'board'})).tasks.length,1);
+ }finally{
+  if(before===undefined)delete process.env.TZ;else process.env.TZ=before;
+  db.destroy();
+ }
+});

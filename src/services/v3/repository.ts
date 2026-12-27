@@ -23,7 +23,7 @@ import type {ProjectGoal} from '../../core/v3/project-goals.ts';
 import {executionHeld} from '../../core/v3/next-action.ts';
 import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
-import {calendarFacts,calendarFactLayer,calendarFactDate,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
+import {calendarFacts,calendarFactLayer,calendarDateProjector,calendarMarker,calendarForecastDays,extraCalendarLayers} from '../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarLayer,ExtraCalendarLayer} from '../../core/v3/calendar-view.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
@@ -1738,15 +1738,15 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const calendarYear=async(query:{year:number;today:string;zone:string;listId:EntityId|null;layers:CalendarLayer[]},expected:Cursor,signal?:AbortSignal)=>{
   const {year,today,zone,listId,layers}=query;counter(expected,'cursor');
   if(!Number.isInteger(year)||year<1900||year>9997||!civilDay(today)||!Array.isArray(layers)||layers.some(k=>!['task','period','deadline','external',...extraCalendarLayers].includes(k))||new Set(layers).size!==layers.length)throw Error('invalid year calendar query');
-  dayProjector(zone);if(listId!==null)uuid(listId,'entity');
+  const dateOf=calendarDateProjector(zone);if(listId!==null)uuid(listId,'entity');
   const counts:Record<string,number>={},unknownMonths:number[]=[];
-  const add=(f:CalendarFact)=>{const date=calendarFactDate(f,zone);if(date.startsWith(String(year)+'-'))counts[date]=(counts[date]??0)+1};
+  const add=(f:CalendarFact,prefix=String(year)+'-')=>{const date=dateOf(f);if(date.startsWith(prefix))counts[date]=(counts[date]??0)+1};
   if(layers.some(k=>!extraCalendarLayers.includes(k as ExtraCalendarLayer)))for(let month=1;month<=12;month++){
    signal?.throwIfAborted();const prefix=year+'-'+String(month).padStart(2,'0');
    const page=await boardWindow({mode:'month',day:prefix+'-01',timeZone:zone,listId},expected,signal);
    if(page.status==='restart')return page;
    if(page.next){unknownMonths.push(month);continue}
-   for(const f of calendarFacts(page.tasks,page.events,expected,zone))if(layers.includes(calendarFactLayer(f))&&calendarFactDate(f,zone).startsWith(prefix))add(f);
+   for(const f of calendarFacts(page.tasks,page.events,expected,zone))if(layers.includes(calendarFactLayer(f)))add(f,prefix+'-');
   }
   const extra=await calendarSupplement({from:year+'-01-01',to:year+'-12-31',today,zone,listId,layers:layers.filter((k):k is ExtraCalendarLayer=>extraCalendarLayers.includes(k as ExtraCalendarLayer))},expected,signal);
   if(extra.status==='restart')return extra;

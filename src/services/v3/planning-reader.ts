@@ -67,7 +67,7 @@ export function createPlanningReader(space:WorkspaceId,read:WorkspaceRead,meta:V
   const {listId,mode}=query,board=mode==='board'||mode==='matrix';
   const readPage=withReadSignal(read,signal),range=board?null:planningBuckets(query);
   async function page(token:PlanningToken|null,expected?:Cursor){
-   return readPage(async t=>{
+   const result=await readPage(async t=>{
     const {viewVersion}=await meta(t);
     if((expected!==undefined&&expected!==viewVersion)||(token&&token.viewVersion!==viewVersion))return {status:'restart' as const,viewVersion};
     const buckets=range&&await t.get(planningReady)==='1'?range:null;
@@ -78,6 +78,8 @@ export function createPlanningReader(space:WorkspaceId,read:WorkspaceRead,meta:V
     const next:PlanningToken|null=a.done&&b.done?null:{viewVersion,query,taskAfter:a.after,eventAfter:b.after,tasksDone:a.done,eventsDone:b.done};
     return {status:'ok' as const,viewVersion,tasks:a.rows,events:b.rows,...labels,examinedTasks:a.examined,examinedEvents:b.examined,next};
    });
+   if(result.status==='ok')match.assertZone();
+   return result;
   }
   return {query,page};
  }
