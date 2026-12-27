@@ -1,9 +1,9 @@
-import {counter,uuid,validateRow} from '../../core/v3/contracts.ts';
-import type {Cursor,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
-import {jsonBytes} from '../../core/v3/sync-budget.ts';
+import {counter,uuid} from '../../core/v3/contracts.ts';
+import type {Cursor,WorkspaceId} from '../../core/v3/contracts.ts';
+import {checkFragmentContent} from './fragment-content.ts';
 import {checkSnapshotContent} from './snapshot-content.ts';
 import {activeImageKey,retiredImageKey,imageTransaction} from './image-generation.ts';
-import {checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds,fragmentRowKey,newFragment} from './fragment-stage.ts';
+import {checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds} from './fragment-stage.ts';
 import type {FragmentProgress} from './fragment-stage.ts';
 import {checkSnapshotProgress,snapshotMeta,snapshotRows} from './snapshot-stage.ts';
 import type {SnapshotProgress} from './snapshot-stage.ts';
@@ -13,9 +13,6 @@ type State='absent'|'partial'|'complete'|'legacy'|'invalid'|'stale';
 type StageReport={state:State;checked:number;expected:number|null;issues:string[]};
 const report=(state:State,checked=0,expected:number|null=null,issues:string[]=[]):StageReport=>({state,checked,expected,issues});
 const invalid=(code:string,checked=0,expected:number|null=null)=>report('invalid',checked,expected,[code]);
-function rowFrom(raw:string|undefined,space:WorkspaceId):EntityRow|null{
- try{const row:unknown=JSON.parse(raw??'null');validateRow(row,space);return row}catch{return null}
-}
 function pointer(raw:string|undefined,allowNull:boolean){
  if(raw===undefined)return {valid:true,id:null,present:false};
  try{const value:unknown=JSON.parse(raw);return {valid:true,id:value===null&&allowNull?null:uuid(value,'image'),present:true}}catch{return {valid:false,id:null,present:true}}
@@ -27,28 +24,8 @@ async function fragment(t:RecordTransaction,space:WorkspaceId,cursor:Cursor|null
  try{const value:unknown=JSON.parse(raw);checkFragmentProgress(value,space);p=value}catch{return invalid('fragment-checkpoint-invalid')}
  if(cursor===null)return invalid('fragment-without-live-header',0,p.offset);
  if(p.from!==cursor)return report('stale',0,p.offset,['fragment-cursor-mismatch']);
- let bytes=newFragment(space,{...p,status:'fragment-required'}).bytes,checked=0,after:string|undefined;
- for(;;){
-  const page=await t.scan(fragmentRows,32,after);
-  for(const [k,raw] of page){
-   if(checked>=p.offset||k!==fragmentRowKey(checked))return invalid('fragment-offset-mismatch',checked,p.offset);
-   const row=rowFrom(raw,space);if(!row)return invalid('fragment-row-invalid',checked,p.offset);
-   if(await t.get(fragmentIds+row.id)!==JSON.stringify(checked))return invalid('fragment-identity-mismatch',checked,p.offset);
-   bytes+=jsonBytes(row)+(checked?1:0);checked++;
-   if(bytes>p.bytes)return invalid('fragment-byte-mismatch',checked,p.offset);
-  }
-  if(page.length<32)break;after=page.at(-1)![0];
- }
- if(checked!==p.offset)return invalid('fragment-row-count-mismatch',checked,p.offset);
- if(bytes!==p.bytes)return invalid('fragment-byte-mismatch',checked,p.offset);
- // Every row has one verified index entry, so a count detects extras.
- let indices=0;after=undefined;
- for(;;){
-  const page=await t.scan(fragmentIds,32,after);indices+=page.length;
-  if(indices>p.offset)return invalid('fragment-extra-identity',checked,p.offset);
-  if(page.length<32)break;after=page.at(-1)![0];
- }
- if(indices!==p.offset)return invalid('fragment-identity-count-mismatch',checked,p.offset);
+ const {checked,issue}=await checkFragmentContent(t,p);
+ if(issue)return invalid(issue,checked,p.offset);
  return report(p.offset===p.total?'complete':'partial',checked,p.offset);
 }
 async function snapshot(t:RecordTransaction,space:WorkspaceId,cursor:Cursor|null,active:ReturnType<typeof pointer>,retired:ReturnType<typeof pointer>):Promise<StageReport>{

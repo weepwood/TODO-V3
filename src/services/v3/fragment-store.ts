@@ -1,6 +1,6 @@
-import {canonical,uuid,validateCommit,validateRow} from '../../core/v3/contracts.ts';
-import type {Cursor,EntityId,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
-import {jsonBytes} from '../../core/v3/sync-budget.ts';
+import {canonical,validateCommit} from '../../core/v3/contracts.ts';
+import type {Cursor,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
+import {checkFragmentAppend,checkFragmentContent,fragmentError} from './fragment-content.ts';
 import {get,put} from './record-json.ts';
 import type {RecordTransaction,ScopedTransaction} from './record-store.ts';
 import {
@@ -16,46 +16,11 @@ type Storage={
  meta:(t:RecordTransaction)=>Promise<{cursor:Cursor}>;
 };
 
-// One frame has at most 1,000 IDs. Their values are positions, not bodies.
-// Requiring the complete bijection prevents gaps, duplicate slots and extras.
-async function readPositions(t:RecordTransaction,total:number){
- const entries=await t.scan(fragmentIds,total+1);
- if(entries.length!==total)throw Error('invalid staged change index size');
- const owners=new Array<EntityId|undefined>(total);
- let previous=fragmentIds;
- for(const [k,raw] of entries){
-  const offset=JSON.parse(raw);
-  if(k<=previous||!k.startsWith(fragmentIds)||!Number.isSafeInteger(offset)||offset<0||offset>=total||owners[offset]!==undefined){
-   throw Error('invalid staged change position');
-  }
-  owners[offset]=uuid(k.slice(fragmentIds.length),'entity');
-  previous=k;
- }
- return owners;
-}
-
 async function assemble(t:RecordTransaction,p:FragmentProgress){
  if(p.offset!==p.total)throw Error('incomplete fragment stage');
- const owners=await readPositions(t,p.total),changes:EntityRow[]=[];
- let bytes=newFragment(p.workspaceId,{...p,status:'fragment-required'}).bytes;
- let after:string|undefined;
- for(;;){
-  const limit=Math.min(32,p.total+1-changes.length);
-  const page=await t.scan(fragmentRows,limit,after);
-  if(page.length>limit)throw Error('invalid staged change page');
-  for(const [k,raw] of page){
-   const offset=changes.length;
-   if(offset>=p.total||k!==fragmentRowKey(offset))throw Error('invalid staged change order');
-   const row:unknown=JSON.parse(raw);
-   validateRow(row,p.workspaceId);
-   if(row.id!==owners[offset])throw Error('invalid staged change identity');
-   bytes+=jsonBytes(row)+(offset?1:0);
-   if(bytes>p.bytes)throw Error('fragment stage exceeds manifest');
-   changes.push(row);after=k;
-  }
-  if(page.length<limit)break;
- }
- if(changes.length!==p.total||bytes!==p.bytes)throw Error('fragment stage mismatch');
+ const changes:EntityRow[]=[];
+ const {issue}=await checkFragmentContent(t,p,row=>changes.push(row));
+ if(issue)throw Error(fragmentError[issue]);
  const frame={workspaceId:p.workspaceId,from:p.from,to:p.to,changes};
  validateCommit(frame,p.workspaceId,p.from);
  return frame;
@@ -106,10 +71,18 @@ export function createFragmentStore(space:WorkspaceId,{read,write,meta}:Storage)
   return write(async t=>{
    const current=await matchProgress(t,checkpoint),next=advanceFragment(current,page);
    if(page.status!=='ok')throw Error('invalid commit fragment');
-   for(let i=0;i<page.changes.length;i++){
-    const row=page.changes[i],k=fragmentRowKey(current.offset+i),idKey=fragmentIds+row.id;
-    if(await t.get(k)!==undefined||await t.get(idKey)!==undefined)throw Error('duplicate change');
-    await put(t,k,row);await put(t,idKey,current.offset+i);
+   await checkFragmentAppend(t,current.offset,page.changes);
+   // Keys are unique and independent. Queue only a small window and
+   // let all its writes finish before moving the durable checkpoint.
+   for(let i=0;i<page.changes.length;i+=16){
+    const batch=page.changes.slice(i,i+16);
+    const writes=batch.map(async(row,j)=>{
+     const offset=current.offset+i+j;
+     await put(t,fragmentRowKey(offset),row);
+     await put(t,fragmentIds+row.id,offset);
+    });
+    const failure=(await Promise.allSettled(writes)).find(r=>r.status==='rejected');
+    if(failure)throw failure.reason;
    }
    await put(t,fragmentMeta,next);return next;
   });

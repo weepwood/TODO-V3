@@ -470,3 +470,131 @@ test('切换过快照的空间在清理前核对实际命名空间，其他映�
  await assert.rejects(reader.bootstrap({workspaceId,cursor:'2',rows}),/invalid image scan key/);
  assert.deepEqual(await snapshot(),before);
 });
+
+test('分片满页追加对照位置索引，零散续传只查本次传入的身份',async t=>{
+ const {repo,via}=await setup(t);
+ const changes=Array.from({length:1000},(_,i)=>task(2000-i));
+ let p=await repo.beginFragment(manifest(1000));
+ const calls={ids:0,rows:0,indexScans:0,bodyScans:0,indexEntries:0};
+ const importer=via(tx=>({...tx,
+  get(k){
+   if(k.startsWith(fragmentIds))calls.ids++;
+   if(k.startsWith(fragmentRows))calls.rows++;
+   return tx.get(k);
+  },
+  async scan(prefix,limit,after){
+   const page=await tx.scan(prefix,limit,after);
+   if(prefix===fragmentIds){calls.indexScans++;calls.indexEntries+=page.length;assert.ok(limit<=1001)}
+   if(prefix===fragmentRows){calls.bodyScans++;assert.equal(limit,1)}
+   return page;
+  }
+ }));
+ for(let start=0;start<900;start+=100){
+  p=await importer.appendFragment(p,part(1000,start,...changes.slice(start,start+100)));
+ }
+ assert.deepEqual(calls,{ids:0,rows:0,indexScans:9,bodyScans:9,indexEntries:3600});
+ for(let start=900;start<1000;start++){
+  p=await importer.appendFragment(p,part(1000,start,changes[start]));
+ }
+ assert.deepEqual(calls,{ids:100,rows:0,indexScans:9,bodyScans:109,indexEntries:3600});
+ assert.deepEqual((await repo.stagedCommit(p)).changes,changes);
+});
+
+test('同页重复、跨页重复和断点之后的额外正文阻止分片写入，进度可继续使用',async t=>{
+ const {repo,store,snapshot,via}=await setup(t);
+ const changes=Array.from({length:201},(_,i)=>task(2000-i));
+ const start=await repo.beginFragment(manifest(201));
+ const first=await repo.appendFragment(start,part(201,0,...changes.slice(0,100)));
+ const before=await snapshot();
+ let puts=0;
+ const importer=via(tx=>({...tx,put(k,v){puts++;return tx.put(k,v)}}));
+ for(const sample of [
+  [changes[100],changes[100]],
+  [...changes.slice(100,199),changes[99]],
+  [changes[99]],
+ ]){
+  await assert.rejects(importer.appendFragment(first,part(201,100,...sample)),/duplicate change/);
+  assert.deepEqual(await snapshot(),before);
+ }
+ const tail=fragmentRowKey(200);
+ await store.transact(scope,'readwrite',tx=>tx.put(tail,canonical(changes[200])));
+ const dirty=await snapshot();
+ await assert.rejects(importer.appendFragment(first,part(201,100,changes[100])),/duplicate change/);
+ assert.deepEqual(await snapshot(),dirty);
+ assert.equal(puts,0);
+ await store.transact(scope,'readwrite',tx=>tx.remove(tail));
+ const next=await repo.appendFragment(first,part(201,100,...changes.slice(100,200)));
+ const done=await repo.appendFragment(next,part(201,200,changes[200]));
+ assert.deepEqual((await repo.stagedCommit(done)).changes,changes);
+});
+
+test('分片诊断与组装共用身份和内容检查，检查未完成分片也不逐条点查',async t=>{
+ const {repo,via,store,snapshot}=await setup(t);
+ const changes=Array.from({length:65},(_,i)=>task(200-i));
+ const start=await repo.beginFragment(manifest(65));
+ const first=await repo.appendFragment(start,part(65,0,...changes.slice(0,64)));
+ const calls=[];
+ const observer=via(tx=>({...tx,
+  get(k){assert.ok(!k.startsWith(fragmentIds)&&!k.startsWith(fragmentRows));return tx.get(k)},
+  scan(prefix,...args){if(prefix===fragmentIds||prefix===fragmentRows)calls.push(prefix);return tx.scan(prefix,...args)},
+ }));
+ for(const [state,n] of [['partial',64],['complete',65]]){
+  if(n===65)await repo.appendFragment(first,part(65,64,changes[64]));
+  const before=await snapshot();calls.length=0;
+  const {fragment}=await observer.inspectStaging();
+  assert.deepEqual(fragment,{state,checked:n,expected:n,issues:[]});
+  assert.equal(calls.filter(k=>k===fragmentIds).length,1);
+  assert.equal(calls.filter(k=>k===fragmentRows).length,3);
+  assert.deepEqual(await snapshot(),before);
+ }
+ const done=await repo.beginFragment(manifest(65));
+ for(const [k,issue] of [
+  [fragmentRowKey(32),'fragment-offset-mismatch'],
+  [fragmentIds+changes[32].id,'fragment-identity-count-mismatch'],
+ ]){
+  const original=new Map(await snapshot()).get(k);
+  await store.transact(scope,'readwrite',tx=>tx.remove(k));
+  const before=await snapshot();
+  assert.deepEqual((await observer.inspectStaging()).fragment.issues,[issue]);
+  await assert.rejects(observer.stagedCommit(done),/invalid|mismatch/);
+  assert.deepEqual(await snapshot(),before);
+  await store.transact(scope,'readwrite',tx=>tx.put(k,original));
+ }
+ assert.deepEqual((await observer.stagedCommit(done)).changes,changes);
+});
+
+test('分片正文写入限制并发，任何一项失败均等本批结束再回滚，断点最后推进',async t=>{
+ const {repo,via,snapshot,store}=await setup(t);
+ const changes=Array.from({length:41},(_,i)=>task(100-i));
+ const start=await repo.beginFragment(manifest(changes.length)),before=await snapshot();
+ for(const fault of ['sync','async','none']){
+  let pending=0,peak=0,finished=0,marker=0;
+  const importer=via(tx=>({...tx,put(k,v){
+   if(k==='fragment-stage:meta'){
+    marker++;assert.equal(pending,0);assert.equal(finished,changes.length*2);
+    return tx.put(k,v);
+   }
+   if(!k.startsWith('fragment-stage:'))return tx.put(k,v);
+   if(fault==='sync'&&k===fragmentRowKey(19))throw Error('sync fail');
+   pending++;peak=Math.max(pending,peak);
+   return new Promise(resolve=>setImmediate(resolve)).then(async()=>{
+    if(fault==='async'&&k===fragmentIds+changes[20].id)throw Error('async fail');
+    await tx.put(k,v);
+    finished++;
+   }).finally(()=>{pending--});
+  }}));
+  const call=importer.appendFragment(start,part(41,0,...changes));
+  if(fault!=='none'){
+   await assert.rejects(call,new RegExp(fault+' fail'));
+   assert.equal(pending,0);
+   assert.equal(marker,0);
+   store.close();store.reopen();
+   assert.deepEqual(await snapshot(),before);
+  }else{
+   const next=await call;
+   assert.equal(marker,1);
+   assert.deepEqual((await repo.stagedCommit(next)).changes,changes);
+  }
+  assert.ok(peak>1&&peak<=16);
+ }
+});
