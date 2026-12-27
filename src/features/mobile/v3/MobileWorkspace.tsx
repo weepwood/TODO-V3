@@ -25,6 +25,7 @@ import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
+import PhoneAdvance from './PhoneAdvance.tsx';
 import PhoneTags from './PhoneTags.tsx';
 import PhoneMove from './PhoneMove.tsx';
 import PhoneDetail from './PhoneDetail.tsx';
@@ -70,7 +71,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const first=tasks.pages[0];
  const visibleList=selected&&(first?.filterList??(edited?.id===listId?edited:selected));
  const title=screen.name==='collection'?visibleList?.name??screen.title:titles[screen.name];
- const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
+ const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh,id=>open({kind:'advance',id}));
  const blocked=busy||loading||!!failure;
  const [binding,bind]=useState<{screen:Screen;id:EntityId|null}>();
  const focusTask=screen.name==='focus'?(binding?.screen===screen?binding.id:screen.taskId??null):null;
@@ -198,6 +199,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}
+  {layer?.kind==='advance'&&<PhoneAdvance app={app} key={layer.id} id={layer.id} guard={guard} back={()=>back()}
+   saved={next=>{back(true);say(next?'已完成，下次安排在 '+next:'已完成本次任务')}}/>}
   {layer?.kind==='tags'&&<PhoneTags key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('标签已更新')}}/>}
   {layer?.kind==='move'&&<PhoneMove key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}

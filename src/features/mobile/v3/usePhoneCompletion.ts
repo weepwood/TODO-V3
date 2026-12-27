@@ -13,7 +13,7 @@ function completed(task:TaskRow):Receipt{
  return {id:task.id,expected};
 }
 
-export function usePhoneCompletion(app:V3Application,refresh:()=>void){
+export function usePhoneCompletion(app:V3Application,refresh:()=>void,advance:(id:EntityId)=>void){
  const writing=useRef(false);
  const [busy,setBusy]=useState(false),[issue,setIssue]=useState('');
  const [notice,setNotice]=useState<Notice>(),[paused,pause]=useState(false);
@@ -34,7 +34,8 @@ export function usePhoneCompletion(app:V3Application,refresh:()=>void){
  const toggle=(task:TaskRow,version:Cursor)=>run(async()=>{
   clear();
   if(task.occurrence?.mode==='completion'){
-   setIssue('这个任务按完成时间重复，请在桌面工作区推进周期。');return;
+   if(task.status==='pending')advance(task.id);
+   return;
   }
   const done=task.status==='completed';
   const receipt=done?undefined:completed(task);

@@ -20,12 +20,13 @@ export function duration(minutes:number){
 function TaskLine({row,today,zone,view,disabled,open,complete}:Omit<Props,'pages'>&{row:Row}){
  const {task,list,blocked,checklist}=row;
  const {source}=rowPresentation(task,today,Date.now(),zone);
- const done=task.status==='completed',label=done?'重新打开':'完成';
+ const done=task.status==='completed',finishedSeries=done&&task.occurrence?.mode==='completion';
+ const label=finishedSeries?'已完成重复任务':done?'重新打开':'完成';
  const start=taskDateLabel(task.start,today,zone);
  const showStart=start&&!done&&(view!=='today'||start.label!=='今天');
  const warning=!done&&(blocked?'等待前置任务':source.executionHoldLabel||null);
  return <li className="phone-task" data-priority={task.priority} data-done={done}>
-  <button className="phone-check" type="button" onClick={()=>complete(task)} disabled={disabled||blocked&&!done}
+  <button className="phone-check" type="button" onClick={()=>complete(task)} disabled={disabled||finishedSeries||blocked&&!done}
    aria-label={label+'「'+task.title+'」'}><span>{done?<Check size={16} strokeWidth={3}/>:blocked?<LockKeyhole size={12}/>:null}</span></button>
   <button type="button" className="phone-open" onClick={()=>open(task.id)} aria-label={'查看「'+task.title+'」'}>
    <span className="phone-copy">

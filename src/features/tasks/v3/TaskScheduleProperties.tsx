@@ -3,7 +3,8 @@ import {SharedDateTimeControl as DateTime,SharedDateControl as Day} from '../../
 import {useEffect,useState} from 'react';
 import type {ComponentType,ReactNode} from 'react';
 import {EditableProperty,PropertyPopover} from '../../../components/EditableProperty.jsx';
-import {nextCompletionDay,effectiveRecurrenceDay,civilDay} from '../../../core/v3/recurrence.ts';
+import {advanceCommand,completionDayFor,completionPreview} from './completion-advance.ts';
+import {civilDay} from '../../../core/v3/recurrence.ts';
 import {civilDateTime} from '../../../core/v3/temporal.ts';
 import {resolveReminder,reminderInstant} from '../../../core/v3/reminder-delivery.ts';
 import type {ReminderWhen,RelativeReminder,ReminderRow} from '../../../core/v3/contracts.ts';
@@ -21,12 +22,7 @@ type Props={contextual?:boolean;app:V3Application;task:TaskRow;version:Cursor;vi
 const Property=EditableProperty as unknown as ComponentType<{label:string;value:ReactNode;readOnly:boolean;children:ReactNode}>;
 const Popover=PropertyPopover as unknown as ComponentType<{label:string;value:ReactNode;className:string;disabled:boolean;children:(close:()=>void)=>ReactNode}>;
 
-export function advanceCommand(data:Pick<Schedule,'task'|'series'>,completedOn:string,newId:()=>EntityId=newEntityId):Command{
- const {task,series}=data;
- if(task.status!=='pending'||task.occurrence?.mode!=='completion'||!series||series.frequency!=='completion'||series.id!==task.occurrence.seriesId)throw Error('completion-occurrence-required');
- const day=series.archived?null:nextCompletionDay(series,completedOn);
- return {type:'series.advance',id:task.id,baseRevision:task.revision,seriesRevision:series.revision,completedOn,nextId:day?newId():null};
-}
+export {advanceCommand};
 const reminderLabel=(when:ReminderWhen)=>when.kind==='relative'?(when.anchor==='start'?'计划开始':'截止时间')+(when.beforeMinutes?'前 '+when.beforeMinutes+' 分钟':'准时'):temporalLabel(when);
 // Edit an existing rule without changing its identity, delivery history or
 // enabled state. Preserve the opened revision until explicit save/cancel.
@@ -82,8 +78,8 @@ function Reminders({contextual,data,locked,execute,page,previous,next,close}:{co
 function RepeatInstance({data,locked,execute,close}:{data:Schedule|null;locked:boolean;execute:Execute;close:()=>void}){
  const [day,setDay]=useState<string|null>(null);
  const series=data?.series,task=data?.task;
- const completionDay=day??(series?.options?effectiveRecurrenceDay(new Date(),series.options):localDay());
- const next=series&&series.frequency==='completion'&&!series.archived&&civilDay(completionDay)?nextCompletionDay(series,completionDay):null;
+ const completionDay=day??completionDayFor(series);
+ const next=completionPreview(series,completionDay);
  return <>
   <h4>重复规则与实例</h4>
   {series&&task?.occurrence?<><strong>当前系列：{series.title}</strong><small>{frequencyNames[series.frequency]} · 间隔 {series.interval} · 实例 {task.occurrence.day}{series.archived?' · 已归档':''}</small>

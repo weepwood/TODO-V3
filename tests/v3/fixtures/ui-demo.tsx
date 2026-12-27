@@ -47,6 +47,19 @@ const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每�
 const checks=Array.from({length:7},(_,i)=>({kind:'checkin' as const,id:id(310+i),workspaceId:w,revision,habitId:habit.id,day:localDay(-i),amount:i%3?30:15}));
 const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),workspaceId:w,revision,taskId:tasks[i%tasks.length].id,ownerDeviceId:d,startedAt:new Date(now.getTime()-86400000*(i+1)).toISOString(),endedAt:new Date(now.getTime()-86400000*(i+1)+1500000).toISOString(),status:'finished' as const,targetMinutes:25}));
 const recoveryFixture:EntityRow[]=[];
+// Only pre-confirmed rows can participate in a multi-entity advance.
+// Exercise the real write path without connecting this fixture to a server.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('phone-repeat')){
+ for(const [n,title,archived,endsOn] of [
+  [0,'复习本周笔记',false,null],[1,'整理月底账单',false,localDay(1)],[2,'结束阅读计划',true,null]
+ ] as const){
+  const seriesId=id(2600+n),day=localDay();
+  recoveryFixture.push({kind:'series',id:seriesId,workspaceId:w,revision,listId:lists[0].id,
+   title,notes:'',priority:2,frequency:'completion',interval:3,startsOn:day,endsOn,archived});
+  recoveryFixture.push({...tasks[0],id:id(2610+n),title,tagIds:[],sortKey:'600000000000000'+n,
+   occurrence:{seriesId,mode:'completion',day,ruleRevision:revision,previousId:null,completedOn:null}});
+ }
+}
 // P3 browser-only fixture: one civil day, enough real task and focus facts for two pages.
 if(loopback&&!hosted&&new URLSearchParams(location.search).has('r58-p3')){
  const completed=new Date(now.getTime()-86400000*2);completed.setHours(18,0,0,0);
