@@ -81,7 +81,7 @@ import type {CommitFragment} from './transport.ts';
 import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
 import type {Scope as Identity} from './transport.ts';
 import {affectedStatusTasks,checklistTail,sectionMembers,planCommand} from './command-planning.ts';
-import {checkReceipt,validateBeforeEdit,checkPending,checkedPending,firstPending,predictionKey,readPrediction,rebuild,applyReceipt} from './outbox-replay.ts';
+import {checkReceipt,validateBeforeEdit,checkPending,checkedPending,firstPending,predictionKey,readPrediction,createOutboxReplay} from './outbox-replay.ts';
 import type {Pending,History,Tail} from './outbox-replay.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
@@ -107,6 +107,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {workspaceId:space,deviceId:device,generation}=identity;
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
+ const replay=createOutboxReplay(identity,incremental);
  const readRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
  const writeRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
  const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(guardDerivedRead(imageTransaction(t,await activeImage(t)))));
@@ -187,7 +188,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  }
  async function finishBootstrap(t:RecordTransaction,cursor:Cursor,old:Meta|null,retired:EntityRow[]){
    for(const r of retired)await observeTaskChange(t,undefined,r,cursor);
-   const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await rebuild(t,identity,m);await put(t,'meta',m);
+   const m:Meta={format:5,cursor,sequence:old?.sequence??counter('0','cursor'),viewVersion:nextCounter(old?.viewVersion??counter('0','cursor'),'cursor'),pendingCount:old?.pendingCount??0};await replay.rebuild(t,m);await put(t,'meta',m);
  }
  async function applyBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
    const {old,retired}=await validateBootstrap(t,cursor,rows);
@@ -330,7 +331,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const snapshot=structuredClone(receipt);
   return write(async t=>{
    const m=await meta(t);
-   if(!await applyReceipt(t,identity,m,snapshot,incremental))return;
+   if(!await replay.applyReceipt(t,m,snapshot))return;
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
@@ -457,8 +458,8 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
    for(const row of commit.changes){const old=await get<EntityRow>(t,key('confirmed:',row.id));await observeTaskChange(t,old,row,commit.to);await updateBusiness(t,'confirmed-business:',old,row);await put(t,key('confirmed:',row.id),row)}
    // A focus frame can create the first owner marker during reconstruction.
-   const isolateEdits=incremental&&!commit.changes.some(r=>r.kind==='focus');
-   m.cursor=commit.to;await rebuild(t,identity,m,commit.changes.map(r=>r.id),isolateEdits);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
+   const isolateEdits=!commit.changes.some(r=>r.kind==='focus');
+   m.cursor=commit.to;await replay.rebuild(t,m,commit.changes.map(r=>r.id),isolateEdits);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
   });
  }
  const focusClockState=()=>read(async t=>{
@@ -2142,7 +2143,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    }
    for(const id of affected)await removeView(t,id);
    for(const id of affected){const r=await get<EntityRow>(t,key('confirmed:',id));if(r)await writeView(t,r)}
-   m.pendingCount=0;m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   m.pendingCount=0;m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);replay.clear();
   });
  }
  // Administrative acknowledgement only: no command submission, no cloud

@@ -6725,3 +6725,64 @@ test('完整统计在基线分页后重查版本和本机时区，拒绝指向�
   }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
  }
 }));
+
+test('离线回放每次核对队列原文，未变的独立队尾不重复解析，内容变动后重新校验',async()=>{
+ const db=sqliteFixture(),namespace=canonical([w,d,'1']);
+ let scans=0,rows=0;
+ const store={transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,async scan(prefix,...args){
+  const page=await t.scan(prefix,...args);
+  if(prefix==='outbox:'){scans++;rows+=page.length}
+  return page;
+ }}))};
+ const repo=createV3Repository(store,scope);
+ const image=()=>db.transact(namespace,'readonly',t=>t.scan(''));
+ const other={...task,id:id(49100),title:'B'};
+ try{
+  await repo.bootstrap({...initial,rows:[list,task,other]});
+  const first=await repo.execute(op(49101),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'A1'}},at);
+  const second=await repo.execute(op(49102),{type:'task.schedule',id:other.id,baseRevision:'1',start:null,deadline:null,durationMinutes:55},at);
+  const receipt=ack(first,'1','2');
+  const [k,raw]=await db.transact(namespace,'readonly',async t=>(await t.scan('outbox:'))[1]);
+  const change=(value,key=k)=>db.transact(namespace,'readwrite',async t=>{
+   if(k!==key)await t.remove(k);
+   await t.put(key,value);
+  });
+  await repo.receiveReceipt(receipt);
+  const publicCopy=await repo.status();
+  publicCopy.pending[1].operation.command.durationMinutes=999;
+  scans=rows=0;
+  const parse=JSON.parse;
+  let decodes=0;
+  try{
+   JSON.parse=function(value,...args){if(value===raw)decodes++;return parse.call(JSON,value,...args)};
+   await repo.receiveReceipt(receipt);
+   await repo.receiveReceipt(receipt);
+  }finally{JSON.parse=parse}
+  assert.equal(scans,2);assert.equal(rows,4);
+  assert.equal(decodes,0,'未变化且不参与本次回放的记录不应重复解析');
+  const changedScope=raw.replace(d,'20000000-0000-4000-8000-000000000002');
+  assert.notEqual(changedScope,raw);assert.equal(changedScope.length,raw.length);
+  await change(changedScope);
+  await assert.rejects(repo.receiveReceipt(receipt),/outbox scope mismatch/);
+  const wrong={...parse(raw),receipt:false};
+  await change(JSON.stringify(wrong));
+  const prior=await image();
+  await assert.rejects(repo.receiveReceipt(receipt),/invalid receipt/);
+  assert.deepEqual(await image(),prior);
+  await change(raw);
+  const different='outbox:000000000000000000x';
+  await change(raw,different);
+  await assert.rejects(repo.receiveReceipt(receipt),/invalid outbox record/);
+  await db.transact(namespace,'readwrite',async t=>{await t.remove(different);await t.put(k,raw)});
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,title:'A1',revision:'2'}]});
+  assert.deepEqual(await repo.nextPush(),second);
+  const frame={workspaceId:w,from:'1',to:'2',changes:[{...other,revision:'2',durationMinutes:55}]};
+  await repo.receiveReceipt(ack(second,'2','2'));
+  db.failNext();
+  await assert.rejects(repo.receiveCommit(frame),/injected/);
+  assert.equal((await repo.syncState()).pendingCount,1);
+  await repo.receiveCommit(frame);
+  assert.equal((await repo.syncState()).pendingCount,0);
+  assert.equal((await repo.find(other.id)).durationMinutes,55);
+ }finally{db.destroy()}
+});

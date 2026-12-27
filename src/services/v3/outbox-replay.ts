@@ -40,17 +40,25 @@ export function checkPending(k:string,p:Pending,identity:Identity){
    if(!targets.has(row.id)||seen.has(row.id))throw Error('invalid prediction target');seen.add(row.id);
   }
 }
+async function pendingRecords(t:RecordTransaction,m:ReplayMeta){
+ const rows=await t.scan('outbox:');
+ if(rows.length!==m.pendingCount)throw Error('outbox count mismatch');
+ return rows;
+}
+function decodePending(k:string,raw:string,identity:Identity){
+ const p=JSON.parse(raw) as Pending;
+ checkPending(k,p,identity);
+ return p;
+}
 export async function checkedPending(t:RecordTransaction,identity:Identity,m:ReplayMeta){
- const pending=(await t.scan('outbox:')).map(([k,v])=>[k,JSON.parse(v) as Pending] as const);
- if(pending.length!==m.pendingCount)throw Error('outbox count mismatch');
- for(const [k,p] of pending)checkPending(k,p,identity);
- return pending;
+ const rows=await pendingRecords(t,m);
+ return rows.map(([k,raw])=>[k,decodePending(k,raw,identity)] as const);
 }
 export async function firstPending(t:RecordTransaction,identity:Identity,m:ReplayMeta){
  const pair=(await t.scan('outbox:',1))[0];
  if(!pair){if(m.pendingCount!==0)throw Error('outbox count mismatch');return null}
  if(m.pendingCount===0)throw Error('outbox count mismatch');
- const [k,raw]=pair,p=JSON.parse(raw) as Pending;checkPending(k,p,identity);return p;
+ return decodePending(pair[0],pair[1],identity);
 }
 export const predictionKey=(operationId:OperationId,id:EntityId)=>'prediction:'+operationId+':'+id;
 export async function readPrediction(t:RecordTransaction,p:Pending,r:Prediction):Promise<EntityRow>{
@@ -60,9 +68,74 @@ export async function readPrediction(t:RecordTransaction,p:Pending,r:Prediction)
  return row;
 }
 
-export async function rebuild(t:RecordTransaction,identity:Identity,m:ReplayMeta,changed:EntityId[]=[],incremental=false){
- return replayChecked(t,identity,m,await checkedPending(t,identity,m),changed,incremental);
+// A replay summary contains just the facts used to select independent
+// commands. Only the current transaction may retain a parsed Pending. A
+// reusable summary holds the exact original string instead of that object.
+type ReplayEntry=Readonly<{
+ key:string;operationId:OperationId;owner:EntityId;accepted:Cursor|null;
+ independent:boolean;projects:boolean;body:Pending|string;
+}>;
+type CachedEntry=ReplayEntry&{readonly body:string};
+function describe(k:string,p:Pending):ReplayEntry{
+ const {operation,receipt,predicted}=p,c=operation.command;
+ return {key:k,operationId:operation.operationId,owner:c.id,
+  accepted:receipt?.status==='accepted'?receipt.cursor:null,
+  independent:(c.type==='task.edit'||c.type==='task.schedule')&&predicted.every(r=>r.id===c.id),
+  projects:predicted.length>0,body:p};
 }
+function materialize(entry:ReplayEntry):Pending{
+ return typeof entry.body==='string'?JSON.parse(entry.body) as Pending:entry.body;
+}
+
+// Bound the per-repository cache both by entry count and by retained UTF-16
+// payload. Never cache the head, large records, or cross-entity operations.
+// Membership, order and bytes always come from a fresh transaction scan.
+const cacheLimit=1024,cacheUnits=1024*1024,maxRecordUnits=4096;
+export function createOutboxReplay(scope:Identity,incremental:boolean){
+ const identity={...scope};
+ let previous=new Map<string,CachedEntry>();
+ const clear=()=>previous.clear();
+ async function queue(t:RecordTransaction,m:ReplayMeta,allowReuse:boolean){
+  const rows=await pendingRecords(t,m);
+  const next=new Map<string,CachedEntry>();
+  let units=0;
+  const entries=rows.map(([k,raw],i)=>{
+   const keep=allowReuse&&i>0&&raw.length<=maxRecordUnits&&next.size<cacheLimit&&units+raw.length<=cacheUnits;
+   if(keep){
+    const hit=previous.get(k);
+    if(hit?.body===raw){
+     next.set(k,hit);
+     units+=raw.length;
+     return hit;
+    }
+   }
+   const entry=describe(k,decodePending(k,raw,identity));
+   if(keep&&entry.independent){
+    next.set(k,{...entry,body:raw});
+    units+=raw.length;
+   }
+   return entry;
+  });
+  // A rollback cannot authorize different bytes on the next scan.
+  previous=next;
+  return entries;
+ }
+ return {
+  clear,
+  async rebuild(t:RecordTransaction,m:ReplayMeta,changed:EntityId[]=[],allowEdits=false){
+   const partial=incremental&&allowEdits;
+   await replayChecked(t,identity,m,await queue(t,m,partial),changed,partial);
+   if(!m.pendingCount)clear();
+  },
+  async applyReceipt(t:RecordTransaction,m:ReplayMeta,receipt:Receipt){
+   const entries=await queue(t,m,incremental);
+   const applied=await applyHeadReceipt(t,identity,m,receipt,incremental,entries);
+   if(!m.pendingCount)clear();
+   return applied;
+  }
+ };
+}
+
 async function hasFocusRepairRisk(t:RecordTransaction,ids:Set<EntityId>){
  // Empty marker families cost one bounded probe, not one read per edit.
  for(const prefix of [listAggregatePrefix+'seen:',evidencePrefix+'seen:',evidencePrefix+'sample-owner:']){
@@ -71,11 +144,11 @@ async function hasFocusRepairRisk(t:RecordTransaction,ids:Set<EntityId>){
  }
  return false;
 }
-type PendingEntries=Awaited<ReturnType<typeof checkedPending>>;
 
-// Only reuse a validated queue inside the transaction that read it.
-async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,all:PendingEntries,changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
- const pending=await selectReplay(t,all,m.cursor,changed,incremental,receiptTarget);
+// Reconstruct the selected operations from this transaction's scan.
+async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,all:ReplayEntry[],changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
+ const selected=await selectReplay(t,all,m.cursor,changed,incremental,receiptTarget);
+ const pending=selected.map(entry=>[entry.key,materialize(entry)] as const);
 
  // Only the affected entities are reconstructed, not the entire workspace.
  const affected=new Set<EntityId>(changed);
@@ -130,37 +203,33 @@ async function settle(t:RecordTransaction,m:ReplayMeta,k:string,p:Pending){
 // membership, completion, relationships, or any shared business key.
 // Include the entire chain for every selected owner, including no-ops.
 // Any unproven command or focus frame must use full replay.
-async function selectReplay(t:RecordTransaction,all:PendingEntries,cursor:Cursor,changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
+async function selectReplay(t:RecordTransaction,all:ReplayEntry[],cursor:Cursor,changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
  if(!incremental)return all;
  const owners=new Set(changed);
  if(receiptTarget!==undefined)owners.add(receiptTarget);
- for(const [,p] of all){
-  const c=p.operation.command;
-  if(c.type!=='task.edit'&&c.type!=='task.schedule')return all;
-  if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(cursor))owners.add(c.id);
+ for(const entry of all){
+  if(!entry.independent)return all;
+  if(entry.accepted!==null&&BigInt(entry.accepted)<=BigInt(cursor))owners.add(entry.owner);
  }
  // Full replay briefly removes predicted owners. P1/P3 can queue repairs
  // even during fill, before the task itself reaches the fill cursor.
  const omitted=new Set<EntityId>();
- for(const [,p] of all){
-  if(!owners.has(p.operation.command.id))for(const row of p.predicted)omitted.add(row.id);
- }
+ for(const entry of all)if(entry.projects&&!owners.has(entry.owner))omitted.add(entry.owner);
  if(omitted.size&&await hasFocusRepairRisk(t,omitted))return all;
- return all.filter(([,p])=>owners.has(p.operation.command.id));
+ return all.filter(entry=>owners.has(entry.owner));
 }
 
 // Consume only the head in causal order. A completed operation accepts
 // identical retries even after it has left the queue.
-export async function applyReceipt(t:RecordTransaction,identity:Identity,m:ReplayMeta,receipt:Receipt,incremental:boolean){
- const pending=await checkedPending(t,identity,m);
- const pair=pending.find(([,p])=>p.operation.operationId===receipt.operationId);
+async function applyHeadReceipt(t:RecordTransaction,identity:Identity,m:ReplayMeta,receipt:Receipt,incremental:boolean,pending:ReplayEntry[]){
+ const pair=pending.find(entry=>entry.operationId===receipt.operationId);
  if(!pair){
   const old=await get<Receipt>(t,key('finished:',receipt.operationId));
   if(old&&canonical(old)===canonical(receipt))return false;
   throw Error('unknown receipt');
  }
- const [k,p]=pair;
- if(k!==pending[0][0])throw Error('out-of-order receipt');
+ if(pair!==pending[0])throw Error('out-of-order receipt');
+ const k=pair.key,p=materialize(pair);
  checkReceipt(receipt,p.operation);
  if(p.receipt&&canonical(p.receipt)!==canonical(receipt))throw Error('receipt changed');
  p.receipt=receipt;
@@ -171,10 +240,9 @@ export async function applyReceipt(t:RecordTransaction,identity:Identity,m:Repla
  // must not settle another revision or change the operation being replayed.
  const raw=await t.get(k);
  if(raw===undefined)throw Error('outbox count mismatch');
- const head=JSON.parse(raw) as Pending;
- checkPending(k,head,identity);
+ const head=decodePending(k,raw,identity);
  if(raw!==expected)throw Error('outbox write mismatch');
- pending[0]=[k,head];
+ pending[0]=describe(k,head);
  await replayChecked(t,identity,m,pending,[],incremental,head.operation.command.id);
  return true;
 }
