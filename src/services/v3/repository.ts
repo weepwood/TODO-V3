@@ -54,6 +54,7 @@ import {BASELINE_LIMIT,planBaselineAccumulator} from '../../core/v3/plan-baselin
 import {reviewPrefix,reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
+import {createChecklistReader} from './checklist-reader.ts';
 import {createEntityReader} from './entity-reader.ts';
 import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
@@ -1470,21 +1471,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   return {viewVersion:m.viewVersion,rows:page,next:rows.length>50?page.at(-1)!.id:null,tags:tags.slice(0,100),lists:lists.slice(0,100),tagsTruncated:tags.length>100,listsTruncated:lists.length>100,related:[...refs.values()]};
  });
- // Aggregate all checklist pages, never derive the percentage from a
- // visible page. A bounded exceptional result is explicit, not zero.
- const checklistSummary=async(t:RecordTransaction,id:EntityId)=>{
-  const prefix='view-child:'+id+':checklist:';let after:EntityId|undefined,total=0,done=0;
-  for(;;){
-   const rows=await queryIndex(t,prefix,201,after);
-   for(const row of rows.slice(0,200)){
-    if(row.kind!=='checklist'||row.taskId!==id)throw Error('invalid checklist summary');
-    total++;if(row.done)done++;
-    if(total>10000)return null;
-   }
-   if(rows.length<=200)return {total,done};
-   after=rows[199].id;
-  }
- };
+ const checklistReader=createChecklistReader({readView,queryIndex});
  const sectionMigration=(id:EntityId,expected:Cursor)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
   const section=await get<EntityRow>(t,key('view:',id));validateRow(section,space);if(section.kind!=='section')throw Error('section-not-found');
@@ -1531,14 +1518,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   // Never load the full tag catalog just to render the note header.
   const assignedTags:CatalogRow[]=[];
   for(const tagId of task.tagIds){const row=await readView(t,tagId);if(row.kind!=='tag')throw Error('invalid task tag');assignedTags.push(row)}
-  const all=await queryIndex(t,'view-child:'+id+':checklist:',101,checklistAfter);
-  const checklist:ChecklistRow[]=all.slice(0,100).map(r=>{if(r.kind!=='checklist')throw Error('invalid checklist');return r});
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){const r=await readView(t,id);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
-  const summary=await checklistSummary(t,id);
-  let checklistOrderReady=summary!==null&&task.status!=='deleted'&&await t.get(key('tail:',task.id))===undefined&&await t.get(key('batch-lock:',task.id))===undefined;
-  if(checklistOrderReady)for(const r of checklist)if(await t.get(key('tail:',r.id))!==undefined||await t.get(key('batch-lock:',r.id))!==undefined){checklistOrderReady=false;break}
-  return {viewVersion:m.viewVersion,task,list,assignedTags,checklist,checklistSummary:summary,checklistOrderReady,previousChecklist:checklistAfter??null,followingChecklist:all.length>100?all[100].id:null,nextChecklist:all.length>100?checklist.at(-1)!.id:null,blockers};
+  const page=await checklistReader.detail(t,task,checklistAfter);
+  return {viewVersion:m.viewVersion,task,list,assignedTags,...page,blockers};
  });
  const taskChildrenPage=(id:EntityId,expected:Cursor,after?:EntityId)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');const m=await meta(t);

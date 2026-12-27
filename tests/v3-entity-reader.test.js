@@ -20,10 +20,10 @@ const checkin=i=>({...base,id:id(20+i),kind:'checkin',habitId:habit.id,day:'2027
 const check=i=>({...base,kind:'checklist',id:id(100+i),taskId:target.id,text:'检查 '+i,done:i%2===0,sortKey:'7fffffffffffffff'});
 const session=i=>({...base,kind:'focus',id:id(500+i),taskId:target.id,ownerDeviceId:deviceId,startedAt:at,endedAt:day+'T09:10:00.000Z',status:'finished'});
 
-async function setup(t){
+async function setup(t,checks=[check(0),check(1)]){
  const store=sqliteFixture(),repo=createV3Repository(store,scope);
  t.after(()=>store.destroy());
- const rows=[list,other,tag,alt,blocker,target,third,deleted,habit,checkin(0),checkin(1),check(0),check(1),session(0),session(1)];
+ const rows=[list,other,tag,alt,blocker,target,third,deleted,habit,checkin(0),checkin(1),...checks,session(0),session(1)];
  await repo.bootstrap({workspaceId,cursor:'0',rows});
  const via=wrap=>createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn(wrap(tx)))},scope);
  const replace=(from,to,prefix='view:')=>via(tx=>({...tx,get:k=>tx.get(k===prefix+from.id?prefix+to.id:k)}));
@@ -119,4 +119,76 @@ test('同一排序键下按 ID 接续，所有、活动、回收站任务和习�
  await assert.rejects(repo.listActiveTasks(list.id,10,deleted.id),/anchor/);
  await assert.rejects(repo.listTasks(other.id,10,target.id),/anchor/);
  for(const n of [0,-1,1.5,501,Infinity])await assert.rejects(repo.listCatalog('tag',n),/limit/);
+});
+
+function checklistRows(n){
+ return Array.from({length:n},(_,i)=>({...check(i),id:id(10000+i)}));
+}
+function countChecklist(via){
+ const counts={bodies:0,largest:0};
+ const repo=via(tx=>({...tx,
+  async get(k){
+   if(k.startsWith('view:')&&k.slice(5)>=id(10000))counts.bodies++;
+   return tx.get(k);
+  },
+  async scan(prefix,limit,after){
+   if(prefix.startsWith('view-child:'))counts.largest=Math.max(counts.largest,limit);
+   return tx.scan(prefix,limit,after);
+  }
+ }));
+ return {repo,counts};
+}
+
+test('检查清单显示当前页并统计全部进度时，每个实体只读取一次',async t=>{
+ for(const n of [0,1,100,101,200,201,211,402]){
+  const rows=checklistRows(n),{via}=await setup(t,rows);
+  for(let start=0;start<=n;start+=100){
+   const {repo,counts}=countChecklist(via);
+   const result=await repo.taskDetail(target.id,rows[start-1]?.id);
+   assert.deepEqual(result.checklistSummary,{total:n,done:Math.ceil(n/2)});
+   assert.deepEqual(result.checklist,rows.slice(start,start+100));
+   assert.equal(result.previousChecklist,rows[start-1]?.id??null);
+   assert.equal(result.followingChecklist,rows[start+100]?.id??null);
+   assert.equal(result.nextChecklist,rows[start+100]?rows[start+99].id:null);
+   assert.equal(counts.bodies,n);assert.ok(counts.largest<=201);
+  }
+ }
+});
+
+test('一万项仍完整汇总，超出后只取要显示的页，关闭重排并继续支持末页',async t=>{
+ const rows=checklistRows(10125),{via,repo}=await setup(t,rows.slice(0,10000));
+ const exact=await repo.taskDetail(target.id);
+ assert.deepEqual(exact.checklistSummary,{total:10000,done:5000});assert.equal(exact.checklistOrderReady,true);
+ await repo.receiveCommit({workspaceId,from:'0',to:'1',changes:rows.slice(10000)});
+ for(const start of [0,9950,10000,10100,10125]){
+  const {repo:observed,counts}=countChecklist(via);
+  const result=await observed.taskDetail(target.id,rows[start-1]?.id);
+  assert.equal(result.checklistSummary,null);assert.equal(result.checklistOrderReady,false);
+  assert.deepEqual(result.checklist,rows.slice(start,start+100));
+  assert.equal(result.followingChecklist,rows[start+100]?.id??null);
+  assert.equal(result.nextChecklist,rows[start+100]?rows[start+99].id:null);
+  assert.ok(counts.bodies<=102,String(counts.bodies));assert.ok(counts.largest<=201);
+ }
+ await assert.rejects(repo.taskDetail(target.id,third.id),/anchor/);
+});
+
+test('清单进度核对非当前页的任务、排序和索引值，拒绝无效续页',async t=>{
+ const rows=checklistRows(223),{repo,via}=await setup(t,rows);
+ const last=rows.at(-1),k=viewIndex(last);
+ await assert.rejects(repo.taskDetail(target.id,third.id),/anchor/);
+ for(const mode of ['owner','rank','pointer','duplicate']){
+  const r=via(tx=>({...tx,
+   async get(key){
+    if(key==='view:'+last.id&&mode==='owner')return JSON.stringify({...last,taskId:third.id});
+    if(key==='view:'+last.id&&mode==='rank')return JSON.stringify({...last,sortKey:'1000000000000000'});
+    return tx.get(key);
+   },
+   async scan(...args){
+    const entries=await tx.scan(...args);
+    return entries.map(([key,v])=>key!==k?[key,v]:mode==='pointer'?[key,JSON.stringify(rows[0].id)]:
+     mode==='duplicate'?[viewIndex(rows.at(-2)),JSON.stringify(rows.at(-2).id)]:[key,v]);
+   }
+  }));
+  await assert.rejects(r.taskDetail(target.id),/invalid/);
+ }
 });
