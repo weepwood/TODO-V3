@@ -1,3 +1,4 @@
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -54,3 +55,82 @@ test('R5.8 P4 review partitions, action preview, stale cursors and independent b
  }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('bounded review defers the disclosure until visible pages settle and shares readiness checks',()=>localWorkspace(async(page,engine)=>{
+ const side=page.locator('.sidebar');
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.reviewReportPage,status=app.indexMaintenanceStatus;
+  const probe=window.fixture.reviewProbe={pages:[],checks:0,release:[],hold:true,details:[],aborts:0,pause:true};
+  app.indexMaintenanceStatus=async()=>{probe.checks++;return status()};
+  app.reviewReportPage=async(...args)=>{
+   const kind=args[4];probe.pages.push(kind);
+   if(probe.pause&&(kind==='planned'||kind==='focus')){
+    args.at(-1).addEventListener('abort',()=>probe.aborts++,{once:true});
+    return new Promise((_,reject)=>probe.details.push(()=>reject(Error('late '+kind))));
+   }
+   const row=await read(...args);
+   if(kind==='action'&&row.status==='exact')probe.actionVersion=row.viewVersion;
+   return kind==='overdue'&&probe.hold?new Promise(resolve=>probe.release.push(()=>resolve(row))):row;
+  };
+ });
+ await page.getByRole('button',{name:'打开导航',exact:true}).click();
+ const group=side.getByRole('button',{name:'工作台工具',exact:true});
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await side.getByRole('button',{name:'任务回顾',exact:true}).click();
+ const review=page.locator('[data-p4-review=true]');
+ const first=kind=>review.locator('[data-p4-page="'+kind+'"]').getByText('第 1 页',{exact:true});
+ const summary=review.getByText('当前计划及专注明细',{exact:true});
+ const extra=()=>page.evaluate(()=>window.fixture.reviewProbe.pages.filter(k=>k==='planned'||k==='focus').sort());
+ await review.locator('.review-metrics .metric-value').first().waitFor();
+ await first('completed').waitFor();
+ await first('outstanding').waitFor();
+ await page.waitForFunction(()=>window.fixture.reviewProbe.release.length);
+ assert.equal(await summary.isVisible(),false,engine);
+ assert.deepEqual(await extra(),[]);
+ await page.evaluate(()=>{
+  const p=window.fixture.reviewProbe;p.hold=false;
+  p.release.splice(0).forEach(release=>release());
+ });
+ await first('overdue').waitFor();
+ await summary.waitFor();
+ assert.deepEqual(await extra(),[]);
+ await page.evaluate(()=>{const app=window.fixture.app,p=window.fixture.reviewProbe;p.checks=0;for(let i=0;i<12;i++)app.refreshFromIndexes()});
+ await page.waitForFunction(()=>window.fixture.reviewProbe.checks>0);
+ assert.ok(await page.evaluate(()=>window.fixture.reviewProbe.checks<=2),engine);
+ await summary.click();
+ await page.waitForFunction(()=>window.fixture.reviewProbe.details.length===2);
+ assert.deepEqual(await extra(),['focus','planned']);
+ await summary.focus();await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>window.fixture.reviewProbe.aborts===2);
+ await page.evaluate(()=>{window.fixture.reviewProbe.pause=false});
+ await summary.click();
+ await first('planned').waitFor();
+ await first('focus').waitFor();
+ assert.deepEqual(await extra(),['focus','focus','planned','planned']);
+ await page.evaluate(async()=>{
+  window.fixture.reviewProbe.details.splice(0).forEach(release=>release());
+  await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+ });
+ assert.equal(await review.getByRole('alert').count(),0);
+ assert.ok(await first('focus').isVisible());assert.ok(await first('planned').isVisible());
+ await summary.focus();await page.keyboard.press('Enter');
+ await first('planned').waitFor({state:'hidden'});
+ // On page one there is no cursor. Refreshing the same task at a new
+ // version must still invalidate the previously selected action.
+ const action=review.locator('[data-p4-page="action"]'),row=action.locator('.review-task-row').first();
+ const title=await row.locator('strong').innerText(),check=row.getByRole('checkbox');
+ await check.check();
+ const batch=action.getByRole('button',{name:'安排所选 1 项到明天',exact:true});
+ await batch.waitFor();
+ const version=await page.evaluate(async()=>{
+  const app=window.fixture.app,version=window.fixture.reviewProbe.actionVersion;
+  const list=(await app.listCatalog('list'))[0];
+  await app.execute({type:'task.create',id:crypto.randomUUID(),listId:list.id,title:'New review version',notes:'',priority:0});
+  return version;
+ });
+ await page.waitForFunction(v=>window.fixture.reviewProbe.actionVersion!==v,version);
+ await first('action').waitFor();
+ assert.equal(await row.locator('strong').innerText(),title);
+ assert.equal(await check.isChecked(),false);
+ assert.equal(await batch.count(),0);
+},{viewport:{width:390,height:844}}));
