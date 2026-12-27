@@ -2,7 +2,7 @@ import {useEffect,useState,useCallback} from 'react';
 import type {Cursor,Command} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Run} from './TaskOrganization.tsx';
-import {HabitActions} from './BusinessWorkspace.tsx';
+import {HabitActions} from './HabitActions.tsx';
 import {localDay} from './workspace-metadata.ts';
 export function PlannedHabits({app,day,version,busy,run,onDirty}:{app:V3Application;day:string;version:Cursor;busy:boolean;run:Run;onDirty:(dirty:boolean)=>void}){
  const [model,setModel]=useState<Awaited<ReturnType<V3Application['plannedHabits']>>|null>(null),[error,setError]=useState(''),[dirty,setDirty]=useState<string[]>([]);

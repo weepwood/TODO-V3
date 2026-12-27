@@ -59,6 +59,10 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
  const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host]);
  const optional=Object.fromEntries(['TaskEditor','PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings','GoalsWorkspace','ReviewWorkspace','TaskReview','markdown-preview'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
  for(const [name,file] of Object.entries(optional)){assert.ok(file,name);assert.ok(!workspace.files.includes(file),name+' loaded eagerly')}
+ const planningKey=Object.keys(m).find(k=>m[k].file===optional.PlanningWorkspace);
+ const planning=measure(dir,m,[root,account,host,planningKey]);
+ assert.ok(!planning.files.includes(optional.BusinessWorkspace),'planned habits should not import the entire business workspace');
+ console.log('V3_PLANNING_CHUNK_OK',JSON.stringify({bytes:planning.bytes-workspace.bytes,gzip:planning.gzip-workspace.gzip}));
  assert.ok(workspace.bytes<=1750000&&workspace.gzip<=540000,JSON.stringify(workspace));
  console.log('V3_AUTHENTICATED_BUDGET_OK',JSON.stringify({bytes:workspace.bytes,gzip:workspace.gzip}));
  assert.ok(!gate.files.includes(m[host].file),'authenticated host is a static dependency of login');
@@ -118,6 +122,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
   await rail.getByRole('button',{name:'日历',exact:true}).click();await p.getByRole('region',{name:'月历',exact:true}).waitFor();
   assert.ok(requests.has(optional.PlanningWorkspace));assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  assert.ok(!requests.has(optional.BusinessWorkspace),'opening the calendar loaded the business workspace');
   // Abort an actual module request; the error boundary must not replace the shell.
   await p.route('**/'+optional.TimelineWorkspace,r=>r.abort());
   const section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
