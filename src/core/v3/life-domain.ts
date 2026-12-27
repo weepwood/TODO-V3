@@ -19,6 +19,15 @@ export function focusQueueTaskReady(member:FocusQueueMember,get:Lookup){
  const row=get(member.taskId);
  return row?.kind==='task'&&row.status==='pending'&&row.revision===member.revision&&(member.minutes===undefined||member.minutes<=row.durationMinutes)&&row.dependsOn.every(id=>{const dep=get(id);return dep?.kind==='task'&&dep.status==='completed'});
 }
+// An automatic transition is anchored to the actual deadline. A late
+// resume cannot move the clock back to a phase that has already elapsed.
+export function focusCycleDue(row:FocusRow,now?:number){
+ if(row.status!=='running'||!row.cycle||!row.targetMinutes||row.clock?.pausedAt)return null;
+ const due=Date.parse(row.startedAt)+(row.clock?.pausedMs??0)+row.targetMinutes*60000;
+ if(!Number.isSafeInteger(due)||due<Date.parse(row.clock?.changedAt??row.startedAt))return null;
+ if(now!==undefined&&(!Number.isFinite(now)||now<due||now>due+60000))return null;
+ return due;
+}
 export function focusNextStage(row:FocusRow,get:Lookup){
  if(!row.cycle)return null;
  const next=nextFocusCycle(row.cycle);if(!next)return null;
@@ -141,9 +150,8 @@ export function lifeDecision(c:Command,space:WorkspaceId,get:Lookup,at:string,de
   if(row.revision!==c.baseRevision||row.status!=='running')return conflict('timer-conflict');
   if(row.ownerDeviceId!==device)return conflict('timer-owner-conflict');
   if(row.clock?.pausedAt)return conflict('timer-phase-conflict');
-  const elapsed=focusActiveMs(row,Date.parse(c.at)),target=row.targetMinutes*60000;
-  const boundary=Date.parse(row.startedAt)+(row.clock?.pausedMs??0)+target;
-  if(elapsed<target||elapsed>target+60000||Date.parse(c.at)<boundary||boundary<Date.parse(row.clock?.changedAt??row.startedAt))return reject('focus-transition-window');
+  const boundary=focusCycleDue(row,Date.parse(c.at));
+  if(boundary===null)return reject('focus-transition-window');
   const stamp=new Date(boundary).toISOString();if(stamp.length!==24)return reject('invalid-focus-duration');
   const next=focusNextStage(row,get);
   if(!!next!==!!c.nextId)return conflict('focus-cycle-next-conflict');
