@@ -99,7 +99,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  useEffect(()=>{
   let active=true;const controller=new AbortController(),generation=epoch.current;setLoading(true);setError('');
   const current=()=>active&&generation===epoch.current;
-  const request=['board','matrix','month','week'].includes(mode)&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null);
+  const request=['board','matrix','month','week'].includes(mode)&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null,controller.signal);
   request.then(p=>{
    if(!current())return;
    if(p.status==='restart'){if(tokens.length>1)setTokens(FIRST_BATCH);else setError('规划读取版本已变化，请重新读取');return}

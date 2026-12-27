@@ -21,6 +21,9 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
     // Both bounded and full reports render .review-metrics. Require the
     // actual mode transition, then the full report's version-fenced export.
     const readFull=async()=>{
+     // The summary mounts above the action and changes its scroll position.
+     // Exercise the real populated partition before switching to the full report.
+     await review.locator('[data-p4-review=true] .review-metrics .metric-value').first().waitFor();
      await review.getByRole('button',{name:'读取完整报告',exact:true}).click();
      await review.getByRole('button',{name:'返回分区回顾',exact:true}).waitFor();
      await review.getByRole('button',{name:'导出 Markdown',exact:true}).and(review.locator('button:enabled')).waitFor();

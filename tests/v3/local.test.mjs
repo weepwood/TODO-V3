@@ -6254,3 +6254,107 @@ test('blank palette falls back for malformed facts, stops after cancellation, an
   await assert.rejects(wrapped.searchCommands('','task',[],version),/invalid search label/);
  }finally{db.destroy()}
 });
+
+test('planning cancels inside a page and refuses a stale window before scanning either stream',async()=>{
+ const store=sqliteFixture(),base=createV3Repository(store,scope);
+ const q={mode:'month',day:'2026-12-06',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:85},(_,i)=>({...task,id:id(28000+i),start:{kind:'date',date:q.day}}));
+  await base.bootstrap({...initial,rows:[list,...rows]});
+  const version=await base.catalogVersion();
+  for(const index of [true,false]){
+   let abortAt='',controller=new AbortController(),reads=0,scans=0,transactions=0;
+   const repo=createV3Repository({transact:(s,m,fn)=>{
+    transactions++;
+    return store.transact(s,m,t=>fn({...t,
+     async get(k){
+      if(!index&&k==='view-plan-ready')return;
+      const v=await t.get(k);
+      if(k.startsWith('view:')){reads++;if(abortAt==='row')controller.abort()}
+      return v;
+     },
+     async scan(...args){const result=await t.scan(...args);scans++;if(abortAt==='scan')controller.abort();return result}
+    }));
+   }},scope);
+   assert.equal((await repo.boardWindow(q,'999')).status,'restart');
+   assert.deepEqual({scans,reads},{scans:0,reads:0});
+   for(const page of [true,false])for(abortAt of ['before','scan','row']){
+    controller=new AbortController();reads=scans=transactions=0;
+    if(abortAt==='before')controller.abort();
+    const pending=page?repo.planningPage(q,null,controller.signal):repo.boardWindow(q,version,controller.signal);
+    await assert.rejects(pending,{name:'AbortError'});
+    assert.equal(transactions,abortAt==='before'?0:1);
+    assert.equal(reads,abortAt==='row'?1:0);
+    if(abortAt==='scan')assert.equal(scans,1);
+   }
+  }
+ }finally{store.destroy()}
+});
+
+test('planning holds its original query and continuation even when inputs are reused',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ const q={mode:'month',day:'2026-12-05',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:114},(_,i)=>({...task,id:id(28200+i),start:{kind:'date',date:q.day}}));
+  await repo.bootstrap({...initial,rows:[list,...rows]});
+  const query={...q},pending=repo.planningPage(query);
+  query.day='2025-05-01';
+  const first=await pending;
+  assert.equal(first.tasks.length,50);
+  assert.deepEqual(first.next.query,q);
+  const token=structuredClone(first.next),second=repo.planningPage(q,token);
+  token.taskAfter=rows[88].id;token.query.day='2025-05-01';
+  const result=await second;
+  assert.deepEqual(result.tasks.map(t=>t.id),rows.slice(50,100).map(t=>t.id));
+  const window={...q},all=repo.boardWindow(window,first.viewVersion);
+  window.mode='matrix';window.listId=id(28500);
+  assert.deepEqual((await all).tasks.map(t=>t.id),rows.map(t=>t.id));
+  const saved={...q},original=await repo.planningPage(saved);
+  saved.day='2025-05-01';
+  assert.deepEqual(original.next.query,q);
+ }finally{db.destroy()}
+});
+
+test('planning validates the entity behind a continuation and every board label',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ const q={mode:'board',day:'2026-12-06',timeZone:'UTC',listId:null};
+ try{
+  const tag={kind:'tag',id:id(28501),name:'Important',revision:'1',workspaceId:w};
+  const rows=Array.from({length:55},(_,i)=>({...task,id:id(28600+i),tagIds:[tag.id]}));
+  await repo.bootstrap({...initial,rows:[list,tag,...rows]});
+  const page=await repo.planningPage(q),scopeKey=canonical([w,d,'1']);
+  const replace=(row,other)=>db.transact(scopeKey,'readwrite',t=>t.put('view:'+row.id,canonical(other)));
+  await replace(rows[49],rows[50]);
+  await assert.rejects(repo.planningPage(q,page.next),/invalid planning anchor/);
+  await replace(rows[49],rows[49]);
+  await replace(list,{...list,id:id(28700)});
+  await assert.rejects(repo.planningPage(q),/invalid board list/);
+  await replace(list,list);
+  await replace(tag,{...tag,id:id(28701)});
+  await assert.rejects(repo.planningPage(q),/invalid board tag/);
+ }finally{db.destroy()}
+});
+
+test('planning restarts a whole window after a peer write and suppresses a result cancelled at commit',async()=>{
+ const db=sqliteFixture(),base=createV3Repository(db,scope),q={mode:'week',day:'2026-12-05',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:63},(_,i)=>({...task,id:id(28800+i),start:{kind:'date',date:q.day}}));
+  await base.bootstrap({...initial,rows:[list,...rows]});
+  const version=await base.catalogVersion(),controller=new AbortController();
+  let batches=0;
+  const repo=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   batches++;
+   if(batches===1)await base.execute(op(28800),{type:'task.edit',id:rows.at(-1).id,baseRevision:'1',patch:{title:'Changed by peer'}},at);
+   if(batches===3)controller.abort();
+   return result;
+  }},scope);
+  const stale=await repo.boardWindow(q,version);
+  assert.deepEqual(stale,{status:'restart',viewVersion:await base.catalogVersion()});
+  assert.equal(batches,2);
+  await assert.rejects(repo.planningPage(q,null,controller.signal),{name:'AbortError'});
+  const fresh=await repo.boardWindow(q,stale.viewVersion);
+  assert.equal(fresh.tasks.length,63);
+  assert.equal(fresh.tasks.at(-1).title,'Changed by peer');
+ }finally{db.destroy()}
+});

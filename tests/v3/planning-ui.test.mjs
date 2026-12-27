@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 import {fileURLToPath} from 'node:url';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function waitForState(page,predicate,arg){
  const until=Date.now()+10000;
@@ -795,3 +796,38 @@ async function expandSidebarSection(page,name){
  const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
  if(await button.getAttribute('aria-expanded')==='false')await button.click();
 }
+
+test('a daily page switch cancels the obsolete read and ignores late failures',()=>localWorkspace(async(page,engine)=>{
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'每日规划',exact:true}).click();
+ const next=page.getByRole('button',{name:'下一时间范围',exact:true});
+ await next.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.v3-day'));
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.planningPage;
+  const held=window.fixture.dailyReads=[];
+  app.planningPage=async(query,token,signal)=>{
+   const result=await read(query,token,signal);
+   return new Promise((resolve,reject)=>held.push({date:query.day,signal,finish:()=>resolve(result),fail:()=>reject(Error('late daily failure'))}));
+  };
+ });
+ await next.click();
+ await page.waitForFunction(()=>window.fixture.dailyReads.length===1);
+ await next.click();
+ await page.waitForFunction(()=>window.fixture.dailyReads.length===2);
+ const state=await page.evaluate(()=>{
+  const [old,current]=window.fixture.dailyReads;
+  current.finish();
+  return {previous:old.signal?.aborted,current:current.signal?.aborted,date:current.date};
+ });
+ assert.equal(state.previous,true);
+ assert.equal(state.current,false);
+ await page.locator('.v3-day[aria-label="'+state.date+'"]').waitFor();
+ await page.evaluate(async()=>{
+  window.fixture.dailyReads[0].fail();
+  await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+ });
+ assert.equal(await page.locator('.v3-planning-read-error').count(),0);
+ assert.equal(await page.locator('.v3-day').getAttribute('aria-label'),state.date);
+ console.log('V3_DAY_READ_CANCEL_OK',engine);
+}));

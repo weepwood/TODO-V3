@@ -31,7 +31,7 @@ import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeI
 import {checkImmutable} from './entity-continuity.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
-import {planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
+import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {createWorkspaceSearch} from './workspace-search.ts';
 import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument} from './search-prefilter.ts';
@@ -61,13 +61,12 @@ import {reviewPrefix,reviewReady,reviewProgress,reviewRecord,readReviewTask} fro
 import type {ReviewRange} from '../../core/v3/review.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
-import {planningMatcher,validatePlanningQuery} from '../../core/v3/planning.ts';
-import type {PlanningQuery} from '../../core/v3/planning.ts';
+import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
-import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
+import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
 import {relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
@@ -86,7 +85,7 @@ import {checkReceipt,validateBeforeEdit,checkPending,checkedPending,firstPending
 import type {Pending,History,Tail} from './outbox-replay.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
-export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
+export type {PlanningToken} from './planning-reader.ts';
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
 type IdentityRecord={operation:Operation;sequence:Cursor;source:'capture'};
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
@@ -113,6 +112,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(guardDerivedRead(imageTransaction(t,await activeImage(t)))));
  const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(await guardDerivedWrite(imageTransaction(t,await activeImage(t)))));
  const {searchPage,searchCommands,resolveSearchHit}=createWorkspaceSearch(space,read,meta);
+ const {planningPage,boardWindow}=createPlanningReader(space,read,meta);
  // At most one retired image. Reclaim it in bounded transactions, never
  // delete the current image or a candidate in use. Failure is resumable.
  async function collectRetired(maxBatches=Infinity){
@@ -1751,68 +1751,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const first=await firstPending(t,identity,m);
   return {rowSections:[...rowSections.values()],sidebarSmart,sidebarSmartMore:smartPage.length>50,rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,rowBlocked,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
  });
- // A single read transaction observes both streams and their fence. Each
- // stream advances by last examined identity, never by last matching row.
- const planningPage=(query:PlanningQuery,token:PlanningToken|null=null)=>read(async t=>{
-  validatePlanningQuery(query);const m=await meta(t),match=planningMatcher(query);
-  if(token!==null){
-   if(!exact(token,['viewVersion','query','taskAfter','eventAfter','tasksDone','eventsDone'])||canonical(token.query)!==canonical(query)||typeof token.tasksDone!=='boolean'||typeof token.eventsDone!=='boolean'||token.tasksDone&&token.eventsDone)throw Error('invalid planning token');
-   counter(token.viewVersion,'cursor');if(token.taskAfter!==null)uuid(token.taskAfter,'entity');if(token.eventAfter!==null)uuid(token.eventAfter,'entity');
-   if(token.viewVersion!==m.viewVersion)return {status:'restart' as const,viewVersion:m.viewVersion};
-  }
-  const taskPrefix='view-active:'+(query.listId===null?'':query.listId+':'),eventPrefix='view-kind:calendar:';
-  const buckets=!['board','matrix'].includes(query.mode)&&await t.get(planningReady)==='1'?planningBuckets(query):null;
-  async function stream<K extends TaskRow|CalendarRow>(prefix:string,anchor:EntityId|null,done:boolean,kind:K['kind'],predicate:(r:K)=>boolean){
-   const rows:K[]=[];if(done)return {rows,examined:0,after:anchor,done:true};
-   let after:string|undefined;
-   if(anchor){const r=await get<EntityRow>(t,key('view:',anchor));after=r?(kind==='task'?lifecycleIndex(r):viewIndex(r))??undefined:undefined;if(!after||!after.startsWith(prefix)||r?.kind!==kind)throw Error('invalid planning anchor')}
-   const base=kind==='task'?'view-active:':'view-kind:calendar:';
-   const candidates=buckets?(await planningCandidates(t,kind,buckets,query.listId,after?.slice(base.length),BROWSE_BUDGET+1)).map(([suffix,id])=>[base+suffix,JSON.stringify(id)] as const):await t.scan(prefix,BROWSE_BUDGET+1,after);
-   let examined=0,last=anchor;
-   for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
-    const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-    if(r.kind!==kind||(kind==='task'?lifecycleIndex(r):viewIndex(r))!==k)throw Error('invalid planning index');
-    examined++;last=id;if(predicate(r as K))rows.push(r as K);if(rows.length===50)break;
-   }
-   return {rows,examined,after:last,done:examined===candidates.length};
-  }
-  const a=await stream<TaskRow>(taskPrefix,token?.taskAfter??null,token?.tasksDone??false,'task',match.task);
-  const b=await stream<CalendarRow>(eventPrefix,token?.eventAfter??null,['board','matrix'].includes(query.mode)||!!token?.eventsDone,'calendar',match.event);
-  const boardLists:ListRow[]=[],boardTags:CatalogRow[]=[];
-  if(['board','matrix','month','week'].includes(query.mode)){
-   for(const id of new Set([...a.rows.map(r=>r.listId),...(query.listId?[query.listId]:[])])){
-    const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='list')throw Error('invalid board list');boardLists.push(r);
-   }
-   const ids=new Set(a.rows.flatMap(r=>r.tagIds));
-   for(const id of ids){const r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);if(r.kind!=='tag')throw Error('invalid board tag');boardTags.push(r)}
-  }
-  return {status:'ok' as const,viewVersion:m.viewVersion,tasks:a.rows,events:b.rows,boardLists,boardTags,examinedTasks:a.examined,examinedEvents:b.examined,next:a.done&&b.done?null:{viewVersion:m.viewVersion,query,taskAfter:a.after,eventAfter:b.after,tasksDone:a.done,eventsDone:b.done} satisfies PlanningToken};
- });
- // Bounded complete board/matrix/calendar read. Never present a truncated aggregate as a
- // complete count. Each page shares the same materialized view fence.
- const boardWindow=async(query:PlanningQuery,expectedVersion:Cursor,signal?:AbortSignal)=>{
-  if(!['board','matrix','month','week'].includes(query.mode))throw Error('invalid planning window query');
-  counter(expectedVersion,'cursor');signal?.throwIfAborted();
-  const first=await planningPage(query);signal?.throwIfAborted();
-  if(first.status==='restart')return first;
-  if(first.viewVersion!==expectedVersion)return {status:'restart' as const,viewVersion:first.viewVersion};
-  if(!first.next)return first;
-  const tasks=[...first.tasks],events=[...first.events],lists=new Map(first.boardLists.map(r=>[r.id,r])),tags=new Map(first.boardTags.map(r=>[r.id,r]));
-  let next:PlanningToken|null=first.next;let examinedEvents=first.examinedEvents;let examined=first.examinedTasks+first.examinedEvents,bytes=new TextEncoder().encode(JSON.stringify(first)).length;
-  while(next){
-   if(tasks.length+events.length>=1000||bytes>=8*1024*1024||examined>=1000)return first;
-   signal?.throwIfAborted();
-   const page=await planningPage(query,next);signal?.throwIfAborted();
-   if(page.status==='restart')return page;
-   if(page.viewVersion!==expectedVersion)return {status:'restart' as const,viewVersion:page.viewVersion};
-   bytes+=new TextEncoder().encode(JSON.stringify(page)).length;
-   examined+=page.examinedTasks+page.examinedEvents;examinedEvents+=page.examinedEvents;
-   if(tasks.length+events.length+page.tasks.length+page.events.length>1000||bytes>8*1024*1024||examined>1000)return first;
-   tasks.push(...page.tasks);events.push(...page.events);for(const r of page.boardLists)lists.set(r.id,r);for(const r of page.boardTags)tags.set(r.id,r);
-   next=page.next;
-  }
-  return {...first,tasks,events,boardLists:[...lists.values()],boardTags:[...tags.values()],examinedTasks:examined-examinedEvents,examinedEvents,next:null};
- };
  // Supplemental calendar facts are read-only. Each enabled layer has a
  // strict scan/output budget, and an incomplete layer is explicitly marked.
  const calendarSupplement=(query:{from:string;to:string;today:string;zone:string;listId:EntityId|null;layers:ExtraCalendarLayer[]},expected:Cursor,signal?:AbortSignal)=>read(async t=>{

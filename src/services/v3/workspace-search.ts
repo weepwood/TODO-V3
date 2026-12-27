@@ -10,9 +10,8 @@ import {statisticsReady,statisticsPrefix,readStatisticsTask} from './statistics-
 import {SearchAdaptive} from './search-adaptive.ts';
 import {searchPrefix,searchReady,readSearchDocument,querySignature,searchSignature,combineSignature,signatureIncludes} from './search-prefilter.ts';
 import type {Signature} from './search-prefilter.ts';
+import type {WorkspaceRead,ViewMeta} from './workspace-read.ts';
 
-type Read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>Promise<T>;
-type Meta=(t:RecordTransaction)=>Promise<{viewVersion:Cursor}>;
 type Labels=(id:EntityId,kind:'list'|'tag')=>Promise<string>;
 type Entries=Awaited<ReturnType<RecordTransaction['scan']>>;
 const active='view-active:',facts=statisticsPrefix+'task:',batch=100;
@@ -58,7 +57,7 @@ async function blankHits(t:RecordTransaction,entries:Entries,after:string|undefi
 
 // Each workspace owns its bounded hints. Label caches never cross a read
 // transaction, and every palette page is fenced to one visible version.
-export function createWorkspaceSearch(space:WorkspaceId,read:Read,meta:Meta){
+export function createWorkspaceSearch(space:WorkspaceId,read:WorkspaceRead,meta:ViewMeta){
  // Small, disposable query hints. Keyed by view version and exact query.
  const searchHints=new Map<string,SearchAdaptive>();
  function searchHint(version:Cursor,text:string){

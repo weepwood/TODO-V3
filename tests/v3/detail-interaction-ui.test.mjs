@@ -18,6 +18,9 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    await page.goto('http://127.0.0.1:'+server.address().port+'/');
    await page.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError),undefined);
    await page.locator('.task-content > .heading h1').waitFor();
+   // The shell heading mounts before the first workspace read resolves.
+   // Wait for that page's data before asserting the exact sidebar contents.
+   await page.locator('.task-body').filter({hasText:'整理今天的任务'}).first().waitFor();
    assert.equal(await page.locator('.toolbar .breadcrumb').count(),0);assert.ok((await page.locator('.task-content > .heading h1').boundingBox()).width>20);
    assert.equal(await page.locator('.sidebar .list-form').count(),0);
    assert.equal(await page.getByRole('textbox',{name:'搜索任务',exact:true}).count(),0);
