@@ -30,6 +30,8 @@
 .phone-scroll{flex:1;padding:calc(20px + env(safe-area-inset-top)) var(--phone-gutter) calc(28px + env(safe-area-inset-bottom))}
 .phone-header{display:flex;align-items:center;gap:10px;min-height:48px;margin:0 -8px 0 0}
 .phone-header h1{font-size:30px;font-weight:700;letter-spacing:-.035em;line-height:1.25;min-width:0;overflow-wrap:anywhere}
+.phone-current-day{display:flex;align-items:center;padding:0;border-radius:8px}
+.phone-range{color:var(--accent-text);border-radius:8px;padding-inline:8px}
 .phone-header time{color:var(--phone-sub);font-size:14px;align-self:center;line-height:22px;padding-top:6px;white-space:nowrap}
 .phone-header>.phone-icon{margin-left:-12px;margin-right:-8px}
 .phone-header>.phone-icon+h1{font-size:24px}

@@ -26,12 +26,19 @@ export function captureDefaultFields(storage:UiPreferences,listId:EntityId,today
  return {priority:v.priority,initial:{durationMinutes:v.duration,points:v.points,startDate:date,...(v.sectionId?{sectionId:v.sectionId}:{})}};
 }
 
-export type CaptureContext={today?:boolean;tagId?:EntityId;priority?:Priority};
+export type CaptureContext={today?:boolean;startDate?:string|null;tagId?:EntityId;priority?:Priority};
+// A calendar selection anchors untimed titles and bare clock times.
+// Explicit or relative day words still use the actual day as their base.
+function captureDay(today:string,context?:CaptureContext){
+ const date=context?.startDate!==undefined?context.startDate:context?.today?today:undefined;
+ if(date!==undefined&&date!==null&&!civilDay(date))throw Error('无效录入日期');
+ return date;
+}
 export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:string,id:EntityId,title:string,newId:()=>EntityId,now=Date.now(),context?:CaptureContext):Command{
  const task:LeafCommand={type:'task.create',id,listId,title,notes:'',...captureDefaultFields(storage,listId,today)};
- if(context?.today||context?.tagId){
-  if(context.today&&!civilDay(today))throw Error('无效录入日期');
-  task.initial={durationMinutes:30,points:0,startDate:null,...task.initial,...(context.today?{startDate:today}:{}),...(context.tagId?{tagIds:[context.tagId]}:{})};
+ const startDate=captureDay(today,context);
+ if(startDate!==undefined||context?.tagId){
+  task.initial={durationMinutes:30,points:0,startDate:null,...task.initial,...(startDate===undefined?{}:{startDate}),...(context?.tagId?{tagIds:[context.tagId]}:{})};
  }
  if(context?.priority!==undefined)task.priority=context.priority;
  const pref=readCaptureDefaults(storage)[listId],date=task.initial?.startDate,time=pref?.reminderTime;
@@ -44,14 +51,15 @@ export function captureTaskCommand(storage:UiPreferences,listId:EntityId,today:s
 
 function resolveParsedCapture(storage:UiPreferences,listId:EntityId,today:string,p:ReturnType<typeof parseSingleCapture>,now:number,context?:CaptureContext){
  const defaults=readCaptureDefaults(storage)[listId],base=captureDefaultFields(storage,listId,today);
- const day=p.date||(context?.today?today:base.initial?.startDate)||null;
+ const selected=captureDay(today,context);
+ const day=p.date||(selected===undefined?base.initial?.startDate:selected)||null;
  const stamp=day&&defaults?.reminderTime?uniqueWallInstant(day,defaults.reminderTime):null;
  const initial:TaskInitial={durationMinutes:base.initial?.durationMinutes??30,points:p.points??base.initial?.points??0,startDate:p.time?null:day,...(base.initial?.sectionId?{sectionId:base.initial.sectionId}:{}),...(context?.tagId?{tagIds:[context.tagId]}:{}),...(day&&p.time?{start:{kind:'floating',dateTime:day+'T'+p.time}}:{})};
  const reminder=stamp!==null&&stamp>now?new Date(stamp).toISOString():null;
  return {initial,priority:p.priority||(context?.priority??base.priority),reminder};
 }
 export function singleCapturePreview(storage:UiPreferences,listId:EntityId,today:string,text:string,now=Date.now(),context?:CaptureContext){
- const parsed=parseSingleCapture(text,today);
+ const parsed=parseSingleCapture(text,today,captureDay(today,context)??today);
  if(!parsed.date&&!parsed.time&&!parsed.priority&&parsed.points===undefined)return null;
  const resolved=resolveParsedCapture(storage,listId,today,parsed,now,context);
  return {parsed,...resolved,error:!parsed.title||parsed.title.length>1000?'识别后标题为空或超出长度，请修改或按原文创建':parsed.date&&!civilDay(parsed.date)?'识别日期超出范围，请修改或按原文创建':''};

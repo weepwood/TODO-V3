@@ -11,13 +11,14 @@ import {useCivilClock,useMobileTasks,type TaskSlice} from './useMobileTasks.ts';
 import {usePhoneCompletion} from './usePhoneCompletion.ts';
 import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
+import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
 import PhoneDetail from './PhoneDetail.tsx';
 import './phone.css';
 
 type Props={app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onSettings?:()=>void};
-const titles={today:'今天',lists:'清单',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
-const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['upcoming','近期',CalendarRange],['more','更多',Ellipsis]] as const;
+const titles={today:'今天',lists:'清单',calendar:'日历',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
+const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['calendar','日历',CalendarRange],['more','更多',Ellipsis]] as const;
 const inbox=(list:{name:string})=>['inbox','收集箱'].includes(list.name.trim().toLowerCase());
 function desktopURL(){
  const url=new URL(location.href);url.searchParams.set('ui','desktop');return url.href;
@@ -35,11 +36,12 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const {today,zone}=useCivilClock();
  const {route:{screen,layer},guard,back,visit,tab,open}=usePhoneNavigation();
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
+ const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const scroller=useRef<HTMLDivElement>(null);
  const [capture,prepare]=useState<TaskSlice>();
  const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
- const nested=name==='search'||name==='collection'||name==='completed';
+ const nested=name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
  const listId=selected?.id??null;
  const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:name==='search'?'all':'today';
@@ -67,15 +69,19 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   clear();
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
- const showTasks=name!=='lists'&&name!=='more';
+ const showTasks=name!=='lists'&&name!=='more'&&name!=='calendar';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
    <div ref={scroller} className="phone-scroll">
     <header className="phone-header">
      {nested&&<button className="phone-icon" aria-label="返回" onClick={()=>back()}><ChevronLeft size={26}/></button>}
      <h1>{title}</h1>
-     {name==='today'&&<time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time>}
+     {name==='today'&&<button className="phone-current-day" aria-label="打开今日日历" onClick={()=>{setCalendarDay(undefined);tab('calendar')}}><time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time></button>}
      <div className="phone-tools">
+      {name==='calendar'&&<>
+       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
+       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
+      </>}
       {name!=='search'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
       {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
       {nested&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
@@ -91,9 +97,13 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
      {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
       open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
+     {name==='calendar'&&data&&<PhoneCalendar app={app} weekly={weekly} version={data.viewVersion} today={today}
+      zone={zone} selected={calendarDay??today} choose={setCalendarDay} busy={blocked}
+      refresh={tasks.refresh} open={id=>open({kind:'detail',id})}/>}
      {name==='lists'&&<>
       <section className="phone-menu">
        <button onClick={()=>visit({name:'collection',title:'全部待办',view:'all'})}><ListTodo/><span>全部待办</span><ChevronRight/></button>
+       <button onClick={()=>visit({name:'upcoming'})}><CalendarRange/><span>未来七天</span><ChevronRight/></button>
        <button onClick={()=>visit({name:'collection',title:'未安排',view:'someday'})}><CalendarDays/><span>未安排</span><ChevronRight/></button>
        <button onClick={()=>visit({name:'collection',title:'此前未完成',view:'overdue'})}><TimerReset/><span>此前未完成</span><ChevronRight/></button>
        <button onClick={()=>visit({name:'completed'})}><CheckCheck/><span>已完成</span><ChevronRight/></button>
@@ -129,7 +139,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    </nav>}
   </div>
   {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.viewVersion}
-   lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'} guard={guard} back={()=>back()}
+   lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
+   date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}
   {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已保存到本机')}}/>}

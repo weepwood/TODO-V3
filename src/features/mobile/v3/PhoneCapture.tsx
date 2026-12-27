@@ -2,7 +2,7 @@ import {useRef,useState} from 'react';
 import {ArrowUp,CalendarDays,Flag,List} from 'lucide-react';
 import type {EntityId,ListRow,Priority} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
-import {dayKey} from '../../../core/civil-date.ts';
+import {dayKey,shiftDay} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {UiPreferences} from '../../tasks/v3/ui-preferences.ts';
 import {captureIntent,captureDefaultFields,makeCaptureRequest} from '../../tasks/v3/task-defaults.ts';
@@ -13,12 +13,12 @@ import {PhoneDialog} from './PhoneDialog.tsx';
 import {priorityNames} from './PhoneRows.tsx';
 
 type Props={
- app:V3Application;preferences:UiPreferences;lists:ListRow[];initialList:ListRow;today:boolean;
+ app:V3Application;preferences:UiPreferences;lists:ListRow[];initialList:ListRow;today:boolean;date?:string;
  version:Parameters<V3Application['capture']>[2];guard:LeaveGuard;back:()=>void;saved:(id:EntityId)=>void;
 };
 
-export default function PhoneCapture({app,preferences,lists,initialList,today,version,guard,back,saved}:Props){
- const [title,setTitle]=useState(''),[list,setList]=useState(initialList.id),[plan,setPlan]=useState(today);
+export default function PhoneCapture({app,preferences,lists,initialList,today,date,version,guard,back,saved}:Props){
+ const [title,setTitle]=useState(''),[list,setList]=useState(initialList.id),[plan,setPlan]=useState(date?'selected':today?'today':'default');
  const [priority,setPriority]=useState<Priority>(),[literal,setLiteral]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [retry,setRetry]=useState<ReturnType<typeof makeCaptureRequest>>();
@@ -26,7 +26,11 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,ve
  const input=useGrowingInput(title);
  const locked=!!retry||busy;
  const valid=validText(title.trim(),1000,true);
- const readIntent=()=>captureIntent(preferences,list,dayKey(),title,literal,Date.now(),{today:plan,priority});
+ const readIntent=()=>{
+  const day=dayKey();
+  const startDate=plan==='selected'?date:plan==='tomorrow'?shiftDay(day,1):plan==='none'?null:undefined;
+  return captureIntent(preferences,list,day,title,literal,Date.now(),{today:plan==='today',startDate,priority});
+ };
  const intent=valid&&!composingText?readIntent():undefined,preview=intent?.preview;
  const defaults=captureDefaultFields(preferences,list,dayKey());
  const parsed=!literal&&preview?.parsed;
@@ -79,11 +83,14 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,ve
      onChange={e=>{const next=lists.find(l=>l.id===e.target.value);if(next)setList(next.id)}}>
      {lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
     </select></label>
-    <label><CalendarDays size={18}/><select aria-label="计划日期" value={parsedDay?'parsed':plan?'today':'default'} disabled={locked||!!parsedDay}
-     onChange={e=>setPlan(e.target.value==='today')}>
+    <label><CalendarDays size={18}/><select aria-label="计划日期" value={parsedDay?'parsed':plan} disabled={locked||!!parsedDay}
+     onChange={e=>setPlan(e.target.value)}>
       {parsedDay&&<option value="parsed">{parsedDay.slice(5).replace('-','/')}</option>}
+      {date&&<option value="selected">{date.slice(5).replace('-','/')}</option>}
       <option value="today">今天</option>
-      <option value="default">{defaults.initial?.startDate?.slice(5).replace('-','/')??'未安排'}</option></select></label>
+      <option value="tomorrow">明天</option>
+      <option value="default">{defaults.initial?.startDate?.slice(5).replace('-','/')??'未安排'}</option>
+      {(defaults.initial?.startDate||plan==='none')&&<option value="none">未安排</option>}</select></label>
     <label><Flag size={17}/><select aria-label="优先级" value={parsedPriority||(priority??'')} disabled={locked||!!parsedPriority}
      onChange={e=>setPriority(e.target.value===''?undefined:priorityFromInput(e.target.value))}>
      <option value="">{defaults.priority?priorityNames[defaults.priority]:'优先级'}</option>{priorityNames.map((name,i)=><option key={i} value={i}>{name}</option>)}

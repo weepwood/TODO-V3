@@ -36,8 +36,9 @@ test('独立手机工作区在横竖屏和宽窗口保持同一个入口，触�
  await button(p,'未安排').tap();
  await opened(p,'整理阅读资料').waitFor();
  await button(p,'返回').tap();
- await button(p,'近期').tap();
+ await button(p,'日历').tap();await button(p,'近期').tap();
  await opened(p,'准备项目发布清单').waitFor();
+ await button(p,'返回').tap();
  await button(p,'更多').tap();
  assert.equal(new URL(await p.getByRole('link',{name:'切换到桌面工作区'}).getAttribute('href')).searchParams.get('ui'),'desktop');
 },phone));
@@ -133,7 +134,7 @@ test('手机快速添加在本地保存后丢失回执时保留请求，重试�
  });
  assert.deepEqual(check,{writes:2,unique:1,tasks:1,time:'15:30',priority:3});
  await button(p,'返回').tap();await hideDialog(p);
- await button(p,'近期').tap();await opened(p,'核对数据').waitFor();
+ await button(p,'日历').tap();await button(p,'近期').tap();await opened(p,'核对数据').waitFor();
 },phone));
 
 test('手机查询取消过期读取，翻页失败保留已加载内容并按原游标重试',()=>localWorkspace(async p=>{

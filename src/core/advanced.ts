@@ -78,11 +78,11 @@ export function nextSlot(tasks:readonly PlanTask[],date:string,duration=30,start
  for(const [a,b] of budget.free){const slot=representableStart(date,a,b,duration);if(slot)return slot.time}return null
 }
 export interface ParsedTask {title:string;date:string;time:string;priority:TaskPriority;points?:number}
-export function quickParse(raw:string,today=dayKey()):ParsedTask{
+export function quickParse(raw:string,today=dayKey(),clockDay=today):ParsedTask{
  let title=raw.trim(),date='',time='',priority:TaskPriority=0;const flags=title.match(/(?:^|\s)!([1-3])(?=\s|$)/);if(flags){priority=flags[1]==='1'?1:flags[1]==='2'?2:3;title=title.replace(flags[0],' ')}
  const relative=title.match(/(?:^|\s)(今天|明天|后天)(?=\s|$)/);if(relative){date=shiftDay(today,['今天','明天','后天'].indexOf(relative[1]));title=title.replace(relative[0],' ')}
  const explicit=title.match(/(?:^|\s)(\d{4}-\d{2}-\d{2})(?=\s|$)/);if(explicit&&validDate(explicit[1])){date=explicit[1];title=title.replace(explicit[0],' ')}
- const clock=title.match(/(?:^|\s)([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/);if(clock){time=clock[1]+':'+clock[2];title=title.replace(clock[0],' ');date=date||today}
+ const clock=title.match(/(?:^|\s)([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/);if(clock){time=clock[1]+':'+clock[2];title=title.replace(clock[0],' ');date=date||clockDay}
  const match=title.match(/(?:^|\s)积分([+-]?\d+)(?=\s|$)/);let points:number|undefined;if(match&&validPoints(Number(match[1]))){points=Number(match[1]);title=title.replace(match[0],' ')}
  return {title:title.trim(),date,time,priority,...(points===undefined?{}:{points})}
 }

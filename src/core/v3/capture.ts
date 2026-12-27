@@ -15,7 +15,7 @@ function clockNumber(token:string){
 }
 // Keep legacy token parsing, with a narrowly scoped Chinese prefix adapter.
 // Do not guess time from arbitrary prose or reinterpret words like 明天的计划.
-export function parseSingleCapture(text:string,today:string){
+export function parseSingleCapture(text:string,today:string,clockDay=today){
  const raw=text.trim();
  const prefix=raw.match(/^(今天|明天|后天)\s*(上午|下午|晚上|中午|凌晨)\s*(\d{1,2}|[一二两三四五六七八九十]{1,2})点(半|(?:[0-5]?\d|[零一二三四五六七八九十]{1,3})分)?(?:钟)?/);
  let input=raw;
@@ -28,5 +28,5 @@ export function parseSingleCapture(text:string,today:string){
    input=day+' '+String(adjusted).padStart(2,'0')+':'+String(m).padStart(2,'0')+' '+rest;
   }
  }
- return quickParse(input,today);
+ return quickParse(input,today,clockDay);
 }
