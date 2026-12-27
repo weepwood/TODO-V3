@@ -254,9 +254,10 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   // Same authority/address: derived readiness may change the query path but
   // must not revoke input ownership or discard selection and pagination.
   const soft=!!same&&!!snapshot&&!loading&&!readError;
+  const controller=new AbortController();
   let active=true;const epoch=readEpoch.current;if(!soft){setReading(true);setReadError('')}
   const current=()=>active&&epoch===readEpoch.current;
-  app.taskWorkspace(requestedQuery,PAGE_SIZE,...request.args).then(data=>{
+  app.taskWorkspace(requestedQuery,PAGE_SIZE,...request.args,controller.signal).then(data=>{
    if(!current())return;
    if(soft&&(data.viewVersion!==snapshot?.viewVersion||data.page?.status==='restart')){invalidateAuthority();return}
    if(data.page?.status==='restart'){
@@ -277,7 +278,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     setPriority(resolved?.kind==='browse'?resolved.priority:null);
    }
   }).catch(e=>{if(current()){if(soft)invalidateAuthority();else{setReadError(message(e));clearSelection()}}}).finally(()=>{if(current()&&!soft)setReading(false)});
-  return()=>{active=false};
+  return()=>{active=false;controller.abort()};
  },[app,requestKey,indexVersion]);
  useEffect(()=>{
   if(!historyOpen){setHistoryFeedback(null);return}let active=true;setHistoryLoading(true);setHistoryReadError('');

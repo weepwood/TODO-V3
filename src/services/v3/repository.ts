@@ -41,7 +41,8 @@ import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {createArchiveWriter} from './archive-writer.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
 import type {ContentImage} from '../../core/v3/content-archive.ts';
-import {readAtVersion} from './workspace-read.ts';
+import {readAtVersion,withReadSignal} from './workspace-read.ts';
+import {pageRequest,type TaskPageToken} from './task-page-request.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {reflowCommand,smartCommand} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
@@ -78,7 +79,7 @@ import type {Pending,History,Tail} from './outbox-replay.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type {PlanningToken} from './planning-reader.ts';
-export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
+export type {TaskPageToken} from './task-page-request.ts';
 type IdentityRecord={operation:Operation;sequence:Cursor;source:'capture'};
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
  if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==format)throw Error('unsupported V3 local format; preserve existing records');
@@ -997,17 +998,17 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    entry.r.undo={operation,sequence:m.sequence,at};validateWorkflowJournal(entry.r);await put(t,entry.k,entry.r);return operation;
   });
  }
- const taskPage=(query:TaskPageQuery,limit=100,token:TaskPageToken|null=null)=>read(t=>readTaskPage(t,query,limit,token));
+ const taskPage=pageRequest((query:TaskPageQuery,limit:number=100,token:TaskPageToken|null=null,signal?:AbortSignal)=>withReadSignal(read,signal)(t=>readTaskPage(t,query,limit,token)));
  // Bounded agenda query. Scan only a task page, keep its examined-anchor
  // continuation even if the post-filter yields no candidates.
- const planningAgenda=(query:import('../../core/v3/task-query.ts').BrowseQuery,scope:'day'|'undated'|'all',token:TaskPageToken|null=null)=>read(async t=>{
+ const planningAgenda=pageRequest((query:import('../../core/v3/task-query.ts').BrowseQuery,scope:'day'|'undated'|'all',token:TaskPageToken|null=null,signal?:AbortSignal)=>withReadSignal(read,signal)(async t=>{
   if(query.kind!=='browse'||query.view!==(scope==='undated'?'someday':'all')||!['day','undated','all'].includes(scope)||query.priority!==null||query.tagId!==null)throw Error('invalid agenda query');
   const page=await readTaskPage(t,query,100,token);
   if(page.status!=='ok')return page;
   const day=dayProjector(query.timeZone);
   const rows=page.rows.filter(r=>scope==='day'?day(r.start)===query.day:scope==='undated'?r.start===null:r.start===null||r.start.kind==='date'&&r.start.date===query.day);
   return {...page,rows};
- });
+ }));
  // One version-fenced page of pending tasks with authoritative dependency
  // point reads, never infer readiness from missing rows in a UI page.
  const dependencyBlockers=async(t:RecordTransaction,task:TaskRow,states:Map<EntityId,boolean>)=>{
@@ -1018,7 +1019,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
   return blockers;
  };
- const nextActionPage=(query:import('../../core/v3/task-query.ts').BrowseQuery,expected:Cursor,token:TaskPageToken|null=null)=>read(async t=>{
+ const nextActionPage=pageRequest((query:import('../../core/v3/task-query.ts').BrowseQuery,expected:Cursor,token:TaskPageToken|null=null,signal?:AbortSignal)=>withReadSignal(read,signal)(async t=>{
   counter(expected,'cursor');
   if(query.kind!=='browse'||query.view!=='all'||query.priority!==null||query.listId!==null||query.tagId!==null||query.text!=='')throw Error('invalid action query');
   const m=await meta(t);if(m.viewVersion!==expected)return {status:'restart' as const,viewVersion:m.viewVersion};
@@ -1027,19 +1028,19 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const facts=[];
   for(const task of page.rows)facts.push({task,blockers:await dependencyBlockers(t,task,states)});
   return {...page,facts};
- });
- const focusTaskPicker=(query:import('../../core/v3/task-query.ts').BrowseQuery,selectedId:EntityId|null,token:TaskPageToken|null=null)=>read(async t=>{
+ }));
+ const focusTaskPicker=pageRequest((query:import('../../core/v3/task-query.ts').BrowseQuery,selectedId:EntityId|null,token:TaskPageToken|null=null,signal?:AbortSignal)=>withReadSignal(read,signal)(async t=>{
   if(query.kind!=='browse'||query.view!=='all'||query.priority!==null||query.listId!==null||query.tagId!==null)throw Error('invalid focus task query');
   const page=await readTaskPage(t,query,50,token);
   if(page.status!=='ok')return page;
   let selected:TaskRow|null=null;
   if(selectedId){uuid(selectedId,'entity');const row=await get<EntityRow>(t,key('view:',selectedId));if(row!==undefined){validateRow(row,space);if(row.kind==='task'&&row.status==='pending')selected=row}}
   return {...page,selected};
- });
+ }));
 
  // Catalog pagination is also fenced by local viewVersion. Query only the
  // requested list, not the entire workspace or the legacy snapshot.
- const taskWorkspace=(query:TaskPageQuery|null,limit=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId)=>read(async t=>{
+ const taskWorkspace=pageRequest((query:TaskPageQuery|null,limit:number=50,token:TaskPageToken|null=null,catalogAfter?:EntityId,folderAfter?:EntityId,tagAfter?:EntityId,signal?:AbortSignal)=>withReadSignal(read,signal)(async t=>{
   const m=await meta(t);
   const catalog=await queryIndex(t,'view-kind:list:',101,catalogAfter);
   const lists=catalog.slice(0,100).map(r=>{if(r.kind!=='list')throw Error('invalid list catalog');return r});
@@ -1081,7 +1082,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
   const first=await firstPending(t,identity,m);
   return {rowSections:[...rowSections.values()],sidebarSmart,sidebarSmartMore:smartPage.length>50,rowLists:[...rowLists.values()],rowTags:[...rowTags.values()],rowChecklist,rowBlocked,viewVersion:m.viewVersion,cursor:m.cursor,lists,folders:[...folders.values()],tags,nextFolder:folderPage.length>100?folderPage[99].id:null,nextTag:tagPage.length>100?tags.at(-1)!.id:null,nextList:catalog.length>100?lists.at(-1)!.id:null,query:selected,selectedList,selectedSmart,page,pendingCount:m.pendingCount,rejection:first?.receipt&&first.receipt.status!=='accepted'?{operationId:first.operation.operationId,reason:first.receipt.reason}:null};
- });
+ }));
  const {calendarSupplement,calendarYear}=createCalendarReader(space,read,meta,queryIndex,boardWindow);
  const timelineWorkspace=(expected:Cursor,scopeId:EntityId|null=null,signal?:AbortSignal)=>read(async t=>{
   counter(expected,'cursor');if(scopeId)uuid(scopeId,'entity');signal?.throwIfAborted();

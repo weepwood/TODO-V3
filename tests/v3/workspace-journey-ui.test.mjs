@@ -1,3 +1,4 @@
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -193,3 +194,41 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
   }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('刷新替代工作台旧请求时取消旧的分页读取，迟到结果不影响新页面',()=>localWorkspace(async(page,engine)=>{
+ await page.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskWorkspace;
+  let unblock;
+  const gate=new Promise(resolve=>{unblock=resolve});
+  const p=window.pageProbe={calls:0,release:unblock,ready:false,late:'',restore:()=>{app.taskWorkspace=read}};
+  app.taskWorkspace=async(...args)=>{
+   p.calls++;
+   if(p.calls===1){
+    p.signal=args[6];
+    await gate;
+    try{
+     const data=await read(...args);
+     p.late='unexpected success';
+     return data;
+    }catch(error){p.late=error.name;throw error}
+   }
+   const data=await read(...args);
+   p.ready=true;
+   return data;
+  };
+  app.refreshFromPeer();
+ });
+ try{
+  await page.waitForFunction(()=>window.pageProbe.calls>=1);
+  await page.evaluate(()=>window.fixture.app.refreshFromPeer());
+  await page.waitForFunction(()=>window.pageProbe.ready);
+  assert.equal(await page.evaluate(()=>window.pageProbe.signal?.aborted),true);
+  await page.evaluate(()=>window.pageProbe.release());
+  await page.waitForFunction(()=>!!window.pageProbe.late);
+  assert.equal(await page.evaluate(()=>window.pageProbe.late),'AbortError');
+  const target=page.locator('.task-body').filter({hasText:'整理今天的任务'});
+  await target.click();
+  await page.locator('.details').getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+  console.log('V3_WORKSPACE_PAGE_ABORT_OK',engine);
+ }finally{await page.evaluate(()=>{window.pageProbe.release();window.pageProbe.restore()})}
+}));

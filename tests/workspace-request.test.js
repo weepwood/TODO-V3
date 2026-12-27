@@ -29,6 +29,7 @@ test('分页读取只传尾游标，比较保留完整返回路径，稳定引�
  for(let i=0;i<100;i++){
   assert.ok(req.matchesPage(query,history));
   assert.equal(req.resolvedKey(query),req.key);
+  assert.equal(req.resolvedKey({...query}),req.key);
  }
  assert.equal(scans,initial);
 });
