@@ -1,4 +1,4 @@
-import {canonical,nextCounter,pointsValue,validText} from '../../../core/v3/contracts.ts';
+import {canonical,nextCounter,pointsValue,validText,TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {Command,Cursor,TaskFields,TaskRow,TaskTiming} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {editTask,patchTask,scheduleTask,taskEditFingerprint,taskFields,taskTiming} from './task-intents.ts';
@@ -31,7 +31,7 @@ export function sameDraft(a:TaskDraft,b:TaskDraft){
  return a===b||a.base.id===b.base.id&&a.base.revision===b.base.revision&&
   a.points===b.points&&a.progress===b.progress&&sameFields(a.fields,b.fields)&&sameTiming(a.timing,b.timing);
 }
-export function draftStatus({base,fields,timing,points,progress}:TaskDraft){
+export function draftStatus({base,fields,timing,points,progress}:TaskDraft,validNotes=validText(fields.notes,TASK_NOTES_LIMIT)){
  const validPoints=/^-?[0-9]+$/.test(points)&&pointsValue(Number(points));
  const changes={
   fields:!sameFields(fields,base),
@@ -40,13 +40,14 @@ export function draftStatus({base,fields,timing,points,progress}:TaskDraft){
   progress:progress!==(base.manualProgress??null),
  };
  const dirty=changes.fields||changes.timing||changes.points||changes.progress;
- return {dirty,changes,validPoints,valid:validPoints&&validText(fields.title,1000,true)};
+ return {dirty,changes,validPoints,validNotes,valid:validPoints&&validNotes&&validText(fields.title,1000,true)};
 }
 
 function draftCommand(draft:TaskDraft):Command|null{
  const {base,fields,timing,points,progress}=draft;
- const {changes,dirty,validPoints,valid}=draftStatus(draft);
+ const {changes,dirty,validPoints,validNotes,valid}=draftStatus(draft);
  if(!validPoints)throw Error('积分必须为 -99999 至 99999 的整数');
+ if(!validNotes)throw Error('请检查任务备注');
  if(!valid)throw Error('请检查任务标题');
  if(!dirty)return null;
  // Keep single-purpose operations eligible for undo and incremental replay.

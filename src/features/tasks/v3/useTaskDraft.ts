@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {validText,TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {Cursor,TaskFields,TaskRow,TaskTiming} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {UiPreferences} from './ui-preferences.ts';
@@ -34,7 +35,8 @@ export function useTaskDraft({app,task,version,preferences,run,busy,closing,note
   setAutoSave(!autoSave);
  };
  const {base,fields,timing,points,progress}=draft;
- const {dirty,valid:validDraft}=useMemo(()=>draftStatus(draft),[draft]);
+ const validNotes=useMemo(()=>validText(fields.notes,TASK_NOTES_LIMIT),[fields.notes]);
+ const {dirty,valid:validDraft}=useMemo(()=>draftStatus(draft,validNotes),[draft,validNotes]);
  const failed=failedDraft!==null&&sameDraft(draft,failedDraft);
  const waiting=awaitView!==null&&BigInt(version)<=BigInt(awaitView);
  const changed=useMemo(()=>task!==base&&taskEditFingerprint(task)!==taskEditFingerprint(base),[task,base]);
@@ -109,6 +111,6 @@ export function useTaskDraft({app,task,version,preferences,run,busy,closing,note
  const setPoints=(points:string)=>setDraft(d=>({...d,points}));
  const setProgress=(progress:number|null)=>setDraft(d=>({...d,progress}));
  return {fields,setFields,timing,setTiming,points,setPoints,progress,setProgress,
-  autoSave,setSaveMode,composing,setComposing,dirty,unsaved,validDraft,failed,
+  autoSave,setSaveMode,composing,setComposing,dirty,unsaved,validDraft,validNotes,failed,
   blocked,waiting,stale,reset,commit,guardLeave};
 }

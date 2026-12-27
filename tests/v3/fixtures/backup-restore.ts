@@ -2,7 +2,10 @@ import './backup-gates.ts';
 import {openV3IndexedDB} from '../../../src/services/v3/indexeddb.ts';
 import {createIsolatedRecovery} from '../../../src/services/v3/backup-restore.ts';
 import {backupFileChunks} from '../../../src/services/v3/backup-browser.ts';
-import {canonical,uuid} from '../../../src/core/v3/contracts.ts';
+import {openBackupWriter} from '../../../src/services/v3/backup-capture.ts';
+import {accountUiPreferences} from '../../../src/platform/v3/ui-preferences.ts';
+import {noteDraftKey,parseNoteDraft,saveNoteDraft} from '../../../src/core/note-draft.ts';
+import {canonical,uuid,TASK_NOTES_LIMIT} from '../../../src/core/v3/contracts.ts';
 import {fullBackupSections} from '../../../src/core/v3/backup-registry.ts';
 const id=(n:number)=>'46000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const owner=id(1),scope=canonical([id(2),id(3),'1']);
@@ -21,7 +24,14 @@ async function start(key:string,mode:string){
   });result.textContent=JSON.stringify({published:root.id});
  }catch(e){result.textContent='ERROR '+String(e)}
 }
+const draftBase='文'.repeat(100000),draftText='🧠'.repeat(100000);
 const api={
+ async retainDraft(){
+  const writer=await openBackupWriter(owner);
+  try{
+   saveNoteDraft(accountUiPreferences(owner,localStorage,writer.assertHeld),id(12),draftBase,draftText,'2026-12-05T00:00:00.000Z',TASK_NOTES_LIMIT);
+  }finally{await writer.close()}
+ },
  reserve:()=>withStore(store=>createIsolatedRecovery(store).reserve()),
  start,
  async status(key:string){return withStore(async store=>{
@@ -34,7 +44,9 @@ const api={
    const hash=await crypto.subtle.digest('SHA-256',await new Blob(parts).arrayBuffer());hashes.push(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''));
   }
   let syncRejected=false;try{await opened.sync()}catch{syncRejected=true}
-  return {published:true,roots:list.roots.length,current,records,visible:opened.root.visible,indexes:await opened.indexMaintenanceStatus(),pending:(await opened.syncState()).pendingCount,nextPush:await opened.nextPush(),hashes,theme:await opened.preference('theme'),syncRejected};
+  const draft=parseNoteDraft(await opened.preference(noteDraftKey(id(12))),TASK_NOTES_LIMIT);
+  const draftMatches=draft?.base===draftBase&&draft.text===draftText;
+  return {published:true,roots:list.roots.length,current,records,draftMatches,visible:opened.root.visible,indexes:await opened.indexMaintenanceStatus(),pending:(await opened.syncState()).pendingCount,nextPush:await opened.nextPush(),hashes,theme:await opened.preference('theme'),syncRejected};
  })},
  cleanup:(key:string)=>withStore(async store=>{
   const recovery=createIsolatedRecovery(store);await recovery.cleanup(key);await recovery.cleanup(key);

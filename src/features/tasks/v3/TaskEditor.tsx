@@ -24,7 +24,7 @@ import {MarkdownNotes} from '../../../detail-tools.jsx';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {AttachmentPort} from '../../../services/v3/attachment-service.ts';
 import {PropertyGrid} from '../../../components/EditableProperty.jsx';
-import {canonical} from '../../../core/v3/contracts.ts';
+import {canonical,TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {Command,EntityId,TaskRow,ListRow,Cursor,Priority,CatalogRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {TaskExtensionsEditor} from './TaskExtensions.tsx';
@@ -72,7 +72,7 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
  const [planEdit,setPlanEdit]=useState<{task:TaskRow;version:Cursor}|null>(null);
  const planPresence=useRetainedDialog(planEdit);
  const {fields,setFields,timing,setTiming,points,setPoints,progress,setProgress,
-  autoSave,setSaveMode,composing,setComposing,dirty,unsaved,validDraft,failed,
+  autoSave,setSaveMode,composing,setComposing,dirty,unsaved,validDraft,validNotes,failed,
   blocked,waiting,stale,reset,commit,guardLeave}=useTaskDraft({
    app,task,version:detail.viewVersion,preferences,run,busy,closing,notesExpanded,extensionsDirty,
    editingPlan:!!planEdit,pendingEntry:!!item.trim()||!!childDraft.trim(),
@@ -120,7 +120,7 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
  const SaveIcon=stale||failed||dirty&&!validDraft?AlertCircle:dirty||waiting?Clock:Check;
  const saveMode=<button type="button" className="text-link" aria-pressed={autoSave} disabled={blocked||closing} onClick={setSaveMode}>{autoSave?'自动保存：开':'自动保存：关'}</button>;
  const saveStatus=task.status==='pending'?<div className="v3-edit-status" data-warning={SaveIcon===AlertCircle||undefined}>
-  <span role="status">{studio&&<SaveIcon size={15} aria-hidden="true"/>}{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failed?'保存失败，草稿已保留':dirty?(!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span>
+  <span role="status">{studio&&<SaveIcon size={15} aria-hidden="true"/>}{stale?'版本已变化':waiting||busy&&dirty?'正在保存…':failed?'保存失败，草稿已保留':dirty?(!validNotes?'请检查任务备注':!validDraft?'请检查标题或积分':autoSave?'等待自动保存…':'有未保存的修改'):'已保存到本机'}</span>
   <div className="v3-edit-status-actions">
    {dirty&&<button type="button" className="text-link" disabled={blocked||closing||composing||notesExpanded||!validDraft} onClick={()=>void commit()}>{failed?'重试保存':'保存任务'}</button>}
    {!studio&&saveMode}
@@ -153,7 +153,7 @@ export function TaskEditor({app,detail,readNotice,lists,busy,closing,run,onClose
     {detail.blockers.length>0&&<p role="status" className="muted">还有 {detail.blockers.length} 个未完成前置任务</p>}
    </div>}
 </>;
- const notesBody=<><div className="v3-form"><MarkdownNotes showHeading={studio} label="备注" maxLength={100000} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/></div><TaskTags app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} tags={detail.assignedTags} onFilterTag={studio?onFilterTag:undefined}/>
+ const notesBody=<><div className="v3-form"><MarkdownNotes showHeading={studio} label="备注" maxLength={TASK_NOTES_LIMIT} value={fields.notes} locked={blocked} storage={preferences} taskId={task.id} onExpandedChange={setNotesExpanded} onChange={(notes:string)=>setFields(f=>({...f,notes}))}/></div><TaskTags app={app} task={task} version={detail.viewVersion} disabled={blocked||unsaved} run={run} tags={detail.assignedTags} onFilterTag={studio?onFilterTag:undefined}/>
 </>;
  const stepsBody=<StepSection visible={!view} app={app} task={task} version={detail.viewVersion} onOpen={onOpen} disabled={blocked||dirty||!!item.trim()} run={run} childDraft={childDraft} onChildDraft={setChildDraft}>{checks}</StepSection>;
  const focusLayout={

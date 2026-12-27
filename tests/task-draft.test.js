@@ -78,3 +78,19 @@ test('只在目标任务仍一致时重试一次，时钟字段不决定任务�
  assert.deepEqual(attempts,['19','20']);
  await assert.rejects(persistDraft({async executeFromView(){throw Error('write failed')}},renamed,'19'),/write failed/);
 });
+
+test('备注校验遵循十万 Unicode 标量上限，非法输入在构造命令前拒绝',async()=>{
+ const draftWith=notes=>({...initial,fields:{...initial.fields,notes}});
+ const text='🧠'.repeat(100000);
+ const allowed=draftWith(text);
+ assert.equal(draftStatus(allowed).valid,true);
+ let saved;
+ await persistDraft({async executeFromView(c){saved=c}},allowed,'19');
+ assert.equal(saved.patch.notes===text,true);
+ for(const bad of [text+'a','\0','中\ud800','\udfff','\ud800\ud800\udfff']){
+  const draft=draftWith(bad);
+  assert.equal(draftStatus(draft).validNotes,false);
+  assert.equal(draftStatus(draft).valid,false);
+  await assert.rejects(persistDraft({},draft,'19'),/请检查任务备注/);
+ }
+});

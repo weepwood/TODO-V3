@@ -148,3 +148,22 @@ test('条件写入遇到同步存储异常后释放锁，下一次重试立即�
  assert.equal(readNoteDraft(scoped,task).text,'重试');
  assert.equal(store.snapshot().error,'');
 });
+
+test('显式采用 V3 长度的草稿在边界内往返，默认上限不变且无效输入不覆盖原记录',async()=>{
+ const port=memoryPreferences();
+ const text='🧠'.repeat(100000),base='中'.repeat(100000);
+ const store=createNoteDraftStore(port,task,100000);
+ await store.save(store.snapshot(),base,text,unexpected);
+ const raw=port.getItem(key);
+ assert.equal(store.snapshot().saved.text===text,true);
+ assert.throws(()=>readNoteDraft(port,task),/草稿记录无效/);
+ assert.throws(()=>saveNoteDraft(port,task,'','a'.repeat(50001),at),/超出/);
+ const other=createNoteDraftStore(port,task,100000);
+ assert.equal(other.restore(other.snapshot(),base,base,unexpected)===text,true);
+ for(const invalid of [base+'a','\0','\udfff','\ud800a']){
+  await store.save(store.snapshot(),base,invalid,unexpected);
+  assert.match(store.snapshot().message,/超出/);
+  assert.equal(port.getItem(key)===raw,true);
+  assert.throws(()=>saveNoteDraft(port,task,invalid,'',at,100000),/超出/);
+ }
+});

@@ -118,8 +118,8 @@ test('saving the title cannot dismiss an unfinished child task when close is pre
  console.log('V3_RETAIN_CHILD_ON_SAVE_OK',engine);
 }));
 
-async function editNote(page){
- const {detail}=await open(page);
+async function editNote(page,detail){
+ detail??=(await open(page)).detail;
  await detail.getByRole('button',{name:'展开编辑',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'备注编辑工作台',exact:true});
  const area=dialog.locator('.w-md-editor-text-input');
@@ -187,4 +187,49 @@ test('备注草稿跨页冲突保留编辑内容，重新读取后才能确认�
   await b.evaluate(()=>window.fixture.close());
   await b.close();
  }
+}));
+
+test('十万字符的中英文及补充平面备注可保留与应用，超限文本保留原样等待修正',()=>localWorkspace(async(page,engine)=>{
+ const {detail,close}=await open(page);
+ await manual(detail);
+ const notes=detail.getByRole('textbox',{name:'备注',exact:true});
+ const save=detail.getByRole('button',{name:'保存任务',exact:true});
+ const text='文'.repeat(99997)+'Z🧠𐐀';
+ const updated='新'+text.slice(1);
+ const limit='备注最多可输入 100000 个字符';
+ await notes.fill(text+'额');
+ await detail.getByText(limit,{exact:true}).waitFor();
+ assert.equal(await notes.inputValue()===text+'额',true);
+ assert.equal(await notes.getAttribute('aria-invalid'),'true');
+ assert.equal(await save.isDisabled(),true);
+ await notes.fill(text);
+ assert.equal(await notes.inputValue()===text,true);
+ assert.equal(await save.isEnabled(),true);
+ await notes.selectText();
+ await detail.getByRole('button',{name:'粗体',exact:true}).press('Enter');
+ await detail.getByText(/添加格式会超出备注限制/).waitFor();
+ assert.equal(await notes.inputValue()===text,true);
+ const {dialog,area,keep,clear}=await editNote(page,detail);
+ const apply=dialog.getByRole('button',{name:'应用备注',exact:true});
+ assert.equal(await area.inputValue()===text,true);
+ await area.fill(updated+'额');
+ await dialog.getByText(limit,{exact:true}).waitFor();
+ assert.equal(await keep.isDisabled(),true);
+ assert.equal(await apply.isDisabled(),true);
+ assert.equal(await area.inputValue()===updated+'额',true);
+ await area.fill(updated);
+ await dialog.getByText(/未应用草稿 · 100000 字符 · 1 行/).waitFor();
+ await keep.click();
+ await clear.waitFor();
+ assert.equal(await storedNote(page)===updated,true);
+ await apply.click();
+ await dialog.waitFor({state:'hidden'});
+ assert.equal(await notes.inputValue()===updated,true);
+ await save.click();
+ await save.waitFor({state:'hidden'});
+ await close.click();
+ await detail.waitFor({state:'detached'});
+ const reopened=await open(page);
+ assert.equal(await reopened.detail.getByRole('textbox',{name:'备注',exact:true}).inputValue()===updated,true);
+ console.log('V3_NOTE_SCALAR_LIMIT_OK',engine);
 }));

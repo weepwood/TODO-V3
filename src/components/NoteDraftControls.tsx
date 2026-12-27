@@ -1,13 +1,15 @@
 import {useMemo,useSyncExternalStore} from 'react';
+import {noteTextIssue} from '../core/note-draft.ts';
 import type {LocalPreference} from '../core/v3/local-preference.ts';
 import {createNoteDraftStore} from './note-draft-store.ts';
 
 interface Props {
  storage:LocalPreference;taskId:string;original:string;draft:string;
- stale:boolean;open:boolean;onRestore:(value:string)=>void;
+ stale:boolean;open:boolean;maxLength?:number;invalid:boolean;onRestore:(value:string)=>void;
 }
-export function NoteDraftControls({storage,taskId,original,draft,stale,open,onRestore}:Props){
- const store=useMemo(()=>createNoteDraftStore(storage,taskId),[storage,taskId]);
+export function NoteDraftControls({storage,taskId,original,draft,stale,open,maxLength,invalid,onRestore}:Props){
+ const store=useMemo(()=>createNoteDraftStore(storage,taskId,maxLength),[storage,taskId,maxLength]);
+ const invalidBase=useMemo(()=>!!noteTextIssue(original,maxLength),[original,maxLength]);
  const state=useSyncExternalStore(store.subscribe,store.snapshot);
  const {saved,error,busy,message}=state;
  const blocked=!open||busy||!!error;
@@ -19,7 +21,7 @@ export function NoteDraftControls({storage,taskId,original,draft,stale,open,onRe
  }
  return <div className="workspace-actions note-local-draft" aria-busy={busy}>
   <button type="button" className="secondary compact"
-   disabled={blocked||draft===original||draft.length>50000||(!old&&saved?.text===draft)}
+   disabled={blocked||draft===original||invalid||invalidBase||(!old&&saved?.text===draft)}
    onClick={()=>void store.save(state,original,draft,confirm)}>本机保留草稿</button>
   {saved&&<>
    <small className="muted">保留于 {new Date(saved.at).toLocaleString()}</small>
@@ -31,6 +33,7 @@ export function NoteDraftControls({storage,taskId,original,draft,stale,open,onRe
    </details>}
   </>}
   {error&&<><small role="alert">{error}</small><button type="button" className="secondary compact" disabled={!open||busy} onClick={store.reload}>重新读取草稿</button></>}
+  {invalidBase&&<small role="status">原备注超出范围，请先应用修正后的内容再保留草稿。</small>}
   {message&&<small role="status">{message}</small>}
  </div>
 }

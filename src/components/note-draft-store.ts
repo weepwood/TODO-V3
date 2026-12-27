@@ -8,13 +8,13 @@ const unreadable='无法读取本机草稿，原记录已保留。请检查本�
 
 // Never silently adopt another editor's snapshot. In particular, a stale
 // "clear" or "restore" must not act on something the user has never seen.
-export function createNoteDraftStore(storage:LocalPreference,id:string){
+export function createNoteDraftStore(storage:LocalPreference,id:string,maxLength?:number){
  const key=noteDraftKey(id);
  function read():State{
   const initial={busy:false,owned:false,message:'',error:''};
   try{
    const raw=storage.getItem(key);
-   return {...initial,raw,saved:parseNoteDraft(raw)};
+   return {...initial,raw,saved:parseNoteDraft(raw,maxLength)};
   }catch{
    return {...initial,raw:null,saved:null,error:unreadable};
   }
@@ -66,7 +66,7 @@ export function createNoteDraftStore(storage:LocalPreference,id:string){
   const {saved,owned}=snapshot;
   if(saved&&saved.base===base&&saved.text===text)return;
   let row:NoteDraft;
-  try{row=createNoteDraft(base,text,new Date().toISOString())}
+  try{row=createNoteDraft(base,text,new Date().toISOString(),maxLength)}
   catch{update({message:'草稿超出保存范围，原记录已保留。'});return}
   if(saved&&saved.base!==base){
    if(!confirm('已有基于旧备注的草稿，确认用当前草稿替换？'))return;
