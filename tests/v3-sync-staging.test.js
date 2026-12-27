@@ -124,3 +124,103 @@ test('追加失败及陈旧进度可恢复，完成前不对外暴露任何分�
  assert.deepEqual((await repo.stagedCommit(end)).changes,[task(7),task(8)]);
  assert.equal(await repo.find(id(7)),undefined);
 });
+
+const snapshotManifest=(name,total)=>({workspaceId,snapshotId:id(name),cursor:'1',total});
+const snapshotPage=(m,rows,next=null)=>({...m,status:'ok',rows,next});
+
+test('快照开始、追加、发布、丢弃均以调用时的内容和版本为准',async t=>{
+ const {repo,store}=await setup(t);
+ const m=snapshotManifest(300,2),input=structuredClone(m);
+ const started=repo.beginSnapshot(input);input.total=1;input.snapshotId=id(301);
+ const start=await started;
+ assert.equal(start.snapshotId,m.snapshotId);assert.equal(start.total,2);
+ const page=snapshotPage(m,[structuredClone(list),task(7)]);
+ const appended=repo.appendSnapshot(start,page);
+ start.snapshotId=id(311);page.rows[1].tagIds.push(id(320));page.rows[0].name='迟到修改';
+ const complete=await appended;
+ store.close();store.reopen();
+ assert.deepEqual(await repo.snapshotProgress(),complete);
+ assert.equal(await repo.find(id(7)),undefined);
+ const published=repo.publishSnapshot(complete);complete.bytes++;
+ await published;
+ assert.deepEqual(await repo.find(list.id),list);
+ assert.deepEqual(await repo.findConfirmed(id(7)),task(7));
+ const pending=await repo.beginSnapshot(snapshotManifest(333,2));
+ const discarded=repo.discardSnapshot(pending);pending.snapshotId=m.snapshotId;
+ await discarded;
+ assert.equal(await repo.snapshotProgress(),null);
+ assert.deepEqual(await repo.find(id(7)),task(7));
+});
+
+test('异常快照指针指向正在使用或待回收的数据时，不允许追加或发布',async t=>{
+ for(const alias of ['image-active','image-retired'])for(const phase of ['append','publish']){
+  const {repo,store,snapshot}=await setup(t);
+  const m=snapshotManifest(301,2),start=await repo.beginSnapshot(m);
+  const page=snapshotPage(m,[list,task(7)]);
+  const progress=phase==='append'?start:await repo.appendSnapshot(start,page);
+  await store.transact(scope,'readwrite',tx=>tx.put(alias,canonical(m.snapshotId)));
+  const before=await snapshot();
+  if(phase==='append')await assert.rejects(repo.appendSnapshot(progress,page),/image/);
+  else await assert.rejects(repo.publishSnapshot(progress),/image/);
+  await assert.rejects(repo.snapshotProgress(),/image/);
+  await assert.rejects(repo.discardSnapshot(progress),/image/);
+  assert.deepEqual(await snapshot(),before);
+ }
+});
+
+test('缺少候选快照的基础记录时不能追加、发布或更改活动指针',async t=>{
+ for(const phase of ['append','publish']){
+  const {repo,store,snapshot}=await setup(t);
+  const m=snapshotManifest(302,2),start=await repo.beginSnapshot(m);
+  const page=snapshotPage(m,[list,task(7)]);
+  const progress=phase==='append'?start:await repo.appendSnapshot(start,page);
+  await store.transact(scope,'readwrite',tx=>tx.remove('image:'+m.snapshotId+':wallet:balance'));
+  const before=await snapshot();
+  if(phase==='append')await assert.rejects(repo.appendSnapshot(progress,page),/wallet|image/);
+  else await assert.rejects(repo.publishSnapshot(progress),/wallet|image/);
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await repo.list(),[list]);
+ }
+});
+
+test('调用后篡改旧进度不能丢弃或发布当前候选，发布失败后可重开并重试',async t=>{
+ const {repo,store,snapshot}=await setup(t);
+ const m=snapshotManifest(400,2),start=await repo.beginSnapshot(m);
+ const middle=await repo.appendSnapshot(start,snapshotPage(m,[list],list.id));
+ const end=await repo.appendSnapshot(middle,snapshotPage(m,[task(7)]));
+ const before=await snapshot();
+ for(const name of ['discardSnapshot','publishSnapshot']){
+  const stale=structuredClone(middle);
+  const operation=repo[name](stale);Object.assign(stale,end);
+  await assert.rejects(operation,/stage changed/);
+  assert.deepEqual(await snapshot(),before);
+ }
+ store.failNext();
+ await assert.rejects(repo.publishSnapshot(end),/injected/);
+ assert.deepEqual(await snapshot(),before);
+ store.close();store.reopen();await repo.publishSnapshot(end);
+ assert.deepEqual(await repo.find(id(7)),task(7));
+});
+
+test('回收旧快照只处理目标前缀，异常返回回滚本批并保留可恢复标记',async t=>{
+ const {repo,store,via,snapshot}=await setup(t);
+ const retired=id(710),prefix='image:'+retired+':';
+ await store.transact(scope,'readwrite',async tx=>{
+  await tx.put('image-retired',canonical(retired));
+  await tx.put(prefix+'view:'+list.id,canonical(list));
+ });
+ const before=await snapshot();
+ const wrong=via(tx=>({...tx,async scan(...args){
+  const rows=await tx.scan(...args);
+  if(args[0]===prefix)rows.push(['view:'+list.id,canonical(list)]);
+  return rows;
+ }}));
+ await assert.rejects(wrong.snapshotProgress(),/invalid retired image key/);
+ assert.deepEqual(await snapshot(),before);
+ await wrong.maintainLocalImages();
+ assert.deepEqual(await snapshot(),before);
+ await repo.maintainLocalImages();
+ const after=new Map(await snapshot());
+ assert.ok(!after.has('image-retired')&&!after.has(prefix+'view:'+list.id));
+ assert.deepEqual(await repo.find(list.id),list);
+});

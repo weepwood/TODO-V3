@@ -1,3 +1,6 @@
+import {searchReady} from './search-prefilter.ts';
+import {browseReady} from './browse-index.ts';
+import {planningReady} from './planning-index.ts';
 import {reviewPartitionState} from './review-partitions.ts';
 import {evidenceState} from './statistics-evidence.ts';
 // Derived indexes are disposable. Older writers advance the authoritative
@@ -16,6 +19,9 @@ const indexes=[
  {ready:taskFocusReady,progress:taskFocusProgress,prefixes:[taskFocusPrefix]},
  {ready:sessionReady,progress:sessionProgress,prefixes:[sessionRootPrefix,sessionPhasePrefix]}
 ];
+export async function markImageIndexesReady(t:RecordTransaction){
+ for(const k of [searchReady,browseReady,planningReady,...indexes.map(i=>i.ready)])await t.put(k,'1');
+}
 const version=(raw:string)=>JSON.stringify(JSON.parse(raw).viewVersion);
 export async function invalidateDerived(t:RecordTransaction){
  await t.remove(aggregateState);await t.remove(listAggregateState);await t.remove(partitionState);await t.remove(evidenceState);await t.remove(reviewPartitionState);
