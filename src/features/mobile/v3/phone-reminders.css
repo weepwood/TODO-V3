@@ -1,0 +1,48 @@
+.phone-reminders .phone-editor>h3{
+ font-size:21px;line-height:1.4;letter-spacing:-.02em;font-weight:650;overflow-wrap:anywhere;margin:0 0 16px;
+}
+.phone-reminders .phone-meta{margin-block:14px}
+.phone-reminders legend{padding:0;color:var(--phone-sub);font-size:14px;margin-bottom:8px}
+.phone-reminders label{
+ display:flex;gap:8px;align-items:center;min-height:62px;border-bottom:1px solid var(--phone-rule);
+}
+.phone-reminders :is(label,button,.phone-rule-row,.phone-rule-preview) svg{flex:none;color:var(--phone-sub)}
+.phone-reminders .phone-bar button svg{color:inherit}
+.phone-reminders input{
+ margin-left:auto;min-height:44px;min-width:0;width:52%;max-width:185px;text-align:end;
+ padding:6px 10px;border-radius:10px;background:var(--panel);color:var(--accent-text);
+}
+.phone-reminders input[inputmode=numeric]{max-width:100px}
+.phone-rule-modes,.phone-rule-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.phone-rule-modes{background:var(--panel);padding:4px;border-radius:13px;margin-bottom:12px}
+.phone-rule-modes button,.phone-rule-presets button{font-size:15px;line-height:1.25;border-radius:10px;padding:6px 2px}
+.phone-rule-modes button[aria-pressed=true]{color:var(--accent-contrast);background:var(--accent);font-weight:600}
+.phone-rule-presets{gap:8px;margin-bottom:12px}
+.phone-rule-presets button{color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.phone-rule-presets button[aria-pressed=true]{color:var(--accent-text);background:var(--phone-soft);box-shadow:inset 0 0 0 1px currentColor}
+.phone-rule-preview{
+ display:flex;align-items:center;gap:12px;background:var(--phone-soft);padding:16px;border-radius:14px;
+ font-size:15px;line-height:1.55;overflow-wrap:anywhere;
+}
+.phone-reminders .phone-rule-preview svg{color:var(--accent-text)}
+.phone-rule-empty{
+ display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
+ max-width:19em;margin-inline:auto;padding:36px 10px;
+}
+.phone-rule-empty svg{color:var(--accent-text);margin-bottom:6px}
+.phone-rule-empty p{font-size:15px;line-height:1.6;color:var(--phone-sub)}
+.phone-rule-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--phone-rule)}
+.phone-rule-row>:first-child{
+ display:flex;align-items:center;gap:10px;min-width:0;flex:1;text-align:start;padding-block:14px;
+}
+.phone-rule-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.phone-rule-row strong{font-weight:550;line-height:1.4}
+.phone-rule-row small{display:block;color:var(--phone-sub);font-size:13px;line-height:1.45;margin-top:4px}
+.phone-rule-row [role=switch]{flex:none;position:relative;width:48px;border-radius:12px}
+.phone-rule-row [role=switch]::before,.phone-rule-row [role=switch]::after{
+ display:block;position:absolute;content:'';border-radius:100px;
+}
+.phone-rule-row [role=switch]::before{top:8px;left:0;width:48px;height:28px;background:var(--phone-sub)}
+.phone-rule-row [role=switch]::after{top:11px;left:3px;width:22px;height:22px;background:var(--bg)}
+.phone-rule-row [role=switch][aria-checked=true]::before{background:var(--accent)}
+.phone-rule-row [role=switch][aria-checked=true]::after{transform:translateX(20px);background:var(--accent-contrast)}

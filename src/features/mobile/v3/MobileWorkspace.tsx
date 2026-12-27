@@ -25,6 +25,7 @@ import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
+import PhoneReminders from './PhoneReminders.tsx';
 import PhoneAdvance from './PhoneAdvance.tsx';
 import PhoneTags from './PhoneTags.tsx';
 import PhoneMove from './PhoneMove.tsx';
@@ -199,6 +200,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}
+  {layer?.kind==='reminders'&&<PhoneReminders app={app} key={layer.id} id={layer.id} guard={guard} back={()=>back()}
+   edit={layer.edit} open={edit=>open({kind:'reminders',id:layer.id,edit})} saved={()=>back(true)}/>}
   {layer?.kind==='advance'&&<PhoneAdvance app={app} key={layer.id} id={layer.id} guard={guard} back={()=>back()}
    saved={next=>{back(true);say(next?'已完成，下次安排在 '+next:'已完成本次任务')}}/>}
   {layer?.kind==='tags'&&<PhoneTags key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
@@ -206,6 +209,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   {layer?.kind==='move'&&<PhoneMove key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已移动任务')}}/>}
   {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app}
+   openReminders={()=>open({kind:'reminders',id:layer.id})}
    openTags={()=>open({kind:'tags',id:layer.id})}
    openMove={()=>open({kind:'move',id:layer.id})} openFocus={()=>visit({name:'focus',taskId:layer.id})} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已保存到本机')}}/>}
