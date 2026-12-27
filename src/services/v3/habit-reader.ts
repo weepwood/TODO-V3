@@ -33,13 +33,20 @@ export async function readHabitWeek(t:RecordTransaction,space:WorkspaceId,rows:E
 }
 
 export function createHabitReader(space:WorkspaceId,read:WorkspaceRead,meta:ViewMeta,queryIndex:QueryIndex){
- return (day:string,expected:Cursor,after?:EntityId,signal?:AbortSignal)=>
+ return (day:string,expected:Cursor,after?:EntityId,signal?:AbortSignal,recent?:EntityId)=>
   readAtVersion(read,meta,expected,signal)(async(t,m)=>{
    if(!civilDay(day))throw Error('invalid habit day');
-   const batch=await queryIndex(t,'view-kind:habit:',51,after);
+   // Pin a newly created habit to the top for this visit only. Keep
+   // continuation anchors in index order, even if the new ID sorts last.
+   const batch=await queryIndex(t,'view-kind:habit:',recent?52:51,after);
    if(!batch.every((r):r is HabitRow=>r.kind==='habit'))throw Error('invalid habit index');
-   const rows=batch.slice(0,50);
+   const ordered=recent?batch.filter(row=>row.id!==recent):batch;
+   if(recent&&!after){
+    const row=batch.find(row=>row.id===recent)??await lookupEntity(t,recent,space);
+    if(row?.kind==='habit')ordered.unshift(row);
+   }
+   const rows=ordered.slice(0,50);
    const {habitWeek}=await readHabitWeek(t,space,rows,day);
-   return {viewVersion:m.viewVersion,day,rows,habitWeek,next:batch.length>50?rows.at(-1)!.id:null};
+   return {viewVersion:m.viewVersion,day,rows,habitWeek,next:ordered.length>50?rows.at(-1)!.id:null};
   });
 }

@@ -64,3 +64,17 @@ test('习惯周在版本变化和取消后停止读取，拒绝错日及错位�
  }
  assert.equal((await repo.habitPage(day,version)).habitWeek.length,3);
 });
+
+test('本次新建的习惯固定在首页，跨页后不会重复或漏掉其他习惯',async t=>{
+ const {repo,version}=await setup(t);
+ for(const recent of [id(1),id(25),id(50),id(51),id(90),id(60)]){
+  const first=await repo.habitPage(day,version,undefined,undefined,recent);
+  const next=await repo.habitPage(day,version,first.next,undefined,recent);
+  const all=[...first.rows,...next.rows].map(row=>row.id);
+  assert.equal(first.rows.length,50);assert.equal(next.rows.length,1);assert.equal(next.next,null);
+  assert.equal(all[0],recent<=id(51)?recent:id(1));
+  assert.deepEqual(all.slice(1),all.slice(1).sort());
+  assert.deepEqual(all.sort(),Array.from({length:51},(_,i)=>id(i+1)));
+  assert.equal(first.habitWeek.length+next.habitWeek.length,3);
+ }
+});

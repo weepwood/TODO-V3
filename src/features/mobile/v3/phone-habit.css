@@ -6,9 +6,11 @@
 }
 .phone-habit-summary{margin-top:19px;padding:15px 0 8px;border-top:1px solid var(--phone-rule)}
 .phone-habit-summary span{color:var(--accent-text);font-weight:550}
+.phone-habit-row{display:flex;align-items:center;border-bottom:1px solid var(--phone-rule);margin-right:-8px}
+.phone-habit-row>.phone-icon{flex:none;color:var(--phone-sub)}
 .phone-habit-item{
  display:flex;align-items:center;width:100%;gap:24px;text-align:left;
- padding:16px 0;border-bottom:1px solid var(--phone-rule);
+ padding:16px 0;min-width:0;
 }
 .phone-habit-item>span:first-child{flex:1;min-width:0}
 .phone-habit-item strong,.phone-habit-entry strong{font-size:17px;font-weight:550;overflow-wrap:anywhere}
@@ -23,8 +25,11 @@
 .phone-habit-progress{margin-top:10px;background:var(--phone-rule)}
 .phone-habit-progress i{background:var(--accent)}
 .phone-habit-entry{overflow-wrap:anywhere}
-.phone-habit-method{display:grid;grid-template-columns:1fr 1fr;margin:10px 0 8px;background:var(--panel);border-radius:12px;padding:3px}
+.phone-habit-method{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;margin:10px 0 8px;background:var(--panel);border-radius:12px;padding:3px}
 .phone-habit-method button{font-size:15px;color:var(--phone-sub);border-radius:9px}
 .phone-habit-method [aria-pressed=true]{background:var(--bg);color:var(--accent-text);font-weight:600}
 .phone-habit-preview{min-height:44px}
 .phone-habit-preview button{color:var(--accent-text);font-size:15px;font-weight:550}
+.phone-habit-status{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.phone-habit-status button{padding:0 5px;border-radius:10px;font-size:15px;background:var(--panel)}
+.phone-habit-status [aria-pressed=true]{background:var(--accent);color:var(--accent-contrast)}

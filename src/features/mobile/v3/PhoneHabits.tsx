@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
-import {Check,ChevronLeft,ChevronRight,Plus} from 'lucide-react';
-import {habitStatus,type Cursor,type EntityId} from '../../../core/v3/contracts.ts';
+import {Check,ChevronLeft,ChevronRight,Ellipsis,Plus} from 'lucide-react';
+import {habitStatus,type Cursor,type EntityId,type HabitRow} from '../../../core/v3/contracts.ts';
 import {civilWeekday,shiftDay,validDate} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {habitJournalFull,habitLabels} from '../../tasks/v3/habit-entry-ui.ts';
@@ -8,38 +8,38 @@ import {changeHabit,checkHabitChange,habitRows,type HabitDay} from './phone-habi
 import type {LeaveGuard} from './usePhoneNavigation.ts';
 import './phone-habit.css';
 
-type Props={app:V3Application;today:string;version:Cursor;blocked:boolean;guard:LeaveGuard;
+type Props={recent?:EntityId;manage:(row?:HabitRow)=>void;app:V3Application;today:string;version:Cursor;blocked:boolean;guard:LeaveGuard;
  refresh:()=>void;show:(message:string)=>void;edit:(entry:HabitDay)=>void};
 type Week=Awaited<ReturnType<V3Application['habitPage']>>;
 type Query={app:V3Application;end:string;after?:EntityId;version:Cursor;retry:number};
 const dateLabel=(day:string)=>Number(day.slice(5,7))+'月'+Number(day.slice(-2))+'日';
 
-function useHabitPage(app:V3Application,end:string,version:Cursor,after?:EntityId){
+function useHabitPage(app:V3Application,end:string,version:Cursor,after?:EntityId,recent?:EntityId){
  const [retry,repeat]=useState(0);
- const query=useMemo(()=>({app,end,version,after,retry}),[app,end,version,after,retry]);
+ const query=useMemo(()=>({app,end,version,after,retry,recent}),[app,end,version,after,retry,recent]);
  const [page,apply]=useState<{query:Query;week:Week}>();
  const [failure,fail]=useState<Query>();
  useEffect(()=>{
   const reader=new AbortController();
-  app.habitPage(end,version,after,reader.signal).then(week=>{
+  app.habitPage(end,version,after,reader.signal,recent).then(week=>{
    if(reader.signal.aborted)return;
    if(week.viewVersion!==version||week.day!==end){fail(query);return}
    apply({query,week});
   }).catch(()=>{if(!reader.signal.aborted)fail(query)});
   return ()=>reader.abort();
- },[query,app,end,version,after]);
+ },[query,app,end,version,after,recent]);
  const same=page?.query.app===app&&page.query.end===end&&page.query.after===after;
  return {page:same?page.week:undefined,ready:page?.query===query,failed:failure===query,retry:()=>repeat(n=>n+1)};
 }
 
-export default function PhoneHabits({app,today,version,blocked,guard,refresh,show,edit}:Props){
+export default function PhoneHabits({manage,recent,app,today,version,blocked,guard,refresh,show,edit}:Props){
  const [selection,select]=useState<{end:string;day:string}>();
  const [anchors,turn]=useState<(EntityId|undefined)[]>([undefined]);
  const [busy,write]=useState(false),[issue,warn]=useState('');
  const end=selection&&selection.end<=today?selection.end:today;
  const day=selection?.end===end?selection.day:today;
  const dates=Array.from({length:7},(_,i)=>shiftDay(end,i-6));
- const {page,ready,failed,retry}=useHabitPage(app,end,version,anchors.at(-1));
+ const {page,ready,failed,retry}=useHabitPage(app,end,version,anchors.at(-1),recent);
  const rows=page?habitRows(page,day):[];
  const current=rows.filter(entry=>entry.active);
  const finished=current.filter(entry=>entry.done).length;
@@ -86,13 +86,17 @@ export default function PhoneHabits({app,today,version,blocked,guard,refresh,sho
     <time dateTime={day}>{day}</time>
     <span role="status">{paged?'本页':''}已达标 {finished} / {current.length}</span>
    </div>
-   {!rows.length&&<p className="phone-wait">{paged?'本页没有习惯。':'还没有习惯。'}</p>}
+   {!rows.length&&(paged?<p className="phone-wait">本页没有习惯。</p>:
+    <div className="phone-empty"><strong>还没有习惯。</strong>
+     <button className="phone-range" disabled={disabled} onClick={()=>manage()}>创建第一个习惯</button>
+    </div>)}
    {rows.map(entry=>{
     const {row,amount,target,done,active,checkin,editable}=entry;
     const binary=row.mode==='binary';
     const state=habitStatus(row)==='active'?habitStatus(row,day):habitStatus(row);
     const label=(binary?done?'取消打卡 ':'打卡 ':'记录 ')+row.name;
-    return <button key={row.id} className="phone-habit-item" aria-label={label} aria-pressed={binary?done:undefined}
+    return <div key={row.id} className="phone-habit-row">
+    <button className="phone-habit-item" aria-label={label} aria-pressed={binary?done:undefined}
      aria-describedby={'habit-'+row.id} disabled={disabled||!editable} data-done={done}
      onClick={()=>{if(binary)void toggle(entry);else edit(entry)}}>
      <span>
@@ -105,7 +109,9 @@ export default function PhoneHabits({app,today,version,blocked,guard,refresh,sho
       {!binary&&<span className="phone-habit-progress"><i style={{width:Math.min(100,amount/target*100)+'%'}}/></span>}
      </span>
      <span className="phone-habit-mark">{done?<Check size={20}/>:!binary?<Plus size={20}/>:null}</span>
-    </button>;
+    </button>
+    <button className="phone-icon" aria-label={'管理 '+row.name} disabled={disabled} onClick={()=>manage(row)}><Ellipsis size={19}/></button>
+    </div>;
    })}
   </>}
   <div className="phone-pages">

@@ -128,3 +128,79 @@ test('手机多页习惯按原位置翻页，最后一页打卡仍显示本页�
  await button(p,'上一页习惯').tap();await button(p,'下一页习惯').waitFor();
  assert.equal(await p.locator('.phone-habit-item').count(),50);
 },phone));
+
+test('手机空工作区创建两种习惯，表单校验、输入法和丢失回执不会重复提交',()=>localWorkspace(async p=>{
+ await go(p);await button(p,'创建第一个习惯').tap();
+ const create=p.getByRole('dialog',{name:'新建习惯'}),name=create.getByLabel('习惯名称',{exact:true});
+ await name.fill('  ');assert.equal(await button(create,'创建').isDisabled(),true);
+ await name.fill('阅读'.repeat(101));assert.equal(await button(create,'创建').isDisabled(),true);
+ await name.fill('晚间散步');
+ await name.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true})));
+ await button(create,'创建').tap();assert.equal(await create.isVisible(),true);
+ await name.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+ await button(create,'创建').tap();await button(p,'打卡 晚间散步').tap();
+ await button(p,'取消打卡 晚间散步').waitFor();
+ await button(p,'新建习惯').tap();await button(create,'计量').tap();
+ await name.fill('阅读');await create.getByLabel('单位',{exact:true}).fill('页');
+ const target=create.getByLabel('每日目标',{exact:true});
+ for(const value of ['0','1.5','-1','1000000001']){
+  await target.fill(value);assert.equal(await button(create,'创建').isDisabled(),true);
+ }
+ await target.fill('25');
+ await p.evaluate(()=>{
+  const {app}=window.fixture,write=app.executeFromView,find=app.find;
+  window.creations=0;window.checks=0;
+  app.executeFromView=async(...args)=>{window.creations++;await write(...args);throw Error('lost')};
+  app.find=async(...args)=>{if(!window.checks++)throw Error('read later');return find(...args)};
+ });
+ await button(create,'创建').tap();await button(create,'重新核对').waitFor();
+ assert.equal(await name.isDisabled(),true);
+ await button(create,'重新核对').tap();await create.waitFor({state:'hidden'});
+ await button(p,'记录 阅读').waitFor();
+ assert.deepEqual(await p.evaluate(()=>[window.creations,window.checks]),[1,2]);
+ assert.equal(await p.locator('.phone-habit-item').first().getAttribute('aria-label'),'记录 阅读');
+ assert.equal(await p.locator('.phone-habit-item').count(),2);
+ await button(p,'记录 阅读').tap();await button(sheet(p),'补足 25 页').waitFor();
+ await button(sheet(p),'取消').tap();
+ await p.goBack();await button(p,'习惯').waitFor();
+},{...phone,search:'?ui=mobile&empty-phone',viewport:{width:320,height:568}}));
+
+test('手机习惯只从次日改目标，保留原目标和今天的记录，暂停后可恢复',()=>localWorkspace(async p=>{
+ await go(p);
+ const manage=p.getByRole('dialog',{name:'管理习惯'});
+ const open=async()=>button(p,'管理 每日阅读').tap();
+ await open();await button(manage,'目标').tap();
+ const date=await p.locator('.phone-habit-dates [aria-current]').getAttribute('aria-label');
+ const tomorrow=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ await manage.getByText(new RegExp(tomorrow)).waitFor();
+ const input=manage.getByLabel('每日目标',{exact:true});await input.fill('45');
+ await button(manage,'保存').tap();await manage.waitFor({state:'hidden'});
+ await read(p).getByText('15 / 30 分钟',{exact:true}).waitFor();
+ const [habit]=await p.evaluate(async day=>(await window.fixture.app.modulePage('habit',day)).rows,date);
+ assert.deepEqual(habit.targetVersions,[{from:tomorrow,target:45}]);assert.equal(habit.target,30);
+ await open();await button(manage,'状态').tap();await button(manage,'已暂停').tap();
+ await button(manage,'保存').tap();await read(p).getByText(/已暂停/).waitFor();
+ await read(p).tap();assert.equal(await button(sheet(p),'增加数量').isDisabled(),true);
+ await button(sheet(p),'取消').tap();
+ await open();await button(manage,'状态').tap();await button(manage,'进行中').tap();
+ await button(manage,'保存').tap();await manage.waitFor({state:'hidden'});
+ await open();await manage.getByLabel('习惯名称',{exact:true}).fill('午后阅读');
+ await button(manage,'保存').tap();await button(p,'记录 午后阅读').waitFor();
+ assert.deepEqual(await history(p,date),[['午后阅读',15]]);
+},phone));
+
+test('手机管理习惯时另一处已改名，阻止旧输入覆盖',()=>localWorkspace(async p=>{
+ await go(p);await button(p,'管理 每日阅读').tap();
+ const manage=p.getByRole('dialog',{name:'管理习惯'});
+ const input=manage.getByLabel('习惯名称',{exact:true});
+ await input.fill('我的阅读');
+ await p.evaluate(async()=>{
+  const {app}=window.fixture,day=document.querySelector('.phone-habit-dates [aria-current]').getAttribute('aria-label');
+  const {rows:[habit]}=await app.modulePage('habit',day);
+  await app.execute({type:'habit.edit',id:habit.id,baseRevision:habit.revision,target:habit.target,name:'最新名称',archived:false});
+ });
+ await button(manage,'保存').tap();await manage.getByText(/习惯在别处已修改/).waitFor();
+ assert.equal(await input.inputValue(),'我的阅读');
+ p.once('dialog',d=>d.accept());await button(manage,'取消').tap();
+ await button(p,'记录 最新名称').waitFor();
+},phone));

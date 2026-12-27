@@ -14,6 +14,7 @@ import {PhoneRows} from './PhoneRows.tsx';
 import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
 import {usePhoneFocus} from './usePhoneFocus.ts';
 import PhoneHabits from './PhoneHabits.tsx';
+import PhoneHabitEditor from './PhoneHabitEditor.tsx';
 import PhoneHabitEntry from './PhoneHabitEntry.tsx';
 import PhoneListEditor from './PhoneListEditor.tsx';
 import PhoneFocusPicker from './PhoneFocusPicker.tsx';
@@ -46,6 +47,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const [capture,prepare]=useState<TaskSlice>();
+ const [createdHabit,pinHabit]=useState<EntityId>();
  const [edited,rememberList]=useState<ListRow>();
  const name=screen.name;
  const nested=name==='habits'||name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
@@ -78,6 +80,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  };
  useEffect(()=>{
   clear();
+  if(name!=='habits')pinHabit(undefined);
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
  const showTasks=name!=='habits'&&name!=='focus'&&name!=='lists'&&name!=='more'&&name!=='calendar';
@@ -92,6 +95,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
      </>}
+     {name==='habits'&&<button className="phone-icon" aria-label="新建习惯" disabled={blocked}
+      onClick={()=>open({kind:'habit-editor'})}><Plus size={24}/></button>}
      {visibleList&&<button className="phone-icon" aria-label="重命名清单" disabled={blocked}
       onClick={()=>open({kind:'list-editor',row:visibleList})}><Pencil size={19}/></button>}
      {name!=='search'&&name!=='habits'&&name!=='focus'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
@@ -110,7 +115,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
      {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
       title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
-     {name==='habits'&&data&&<PhoneHabits app={app} today={today} version={data.viewVersion} blocked={blocked}
+     {name==='habits'&&data&&<PhoneHabits key={createdHabit} recent={createdHabit}
+      manage={row=>open({kind:'habit-editor',row})} app={app} today={today} version={data.viewVersion} blocked={blocked}
       guard={guard} show={say} refresh={tasks.refresh} edit={entry=>open({kind:'habit-entry',entry})}/>}
      {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
       pick={()=>open({kind:'focus-picker'})} initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
@@ -163,6 +169,11 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
    </nav>}
   </div>
+  {layer?.kind==='habit-editor'&&<PhoneHabitEditor app={app} today={today} row={layer.row} guard={guard}
+   back={()=>back()} saved={result=>{
+    if(!layer.row){pinHabit(result.id);scroller.current?.scrollTo({top:0})}
+    back(true);say(layer.row?'习惯已更新':'习惯已创建');
+   }}/>}
   {layer?.kind==='habit-entry'&&<PhoneHabitEntry app={app} initial={layer.entry} guard={guard}
    back={()=>back()} saved={message=>{back(true);say(message)}}/>}
   {layer?.kind==='list-editor'&&<PhoneListEditor app={app} row={layer.row} guard={guard} back={()=>back()}

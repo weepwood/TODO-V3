@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
+import type {EntityId,HabitRow,ListRow} from '../../../core/v3/contracts.ts';
 import type {TaskView} from '../../../core/v3/task-query.ts';
 import type {HabitDay} from './phone-habit.ts';
 
 type Root='today'|'lists'|'calendar'|'more';
 export type Screen={name:Root|'habits'|'upcoming'|'search'|'completed'}|{name:'focus';taskId?:EntityId}|{name:'collection';title:string;view:TaskView;list?:ListRow};
-export type Layer={kind:'habit-entry';entry:HabitDay}|{kind:'list-editor';row?:ListRow}|{kind:'focus-picker'}|{kind:'capture'}|{kind:'detail';id:EntityId};
+export type Layer={kind:'habit-editor';row?:HabitRow}|{kind:'habit-entry';entry:HabitDay}|{kind:'list-editor';row?:ListRow}|{kind:'focus-picker'}|{kind:'capture'}|{kind:'detail';id:EntityId};
 type Route={screen:Screen;layer?:Layer};
 type Entry={route:Route;opener?:HTMLElement};
 
