@@ -10,8 +10,8 @@ import type {FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {frozenDurationSamples,durationForecast,durationDiagnostics} from '../../core/duration-forecast.js';
 import type {RecordTransaction} from './record-store.ts';
 import {get,key} from './record-json.ts';
-import {withReadSignal} from './workspace-read.ts';
-import type {WorkspaceRead} from './workspace-read.ts';
+import {readAtVersion} from './workspace-read.ts';
+import type {WorkspaceRead,ReportRows,ReportMeta} from './workspace-read.ts';
 import {derivedVersion} from './index-lifecycle.ts';
 import {wallet} from './view-projection.ts';
 import {currentAggregateState,localZone,readActivityDay,readStatisticsOverview} from './statistics-aggregate.ts';
@@ -20,26 +20,22 @@ import {partitionState,readTaskPartitions,readHabitPartitions,readHabitPartition
 import {evidenceReady,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
 import type {DrillKind,DrillCursor} from './statistics-evidence.ts';
 
-type ReportRows=(prefix:string,version:Cursor,signal?:AbortSignal)=>AsyncIterable<EntityRow>;
-type Metadata={viewVersion:Cursor;pendingCount:number};
 type CheckEntity=(row:unknown,k:string)=>EntityRow;
 
 // Each bounded projection uses a single transaction. Full reports page
 // through multiple transactions at the requested version and can fall
 // back to the source rows when a compact index is not available.
-export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransaction)=>Promise<Metadata>,checkEntity:CheckEntity,reportRows:ReportRows){
+export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransaction)=>Promise<ReportMeta>,checkEntity:CheckEntity,reportRows:ReportRows){
  async function statisticsList(t:RecordTransaction,listId:EntityId){
   const k=key('view:',listId),row=checkEntity(await get(t,k),k);
   if(row.kind!=='list')throw Error('invalid statistics list');
   return row;
  }
 
- async function atVersion<T>(version:Cursor,listId:EntityId|null,signal:AbortSignal|undefined,load:(t:RecordTransaction,m:Metadata)=>Promise<T>){
+ async function atVersion<T>(version:Cursor,listId:EntityId|null,signal:AbortSignal|undefined,load:(t:RecordTransaction,m:ReportMeta)=>Promise<T>){
   counter(version,'cursor');
   if(listId!==null)uuid(listId,'entity');
-  return withReadSignal(read,signal)(async t=>{
-   const m=await meta(t);
-   if(m.viewVersion!==version)throw Error('view-changed');
+  return readAtVersion(read,meta,version,signal)(async(t,m)=>{
    if(listId!==null)await statisticsList(t,listId);
    if(await t.get(derivedVersion)!==JSON.stringify(version))return null;
    return load(t,m);
@@ -122,19 +118,9 @@ export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransact
    return {viewVersion:version,habit,records};
   });
  }
- // The full workspace and review can span several transactions. Every
- // page, including an empty one and the last wallet read, checks the version.
- function reportRead(version:Cursor,signal?:AbortSignal){
-  const load=withReadSignal(read,signal);
-  return <T>(fn:(t:RecordTransaction,m:Metadata)=>Promise<T>)=>load(async t=>{
-   const m=await meta(t);
-   if(m.viewVersion!==version)throw Error('view-changed');
-   return fn(t,m);
-  });
- }
 
  async function* statisticsRows<T>(kind:'task'|'focus'|'checkin',version:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal,listId?:EntityId){
-  const page=reportRead(version,signal),prefix=statisticsPrefix+kind+':'+(listId?listId+':':'');
+  const page=readAtVersion(read,meta,version,signal),prefix=statisticsPrefix+kind+':'+(listId?listId+':':'');
   let after:string|undefined;
   for(;;){
    const rows=await page(async t=>{
@@ -154,7 +140,7 @@ export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransact
   signal?.throwIfAborted();
   counter(expectedVersion,'cursor');
   if(listId!==null)uuid(listId,'entity');
-  const aggregate=statisticsAccumulator(today,timeZone),page=reportRead(expectedVersion,signal);
+  const aggregate=statisticsAccumulator(today,timeZone),page=readAtVersion(read,meta,expectedVersion,signal);
   const selectedIds=listId===null?null:new Set<EntityId>();
   const indexed=await page(async t=>{
    if(listId!==null)aggregate.list(await statisticsList(t,listId));

@@ -1,7 +1,7 @@
 import {monthStart,reviewMonthEnds} from '../../core/review-calendar.ts';
 import {v3ReviewTime,reviewDeviation} from '../../core/review-duration.ts';
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
-import {canonical,uuid} from '../../core/v3/contracts.ts';
+import {canonical,exact,uuid,validRank} from '../../core/v3/contracts.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {conflictsOf,reviewAction,timedInstant} from '../../core/v3/review.ts';
@@ -10,7 +10,7 @@ import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
 import {aggregatePrefix,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
 import {readMonthlyPoints,readTaskPeriod,readHabitPartition} from './statistics-partitions.ts';
-import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,ownerPrefix,parseOwned} from './statistics-evidence.ts';
+import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,validateDrillCursor,ownerPrefix,parseOwned} from './statistics-evidence.ts';
 import type {DrillCursor} from './statistics-evidence.ts';
 
 export const reviewPartitionState='view-p4-aggregate-state',reviewPartitionPrefix='view-p4-aggregate:';
@@ -185,17 +185,41 @@ export async function readReviewConflicts(t:RecordTransaction,p:ReviewRange,prev
 }
 export type ReviewDetailKind='completed'|'focus'|'planned'|'outstanding'|'overdue'|'action';
 export type ReviewDetailCursor={version:Cursor;zone:string;today:string;period:ReviewRange;kind:ReviewDetailKind;date:string|null;after:string|null;drill:DrillCursor|null};
+function planRange(p:ReviewRange,kind:ReviewDetailKind){
+ const base=prefix+(kind==='planned'?'planned:':'pending:');
+ const since=kind==='planned'||kind==='outstanding'?p.since:null;
+ const until=kind==='overdue'?shiftDay(p.since,-1):p.until;
+ return {base,since,until};
+}
+
+// Validate the complete anchor before querying the index. A bad suffix
+// could otherwise skip the entire period and look like an empty last page.
+export function validateReviewCursor(cursor:ReviewDetailCursor|null,version:Cursor,zone:string,today:string,p:ReviewRange,kind:ReviewDetailKind){
+ if(cursor===null)return;
+ if(!exact(cursor,['version','zone','today','period','kind','date','after','drill'])||
+    cursor.version!==version||cursor.zone!==zone||cursor.today!==today||!cursor.period||
+    canonical(cursor.period)!==canonical(p)||cursor.kind!==kind)throw Error('invalid or stale review cursor');
+ if(kind==='completed'||kind==='focus'){
+  if(!civilDay(cursor.date)||cursor.date<p.since||cursor.date>p.until||cursor.after!==null)throw Error('invalid review cursor');
+  validateDrillCursor(cursor.drill,version,zone,cursor.date,null,kind==='completed'?'task':'focus');
+  return;
+ }
+ const {base,since,until}=planRange(p,kind);
+ if(cursor.date!==null||cursor.drill!==null||typeof cursor.after!=='string'||!cursor.after.startsWith(base))throw Error('invalid review cursor');
+ const parts=cursor.after.slice(base.length).split(':');
+ if(parts.length!==4||!civilDay(parts[0])||since&&parts[0]<since||parts[0]>until||!validRank(parts[2]))throw Error('invalid review cursor');
+ uuid(parts[1],'entity');uuid(parts[3],'entity');
+}
 function taskFact(row:TaskRow,zone:string){return {id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:null,completedAt:row.completedAt,date:dayProjector(zone)(row.start)??'',duration:row.durationMinutes,points:row.points}}
 export async function readReviewDetail(t:RecordTransaction,version:Cursor,zone:string,today:string,p:ReviewRange,kind:ReviewDetailKind,limit:number,cursor:ReviewDetailCursor|null,validate:Validate,signal?:AbortSignal){
  const next=(date:string|null,after:string|null,drill:DrillCursor|null):ReviewDetailCursor=>({version,zone,today,period:p,kind,date,after,drill});
- if(cursor&&(cursor.version!==version||cursor.zone!==zone||cursor.today!==today||canonical(cursor.period)!==canonical(p)||cursor.kind!==kind))throw Error('invalid or stale review cursor');
+ validateReviewCursor(cursor,version,zone,today,p,kind);
  if(kind==='completed'||kind==='focus'){
-  const date=cursor?.date??p.until;if(!civilDay(date)||date<p.since||date>p.until||cursor?.after!=null)throw Error('invalid review cursor');
+  const date=cursor?.date??p.until;
   const page=await readDrillPage(t,version,zone,date,null,kind==='completed'?'task':'focus',limit,cursor?.drill??null,validate,signal);
   return {rows:page.rows,next:page.next?next(date,null,page.next):date>p.since?next(shiftDay(date,-1),null,null):null};
  }
- const base=prefix+(kind==='planned'?'planned:':'pending:'),since=kind==='planned'||kind==='outstanding'?p.since:null,until=kind==='overdue'?shiftDay(p.since,-1):p.until;
- if(cursor&&(cursor.date!==null||cursor.drill!==null||typeof cursor.after!=='string'||!cursor.after.startsWith(base)))throw Error('invalid review cursor');
+ const {base,since,until}=planRange(p,kind);
  const after=cursor?.after??(since?base+since:undefined);
  const page=await t.scan(base,limit+1,after),rows=[],actionLabels:Record<string,string>={};
  const inRange=([k]:readonly [string,string])=>k.slice(base.length,base.length+10)<=until;

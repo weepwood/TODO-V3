@@ -30,20 +30,25 @@ export function baselineEstimates(b:PlanBaseline,selected:Set<EntityId>|null=nul
 
 // The daily baseline key sorts by civil date. Seek to the first eligible
 // day, skip gaps, and hold at most seven bodies before projecting estimates.
-export async function readFrozenEstimates(page:WorkspaceRead,today:string,zone:string,selected:Set<EntityId>|null){
- const last=baselineKey(today),limit=7;
- let after=baselineKey(shiftDay(today,-180));
- const days:FrozenEstimate[][]=[];
+export async function* planBaselines(page:WorkspaceRead,since:string,until:string){
+ const last=baselineKey(until),limit=7;
+ let after=baselineKey(shiftDay(since,-1));
  while(after<last){
   const rows=await page(t=>t.scan(baselinePrefix,limit,after));
   for(const [k,raw] of rows){
    if(!k.startsWith(baselinePrefix)||k<=after)throw Error('计划基线索引不一致');
    after=k;
    if(k>last)break;
-   const b=decodeBaseline(k,raw);
-   if(b.zone===zone)days.push(baselineEstimates(b,selected));
+   yield decodeBaseline(k,raw);
   }
   if(rows.length<limit)break;
+ }
+}
+
+export async function readFrozenEstimates(page:WorkspaceRead,today:string,zone:string,selected:Set<EntityId>|null){
+ const days:FrozenEstimate[][]=[];
+ for await(const b of planBaselines(page,shiftDay(today,-179),today)){
+  if(b.zone===zone)days.push(baselineEstimates(b,selected));
  }
  // Preserve newest day first and the original task order within each day.
  return days.reverse().flat();

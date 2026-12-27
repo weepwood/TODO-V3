@@ -6786,3 +6786,104 @@ test('离线回放每次核对队列原文，未变的独立队尾不重复解�
   assert.equal((await repo.find(other.id)).durationMinutes,55);
  }finally{db.destroy()}
 });
+
+async function reviewWindowFixture(repo){
+ const rows=Array.from({length:5},(_,i)=>p2Task(49200+i,p4Today,p3Stamp(p4Today,'14:00')));
+ await repo.bootstrap({...initial,rows:[list,...rows,p2Task(49210,p4Period.since,null),p2Task(49211,p4Today,null)]});
+ await p4Ready(repo);
+ return {version:await repo.catalogVersion(),zone:overviewZone()};
+}
+
+test('回顾汇总和完整报告使用调用时的两个区间，返回后不持有调用者参数',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ for(const method of ['reviewModel','reviewReportSummary']){
+  const expected=await repo[method](p4Period,p4Previous,p4Today,zone,version);
+  const period={...p4Period},previous={...p4Previous};
+  const inflight=repo[method](period,previous,p4Today,zone,version);
+  period.since=period.until;
+  previous.until=previous.since;
+  const actual=await inflight;
+  assert.equal(method==='reviewModel'?actual.baselinePeriod.dates.length:actual.period.since,method==='reviewModel'?3:p4Period.since);
+  assert.deepEqual(actual,expected);
+  period.until='2026-12-25';previous.since='2026-11-01';
+  assert.deepEqual(actual,expected);
+ }
+}));
+
+test('回顾分页在异步读取前保存日期、排序锚点和嵌套明细游标',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ for(const kind of ['planned','completed']){
+  const read=(period,cursor)=>repo.reviewReportPage(period,p4Today,zone,version,kind,1,cursor);
+  const first=await read(p4Period,null),next=p4Exact(first).next;
+  assert.ok(next);
+  const expected=await read(p4Period,next);
+  const cursor=structuredClone(next),period={...p4Period};
+  const inflight=read(period,cursor);
+  if(cursor.drill)cursor.drill.after='changed';else cursor.after='changed';
+  period.since='2026-12-05';
+  const actual=await inflight;
+  assert.deepEqual(actual,expected);
+  cursor.period.until='2026-12-12';period.until='2028-01-01';
+  assert.deepEqual(actual,expected);
+ }
+}));
+
+test('回顾分页拒绝日期越界、排序字段损坏及游标类型错配',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const read=(kind,cursor)=>repo.reviewReportPage(p4Period,p4Today,zone,version,kind,1,cursor);
+ const next=p4Exact(await read('planned',null)).next;
+ for(const after of [p4Prefix+'planned:zzzz',next.after.replace(p4Period.since,'2026-11-20'),next.after.replace(p4Period.since,'2026-12-15'),next.after.replace(task.sortKey,'x')]){
+  assert.notEqual(after,next.after);
+  await assert.rejects(read('planned',{...next,after}),/invalid.*cursor|invalid rank/);
+ }
+ const done=p4Exact(await read('completed',null)).next;
+ assert.ok(done.drill);
+ for(const cursor of [{...done,date:null},{...done,drill:false},{...done,after:''},{...done,drill:{...done.drill,date:p4Period.since}}]){
+  await assert.rejects(read('completed',cursor),/invalid.*cursor/);
+ }
+}));
+
+test('回顾汇总、明细与完整报告在事务中或返回时取消，不再读取也不发布旧结果',async()=>p4Use(async(repo,store)=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const queries=[
+  (r,s)=>r.reviewReportSummary(p4Period,p4Previous,p4Today,zone,version,s),
+  (r,s)=>r.reviewReportPage(p4Period,p4Today,zone,version,'planned',1,null,s),
+  (r,s)=>r.reviewModel(p4Period,p4Previous,p4Today,zone,version,s)
+ ];
+ for(const query of queries)for(const stage of ['meta','return','zone']){
+  const previous=process.env.TZ,controller=new AbortController(),error=new Error('停止回顾');
+  let later=0,first=true;
+  const observed=createV3Repository({transact:async(s,m,fn)=>{
+   const value=await store.transact(s,m,t=>fn({...t,
+    async get(k){
+     if(controller.signal.aborted)later++;
+     const result=await t.get(k);
+     if(stage==='meta'&&k==='meta')controller.abort(error);
+     return result;
+    },
+    async scan(...args){if(controller.signal.aborted)later++;return t.scan(...args)}
+   }));
+   if(first){
+    first=false;
+    if(stage==='return')controller.abort(error);
+    if(stage==='zone')process.env.TZ=zone==='UTC'?'Asia/Tokyo':'UTC';
+   }
+   return value;
+  }},scope);
+  try{
+   await assert.rejects(query(observed,controller.signal),e=>stage==='zone'?e.message==='view-changed':e===error);
+   assert.equal(later,0);
+  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+ }
+}));
+
+test('统计明细的清单游标同时核对索引前缀和任务排序键所属清单',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const page=c=>repo.activityDrillPage(p4Today,p4Today,zone,version,'task',1,c,undefined,list.id);
+ const next=(await page(null)).next;
+ assert.ok(next);
+ const after=next.after.replace(p4Today+':'+list.id,p4Today+':'+id(49299));
+ assert.notEqual(after,next.after);
+ await assert.rejects(page({...next,after}),/invalid drill cursor/);
+ assert.equal((await page(next)).rows.length,1);
+}));

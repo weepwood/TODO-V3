@@ -1,7 +1,9 @@
-import type {Cursor} from '../../core/v3/contracts.ts';
+import type {Cursor,EntityRow} from '../../core/v3/contracts.ts';
 import type {RecordTransaction} from './record-store.ts';
 
 export type WorkspaceRead=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>Promise<T>;
+export type ReportRows=(prefix:string,version:Cursor,signal?:AbortSignal)=>AsyncIterable<EntityRow>;
+export type ReportMeta={viewVersion:Cursor;pendingCount:number};
 export type ViewMeta=(t:RecordTransaction)=>Promise<{viewVersion:Cursor}>;
 
 // Wrap only the scoped read supplied by the repository. An in-flight storage
@@ -30,4 +32,15 @@ export function withReadSignal(read:WorkspaceRead,signal?:AbortSignal):Workspace
   signal.throwIfAborted();
   return result;
  };
+}
+
+// Reports can span transactions. Even an empty page and the final read
+// must belong to the requested version and respect a cancelled request.
+export function readAtVersion<M extends {viewVersion:Cursor}>(read:WorkspaceRead,meta:(t:RecordTransaction)=>Promise<M>,version:Cursor,signal?:AbortSignal){
+ const load=withReadSignal(read,signal);
+ return <T>(fn:(t:RecordTransaction,m:M)=>Promise<T>)=>load(async t=>{
+  const m=await meta(t);
+  if(m.viewVersion!==version)throw Error('view-changed');
+  return fn(t,m);
+ });
 }

@@ -1,8 +1,8 @@
 import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConflictResolution,hasUnresolvedConflicts} from './conflict-resolution.ts';
 import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
-import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions,reviewSection,readReviewMetrics,readReviewHabits,readReviewConflicts,readReviewDetail,readReviewDeviation,readReviewLongTrend} from './review-partitions.ts';
-import type {ReviewDetailKind,ReviewDetailCursor} from './review-partitions.ts';
+import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
+import {createReviewReader} from './review-reader.ts';
 import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
 import {createStatisticsReader} from './statistics-reader.ts';
 import {partitionState,partitionPrefix,maintainStatisticsPartitions} from './statistics-partitions.ts';
@@ -22,14 +22,12 @@ import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccu
 import type {ProjectGoal} from '../../core/v3/project-goals.ts';
 import {executionHeld} from '../../core/v3/next-action.ts';
 import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
-import {shiftDay as baselineShiftDay} from '../../core/v3/planning.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
 import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {checkImmutable} from './entity-continuity.ts';
-import {statisticsFocus} from '../../core/v3/statistics.ts';
-import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
+import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {createWorkspaceSearch} from './workspace-search.ts';
@@ -41,7 +39,7 @@ import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,val
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
-import {withReadSignal} from './workspace-read.ts';
+import {readAtVersion} from './workspace-read.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
@@ -52,13 +50,9 @@ import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumu
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
-import {baselineKey,baselinePrefix,readBaseline} from './plan-baseline-reader.ts';
-import {BASELINE_LIMIT,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
-import type {PlanBaseline} from '../../core/v3/plan-baseline.ts';
-import {reviewAccumulator,validateReviewQuery} from '../../core/v3/review.ts';
-import {reviewTaskFact} from '../../core/v3/review-fact.ts';
-import {reviewPrefix,reviewReady,reviewProgress,reviewRecord,readReviewTask} from './review-index.ts';
-import type {ReviewRange} from '../../core/v3/review.ts';
+import {baselineKey,baselinePrefix} from './plan-baseline-reader.ts';
+import {BASELINE_LIMIT,planBaselineAccumulator} from '../../core/v3/plan-baseline.ts';
+import {reviewPrefix,reviewReady,reviewProgress,reviewRecord} from './review-index.ts';
 import {goalProgressAccumulator} from '../../core/v3/goal-progress.ts';
 import {dueReminder,reminderIdentity,dueHabitReminder,dueFollowup} from '../../core/v3/reminder-delivery.ts';
 import {createPlanningReader} from './planning-reader.ts';
@@ -603,41 +597,13 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   checkedIndexBatch(batch);
   return write(async t=>maintainReviewPartitions(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
  };
- async function reviewReportSummary(period:ReviewRange,previous:ReviewRange,today:string,zone:string,version:Cursor,signal?:AbortSignal){
-  validateReviewQuery(period,previous,today,zone);counter(version,'cursor');signal?.throwIfAborted();
-  return read(async t=>{
-   const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');
-   const ready=await t.get(derivedVersion)===JSON.stringify(version);
-   const p4=ready&&await reviewPartitionsReady(t,version,zone),p0=ready&&(await currentAggregateState(t,version,zone))?.phase==='ready',p2=ready&&(await currentAggregateState(t,version,zone,partitionState))?.phase==='ready',p3=ready&&await evidenceReady(t,version,zone);
-   const unavailable={status:'not-ready' as const},legacy={status:'full-path-required' as const};
-   const metrics=p0&&p2&&p4?await reviewSection(t,async tx=>({current:await readReviewMetrics(tx,period,signal),previous:await readReviewMetrics(tx,previous,signal)})):unavailable;
-   const habits=p2?await reviewSection(t,tx=>readReviewHabits(tx,period,previous,validateEvidenceRow,signal)):unavailable;
-   const conflicts=p4?await reviewSection(t,tx=>readReviewConflicts(tx,period,previous,signal)):unavailable;
-   const deviation=p3?await reviewSection(t,tx=>readReviewDeviation(tx,version,zone,period,validateEvidenceRow,signal)):unavailable;
-   const longTrend=p0&&p2?await reviewSection(t,tx=>readReviewLongTrend(tx,period.until,signal)):unavailable;
-   signal?.throwIfAborted();
-   return {viewVersion:version,today,zone,period,previous,pendingCount:m.pendingCount,metrics,habits,conflicts,deviation,baseline:legacy,habitAssociation:legacy,listTime:legacy,longTrend};
-  });
- }
- async function reviewReportPage(period:ReviewRange,today:string,zone:string,version:Cursor,kind:ReviewDetailKind,limit=50,cursor:ReviewDetailCursor|null=null,signal?:AbortSignal){
-  const prior=shiftDay(period.since,-1);validateReviewQuery(period,{since:prior,until:prior},today,zone);counter(version,'cursor');
-  if(!['completed','focus','planned','outstanding','overdue','action'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid review page query');
-  if(cursor&&(cursor.version!==version||cursor.zone!==zone||cursor.today!==today||canonical(cursor.period)!==canonical(period)||cursor.kind!==kind))throw Error('invalid or stale review cursor');
-  signal?.throwIfAborted();
-  return read(async t=>{
-   if((await meta(t)).viewVersion!==version)throw Error('view-changed');
-   const ready=await t.get(derivedVersion)===JSON.stringify(version)&&(kind==='completed'||kind==='focus'?await evidenceReady(t,version,zone):await reviewPartitionsReady(t,version,zone));
-   const base={viewVersion:version,zone,today,period,kind};if(!ready)return {...base,status:'not-ready' as const};
-   const result=await reviewSection(t,tx=>readReviewDetail(tx,version,zone,today,period,kind,limit,cursor,validateEvidenceRow,signal));
-   signal?.throwIfAborted();return {...base,...result};
-  });
- }
  const maintainEvidence=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
  };
  const validateEvidenceRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P3 row');return r};
  const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,validateEvidenceRow,reportRows);
+ const {reviewReportSummary,reviewReportPage,reviewModel}=createReviewReader({read,meta,checkEntity:validateEvidenceRow,reportRows,statisticsRows});
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsPartitions(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 backfill row');return r}));
@@ -834,12 +800,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  // Each read page is independently bounded, with the same view fence.
  // A mid-query write invalidates all accumulated results.
  async function* reportRows(prefix:string,expectedVersion:Cursor,signal?:AbortSignal){
-  const load=withReadSignal(read,signal);
+  const load=readAtVersion(read,meta,expectedVersion,signal);
   let after:string|undefined;
   for(;;){
    signal?.throwIfAborted();
    const page=await load(async t=>{
-    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
     const keys=await t.scan(prefix,201,after),rows:EntityRow[]=[];
     for(const [k,raw] of keys.slice(0,200)){
      signal?.throwIfAborted();
@@ -1057,89 +1022,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    await put(t,baselineKey(date),value);await put(t,'plan-baseline-count',count+1);
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value;
   });
- }
- async function reviewModel(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal){
-  signal?.throwIfAborted();counter(expectedVersion,'cursor');const aggregate=reviewAccumulator(structuredClone(period),structuredClone(previous),today,timeZone);
-  const base=await read(async t=>{
-   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   if(period.since!==period.until){
-    const values:PlanBaseline[]=[],otherZoneDates:string[]=[];
-    for(let date=period.since;date<=period.until;date=baselineShiftDay(date,1)){
-     signal?.throwIfAborted();const value=await readBaseline(t,date);if(value===undefined)continue;
-     if(value.zone===timeZone)values.push(value);else otherZoneDates.push(date);
-    }
-    return {value:null,values,otherZoneDates,blocked:null,pendingCount:m.pendingCount};
-   }
-   const value=await readBaseline(t,period.since);
-   if(value!==undefined){if(value.zone!==timeZone)return {value:null,values:[],otherZoneDates:[period.since],blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,values:[value],otherZoneDates:[],blocked:null,pendingCount:m.pendingCount}}
-   return {value:null,values:[],otherZoneDates:[],blocked:period.since!==today?'不能补录过去日期的计划基线':m.pendingCount?'请先同步待确认操作':null,pendingCount:m.pendingCount};
-  });
-  const comparison=base.value?baselineComparison(base.value):null;
-  const periodComparison=periodBaselineComparison(period.since,period.until,base.values,base.otherZoneDates);
-  const flags=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return {statistics:await t.get(statisticsReady)==='1',review:await t.get(reviewReady)==='1'}});
-  const indexed=flags.statistics;
-  const baselineIds=new Set(base.values.flatMap(b=>b.tasks.map(t=>t.id)));
-  const consumeEntity=(row:TaskRow)=>{aggregate.action(row);comparison?.task(row);periodComparison.task(row)};
-  if(flags.review){
-   // Pair the compact page with the authoritative lifecycle directory.
-   // A missing, extra or reordered fact is an error, not a partial report.
-   let after:string|undefined;
-   for(;;){
-    signal?.throwIfAborted();
-    const page=await read(async t=>{
-     if((await meta(t)).viewVersion!==expectedVersion||await t.get(reviewReady)!=='1')throw Error('view-changed');
-     const active=await t.scan('view-active:',201,after===undefined?undefined:'view-active:'+after);
-     const facts=await t.scan(reviewPrefix,201,after===undefined?undefined:reviewPrefix+after);
-     if(active.length!==facts.length||active.some(([k],i)=>k.slice('view-active:'.length)!==facts[i][0].slice(reviewPrefix.length)))throw Error('incomplete review task index');
-     for(let i=0;i<Math.min(200,facts.length);i++){
-      signal?.throwIfAborted();
-      const [k,raw]=facts[i],fact=readReviewTask(k,raw);
-      if(uuid(JSON.parse(active[i][1]),'entity')!==fact.id)throw Error('invalid review task owner');
-      aggregate.task(fact);
-      if(baselineIds.has(fact.id)||aggregate.needsAction(fact)){
-       const row=await get<EntityRow>(t,key('view:',fact.id));validateRow(row,space);
-       if(row.kind!=='task'||lifecycleIndex(row)!==active[i][0]||canonical(reviewTaskFact(row))!==canonical(fact))throw Error('invalid review task entity');
-       consumeEntity(row);
-      }
-     }
-     return facts.length>200?facts[199][0].slice(reviewPrefix.length):undefined;
-    });
-    signal?.throwIfAborted();if(page===undefined)break;after=page;
-   }
-  }else for await(const row of reportRows('view-active:',expectedVersion,signal)){
-   if(row.kind!=='task')throw Error('unexpected review task');aggregate.task(reviewTaskFact(row));consumeEntity(row);
-  }
-  const focusFact=(fact:import('../../core/v3/statistics.ts').StatisticsFocus)=>{aggregate.focusFact(fact);comparison?.focusFact(fact);periodComparison.focusFact(fact)};
-  if(indexed){for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact)}
-  else for await(const row of reportRows('view-kind:focus:',expectedVersion,signal)){
-   if(row.kind!=='focus')throw Error('unexpected review focus');const fact=statisticsFocus(row);if(fact)focusFact(fact);
-  }
-  for(const prefix of ['view-kind:list:','view-kind:habit:'])for await(const row of reportRows(prefix,expectedVersion,signal)){
-   if(row.kind==='list')aggregate.list(row);else if(row.kind==='habit')aggregate.habit(row);else throw Error('unexpected report catalog');
-  }
-  if(indexed){for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact)}
-  else for await(const row of reportRows('view-checkin:',expectedVersion,signal)){
-   if(row.kind!=='checkin')throw Error('unexpected report checkin');aggregate.checkin(row);
-  }
-  for await(const row of reportRows('view-kind:calendar:',expectedVersion,signal)){
-   if(row.kind!=='calendar')throw Error('unexpected report calendar');aggregate.calendar(row);
-  }
-  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  const result=aggregate.result(expectedVersion),baseline=comparison?.result()??null;
-  if(baseline){
-   const {capturedAt,cursor}=baseline.baseline;
-   result.r.notes.push('计划基线冻结于 '+capturedAt+'（游标 '+cursor+'，仅本机）：原计划 '+baseline.planned+' 项 / '+baseline.plannedMinutes+' 分钟；当前本机状态显示当天完成 '+baseline.completed+' 项，计划属性已变更 '+baseline.changed+' 项，当前缺失 '+baseline.missing+' 项。');
-   if(base.pendingCount)result.r.notes.push('当前对照包含本机 '+base.pendingCount+' 项待同步操作，可能因冲突而变化；冻结基线不受影响。');
-   result.r.notes.push('冻结后有绑定专注且当天完成的样本 '+baseline.matched+' 项；原估计 '+baseline.estimated+' 分钟，已记录专注 '+Math.round(baseline.recorded*10)/10+' 分钟。未记录或冻结前的投入不计入偏差，不代表全部工时。');
-  }
-  const baselinePeriod=periodComparison.result();
-  if(period.since!==period.until){
-   const b=baselinePeriod;
-   result.r.notes.push('本机计划基线覆盖 '+b.frozen+'/'+b.dates.length+' 天（其他时区及未冻结日期不计入）；原计划 '+b.planned+' 任务日 / '+b.plannedMinutes+' 分钟，当日完成 '+b.completed+' 任务日，计划属性变更 '+b.changed+'，当前缺失 '+b.missing+'。重复安排的任务按任务日计数。');
-   result.r.notes.push('有效绑定专注样本 '+b.matched+' 项，原估计 '+b.estimated+' 分钟，冻结后记录投入 '+Math.round(b.recorded*10)/10+' 分钟；重叠会话、未知投入不计。');
-   if(base.pendingCount)result.r.notes.push('当前对照包含 '+base.pendingCount+' 项待同步操作，可能变化；冻结记录不变。');
-  }
-  return {...result,baseline,baselinePeriod,baselineBlocked:base.blocked,baselinePendingCount:base.pendingCount};
  }
  const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:await hasUnresolvedConflicts(t,device)}});
  async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){

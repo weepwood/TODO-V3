@@ -1,5 +1,5 @@
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
-import {canonical,uuid,validRank,instant} from '../../core/v3/contracts.ts';
+import {canonical,exact,uuid,validRank,instant} from '../../core/v3/contracts.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import type {StatisticsFocus} from '../../core/v3/statistics.ts';
@@ -138,14 +138,24 @@ export async function maintainStatisticsEvidence(t:RecordTransaction,version:Cur
 
 export type DrillKind='task'|'focus';
 export type DrillCursor={version:Cursor;zone:string;date:string;listId:EntityId|null;kind:DrillKind;after:string};
-export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind,limit:number,cursor:DrillCursor|null,validate:(row:unknown,k:string)=>EntityRow,signal?:AbortSignal){
+export function validateDrillCursor(cursor:DrillCursor|null,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind){
  const prefix=drillPrefix(kind,listId,date);
- if(cursor){
-  if(cursor.version!==version||cursor.zone!==zone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind||typeof cursor.after!=='string'||!cursor.after.startsWith(prefix))throw Error('invalid or stale drill cursor');
-  const parts=cursor.after.slice(prefix.length).split(':');
-  if(kind==='task'){if(parts.length!==3||!validRank(parts[1]))throw Error('invalid drill cursor');uuid(parts[0],'entity');uuid(parts[2],'entity')}
-  else{if(parts.length!==1)throw Error('invalid drill cursor');uuid(parts[0],'entity')}
+ if(cursor===null)return prefix;
+ if(!exact(cursor,['version','zone','date','listId','kind','after'])||cursor.version!==version||
+    cursor.zone!==zone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind||
+    typeof cursor.after!=='string'||!cursor.after.startsWith(prefix))throw Error('invalid or stale drill cursor');
+ const parts=cursor.after.slice(prefix.length).split(':');
+ if(kind==='task'){
+  if(parts.length!==3||!validRank(parts[1])||listId!==null&&parts[0]!==listId)throw Error('invalid drill cursor');
+  uuid(parts[0],'entity');uuid(parts[2],'entity');
+ }else{
+  if(parts.length!==1)throw Error('invalid drill cursor');
+  uuid(parts[0],'entity');
  }
+ return prefix;
+}
+export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind,limit:number,cursor:DrillCursor|null,validate:(row:unknown,k:string)=>EntityRow,signal?:AbortSignal){
+ const prefix=validateDrillCursor(cursor,version,zone,date,listId,kind);
  const page=await t.scan(prefix,limit+1,cursor?.after),rows=[];
  const day=dayProjector(zone),owners=new Map<EntityId,EntityRow|undefined>();
  let bytes=0;
