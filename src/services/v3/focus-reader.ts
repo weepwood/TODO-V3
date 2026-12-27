@@ -1,10 +1,13 @@
-import {canonical,habitCanRecord,HABIT_JOURNAL_LIMIT,uuid,validFocusHabitBinding} from '../../core/v3/contracts.ts';
-import type {Command,DeviceId,EntityId,EntityRow,FocusRow,WorkspaceId} from '../../core/v3/contracts.ts';
+import {canonical,counter,habitCanRecord,HABIT_JOURNAL_LIMIT,uuid,validFocusHabitBinding} from '../../core/v3/contracts.ts';
+import type {Command,Cursor,DeviceId,EntityId,EntityRow,FocusRow,HabitRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {focusCycleDue,focusNextStage} from '../../core/v3/life-domain.ts';
 import {lookupEntity} from './entity-record.ts';
 import {get} from './record-json.ts';
 import type {RecordTransaction} from './record-store.ts';
-import type {WorkspaceRead,ViewMeta} from './workspace-read.ts';
+import {civilDay} from '../../core/v3/recurrence.ts';
+import {shiftDay} from '../../core/v3/planning.ts';
+import {viewIndex} from './view-projection.ts';
+import {readAtVersion,type ReportRows,type WorkspaceRead,type ViewMeta} from './workspace-read.ts';
 
 type Advance=Extract<Command,{type:'focus.advance'}>;
 type CycleTimer=FocusRow&Required<Pick<FocusRow,'cycle'|'targetMinutes'>>;
@@ -56,17 +59,27 @@ async function dailyCheckin(t:RecordTransaction,space:WorkspaceId,habitId:Entity
  return record;
 }
 
+function minuteHabit(row:EntityRow|undefined,day:string):row is HabitRow{
+ return row?.kind==='habit'&&row.mode==='quantity'&&row.unit==='分钟'&&habitCanRecord(row,day);
+}
+
+async function habitChoice(t:RecordTransaction,habit:HabitRow,day:string){
+ const checkin=await dailyCheckin(t,habit.workspaceId,habit.id,day);
+ const ready=await unlocked(t,habit.id)&&(!checkin||await unlocked(t,checkin.id));
+ return {habit,checkin,ready};
+}
+
 async function cycleCredit(t:RecordTransaction,row:CycleTimer):Promise<Advance['credit']|null>{
  if(!row.habitBinding||row.cycle.phase!=='focus')return undefined;
  const {habitId,day}=row.habitBinding;
  const h=await lookupEntity(t,habitId,row.workspaceId);
- if(h?.kind!=='habit'||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||!await unlocked(t,habitId))return null;
+ if(!minuteHabit(h,day)||!await unlocked(t,habitId))return null;
  const r=await dailyCheckin(t,row.workspaceId,habitId,day);
  if(r&&(r.amount>1000000000-row.targetMinutes||(r.journal?.entries.length??0)>=HABIT_JOURNAL_LIMIT||!await unlocked(t,r.id)))return null;
  return {habitId,day,habitRevision:h.revision,checkinId:r?.id??uuid(crypto.randomUUID(),'entity'),checkinRevision:r?.revision??null};
 }
 
-export function createFocusReader(space:WorkspaceId,device:DeviceId,read:WorkspaceRead,meta:ViewMeta){
+export function createFocusReader(space:WorkspaceId,device:DeviceId,read:WorkspaceRead,meta:ViewMeta,reportRows:ReportRows){
  const focusClockState=()=>read(async t=>{
   const row=await runningFocus(t,space);
   if(!ownedCycle(row,device))return null;
@@ -90,5 +103,52 @@ export function createFocusReader(space:WorkspaceId,device:DeviceId,read:Workspa
   const command:Advance={type:'focus.advance',id:row.id,baseRevision:row.revision,at:stamp,nextId:next?nextId:null,...(credit?{credit}:{})};
   return {viewVersion,command};
  });
- return {focusClockState,focusCycleCandidate};
+
+ async function focusHabitOptions(focusId:EntityId|null,day:string,expected:Cursor,text:string,signal?:AbortSignal){
+  if(focusId!==null)uuid(focusId,'entity');
+  counter(expected,'cursor');
+  if(!civilDay(day)||typeof text!=='string'||text.length>200)throw Error('invalid focus habit query');
+  const needle=text.trim().normalize('NFC').toLocaleLowerCase();
+  const matches=(h:HabitRow)=>minuteHabit(h,day)&&h.name.normalize('NFC').toLocaleLowerCase().includes(needle);
+  const load=readAtVersion(read,meta,expected,signal);
+  const {fence,bound}=await load(async t=>{
+   const timer=await runningFocus(t,space);
+   if(focusId===null)return {fence:!timer,bound:null};
+   if(!timer||timer.id!==focusId||timer.ownerDeviceId!==device||timer.cycle)throw Error('当前计时不可联动习惯');
+   const start=timer.startedAt.slice(0,10);
+   if(timer.habitBinding&&day!==timer.habitBinding.day||day<shiftDay(start,-1)||day>shiftDay(start,1))throw Error('invalid focus habit day');
+   const fence=await unlocked(t,timer.id),habitId=timer.habitBinding?.habitId;
+   if(!habitId)return {fence,bound:null};
+
+   // A binding is exclusive. Check its directory entry and record together
+   // with the running timer, even when the search would hide this habit.
+   const habit=await lookupEntity(t,habitId,space);
+   const index=habit?.kind==='habit'?viewIndex(habit):null;
+   if(habit?.kind!=='habit'||!index||await get<EntityId>(t,index)!==habitId)throw Error('invalid bound habit index');
+   return {fence,bound:matches(habit)?[await habitChoice(t,habit,day)]:[]};
+  });
+  if(bound!==null)return {viewVersion:expected,day,fence,rows:bound,matched:bound.length};
+
+  const selected:HabitRow[]=[];
+  let scanned=0,matched=0;
+  for await(const h of reportRows('view-kind:habit:',expected,signal)){
+   if(++scanned>10000)throw Error('习惯选择超过10000项预算');
+   if(h.kind!=='habit')throw Error('invalid habit index');
+   if(!matches(h))continue;
+   matched++;
+   if(selected.length<100)selected.push(h);
+  }
+
+  // Count all matches but only load check-ins for the visible options.
+  const rows:Awaited<ReturnType<typeof habitChoice>>[]=[];
+  for(let i=0;i<selected.length;i+=25){
+   const page=selected.slice(i,i+25);
+   await load(async t=>{
+    for(const habit of page)rows.push(await habitChoice(t,habit,day));
+   });
+  }
+  await load(async()=>{});
+  return {viewVersion:expected,day,fence,rows,matched};
+ }
+ return {focusClockState,focusCycleCandidate,focusHabitOptions};
 }

@@ -36,7 +36,7 @@ import {searchReady,searchProgress,searchKey,searchDocument} from './search-pref
 import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
-import {focusActiveMs,habitPlanned,habitStatus,habitCanRecord} from '../../core/v3/contracts.ts';
+import {focusActiveMs,habitPlanned,habitStatus} from '../../core/v3/contracts.ts';
 import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {createArchiveWriter} from './archive-writer.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
@@ -204,7 +204,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    m.cursor=commit.to;await replay.rebuild(t,m,commit.changes.map(r=>r.id),isolateEdits);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);
   });
  }
- const {focusClockState,focusCycleCandidate}=createFocusReader(space,device,read,meta);
+ const {focusClockState,focusCycleCandidate,focusHabitOptions}=createFocusReader(space,device,read,meta,reportRows);
  const hasAutomaticSeries=()=>read(async t=>{
   const [entry]=await t.scan('view-auto-series:',1);if(!entry)return false;
   const [k,raw]=entry,id=uuid(JSON.parse(raw),'entity'),row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
@@ -1275,31 +1275,6 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   if(records.length>31||new Set(records.map(r=>r.day)).size!==records.length)throw Error('duplicate habit day');
   return {status:'ok' as const,viewVersion:m.viewVersion,habit,month,records};
  });
- async function focusHabitOptions(focusId:EntityId|null,day:string,expected:Cursor,text:string,signal?:AbortSignal){
-  if(focusId)uuid(focusId,'entity');counter(expected,'cursor');if(!civilDay(day)||typeof text!=='string'||text.length>200)throw Error('invalid focus habit query');
-  const fence=await read(async t=>{
-   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
-   if(!focusId)return !await get<EntityId>(t,'view-business:focus:running');
-   const row=await get<EntityRow>(t,key('view:',focusId));if(row?.kind!=='focus'||row.status!=='running'||row.ownerDeviceId!==device||row.cycle)throw Error('当前计时不可联动习惯');
-   if(row.habitBinding&&day!==row.habitBinding.day||day<shiftDay(row.startedAt.slice(0,10),-1)||day>shiftDay(row.startedAt.slice(0,10),1))throw Error('invalid focus habit day');
-   return await t.get(key('tail:',row.id))===undefined&&await t.get(key('batch-lock:',row.id))===undefined;
-  });
-  const bound=focusId?await read(async t=>{if((await meta(t)).viewVersion!==expected)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',focusId));return r?.kind==='focus'?r.habitBinding?.habitId:undefined}):undefined;
-  const rows:{habit:Extract<EntityRow,{kind:'habit'}>;checkin:CheckinRow|null;ready:boolean}[]=[];let scanned=0,matched=0;
-  for await(const h of reportRows('view-kind:habit:',expected)){
-   signal?.throwIfAborted();if(++scanned>10000)throw Error('习惯选择超过10000项预算');if(h.kind!=='habit')throw Error('invalid habit index');
-   if(bound&&h.id!==bound||h.mode!=='quantity'||h.unit!=='分钟'||!habitCanRecord(h,day)||!h.name.normalize('NFC').toLocaleLowerCase().includes(text.trim().normalize('NFC').toLocaleLowerCase()))continue;
-   matched++;if(rows.length>=100)continue;
-   rows.push(await read(async t=>{
-    if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
-    const id=await get<EntityId>(t,'view-business:checkin:'+h.id+':'+day);const checkin=id?await get<EntityRow>(t,key('view:',id)):null;
-    if(id){validateRow(checkin,space);if(checkin.kind!=='checkin'||checkin.habitId!==h.id||checkin.day!==day)throw Error('invalid focus habit checkin')}
-    const ready=await t.get(key('tail:',h.id))===undefined&&await t.get(key('batch-lock:',h.id))===undefined&&(!id||await t.get(key('tail:',id))===undefined&&await t.get(key('batch-lock:',id))===undefined);
-    return {habit:h,checkin:checkin?.kind==='checkin'?checkin:null,ready};
-   }));
-  }
-  signal?.throwIfAborted();await checkReportVersion(expected);return {viewVersion:expected,day,fence,rows,matched};
- }
  const modulePage=(kind:'habit'|'series'|'focus'|'reward'|'redemption'|'calendar'|'template'|'field'|'smart-list',day:string,after?:EntityId)=>read(async t=>{
   if(!['habit','series','focus','reward','redemption','calendar','template','field','smart-list'].includes(kind)||!civilDay(day))throw Error('invalid module query');
   const m=await meta(t);

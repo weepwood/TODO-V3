@@ -134,3 +134,129 @@ test('已暂停或属于其他设备的周期不自动切换，待确认修改�
   assert.equal(await blocked.focusCycleCandidate(time(120000),id(7)),null,k);
  }
 });
+
+function ordinary(h){
+ const {cycle,targetMinutes,...timer}=focus;
+ return h?{...timer,habitBinding:{habitId:h.id,day}}:timer;
+}
+
+test('已绑定计时器直接读取对应习惯、当日记录和状态，不遍历其他习惯',async t=>{
+ const choices=Array.from({length:400},(_,i)=>habit(i+100));
+ const h=choices.at(-1),timer=ordinary(h),entry=checkin(701,h);
+ const {store,repo}=await setup(t,[...choices,timer,entry]);
+ const version=await repo.catalogVersion();
+ let calls=0,scans=0,reads=0;
+ const reader=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>{
+  calls++;
+  return fn({...tx,scan(...args){scans++;return tx.scan(...args)},get(k){
+   if(k.startsWith('view:'))reads++;
+   return tx.get(k);
+  }});
+ })},identity);
+ const result=await reader.focusHabitOptions(timer.id,day,version,' 阅读 ');
+ assert.deepEqual(result,{viewVersion:version,day,fence:true,rows:[{habit:h,checkin:entry,ready:true}],matched:1});
+ assert.equal(calls,1);
+ assert.equal(scans,0);
+ assert.equal(reads,3);
+ const hidden=await reader.focusHabitOptions(timer.id,day,version,'未命中');
+ assert.equal(hidden.matched,0);assert.deepEqual(hidden.rows,[]);
+ assert.equal((await reader.focusHabitOptions(null,day,version,'')).fence,false);
+ await assert.rejects(reader.focusHabitOptions(timer.id,'2027-01-13',version,''),/invalid focus habit day/);
+});
+
+test('未绑定时统计全部匹配并最多补齐前一百项，按批读取当日记录与编辑锁',async t=>{
+ const choices=Array.from({length:241},(_,i)=>({...habit(i+100),name:'Café '+i}));
+ const records=choices.map((h,i)=>checkin(1000+i,h));
+ const filtered=[{...habit(5),archived:true},{...habit(6),mode:'binary',target:1,unit:''},{...habit(7),unit:'杯'}];
+ const {store,repo}=await setup(t,[...choices,...records,...filtered]);
+ const version=await repo.catalogVersion();
+ let calls=0,checkins=0;
+ const reader=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>{
+  calls++;
+  return fn({...tx,get(k){
+   if(k.startsWith('view-business:checkin:'))checkins++;
+   if(k==='tail:'+choices[31].id||k==='batch-lock:'+records[32].id)return Promise.resolve('true');
+   return tx.get(k);
+  }});
+ })},identity);
+ const result=await reader.focusHabitOptions(null,day,version,' CAFE\u0301 ');
+ assert.equal(result.matched,choices.length);
+ assert.equal(result.fence,true);
+ assert.deepEqual(result.rows,choices.slice(0,100).map((habit,i)=>({habit,checkin:records[i],ready:i!==31&&i!==32})));
+ assert.ok(calls<=8,'事务数 '+calls);
+ assert.equal(checkins,100);
+ assert.equal((await repo.focusHabitOptions(null,day,version,'')).matched,choices.length);
+});
+
+test('选择习惯时支持打开前、扫描期间和补齐打卡时取消，取消后无后续存储读取',async t=>{
+ const h=habit(11),records=[h,habit(12),checkin(61,h)];
+ const {repo,store}=await setup(t,records),version=await repo.catalogVersion();
+ for(const k of ['start','view:'+h.id,'view-business:checkin:'+h.id+':'+day,'view:'+id(61)]){
+  const controller=new AbortController();
+  const after=[];
+  if(k==='start')controller.abort();
+  const reader=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,
+   async get(key){
+    if(controller.signal.aborted)after.push(key);
+    const value=await tx.get(key);
+    if(key===k)controller.abort();
+    return value;
+   },
+   scan(prefix,...args){if(controller.signal.aborted)after.push(prefix);return tx.scan(prefix,...args)},
+  }))},identity);
+  await assert.rejects(reader.focusHabitOptions(null,day,version,'',controller.signal),e=>e.name==='AbortError');
+  assert.deepEqual(after,[]);
+ }
+});
+
+test('选择器拒绝计时器、习惯目录和当日打卡错位，跨页或补齐阶段切换版本后不返回旧结果',async t=>{
+ const choices=Array.from({length:205},(_,i)=>habit(i+100)),h=choices.at(-1),entry=checkin(601,h),timer=ordinary(h);
+ const {repo,via}=await setup(t,[...choices,timer,entry]);
+ const version=await repo.catalogVersion();
+ for(const key of ['view:'+timer.id,'view:'+h.id,'view:'+entry.id,'view-kind:habit:'+h.id,'view-business:focus:running']){
+  const reader=via(tx=>({...tx,async get(k){
+   const raw=await tx.get(k);
+   if(k!==key)return raw;
+   return k.startsWith('view:')?canonical({...JSON.parse(raw),id:id(700)}):canonical(id(700));
+  }}));
+  await assert.rejects(reader.focusHabitOptions(timer.id,day,version,''),/invalid|identity|联动/);
+ }
+ for(const turn of [1,2,3]){
+  let calls=0;
+  const reader=via(tx=>({...tx,async get(k){
+   const raw=await tx.get(k);
+   if(k==='meta'&&++calls>turn)return canonical({...JSON.parse(raw),viewVersion:'41'});
+   return raw;
+  }}));
+  await assert.rejects(reader.focusHabitOptions(null,day,version,''),/view-changed/);
+ }
+});
+
+test('绑定习惯的候选只属于当前设备的运行计时，计时、习惯和打卡各自遵守离线锁',async t=>{
+ const h=habit(58),entry=checkin(62,h),timer=ordinary(h);
+ const {repo,via}=await setup(t,[h,entry,timer]),v=await repo.catalogVersion();
+ const query=reader=>reader.focusHabitOptions(timer.id,day,v,'');
+ for(const prefix of ['batch-lock:','tail:'])for(const owner of [h,entry,timer]){
+  const reader=via(tx=>({...tx,get:k=>k===prefix+owner.id?Promise.resolve('pending'):tx.get(k)}));
+  const result=await query(reader);
+  assert.equal(result.fence,owner!==timer);
+  assert.equal(result.rows[0].ready,owner===timer);
+ }
+ const missing=via(tx=>({...tx,get:k=>k==='view-business:focus:running'?Promise.resolve(undefined):tx.get(k)}));
+ await assert.rejects(query(missing),/当前计时不可联动习惯/);
+ const foreign=via(tx=>({...tx,async get(k){
+  const raw=await tx.get(k);
+  return k==='view:'+timer.id?canonical({...timer,ownerDeviceId:id(1001)}):raw;
+ }}));
+ await assert.rejects(query(foreign),/当前计时不可联动习惯/);
+ const abort=new AbortController();
+ let postRead=0;
+ const interrupted=via(tx=>({...tx,async get(k){
+  if(abort.signal.aborted)postRead++;
+  const raw=await tx.get(k);
+  if(k==='view:'+timer.id)abort.abort();
+  return raw;
+ }}));
+ await assert.rejects(interrupted.focusHabitOptions(timer.id,day,v,'',abort.signal),e=>e.name==='AbortError');
+ assert.equal(postRead,0);
+});
