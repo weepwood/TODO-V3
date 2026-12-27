@@ -1,6 +1,6 @@
 import type {EntityRow,Cursor} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {get,put} from './record-json.ts';
@@ -50,10 +50,8 @@ export function aggregateVector(raw:string|undefined,length:number){
  return v as number[];
 }
 const monthKey=(day:string,prefix=aggregatePrefix)=>prefix+'month:'+day.slice(0,7);
-let projectorZone='',projector:ReturnType<typeof dayProjector>;
 export function aggregateDateOf(zone:string,at:string){
- if(projectorZone!==zone){projector=dayProjector(zone);projectorZone=zone}
- const date=projector({kind:'instant',timestamp:at});
+ const date=sharedDayProjector(zone)({kind:'instant',timestamp:at});
  if(!civilDay(date))throw Error('invalid aggregate day');return date;
 }
 function add(d:Delta,k:string,length:number,i:number,n:number){
@@ -98,19 +96,36 @@ export async function addAggregateBatch(t:RecordTransaction,rows:readonly Entity
  const d:Delta=new Map();for(const row of rows)contribution(d,row,zone,1);await apply(t,d);
 }
 export type StatisticsOverview={viewVersion:Cursor;today:string;zone:string;active:number;pending:number;balance:number;days:{date:string;completed:number;focusCount:number;focusMs:number}[]};
-export async function readActivityDays(t:RecordTransaction,since:string,until:string,prefix=aggregatePrefix){
+export async function readActivityDays(t:RecordTransaction,since:string,until:string,prefix=aggregatePrefix,signal?:AbortSignal){
  const months=new Map<string,number[]>(),days:StatisticsOverview['days']=[];
  for(let date=since;date<=until;date=shiftDay(date,1)){
   const k=monthKey(date,prefix);
-  let v=months.get(k);if(!v){v=aggregateVector(await t.get(k),93);months.set(k,v)}
+  let v=months.get(k);
+  if(!v){
+   signal?.throwIfAborted();
+   v=aggregateVector(await t.get(k),93);
+   signal?.throwIfAborted();
+   months.set(k,v);
+  }
   const j=(Number(date.slice(8))-1)*3,[completed,focusCount,focusMs]=v.slice(j,j+3) as Day;
   days.push({date,completed,focusCount,focusMs});if(date===until)break;
  }
  return days;
 }
-export async function readStatisticsOverview(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,prefix=aggregatePrefix):Promise<StatisticsOverview>{
+async function checkedTotals(t:RecordTransaction,prefix:string){
  const [active,pending]=aggregateVector(await t.get(prefix+'totals'),2) as Totals;
  if(pending>active)throw Error('invalid statistics aggregate totals');
+ return {active,pending};
+}
+// Drill pages still validate the totals and the full target month vector.
+// Other months do not participate in this day's counts.
+export async function readActivityDay(t:RecordTransaction,date:string,prefix=aggregatePrefix){
+ await checkedTotals(t,prefix);
+ const [day]=await readActivityDays(t,date,date,prefix);
+ return day;
+}
+export async function readStatisticsOverview(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,prefix=aggregatePrefix):Promise<StatisticsOverview>{
+ const {active,pending}=await checkedTotals(t,prefix);
  const days=await readActivityDays(t,shiftDay(today,-363),today,prefix);
  return {viewVersion:version,today,zone,active,pending,balance,days};
 }

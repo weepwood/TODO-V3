@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef} from 'react';
 import {ListChecks,Repeat,Square,SquareCheck} from 'lucide-react';
+import {isLongPress,longPressDistance} from '../../core/touch-gesture.js';
 
 // A hold can replace the check with a selection toggle before the browser
 // synthesizes its click. Guard the row, not just the unmounted button.
@@ -37,7 +38,7 @@ function useCheckHold(onLongPress){
   let moved=false;
   const point=e=>touch?Array.from(e.changedTouches).find(t=>t.identifier===origin.identifier)
    :e.pointerId===origin.pointerId?e:null;
-  const track=p=>{if(Math.max(Math.abs(p.clientX-origin.clientX),Math.abs(p.clientY-origin.clientY))>=8)moved=true};
+  const track=p=>{if(Math.max(Math.abs(p.clientX-origin.clientX),Math.abs(p.clientY-origin.clientY))>=longPressDistance)moved=true};
   const cancel=()=>{listeners.abort();active.current=null;suppressRelease(button)};
   active.current={abort:cancel};
   const prefix=touch?'touch':'pointer';
@@ -52,11 +53,7 @@ function useCheckHold(onLongPress){
    track(p);
    listeners.abort();
    active.current=null;
-   // Input time, not delayed callback time: a busy renderer must not turn a
-   // short press into selection while it drains queued pointer events.
-   const elapsed=e.timeStamp-startedAt;
-   const held=startedAt>0&&Number.isFinite(elapsed)&&elapsed>=0?elapsed:performance.now()-started;
-   if(!moved&&held<500)return;
+   if(!moved&&!isLongPress(startedAt,e.timeStamp,performance.now()-started))return;
    suppressRelease(button);
    if(!moved&&button.isConnected)action.current?.();
   },options);

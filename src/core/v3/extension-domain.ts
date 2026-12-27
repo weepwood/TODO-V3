@@ -1,5 +1,5 @@
 import {inheritedPeriod,periodFields} from './period-inheritance.ts';
-import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,validFieldValue} from './contracts.ts';
+import {canonical,counter,nextCounter,emptyOrganization,emptyTiming,validFieldValue,validText,TASK_NOTES_LIMIT} from './contracts.ts';
 import type {Command,EntityRow,WorkspaceId,TaskRow,FieldRow} from './contracts.ts';
 import type {Decision,Lookup} from './task-domain.ts';
 import type {BusinessLookup} from './life-domain.ts';
@@ -53,7 +53,7 @@ export function extensionDecision(c:Command,space:WorkspaceId,get:Lookup,at:stri
   const replace=(value:string)=>instance?value.replace(/\{\{(项目|日期|清单)\}\}/g,(_m,key:string)=>key==='项目'?instance.project:key==='日期'?day:list.name):value;
   if(instance&&source.some(v=>v.includes('{{项目}}')&&!instance.project.trim()||v.includes('{{日期}}')&&!day))return reject('template-variable-required');
   const title=replace(source[0]),notes=replace(source[1]),texts=checklist.map(replace);
-  if(!title.trim()||title.length>1000||notes.length>100000||texts.some(v=>!v.trim()||v.length>1000))return reject('template-expanded-content-invalid');
+  if(!validText(title,1000,true)||!validText(notes,TASK_NOTES_LIMIT)||texts.some(v=>!validText(v,1000,true)))return reject('template-expanded-content-invalid');
   const task:TaskRow={...base,kind:'task',...(period?{taskPeriod:period}:{}),...emptyOrganization(list.id),tagIds:[...(t.content?.tagIds??[])].sort(),...emptyTiming,start:instance?.start??null,title,notes,priority:instance?.priority??t.priority,durationMinutes:instance?.durationMinutes??t.durationMinutes,points:t.points,occurrence:null,status:'pending',createdAt:at,updatedAt:at,completedAt:null,deletedAt:null};
   return ok(task,...children.map((id,i)=>({...base,id,kind:'checklist' as const,taskId:task.id,text:texts[i],done:false,sortKey:(i+1).toString(16).padStart(4,'0')+'000000000000'})));
  }

@@ -49,7 +49,7 @@ test('shared projection maintains identical flat and candidate images and rolls 
    assert.equal(await wallet(tx),7);assert.equal(await wallet(imageTransaction(tx,candidate)),7);
   });
   const [updated,updatedCandidate]=await inspect();assert.deepEqual(updatedCandidate,updated);
-  await writeBoth(tx=>removeView(tx,task.id));
+  await writeBoth(tx=>removeView(tx,task.id,w));
   const [removed,removedCandidate]=await inspect();assert.deepEqual(removedCandidate,removed);
   assert.deepEqual(removed.filter(([k])=>k!=='wallet:balance').map(([k])=>k),['view:'+list.id,'view-kind:list:'+list.id]);
   assert.deepEqual(removed.find(([k])=>k==='wallet:balance'),['wallet:balance','0']);
@@ -61,12 +61,12 @@ test('shared projection maintains identical flat and candidate images and rolls 
   store.failNext();await assert.rejects(writeBoth(tx=>writeView(tx,finished)),/injected/);assert.deepEqual(await inspect(),before);
   await writeBoth(tx=>writeView(tx,finished));
   const after=await inspect();assert.deepEqual(after[0],after[1]);assert.deepEqual(after[0].find(([k])=>k===focusKey),[focusKey,JSON.stringify(timer.id)]);
-  await writeBoth(tx=>removeView(tx,timer.id));assert.deepEqual(await inspect(),[removed,removed]);
+  await writeBoth(tx=>removeView(tx,timer.id,w));assert.deepEqual(await inspect(),[removed,removed]);
   const session={...timer,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},targetMinutes:1,queuePlan:{sessionId:timer.id,members:[{taskId:task.id,revision:'1'},{taskId:id(97),revision:'1'}]}};
   await writeBoth(tx=>writeView(tx,session));
   const pair=await inspect();assert.deepEqual(pair[0],pair[1]);assert.equal(pair[0].filter(([k])=>k.startsWith('view-session-')).length,2);
-  store.failNext();await assert.rejects(writeBoth(tx=>removeView(tx,session.id)),/injected/);assert.deepEqual(await inspect(),pair);
-  await writeBoth(tx=>removeView(tx,session.id));assert.deepEqual(await inspect(),[removed,removed]);
+  store.failNext();await assert.rejects(writeBoth(tx=>removeView(tx,session.id,w)),/injected/);assert.deepEqual(await inspect(),pair);
+  await writeBoth(tx=>removeView(tx,session.id,w));assert.deepEqual(await inspect(),[removed,removed]);
 
 
  }finally{store.destroy()}
@@ -459,6 +459,65 @@ test('workspace summary reads only the queue head and preserves count atomically
   await store.transact(canonical([w,d,'1']),'readwrite',async tx=>{const m=JSON.parse(await tx.get('meta'));await tx.put('meta',JSON.stringify({...m,pendingCount:1}))});
   await assert.rejects(repo.taskWorkspace(null,2),/outbox count mismatch/);
   await assert.rejects(repo.isInitialized(),/outbox count mismatch/);
+ }finally{store.destroy()}
+});
+
+test('workspace context uses one fenced list window or only queue state, never reading tasks or their children',async()=>{
+ const store=sqliteFixture(),scans=[],gets=[];
+ try{
+  const instrument={transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,
+   get:k=>{gets.push(k);return tx.get(k)},
+   scan:(prefix,limit,after)=>{scans.push([prefix,limit]);return tx.scan(prefix,limit,after)}
+  }))};
+  const repo=createV3Repository(instrument,scope);
+  const lists=Array.from({length:101},(_,i)=>({...list,id:id(100+i),name:'清单 '+i}));
+  const checklist={kind:'checklist',id:id(210),workspaceId:w,revision:'1',taskId:task.id,text:'不应读取',done:false,sortKey:'1000000000000000'};
+  await repo.bootstrap({...initial,rows:[...initial.rows,...lists,checklist]});
+  const full=await repo.taskWorkspace(null,50);
+  const {viewVersion,cursor,pendingCount,rejection}=full;
+  const status={viewVersion,cursor,pendingCount,rejection};
+  const reset=()=>{scans.length=0;gets.length=0};
+  reset();
+  assert.deepEqual(await repo.workspaceContext('summary'),{...status,lists:[],nextList:null});
+  assert.deepEqual(scans,[['outbox:',1]]);assert.equal(gets.filter(k=>k.startsWith('view:')).length,0);
+  reset();
+  assert.deepEqual(await repo.workspaceContext('catalog'),{...status,lists:full.lists,nextList:full.nextList});
+  assert.deepEqual(scans,[['view-kind:list:',101],['outbox:',1]]);
+  assert.equal(gets.filter(k=>k.startsWith('view:')).length,101);
+  assert.ok(!gets.includes('view:'+task.id)&&!gets.includes('view:'+checklist.id));
+  const tail=await repo.workspaceContext('catalog',full.nextList);
+  assert.deepEqual(tail.lists,lists.slice(-2));assert.equal(tail.nextList,null);
+  await assert.rejects(repo.workspaceContext('catalog',task.id),/anchor/);
+  await assert.rejects(repo.workspaceContext('summary',full.nextList),/invalid workspace context/);
+  await assert.rejects(repo.workspaceContext('lists'),/invalid workspace context/);
+  await repo.execute(op(10),{type:'task.create',id:id(310),listId:list.id,title:'冲突',notes:'',priority:0},at);
+  const request=await repo.nextPush();
+  await repo.receiveReceipt({...ack(request,'0','1'),status:'conflict',entityRevision:null,reason:'revision-conflict'});
+  const current=await repo.workspaceContext('summary');
+  assert.notEqual(current.viewVersion,viewVersion);assert.equal(current.pendingCount,1);
+  assert.deepEqual(current.rejection,{operationId:op(10),reason:'revision-conflict'});
+  assert.deepEqual(current.rejection,(await repo.taskWorkspace(null)).rejection);
+ }finally{store.destroy()}
+});
+
+test('workspace context cancellation stops before body or queue lookup even when the list index already returned',async()=>{
+ const store=sqliteFixture(),controller=new AbortController(),reason=Error('closed workspace');
+ let bodies=0,queue=0;
+ try{
+  const repo=createV3Repository(store,scope);await repo.bootstrap(initial);
+  const observed=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,
+   async get(k){if(k.startsWith('view:'))bodies++;return tx.get(k)},
+   async scan(prefix,...args){
+    const rows=await tx.scan(prefix,...args);
+    if(prefix==='view-kind:list:')controller.abort(reason);
+    if(prefix==='outbox:')queue++;
+    return rows;
+   }
+  }))},scope);
+  await assert.rejects(observed.workspaceContext('catalog',undefined,controller.signal),e=>e===reason);
+  await assert.rejects(observed.workspaceContext('summary',undefined,controller.signal),e=>e===reason);
+  assert.equal(bodies,0);assert.equal(queue,0);
+  assert.equal((await observed.workspaceContext('catalog')).lists[0].id,list.id);
  }finally{store.destroy()}
 });
 
@@ -3911,7 +3970,8 @@ test('streamed snapshot graph validation agrees with original whole-image oracle
   if(trial%4===2)rows[1].dependsOn=[id(19999)];
   if(trial%4===3)rows[1].listId=id(19998);
   const map=new Map(rows.map(r=>[r.id,r])),visited=new Set(),oracle=rows.map(r=>relationshipError(r,k=>map.get(k),visited)).find(Boolean);
-  const records=rows.map(r=>['confirmed:'+r.id,JSON.stringify(r)]);
+  const records=rows.flatMap(r=>[['confirmed:'+r.id,JSON.stringify(r)],['view:'+r.id,JSON.stringify(r)]]);
+  records.push(['wallet:balance','0']);
   const tx={async get(k){return records.find(r=>r[0]===k)?.[1]},async scan(prefix,limit,after){assert.ok(limit<=32);return records.filter(([k])=>k.startsWith(prefix)&&(!after||k>after)).slice(0,limit)},async put(){throw Error('unexpected write')},async remove(){throw Error('unexpected remove')}};
   const p={workspaceId:w,snapshotId:id(19099),cursor:'0',total:rows.length,count:rows.length,bytes:rows.reduce((n,r)=>n+jsonBytes(r)+2,0),afterId:rows.at(-1).id,complete:true};
   if(oracle)await assert.rejects(validateStagedImage(tx,p));else await validateStagedImage(tx,p);
@@ -4480,11 +4540,23 @@ test('R3 immutable daily baseline is version fenced, atomic and compares only ob
   assert.equal(b.rows.find(r=>r.original.id===unfinished.id).focusMinutes,null);
   assert.equal(b.rows.find(r=>r.original.id===planned.id).current.durationMinutes,120);
   assert.match(result.r.notes.join(' '),/计划基线冻结于/);
+  assert.equal(result.r.notes.filter(n=>n.includes('本机计划基线覆盖 1/1 天')).length,1);
   const past=await reopened.reviewModel(prior,{since:'2026-12-05',until:'2026-12-05'},date,zone,version);
   assert.equal(past.baseline,null);assert.match(past.baselineBlocked,/不能补录/);
+  assert.equal(past.r.notes.filter(n=>n.includes('本机计划基线覆盖 0/1 天')).length,1);
   assert.equal((await reopened.status()).pending.length,0);
  }finally{store.destroy()}
 });
+
+test('单日完整回顾保留异时区说明，使用本地覆盖数且不套用其他时区的冻结任务',()=>use(async(repo,store)=>{
+ const date='2027-02-01',zone=overviewZone(),other=zone==='UTC'?'Asia/Tokyo':'UTC',version=await repo.catalogVersion();
+ const foreign={format:1,date,zone:other,capturedAt:date+'T04:00:00.000Z',cursor:'0',viewVersion:version,tasks:[]};
+ await store.transact(canonical([w,d,'1']),'readwrite',t=>t.put('plan-baseline:'+date,JSON.stringify(foreign)));
+ const model=await repo.reviewModel({since:date,until:date},{since:'2027-01-31',until:'2027-01-31'},date,zone,version);
+ assert.equal(model.baseline,null);assert.equal(model.baselinePeriod.frozen,0);
+ assert.equal(model.r.notes.filter(n=>n.includes('本机计划基线覆盖 0/1 天')&&n.includes('其他时区')).length,1);
+ assert.match(model.baselineBlocked,/时区/);
+}));
 
 test('R3 plan baseline rejects optimistic state and does not overwrite concurrent freeze',()=>use(async(repo,store)=>{
  const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,at=new Date(date+'T09:00').toISOString();
@@ -5035,7 +5107,7 @@ async function overviewOracle(repo,store,today,zone=overviewZone()){
  for(const s of full.data.sessions){
   const d=byDay.get(dayKey(new Date(s.startedAt)));assert.ok(d);d.focusCount++;d.focusMs+=Math.round(s.seconds*1000);
  }
- const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(t=>t.status==='pending').length,balance:full.balance,days};
+ const expected={viewVersion:version,today,zone,scopeListId:null,active:full.data.tasks.length,pending:full.data.tasks.filter(t=>t.status==='pending').length,balance:full.balance,days};
  const actual=await repo.statisticsOverview(today,zone,version);
  assert.deepEqual(actual,expected);return actual;
 }
@@ -5165,7 +5237,7 @@ async function p1Oracle(repo,store,listId,today='2026-12-06'){
  const days=Array.from({length:364},(_,i)=>({date:shiftDay(today,i-363),completed:0,focusCount:0,focusMs:0})),byDay=new Map(days.map(d=>[d.date,d]));
  for(const r of full.data.tasks)if(r.status==='completed'){const day=byDay.get(dayKey(new Date(r.completedAt)));if(day)day.completed++}
  for(const r of full.data.sessions){const day=byDay.get(dayKey(new Date(r.startedAt)));assert.ok(day);day.focusCount++;day.focusMs+=Math.round(r.seconds*1000)}
- const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(r=>r.status==='pending').length,balance:full.balance,days};
+ const expected={viewVersion:version,today,zone,scopeListId:listId,active:full.data.tasks.length,pending:full.data.tasks.filter(r=>r.status==='pending').length,balance:full.balance,days};
  const actual=await p1Query(repo,listId,today);assert.deepEqual(actual,expected);return actual;
 }
 async function p1Finish(repo,batch=32){
@@ -5504,6 +5576,112 @@ test('R5.8 P3 drill pages preserve source order, exact totals, empty/full/tail p
   const cancelled=new AbortController();cancelled.abort();await assert.rejects(repo.activityDrillPage(p3Today,date,overviewZone(),await repo.catalogVersion(),'task',7,null,cancelled.signal),/abort/i);
  }finally{store.destroy()}
 });
+
+test('单日统计只读取对应月份，分页游标固定为调用时的值',async()=>{
+ const store=sqliteFixture(),keys=[];
+ let invalid;
+ const repo=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){if(m==='readonly')keys.push(k);if(k===invalid)return '[0,1]';return t.get(k)}
+ }))},scope);
+ try{
+  const date='2026-12-05',stamp=p3Stamp(date),zone=overviewZone();
+  const rows=Array.from({length:12},(_,i)=>p2Task(86010+i,date,stamp));
+  const sessions=rows.map((r,i)=>overviewFocus(86040+i,r.id,p3Stamp(date,'08:00')));
+  await repo.bootstrap({...initial,rows:[list,...rows,...sessions]});await p3Ready(repo);
+  const version=await repo.catalogVersion();
+  for(const owner of [null,list.id])for(const kind of ['task','focus']){
+   keys.length=0;
+   const first=await repo.activityDrillPage(p3Today,date,zone,version,kind,7,null,undefined,owner);
+   assert.equal(first.total,12);assert.equal(first.rows.length,7);assert.ok(first.next);
+   const prefix=owner?'view-list-aggregate:list:'+owner+':':'view-aggregate:';
+   assert.deepEqual(keys.filter(k=>k.includes(':month:')),[prefix+'month:2026-12']);
+   assert.ok(keys.includes(prefix+'totals'));
+   const cursor={...first.next};
+   keys.length=0;
+   const pending=repo.activityDrillPage(p3Today,date,zone,version,kind,7,cursor,undefined,owner);
+   cursor.after='changed-after-call';cursor.version='invalid';
+   const last=await pending;
+   assert.equal(last.total,12);assert.equal(last.rows.length,5);assert.equal(last.next,null);
+   assert.deepEqual(keys.filter(k=>k.includes(':month:')),[prefix+'month:2026-12']);
+   assert.equal(new Set([...first.rows,...last.rows].map(r=>r.id)).size,12);
+   await assert.rejects(repo.activityDrillPage(p3Today,date,zone,version,kind,7,cursor,undefined,owner),/cursor/);
+  }
+ for(const prefix of ['view-aggregate:','view-list-aggregate:list:'+list.id+':']){
+   const owner=prefix==='view-aggregate:'?null:list.id;
+   invalid=prefix+'totals';
+   await assert.rejects(p3Page(repo,date,'task',owner),/invalid statistics aggregate totals/);
+   invalid=prefix+'month:2026-12';
+   await assert.rejects(p3Page(repo,date,'focus',owner),/invalid statistics aggregate bucket/);
+  }
+ }finally{store.destroy()}
+});
+
+test('统计查询在取消后停止读取，事务结束时取消也不能发布数据',async()=>{
+ const store=sqliteFixture();
+ let controller,stop,atCommit=false,extra=0;
+ const repo=createV3Repository({async transact(s,m,fn){
+  const track=k=>{
+   if(m!=='readonly'||!controller)return;
+   if(controller.signal.aborted)extra++;
+   if(stop?.(k))controller.abort();
+  };
+  const result=await store.transact(s,m,t=>fn({...t,
+   async get(k){const result=await t.get(k);track(k);return result},
+   async scan(k,...args){const result=await t.scan(k,...args);track(k);return result}
+  }));
+  if(m==='readonly'&&atCommit)controller.abort();
+  return result;
+ }},scope);
+ try{
+  const date='2026-12-05',zone=overviewZone(),habit=p2Habit(86070),done=p2Task(86071,date,p3Stamp(date));
+  await repo.bootstrap({...initial,rows:[list,habit,done,overviewFocus(86072,done.id,p3Stamp(date,'08:00'))]});
+  await p3Ready(repo);await p2Finish(repo);
+  const v=await repo.catalogVersion();
+  const month=k=>k.includes(':month:'),derived=k=>k==='view-derived-version';
+  for(const [run,until] of [
+   [s=>repo.statisticsOverview(p3Today,zone,v,s),month],
+   [s=>repo.statisticsOverview(p3Today,zone,v,s,list.id),month],
+   [s=>repo.activityDrillPage(p3Today,date,zone,v,'focus',7,null,s,list.id),month],
+   [s=>repo.activityDrillPage(p3Today,date,zone,v,'task',7,null,s),k=>k.includes(':drill:task:')],
+   [s=>repo.statisticsPartitions(p3Today,zone,14,v,s),derived],
+   [s=>repo.durationEvidence(p3Today,zone,v,30,s),derived],
+   [s=>repo.habitPartition(habit.id,p3Today,30,v,s),derived]
+  ]){
+   for(const commit of [false,true]){
+    controller=new AbortController();extra=0;atCommit=commit;stop=commit?null:until;
+    await assert.rejects(run(controller.signal),{name:'AbortError'});
+    assert.ok(controller.signal.aborted);assert.equal(extra,0);
+   }
+  }
+ }finally{store.destroy()}
+});
+
+test('统计拒绝存储中与请求身份不符的同类清单或习惯',async()=>{
+ const store=sqliteFixture(),other={...list,id:id(86080)},habit=p2Habit(86081);
+ let redirect=false;
+ const repo=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){
+   if(redirect&&k==='view:'+list.id)return canonical(other);
+   if(redirect&&k==='view:'+habit.id)return canonical({...habit,id:id(86082)});
+   return t.get(k);
+  }
+ }))},scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,other,task,habit]});
+  await p3Ready(repo);await p2Finish(repo);
+  const v=await repo.catalogVersion(),zone=overviewZone();
+  redirect=true;
+  for(const run of [
+   ()=>repo.statisticsOverview(p3Today,zone,v,undefined,list.id),
+   ()=>repo.statisticsWorkspace(p3Today,zone,v,undefined,list.id),
+   ()=>repo.statisticsPartitions(p3Today,zone,14,v,undefined,list.id),
+   ()=>repo.activityDrillPage(p3Today,p3Today,zone,v,'task',7,null,undefined,list.id),
+   ()=>repo.durationEvidence(p3Today,zone,v,30,undefined,list.id),
+   ()=>repo.habitPartition(habit.id,p3Today,14,v)
+  ])await assert.rejects(run(),/invalid .*row|identity/);
+ }finally{store.destroy()}
+});
+
 test('R5.8 P3 exact forecast, 500-sample quantiles, same-day exclusion, frozen estimates and overlapping/late focus',async()=>{
  const store=sqliteFixture(),repo=createV3Repository(store,scope);
  try{
@@ -5891,11 +6069,17 @@ test('receipt replay scans once, observes persisted head and rolls back without 
   await assert.rejects(repo.receiveReceipt(ack(second,'2','3')),/out-of-order/);
   onHead=(t,k,v)=>t.put(k,JSON.stringify({...JSON.parse(v),blocked:42}));
   await assert.rejects(repo.receiveReceipt(accepted),/invalid outbox/);
+  onHead=(t,k,v)=>t.put(k,canonical({...JSON.parse(v),receipt:{...accepted,cursor:'2'}}));
+  await assert.rejects(repo.receiveReceipt(accepted),/outbox write mismatch/);
   db.failNext();await assert.rejects(repo.receiveReceipt(accepted),/injected/);
   assert.deepEqual(await repo.status(),before);
   const input={...accepted};
   onHead=()=>{input.cursor='0'};
-  scans=0;await repo.receiveReceipt(input);const acceptedScans=scans;
+  scans=0;
+  const applying=repo.receiveReceipt(input);
+  input.cursor='3';
+  await applying;
+  const acceptedScans=scans;
   assert.deepEqual((await repo.status()).pending[0].receipt,accepted);
   await repo.receiveReceipt(accepted);
   await assert.rejects(repo.receiveReceipt({...accepted,cursor:'2'}),/receipt changed/);
@@ -5910,7 +6094,7 @@ test('receipt replay scans once, observes persisted head and rolls back without 
  }finally{db.destroy()}
 });
 
-for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure edit warm replay matches full: '+phase,async()=>{
+for(const withSchedule of [false,true])for(const phase of ['ready','fill','new-focus','noop','frame-first'])test((withSchedule?'mixed schedule':'pure edit')+' warm replay matches full: '+phase,async()=>{
  const stores=[sqliteFixture(),sqliteFixture()];
  const repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
  const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
@@ -5936,24 +6120,912 @@ for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure 
   }
   const reads=async r=>[await p1Query(r,list.id),await p3Forecast(r,p3Today,list.id)];
   const edit=(n,baseRevision,title)=>both(r=>r.execute(op(n),{type:'task.edit',id:owner.id,baseRevision,patch:{title}},at));
-  const first=await edit(24301,'1',phase==='noop'?owner.title:'A');
+  const start=phase==='noop'?owner.start:{kind:'date',date:'2026-12-06'};
+  const acceptedOwner=withSchedule?{...owner,start}:{...owner,title:'A'};
+  const first=withSchedule
+   ?await both(r=>r.execute(op(24301),{type:'task.schedule',id:owner.id,baseRevision:'1',start,deadline:owner.deadline,durationMinutes:owner.durationMinutes},at))
+   :await edit(24301,'1',phase==='noop'?owner.title:'A');
   if(phase==='noop'){await both(r=>r.receiveReceipt(ack(first,'0','1')));return}
   const second=await edit(24302,'2','B');
   const frame=(n,row)=>both(r=>r.receiveCommit({workspaceId:w,from:String(n-1),to:String(n),changes:[row]}));
   if(phase==='frame-first'){
-   await frame(1,{...owner,revision:'2',title:'A'});
+   await frame(1,{...acceptedOwner,revision:'2'});
    await both(r=>r.receiveReceipt(ack(first,'1','2')));
-   await frame(2,{...owner,revision:'3',title:'B'});
+   await frame(2,{...acceptedOwner,revision:'3',title:'B'});
    await both(r=>r.receiveReceipt(ack(second,'2','3')));
   }else{
    await frame(1,phase==='new-focus'?focus:{...other,revision:'2',title:'Remote'});
    assert.deepEqual(await both(reads),[null,null]);
    await both(r=>r.receiveReceipt(ack(first,'2','2')));
-   await frame(2,{...owner,revision:'2',title:'A'});
+   await frame(2,{...acceptedOwner,revision:'2'});
    await both(r=>r.receiveReceipt(ack(second,'3','3')));
-   await frame(3,{...owner,revision:'3',title:'B'});
+   await frame(3,{...acceptedOwner,revision:'3',title:'B'});
   }
   await both(async r=>{await p1Finish(r);await p3Finish(r)});
   for(const result of await both(reads))assert.notEqual(result,null);
  }finally{for(const s of stores)s.destroy()}
 });
+
+test('confirmed activity rejects unknown fields, mismatched keys and future cursors',async()=>{
+ const {readObservedActivity}=await import('../../src/services/v3/observed-task-activity.ts');
+ const row={cursor:'2',revision:'1',at,fields:['title']};
+ const read=(value,suffix='2',through='2')=>readObservedActivity({
+  scan:async(prefix,limit)=>{
+   assert.equal(prefix,'observed-task:'+task.id+':');assert.equal(limit,30);
+   return [[prefix+suffix.padStart(19,'0'),JSON.stringify(value)]];
+  }
+ },task.id,through);
+ assert.deepEqual(await read(row),[row]);
+ await assert.rejects(read({...row,fields:['bogus']}),/invalid observed task activity/);
+ await assert.rejects(read({...row,notes:'not metadata'}),/invalid observed task activity/);
+ await assert.rejects(read(row,'1'),/invalid observed task cursor/);
+ await assert.rejects(read(row,'2','1'),/invalid observed task cursor/);
+});
+
+test('mixed schedule and edits replay only related owners while preserving the full durable image',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const writes=[];
+ const instrument={transact:(s,m,fn)=>stores[0].transact(s,m,t=>fn({...t,
+  put(k,v){writes.push(k);return t.put(k,v)},
+  remove(k){writes.push(k);return t.remove(k)}
+ }))};
+ const repos=[createV3Repository(instrument,scope),createV3Repository(stores[1],scope,{projection:'full'})];
+ const image=db=>db.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const both=async action=>{
+  writes.length=0;
+  const [a,b]=await Promise.all(repos.map(action));
+  assert.deepEqual(a,b);
+  assert.deepEqual(await image(stores[0]),await image(stores[1]));
+  return a;
+ };
+ const planned={...task,id:id(25201)},edited={...task,id:id(25202)},other={...task,id:id(25203)};
+ const schedule={type:'task.schedule',id:planned.id,baseRevision:'1',start:{kind:'floating',dateTime:'2026-12-06T10:30'},deadline:{kind:'date',date:'2026-12-08'},durationMinutes:45};
+ const projected={...planned,revision:'2',start:schedule.start,deadline:schedule.deadline,durationMinutes:45};
+ const frame=(n,...changes)=>({workspaceId:w,from:String(n-1),to:String(n),changes});
+ const changed=frame(1,{...other,title:'Independent',revision:'2'});
+ try{
+  await both(r=>r.bootstrap({...initial,rows:[list,planned,edited,other]}));
+  await both(r=>p4Ready(r));
+  const first=await both(r=>r.execute(op(25201),schedule,at));
+  const second=await both(r=>r.execute(op(25202),{type:'task.edit',id:edited.id,baseRevision:'1',patch:{title:'Local'}},at));
+  const third=await both(r=>r.execute(op(25203),{type:'task.edit',id:planned.id,baseRevision:'2',patch:{notes:'After schedule'}},at));
+  const prior=await image(stores[0]);
+  stores[0].failNext();
+  await assert.rejects(repos[0].receiveCommit(changed),/injected/);
+  assert.deepEqual(await image(stores[0]),prior);
+  await both(r=>r.receiveCommit(changed));
+  assert.ok(!writes.some(k=>k==='view:'+planned.id||k==='view:'+edited.id),'unrelated predictions should not be rewritten');
+  await both(r=>p4Summary(r));
+  await both(r=>r.receiveReceipt(ack(first,'2','2')));
+  assert.ok(!writes.includes('view:'+edited.id));
+  await both(r=>r.receiveCommit(frame(2,projected)));
+  assert.equal((await both(r=>r.find(planned.id))).notes,'After schedule');
+  // Frame before receipt, then conflict at the head with another queued edit.
+  await both(r=>r.receiveCommit(frame(3,{...edited,revision:'2',title:'Local'})));
+  await both(r=>r.receiveReceipt(ack(second,'3','2')));
+  await both(r=>r.execute(op(25204),{...schedule,baseRevision:'3',start:null},at));
+  await both(r=>r.receiveReceipt({...ack(third,'3',null),status:'conflict',reason:'revision-conflict'}));
+  assert.equal((await both(r=>r.status())).pending[1].blocked,'predecessor-conflict');
+  await both(r=>r.discardRejected());
+  await both(r=>p4Ready(r));
+  await both(r=>p4Summary(r));
+ }finally{for(const s of stores)s.destroy()}
+});
+
+test('outbox validation rejects a false receipt in the tail before accepting any head',()=>use(async(repo,store)=>{
+ const a=await repo.execute(op(25301),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'First'}},at);
+ await repo.execute(op(25302),{type:'task.schedule',id:task.id,baseRevision:'2',start:null,deadline:null,durationMinutes:45},at);
+ const ns=canonical([w,d,'1']);
+ await store.transact(ns,'readwrite',async tx=>{
+  const [, [key,value]]=await tx.scan('outbox:');
+  await tx.put(key,JSON.stringify({...JSON.parse(value),receipt:false}));
+ });
+ const image=()=>store.transact(ns,'readonly',t=>t.scan(''));
+ const before=await image();
+ await assert.rejects(repo.receiveReceipt(ack(a,'1','2')),/invalid receipt/);
+ assert.deepEqual(await image(),before);
+}));
+
+test('mixed schedule chains stay byte-identical through interleaved confirmations, reconnects and retries',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const open=()=>stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
+ let repos=open();
+ const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const both=async action=>{
+  const [a,b]=await Promise.all(repos.map(action));
+  assert.deepEqual(a,b);
+  assert.deepEqual(await image(stores[0]),await image(stores[1]));
+  return a;
+ };
+ const rows=Array.from({length:10},(_,i)=>({...task,id:id(25400+i),title:'Task '+i}));
+ const queue=[];
+ try{
+  await both(r=>r.bootstrap({...initial,rows:[list,...rows]}));
+  for(let round=0;round<3;round++)for(let j=0;j<rows.length;j++){
+   const index=(j*7+round*3)%rows.length;
+   const row=rows[index],base={id:row.id,baseRevision:row.revision};
+   const change=(round+index)%2
+    ?{start:{kind:'date',date:'2026-12-'+(10+index+round)},durationMinutes:25+round,deadline:null}
+    :{title:'Round '+round+' edit '+index};
+   const command='start' in change?{type:'task.schedule',...base,...change}:{type:'task.edit',...base,patch:change};
+   const operation=await both(r=>r.execute(op(25400+queue.length),command,at));
+   const confirmed={...row,...change,revision:nextCounter(row.revision,'revision')};
+   rows[index]=confirmed;
+   queue.push({operation,confirmed});
+  }
+  for(const [i,{operation,confirmed}] of queue.entries()){
+   if(i%5===0)repos=open();
+   assert.deepEqual(await both(r=>r.nextPush()),operation);
+   const receipt=ack(operation,String(i+1),confirmed.revision);
+   const frame={workspaceId:w,from:String(i),to:String(i+1),changes:[confirmed]};
+   if(i%2)await both(r=>r.receiveReceipt(receipt));
+   await both(r=>r.receiveCommit(frame));
+   await both(r=>r.receiveReceipt(receipt));
+   assert.equal((await both(r=>r.syncState())).pendingCount,queue.length-i-1);
+  }
+  for(const row of rows)assert.deepEqual(await both(r=>r.find(row.id)),row);
+ }finally{for(const s of stores)s.destroy()}
+});
+
+test('V3 full and partitioned reviews round once at 390000 ms across six valid focus sessions',()=>p4Use(async(repo,store)=>{
+ const date='2026-12-05',done=p2Task(25500,date,new Date(2026,11,5,14).toISOString(),6);
+ const sessions=[64996,64996,64996,64996,64996,65020].map((ms,i)=>overviewFocus(25501+i,done.id,new Date(2026,11,5,10,i*2).toISOString(),'finished',ms));
+ await repo.bootstrap({...initial,rows:[list,done,...sessions]});
+ await p4Ready(repo);
+ const {actual,expected}=await p4Oracle(repo,store);
+ assert.equal(actual.metrics.value.current.focusMinutes,7);
+ assert.equal(actual.metrics.value.current.trend.find(d=>d.date===date).focusMinutes,7);
+ assert.equal(actual.longTrend.value.goalProgress.yearlyFocus,7);
+ assert.equal(actual.deviation.value.actual,7);
+ assert.equal(actual.deviation.value.bias,7-done.durationMinutes);
+ assert.equal(expected.visual.lists.find(l=>l.id===list.id).actual,7);
+}));
+
+test('P4 half-year trends match full reports across New Year, leap day and international date boundaries',()=>p4Use(async(repo,store)=>{
+ const old=process.env.TZ;
+ try{
+  process.env.TZ='UTC';
+  const instants=['2023-08-31T23:59:59.999Z','2023-09-01T00:00:00.000Z','2023-12-31T23:59:59.999Z','2024-01-01T00:00:00.000Z','2024-02-29T10:30:00.000Z','2024-03-01T00:00:00.000Z'];
+  const done=instants.map((s,i)=>p2Task(25600+i,p4Instant(s),s,i%2?9:-4));
+  const focus=done.map((r,i)=>overviewFocus(25700+i,r.id,new Date(Date.parse(r.completedAt)-90000).toISOString(),'finished',75000));
+  await repo.bootstrap({...initial,rows:[list,...done,...focus]});
+  for(const zone of ['UTC','Asia/Shanghai','Pacific/Kiritimati','America/Los_Angeles']){
+   process.env.TZ=zone;
+   await p4Ready(repo);
+   for(const [p,prior] of [
+    [{since:'2024-01-01',until:'2024-01-02'},{since:'2023-12-30',until:'2023-12-31'}],
+    [{since:'2024-02-01',until:'2024-02-29'},{since:'2024-01-01',until:'2024-01-29'}],
+   ])await p4Oracle(repo,store,p,prior,p.until);
+  }
+ }finally{if(old===undefined)delete process.env.TZ;else process.env.TZ=old}
+}));
+
+test('P4 earliest legal review keeps six month labels without reading unsupported prior dates',()=>p4Use(async(repo,store)=>{
+ const period={since:'1900-01-02',until:'1900-01-02'},previous={since:'1900-01-01',until:'1900-01-01'};
+ await repo.bootstrap(initial);
+ await p4Ready(repo);
+ const version=await repo.catalogVersion();
+ const full=await p4Legacy(store).reviewModel(period,previous,period.until,overviewZone(),version);
+ const summary=await p4Summary(repo,period,previous,period.until);
+ const trend=p4Exact(summary.longTrend);
+ assert.equal(trend.months.length,6);
+ assert.deepEqual(trend.months,full.visual.months);
+ assert.deepEqual(p4Exact(summary.metrics).current,p4Metrics(full));
+}));
+
+test('palette resolution verifies key identity and respects cancellation before and during reads',()=>use(async(repo,store)=>{
+ const version=await repo.catalogVersion(),abort=new AbortController();
+ abort.abort();
+ await assert.rejects(repo.resolveSearchHit(task.id,version,abort.signal),{name:'AbortError'});
+ const pending=new AbortController();
+ const interrupted=createV3Repository({transact:(key,mode,fn)=>store.transact(key,mode,tx=>fn({...tx,async get(k){
+  const raw=await tx.get(k);if(k==='view:'+task.id)pending.abort();return raw;
+ }}))},scope);
+ await assert.rejects(interrupted.resolveSearchHit(task.id,version,pending.signal),{name:'AbortError'});
+ await store.transact(canonical([w,d,'1']),'readwrite',tx=>tx.put('view:'+task.id,canonical({...task,id:id(25800)})));
+ await assert.rejects(repo.resolveSearchHit(task.id,version),/invalid search target/);
+}));
+
+test('blank palette reads compact facts, matches full ranking and never loads task bodies when ready',async()=>{
+ const db=sqliteFixture();
+ const second={...list,id:id(26000),name:'Projects'},tag={kind:'tag',id:id(26001),workspaceId:w,revision:'1',name:'蓝图'};
+ const rows=Array.from({length:237},(_,i)=>({
+  ...task,id:id(26100+i),listId:i%2?list.id:second.id,tagIds:i%7?[]:[tag.id],
+  title:'Work '+i,notes:i===210?'含有稀有备注 🦉':'x'.repeat(i===0?100000:2000),
+  start:i%3===0?{kind:'instant',timestamp:at}:i%3===1?{kind:'date',date:'2026-12-07'}:{kind:'floating',dateTime:'2026-12-08T08:30'},
+  ...(i%5?{}:{status:'completed',completedAt:at}),
+ }));
+ const deleted={...task,id:id(27000),status:'deleted',deletedAt:at};
+ const tasks=new Set([...rows,deleted].map(r=>'view:'+r.id)),readBodies=[],statsPages=[];
+ const other=createV3Repository(db,scope);
+ const measured=hide=>createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+  async get(k){
+   if(hide&&(k==='view-stat-ready'||k==='view-search-ready'))return;
+   if(!hide&&tasks.has(k))readBodies.push(k);
+   return t.get(k);
+  },
+  async scan(k,limit,after){
+   if(!hide&&k==='view-stat:task:')statsPages.push({limit,after});
+   return t.scan(k,limit,after);
+  }
+ }))},scope);
+ const fast=measured(false),full=measured(true);
+ try{
+  await other.bootstrap({...initial,rows:[list,second,tag,...rows,deleted]});
+  const recent=['task:'+rows.at(-1).id,'task:'+rows[210].id,'task:'+deleted.id,'tag:'+tag.id];
+  async function compare(text,filter='task'){
+   const v=await other.catalogVersion();
+   readBodies.length=0;statsPages.length=0;
+   const actual=await fast.searchCommands(text,filter,recent,v);
+   assert.deepEqual(actual,await full.searchCommands(text,filter,recent,v));
+   return actual;
+  }
+  for(const filter of ['task','all','command','list']){
+   const result=await compare('　 ',filter);
+   if(filter==='task'||filter==='all'){
+    assert.equal(result.hits[0].entityId,rows.at(-1).id);
+    assert.equal(result.matched,filter==='task'?237:240);
+    assert.equal(result.hits.length,60);
+    assert.equal(statsPages.length,3);
+    assert.ok(statsPages.every(p=>p.limit<=101));
+   }
+   assert.equal(readBodies.length,0);
+  }
+  for(const text of ['含有稀有备注','🦉','蓝图 work','work','不存在zzz'])await compare(text);
+  await other.execute(op(26001),{type:'task.edit',id:rows[236].id,baseRevision:'1',patch:{title:'Edited'}},at);
+  assert.equal((await compare('')).hits[0].name,'Edited');
+  assert.equal(readBodies.length,0);
+  // Missing optional facts must not hide a task, change its order, or lose
+  // the exact count. Keep using the authoritative active keys for paging.
+  const f=rows[210];
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.remove('view-stat:task:'+f.listId+':'+f.sortKey+':'+f.id));
+  assert.equal((await compare('')).matched,237);
+  assert.ok(readBodies.includes('view:'+f.id));
+  assert.ok(readBodies.length<=100);
+ }finally{db.destroy()}
+});
+
+test('blank palette rejects a mismatched active identity and a stale page after an unrelated write',async()=>{
+ const db=sqliteFixture();
+ const rows=Array.from({length:110},(_,i)=>({...task,id:id(27100+i)}));
+ const repo=createV3Repository(db,scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,...rows]});
+  const version=await repo.catalogVersion();
+  let reads=0;
+  const scan=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   if(++reads===1)await repo.execute(op(27000),{type:'task.edit',id:rows[102].id,baseRevision:'1',patch:{title:'Changed'}},at);
+   return result;
+  }},scope);
+  await assert.rejects(scan.searchCommands('','task',[],version),/view-changed/);
+  const r=rows[0];
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.put('view-active:'+r.listId+':'+r.sortKey+':'+r.id,canonical(rows[1].id)));
+  await assert.rejects(repo.searchCommands('','task',[],await repo.catalogVersion()),/invalid palette index/);
+ }finally{db.destroy()}
+});
+
+test('blank palette falls back for malformed facts, stops after cancellation, and verifies label identity',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,task]});
+  const version=await repo.catalogVersion(),controller=new AbortController();
+  let corrupt=false,reads=0;
+  const wrapped=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+   async get(k){if(k.startsWith('view:'))reads++;return t.get(k)},
+   async scan(...args){
+    const rows=await t.scan(...args);
+    if(args[0]==='view-stat:task:'){
+     if(corrupt)return rows.map(([k])=>[k,'{']);
+     controller.abort();
+    }
+    return rows;
+   }
+  }))},scope);
+  await assert.rejects(wrapped.searchCommands('','task',[],version,controller.signal),{name:'AbortError'});
+  assert.equal(reads,0);
+  corrupt=true;
+  assert.deepEqual(await wrapped.searchCommands('','task',[],version),await repo.searchCommands('','task',[],version));
+  assert.equal(reads,2);
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.put('view:'+list.id,canonical({...list,id:id(27700)})));
+  await assert.rejects(repo.searchCommands('','task',[],version),/invalid search label/);
+  await assert.rejects(wrapped.searchCommands('','task',[],version),/invalid search label/);
+ }finally{db.destroy()}
+});
+
+test('planning cancels inside a page and refuses a stale window before scanning either stream',async()=>{
+ const store=sqliteFixture(),base=createV3Repository(store,scope);
+ const q={mode:'month',day:'2026-12-06',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:85},(_,i)=>({...task,id:id(28000+i),start:{kind:'date',date:q.day}}));
+  await base.bootstrap({...initial,rows:[list,...rows]});
+  const version=await base.catalogVersion();
+  for(const index of [true,false]){
+   let abortAt='',controller=new AbortController(),reads=0,scans=0,transactions=0;
+   const repo=createV3Repository({transact:(s,m,fn)=>{
+    transactions++;
+    return store.transact(s,m,t=>fn({...t,
+     async get(k){
+      if(!index&&k==='view-plan-ready')return;
+      const v=await t.get(k);
+      if(k.startsWith('view:')){reads++;if(abortAt==='row')controller.abort()}
+      return v;
+     },
+     async scan(...args){const result=await t.scan(...args);scans++;if(abortAt==='scan')controller.abort();return result}
+    }));
+   }},scope);
+   assert.equal((await repo.boardWindow(q,'999')).status,'restart');
+   assert.deepEqual({scans,reads},{scans:0,reads:0});
+   for(const page of [true,false])for(abortAt of ['before','scan','row']){
+    controller=new AbortController();reads=scans=transactions=0;
+    if(abortAt==='before')controller.abort();
+    const pending=page?repo.planningPage(q,null,controller.signal):repo.boardWindow(q,version,controller.signal);
+    await assert.rejects(pending,{name:'AbortError'});
+    assert.equal(transactions,abortAt==='before'?0:1);
+    assert.equal(reads,abortAt==='row'?1:0);
+    if(abortAt==='scan')assert.equal(scans,1);
+   }
+  }
+ }finally{store.destroy()}
+});
+
+test('planning holds its original query and continuation even when inputs are reused',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ const q={mode:'month',day:'2026-12-05',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:114},(_,i)=>({...task,id:id(28200+i),start:{kind:'date',date:q.day}}));
+  await repo.bootstrap({...initial,rows:[list,...rows]});
+  const query={...q},pending=repo.planningPage(query);
+  query.day='2025-05-01';
+  const first=await pending;
+  assert.equal(first.tasks.length,50);
+  assert.deepEqual(first.next.query,q);
+  const token=structuredClone(first.next),second=repo.planningPage(q,token);
+  token.taskAfter=rows[88].id;token.query.day='2025-05-01';
+  const result=await second;
+  assert.deepEqual(result.tasks.map(t=>t.id),rows.slice(50,100).map(t=>t.id));
+  const window={...q},all=repo.boardWindow(window,first.viewVersion);
+  window.mode='matrix';window.listId=id(28500);
+  assert.deepEqual((await all).tasks.map(t=>t.id),rows.map(t=>t.id));
+  const saved={...q},original=await repo.planningPage(saved);
+  saved.day='2025-05-01';
+  assert.deepEqual(original.next.query,q);
+ }finally{db.destroy()}
+});
+
+test('planning validates the entity behind a continuation and every board label',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ const q={mode:'board',day:'2026-12-06',timeZone:'UTC',listId:null};
+ try{
+  const tag={kind:'tag',id:id(28501),name:'Important',revision:'1',workspaceId:w};
+  const rows=Array.from({length:55},(_,i)=>({...task,id:id(28600+i),tagIds:[tag.id]}));
+  await repo.bootstrap({...initial,rows:[list,tag,...rows]});
+  const page=await repo.planningPage(q),scopeKey=canonical([w,d,'1']);
+  const replace=(row,other)=>db.transact(scopeKey,'readwrite',t=>t.put('view:'+row.id,canonical(other)));
+  await replace(rows[49],rows[50]);
+  await assert.rejects(repo.planningPage(q,page.next),/invalid planning anchor/);
+  await replace(rows[49],rows[49]);
+  await replace(list,{...list,id:id(28700)});
+  await assert.rejects(repo.planningPage(q),/invalid board list/);
+  await replace(list,list);
+  await replace(tag,{...tag,id:id(28701)});
+  await assert.rejects(repo.planningPage(q),/invalid board tag/);
+ }finally{db.destroy()}
+});
+
+test('planning restarts a whole window after a peer write and suppresses a result cancelled at commit',async()=>{
+ const db=sqliteFixture(),base=createV3Repository(db,scope),q={mode:'week',day:'2026-12-05',timeZone:'UTC',listId:null};
+ try{
+  const rows=Array.from({length:63},(_,i)=>({...task,id:id(28800+i),start:{kind:'date',date:q.day}}));
+  await base.bootstrap({...initial,rows:[list,...rows]});
+  const version=await base.catalogVersion(),controller=new AbortController();
+  let batches=0;
+  const repo=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   batches++;
+   if(batches===1)await base.execute(op(28800),{type:'task.edit',id:rows.at(-1).id,baseRevision:'1',patch:{title:'Changed by peer'}},at);
+   if(batches===3)controller.abort();
+   return result;
+  }},scope);
+  const stale=await repo.boardWindow(q,version);
+  assert.deepEqual(stale,{status:'restart',viewVersion:await base.catalogVersion()});
+  assert.equal(batches,2);
+  await assert.rejects(repo.planningPage(q,null,controller.signal),{name:'AbortError'});
+  const fresh=await repo.boardWindow(q,stale.viewVersion);
+  assert.equal(fresh.tasks.length,63);
+  assert.equal(fresh.tasks.at(-1).title,'Changed by peer');
+ }finally{db.destroy()}
+});
+
+test('跨午夜的浮动时间在提交读取前切换本机时区时拒绝发布旧匹配',async()=>{
+ const before=process.env.TZ,db=sqliteFixture();
+ try{
+  const base=createV3Repository(db,scope);
+  const row={...task,start:{kind:'floating',dateTime:'2026-12-05T23:45'},durationMinutes:30};
+  const q={mode:'day',day:'2026-12-06',timeZone:'America/New_York',listId:null};
+  const repo=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   process.env.TZ=process.env.TZ==='UTC'?q.timeZone:'UTC';
+   return result;
+  }},scope);
+  process.env.TZ=q.timeZone;
+  await base.bootstrap({...initial,rows:[list,row]});
+  assert.deepEqual((await base.planningPage(q)).tasks.map(r=>r.id),[task.id]);
+  await assert.rejects(repo.planningPage(q),/时区已变化/);
+  assert.deepEqual((await base.planningPage(q)).tasks,[]);
+  await assert.rejects(repo.planningPage(q),/时区已变化/);
+  // Board membership does not depend on resolving floating wall times.
+  assert.equal((await repo.planningPage({...q,mode:'board'})).tasks.length,1);
+ }finally{
+  if(before===undefined)delete process.env.TZ;else process.env.TZ=before;
+  db.destroy();
+ }
+});
+
+async function calendarFixture(db){
+ const habit={kind:'habit',id:id(29400),workspaceId:w,revision:'1',name:'Walk',mode:'quantity',target:5,unit:'minutes',archived:false};
+ const checkin={kind:'checkin',id:id(29401),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:5};
+ const done={...task,status:'completed',completedAt:'2026-12-06T03:00:00.000Z',updatedAt:'2026-12-06T03:00:00.000Z'};
+ const focus={kind:'focus',id:id(29402),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2026-12-06T01:30:00.000Z',endedAt:'2026-12-06T01:32:30.000Z',status:'finished'};
+ const another={...focus,id:id(29403),startedAt:'2026-12-06T02:30:00.000Z',endedAt:'2026-12-06T02:32:30.000Z'};
+ const planned={...task,id:id(29404),start:{kind:'date',date:checkin.day}};
+ const series={kind:'series',id:id(29405),workspaceId:w,revision:'1',listId:list.id,title:'Daily',notes:'',priority:0,frequency:'daily',interval:1,startsOn:checkin.day,endsOn:'2026-12-07',archived:false};
+ const base=createV3Repository(db,scope);
+ await base.bootstrap({...initial,rows:[list,done,habit,checkin,focus,another,planned,series]});
+ const version=await base.catalogVersion();
+ const query={from:checkin.day,to:'2026-12-07',today:checkin.day,zone:'UTC',listId:null,layers:['completed','habit','focus','forecast']};
+ return {base,version,query,habit,done,series};
+}
+test('日历补充图层和年度汇总固定调用时的日期、清单和图层顺序',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {base,version,query}=await calendarFixture(db);
+  const repo=createV3Repository({transact:(s,m,fn)=>Promise.resolve().then(()=>db.transact(s,m,fn))},scope);
+  const annual={year:2026,today:query.today,zone:query.zone,listId:null,layers:['task','completed']};
+  const original=await base.calendarSupplement(query,version);
+  const pending=repo.calendarSupplement(query,version);
+  query.layers.splice(0,4,'forecast');query.from=query.to;query.listId=list.id;
+  assert.deepEqual(await pending,original);
+  assert.deepEqual(original.facts.map(f=>f.extendedProps.historyKind??'forecast'),['completed','habit','focus','focus','forecast','forecast']);
+  const year=repo.calendarYear(annual,version);
+  annual.layers.splice(0,2,'forecast');annual.year=2027;
+  assert.deepEqual((await year).counts,{'2026-12-06':2});
+  await assert.rejects(repo.calendarSupplement({...query,layers:['focus','focus']},version),/invalid calendar/);
+  await assert.rejects(repo.calendarYear({...annual,layers:['unknown']},version),/invalid year/);
+  assert.equal((await base.syncState()).pendingCount,0);
+ }finally{db.destroy()}
+});
+
+test('日历历史校验关联记录身份，按同一任务复用标题且不替缺失任务推断清单',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query,habit,done}=await calendarFixture(db);
+  let reads=0,mode='valid';
+  const repo=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,async get(k){
+   if(k==='view:'+done.id){
+    reads++;
+    if(mode==='missing')return;
+    if(mode==='wrong-task')return JSON.stringify({...done,id:id(29409),title:'Wrong task'});
+   }
+   if(k==='view:'+habit.id&&mode==='wrong-habit')return JSON.stringify({...habit,id:id(29410),name:'Wrong habit'});
+   return t.get(k);
+  }}))},scope);
+  const read=(layer,listId=null)=>repo.calendarSupplement({...query,listId,layers:[layer]},version);
+  assert.equal((await read('focus')).facts.length,2);
+  assert.equal(reads,1);
+  mode='missing';
+  const fallback=await read('focus');
+  assert.equal(fallback.facts.length,2);
+  assert.ok(fallback.facts.every(f=>f.title.endsWith('未绑定或不可读取任务')));
+  assert.deepEqual((await read('focus',list.id)).facts,[]);
+  mode='wrong-habit';await assert.rejects(read('habit'),/invalid habit history owner/);
+  mode='wrong-task';await assert.rejects(read('focus'),/invalid focus history owner/);
+ }finally{db.destroy()}
+});
+
+test('日历在索引扫描、检查实例及事务返回时取消，不发起后续读取也不发布旧计数',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query}=await calendarFixture(db);
+  for(const action of ['supplement','annual'])for(const stage of ['before','scan','instance','commit']){
+   const control=new AbortController();
+   let after=0,transactions=0,checked=0;
+   const repo=createV3Repository({transact:async(s,m,fn)=>{
+    transactions++;
+    const result=await db.transact(s,m,t=>fn({...t,
+     async get(k){
+      if(control.signal.aborted)after++;
+      const v=await t.get(k);
+      if(k.startsWith('view-business:series:')&&stage==='instance'){checked++;control.abort()}
+      return v;
+     },
+     async scan(...args){
+      if(control.signal.aborted)after++;
+      const rows=await t.scan(...args);
+      if(args[0]==='view-kind:series:'&&stage==='scan')control.abort();
+      return rows;
+     }
+    }));
+    if(stage==='commit')control.abort();
+    return result;
+   }},scope);
+   if(stage==='before')control.abort();
+   const layers=['forecast'];
+   const result=action==='supplement'?repo.calendarSupplement({...query,layers},version,control.signal)
+    :repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers},version,control.signal);
+   await assert.rejects(result,{name:'AbortError'});
+   assert.equal(after,0,action+' '+stage);
+   assert.equal(transactions,stage==='before'?0:1);
+   assert.equal(checked,stage==='instance'?1:0);
+  }
+ }finally{db.destroy()}
+});
+
+test('日历在禁用历史图层时不查统计索引，索引未就绪时明确标注不完整',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query}=await calendarFixture(db);
+  let readyChecks=0,scans=0;
+  const repo=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+   async get(k){if(k==='view-stat-ready'){readyChecks++;return}return t.get(k)},
+   async scan(...args){if(args[0].startsWith('view-stat:'))scans++;return t.scan(...args)}
+  }))},scope);
+  assert.deepEqual((await repo.calendarSupplement({...query,layers:[]},version)).facts,[]);
+  assert.deepEqual((await repo.calendarSupplement({...query,layers:['habit'],listId:list.id},version)).incomplete,[]);
+  assert.equal((await repo.calendarSupplement({...query,layers:['forecast']},version)).facts.length,2);
+  assert.equal(readyChecks,0);
+  const limited=await repo.calendarSupplement(query,version);
+  assert.deepEqual(limited.incomplete,['completed','habit','focus']);
+  assert.equal(limited.facts.length,2);
+  const year=await repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers:query.layers},version);
+  assert.deepEqual(year.incomplete,limited.incomplete);
+  assert.deepEqual(year.unknownMonths,[1,2,3,4,5,6,7,8,9,10,11,12]);
+  assert.deepEqual({readyChecks,scans},{readyChecks:2,scans:0});
+  assert.equal((await repo.calendarSupplement({...query,layers:[]},'999')).status,'restart');
+ }finally{db.destroy()}
+});
+
+test('完整统计按日期分页读取冻结计划，保留日期倒序、任务顺序和清单范围',async()=>use(async(repo,store)=>{
+ const {shiftDay}=await import('../../src/core/v3/planning.ts');
+ const {baselineTask}=await import('../../src/core/v3/plan-baseline.ts');
+ const today='2024-03-02',zone=overviewZone(),version=await repo.catalogVersion(),namespace=canonical([w,d,'1']);
+ const make=date=>{
+  const first={...task,start:{kind:'date',date},durationMinutes:30};
+  return {format:1,date,zone,capturedAt:new Date(date+'T09:00').toISOString(),cursor:'0',viewVersion:version,
+   tasks:[baselineTask(first),baselineTask({...first,id:id(3),durationMinutes:10})]};
+ };
+ const insert=async days=>store.transact(namespace,'readwrite',async t=>{
+  for(const i of days){
+   const date=shiftDay(today,-i);
+   await t.put('plan-baseline:'+date,JSON.stringify(make(date)));
+  }
+ });
+ const calls=[];
+ const observe=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){if(k.startsWith('plan-baseline:'))calls.push(['get',k]);return t.get(k)},
+  async scan(k,n,after){if(k.startsWith('plan-baseline:'))calls.push(['scan',k,n,after]);return t.scan(k,n,after)}
+ }))},scope);
+ async function query(offsets,selected=false){
+  calls.length=0;
+  const result=await observe.statisticsWorkspace(today,zone,version,undefined,selected?list.id:null);
+  const expected=offsets.flatMap(i=>{
+   const b=make(shiftDay(today,-i));
+   return b.tasks.slice(0,selected?1:2).map(({id,durationMinutes})=>({id,estimate:durationMinutes,date:b.date,capturedAt:b.capturedAt}));
+  });
+  assert.deepEqual(result.data.frozenEstimates,expected);
+  assert.ok(calls.every(([name,,limit])=>name==='scan'&&limit>0&&limit<=7),'基线必须分页读取');
+  assert.ok(calls.length<=1+Math.floor(offsets.length/7),'未跳过没有基线的日期');
+ }
+ await query([]);
+ await insert([180,179,-1,365]);
+ await query([179]);
+ const offsets=[0,1,2,3,4,5,6,7,8,15,21,28,57,98,130,168,179];
+ await insert(offsets.slice(0,-1));
+ await query(offsets);await query(offsets,true);
+ const wrong=make(shiftDay(today,-3));
+ await store.transact(namespace,'readwrite',t=>t.put('plan-baseline:'+today,JSON.stringify(wrong)));
+ await assert.rejects(observe.statisticsWorkspace(today,zone,version),/计划基线身份不一致/);
+}));
+
+test('完整统计在清单读取、末次余额和事务返回时取消，不发布部分结果',async()=>use(async(repo,store)=>{
+ const today='2026-12-05',zone=overviewZone(),version=await repo.catalogVersion();
+ for(const legacy of [false,true])for(const stage of ['scan','balance','published']){
+  const controller=new AbortController();
+  const error=new Error('停止统计 '+stage);
+  let later=0;
+  const observed=createV3Repository({transact:async(s,m,fn)=>{
+   let finalPage=false;
+   const value=await store.transact(s,m,t=>fn({...t,
+    async get(k){
+     if(controller.signal.aborted)later++;
+     if(legacy&&k==='view-stat-ready')return undefined;
+     const raw=await t.get(k);
+     if(k==='wallet:balance'){
+      finalPage=true;
+      if(stage==='balance')controller.abort(error);
+     }
+     return raw;
+    },
+    async scan(p,n,a){
+     if(controller.signal.aborted)later++;
+     const page=await t.scan(p,n,a);
+     if(p==='view-kind:list:'&&stage==='scan')controller.abort(error);
+     return page;
+    }
+   }));
+   if(finalPage&&stage==='published')controller.abort(error);
+   return value;
+  }},scope);
+  await assert.rejects(observed.statisticsWorkspace(today,zone,version,controller.signal),e=>e===error);
+  assert.equal(later,0);
+ }
+}));
+
+test('完整统计在基线分页后重查版本和本机时区，拒绝指向不同 ID 的目录记录',async()=>use(async(repo,store)=>{
+ const today='2024-03-01',zone=overviewZone(),previous=process.env.TZ,version=await repo.catalogVersion();
+ const {shiftDay}=await import('../../src/core/v3/planning.ts');
+ await store.transact(canonical([w,d,'1']),'readwrite',async t=>{
+  for(let i=0;i<16;i++){
+   const date=shiftDay(today,-i);
+   const b={format:1,date,zone,capturedAt:new Date(date+'T10:00').toISOString(),cursor:'0',viewVersion:version,tasks:[]};
+   await t.put('plan-baseline:'+date,JSON.stringify(b));
+  }
+ });
+ for(const stage of ['version','zone','identity']){
+  let pages=0;
+  const observed=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+   async get(k){
+    if(stage==='identity'&&k==='view:'+id(49001))return JSON.stringify(list);
+    const raw=await t.get(k);
+    if(stage==='version'&&k==='meta'&&pages)return JSON.stringify({...JSON.parse(raw),viewVersion:nextCounter(version)});
+    return raw;
+   },
+   async scan(p,n,a){
+    const rows=await t.scan(p,n,a);
+    if(stage==='identity'&&p==='view-kind:list:')return rows.map(([k])=>[k,JSON.stringify(id(49001))]);
+    if(p==='plan-baseline:'){
+     pages++;
+     if(stage==='zone')process.env.TZ=zone==='UTC'?'Asia/Tokyo':'UTC';
+    }
+    return rows;
+   }
+  }))},scope);
+  try{
+   await assert.rejects(observed.statisticsWorkspace(today,zone,version),stage==='identity'?/invalid report index/:/view-changed/);
+   if(stage==='version')assert.equal(pages,1);
+   if(stage==='identity')assert.equal(pages,0);
+  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+ }
+}));
+
+test('离线回放每次核对队列原文，未变的独立队尾不重复解析，内容变动后重新校验',async()=>{
+ const db=sqliteFixture(),namespace=canonical([w,d,'1']);
+ let scans=0,rows=0;
+ const store={transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,async scan(prefix,...args){
+  const page=await t.scan(prefix,...args);
+  if(prefix==='outbox:'){scans++;rows+=page.length}
+  return page;
+ }}))};
+ const repo=createV3Repository(store,scope);
+ const image=()=>db.transact(namespace,'readonly',t=>t.scan(''));
+ const other={...task,id:id(49100),title:'B'};
+ try{
+  await repo.bootstrap({...initial,rows:[list,task,other]});
+  const first=await repo.execute(op(49101),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'A1'}},at);
+  const second=await repo.execute(op(49102),{type:'task.schedule',id:other.id,baseRevision:'1',start:null,deadline:null,durationMinutes:55},at);
+  const receipt=ack(first,'1','2');
+  const [k,raw]=await db.transact(namespace,'readonly',async t=>(await t.scan('outbox:'))[1]);
+  const change=(value,key=k)=>db.transact(namespace,'readwrite',async t=>{
+   if(k!==key)await t.remove(k);
+   await t.put(key,value);
+  });
+  await repo.receiveReceipt(receipt);
+  const publicCopy=await repo.status();
+  publicCopy.pending[1].operation.command.durationMinutes=999;
+  scans=rows=0;
+  const parse=JSON.parse;
+  let decodes=0;
+  try{
+   JSON.parse=function(value,...args){if(value===raw)decodes++;return parse.call(JSON,value,...args)};
+   await repo.receiveReceipt(receipt);
+   await repo.receiveReceipt(receipt);
+  }finally{JSON.parse=parse}
+  assert.equal(scans,2);assert.equal(rows,4);
+  assert.equal(decodes,0,'未变化且不参与本次回放的记录不应重复解析');
+  const changedScope=raw.replace(d,'20000000-0000-4000-8000-000000000002');
+  assert.notEqual(changedScope,raw);assert.equal(changedScope.length,raw.length);
+  await change(changedScope);
+  await assert.rejects(repo.receiveReceipt(receipt),/outbox scope mismatch/);
+  const wrong={...parse(raw),receipt:false};
+  await change(JSON.stringify(wrong));
+  const prior=await image();
+  await assert.rejects(repo.receiveReceipt(receipt),/invalid receipt/);
+  assert.deepEqual(await image(),prior);
+  await change(raw);
+  const different='outbox:000000000000000000x';
+  await change(raw,different);
+  await assert.rejects(repo.receiveReceipt(receipt),/invalid outbox record/);
+  await db.transact(namespace,'readwrite',async t=>{await t.remove(different);await t.put(k,raw)});
+  await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,title:'A1',revision:'2'}]});
+  assert.deepEqual(await repo.nextPush(),second);
+  const frame={workspaceId:w,from:'1',to:'2',changes:[{...other,revision:'2',durationMinutes:55}]};
+  await repo.receiveReceipt(ack(second,'2','2'));
+  db.failNext();
+  await assert.rejects(repo.receiveCommit(frame),/injected/);
+  assert.equal((await repo.syncState()).pendingCount,1);
+  await repo.receiveCommit(frame);
+  assert.equal((await repo.syncState()).pendingCount,0);
+  assert.equal((await repo.find(other.id)).durationMinutes,55);
+ }finally{db.destroy()}
+});
+
+async function reviewWindowFixture(repo){
+ const rows=Array.from({length:5},(_,i)=>p2Task(49200+i,p4Today,p3Stamp(p4Today,'14:00')));
+ await repo.bootstrap({...initial,rows:[list,...rows,p2Task(49210,p4Period.since,null),p2Task(49211,p4Today,null)]});
+ await p4Ready(repo);
+ return {version:await repo.catalogVersion(),zone:overviewZone()};
+}
+
+test('回顾汇总和完整报告使用调用时的两个区间，返回后不持有调用者参数',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ for(const method of ['reviewModel','reviewReportSummary']){
+  const expected=await repo[method](p4Period,p4Previous,p4Today,zone,version);
+  const period={...p4Period},previous={...p4Previous};
+  const inflight=repo[method](period,previous,p4Today,zone,version);
+  period.since=period.until;
+  previous.until=previous.since;
+  const actual=await inflight;
+  assert.equal(method==='reviewModel'?actual.baselinePeriod.dates.length:actual.period.since,method==='reviewModel'?3:p4Period.since);
+  assert.deepEqual(actual,expected);
+  period.until='2026-12-25';previous.since='2026-11-01';
+  assert.deepEqual(actual,expected);
+ }
+}));
+
+test('回顾分页在异步读取前保存日期、排序锚点和嵌套明细游标',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ for(const kind of ['planned','completed']){
+  const read=(period,cursor)=>repo.reviewReportPage(period,p4Today,zone,version,kind,1,cursor);
+  const first=await read(p4Period,null),next=p4Exact(first).next;
+  assert.ok(next);
+  const expected=await read(p4Period,next);
+  const cursor=structuredClone(next),period={...p4Period};
+  const inflight=read(period,cursor);
+  if(cursor.drill)cursor.drill.after='changed';else cursor.after='changed';
+  period.since='2026-12-05';
+  const actual=await inflight;
+  assert.deepEqual(actual,expected);
+  cursor.period.until='2026-12-12';period.until='2028-01-01';
+  assert.deepEqual(actual,expected);
+ }
+}));
+
+test('回顾分页拒绝日期越界、排序字段损坏及游标类型错配',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const read=(kind,cursor)=>repo.reviewReportPage(p4Period,p4Today,zone,version,kind,1,cursor);
+ const next=p4Exact(await read('planned',null)).next;
+ for(const after of [p4Prefix+'planned:zzzz',next.after.replace(p4Period.since,'2026-11-20'),next.after.replace(p4Period.since,'2026-12-15'),next.after.replace(task.sortKey,'x')]){
+  assert.notEqual(after,next.after);
+  await assert.rejects(read('planned',{...next,after}),/invalid.*cursor|invalid rank/);
+ }
+ const done=p4Exact(await read('completed',null)).next;
+ assert.ok(done.drill);
+ for(const cursor of [{...done,date:null},{...done,drill:false},{...done,after:''},{...done,drill:{...done.drill,date:p4Period.since}}]){
+  await assert.rejects(read('completed',cursor),/invalid.*cursor/);
+ }
+}));
+
+test('回顾汇总、明细与完整报告在事务中或返回时取消，不再读取也不发布旧结果',async()=>p4Use(async(repo,store)=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const queries=[
+  (r,s)=>r.reviewReportSummary(p4Period,p4Previous,p4Today,zone,version,s),
+  (r,s)=>r.reviewReportPage(p4Period,p4Today,zone,version,'planned',1,null,s),
+  (r,s)=>r.reviewModel(p4Period,p4Previous,p4Today,zone,version,s)
+ ];
+ for(const query of queries)for(const stage of ['meta','return','zone']){
+  const previous=process.env.TZ,controller=new AbortController(),error=new Error('停止回顾');
+  let later=0,first=true;
+  const observed=createV3Repository({transact:async(s,m,fn)=>{
+   const value=await store.transact(s,m,t=>fn({...t,
+    async get(k){
+     if(controller.signal.aborted)later++;
+     const result=await t.get(k);
+     if(stage==='meta'&&k==='meta')controller.abort(error);
+     return result;
+    },
+    async scan(...args){if(controller.signal.aborted)later++;return t.scan(...args)}
+   }));
+   if(first){
+    first=false;
+    if(stage==='return')controller.abort(error);
+    if(stage==='zone')process.env.TZ=zone==='UTC'?'Asia/Tokyo':'UTC';
+   }
+   return value;
+  }},scope);
+  try{
+   await assert.rejects(query(observed,controller.signal),e=>stage==='zone'?e.message==='view-changed':e===error);
+   assert.equal(later,0);
+  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+ }
+}));
+
+test('统计明细的清单游标同时核对索引前缀和任务排序键所属清单',async()=>p4Use(async repo=>{
+ const {version,zone}=await reviewWindowFixture(repo);
+ const page=c=>repo.activityDrillPage(p4Today,p4Today,zone,version,'task',1,c,undefined,list.id);
+ const next=(await page(null)).next;
+ assert.ok(next);
+ const after=next.after.replace(p4Today+':'+list.id,p4Today+':'+id(49299));
+ assert.notEqual(after,next.after);
+ await assert.rejects(page({...next,after}),/invalid drill cursor/);
+ assert.equal((await page(next)).rows.length,1);
+}));
+
+test('统计和回顾在同一时区批量建索引、改计划和读明细时复用日期格式器',async()=>p4Use(async repo=>{
+ const rows=Array.from({length:80},(_,i)=>p2Task(49300+i,i%2?p4Today:p4Floating(p4Today+'T10:20'),null));
+ await repo.bootstrap({...initial,rows:[list,...rows]});
+ const Native=Intl.DateTimeFormat,zone=overviewZone(),counts={};let calls=0;
+ Intl.DateTimeFormat=new Proxy(Native,{construct(target,args){
+  const o=args[1];if(o?.timeZone===zone&&o.calendar==='gregory'&&o.numberingSystem==='latn')calls++;
+  return Reflect.construct(target,args);
+ }});
+ const measure=async(name,fn)=>{calls=0;const result=await fn();counts[name]=calls;return result};
+ try{
+  await measure('statistics',()=>p2Finish(repo,16));
+  await measure('review',()=>p4Finish(repo,16));
+  const changes=rows.map((r,i)=>({...r,revision:'2',start:i%2?p4Floating(p4Period.since+'T10:20'):p2Date(p4Period.since)}));
+  await measure('update',()=>repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes}));
+  const version=await repo.catalogVersion();
+  const full=await measure('model',()=>repo.reviewModel(p4Period,p4Previous,p4Today,zone,version));
+  assert.equal(full.commands.length,80);
+  for(const kind of ['planned','action']){
+   const page=p4Exact(await measure(kind,()=>p4Page(repo,kind,100)));
+   assert.equal(page.rows.length,80);
+   if(kind==='planned')assert.ok(page.rows.every(r=>r.date===p4Period.since));
+   else assert.deepEqual(p4Sort(page.rows),p4Sort(full.commands));
+  }
+ }finally{Intl.DateTimeFormat=Native}
+ assert.ok(Object.values(counts).every(n=>n<=4),JSON.stringify(counts));
+}));
+
+test('回顾推迟到明天时跳过跳时、重复时刻和日期上界，保留正常时间与任务版本',async()=>{
+ const saved=process.env.TZ;
+ try{
+  process.env.TZ='America/New_York';
+  for(const [today,blocked,valid] of [
+   ['2026-03-07','02:30','2026-03-08T03:30'],
+   ['2026-10-31','01:30','2026-11-01T03:30'],
+   ['9998-12-31','01:30',null]
+  ])await p4Use(async repo=>{
+   const {shiftDay}=await import('../../src/core/v3/planning.ts');
+   const previous=shiftDay(today,-1),period={since:today,until:today},prior={since:previous,until:previous};
+   const rows=[p2Task(49400,p4Floating(today+'T'+blocked),null),{...p2Task(49401,p4Floating(today+'T03:30'),null),revision:'3'},p2Task(49402,today,null)];
+   await repo.bootstrap({...initial,rows:[list,...rows]});await p4Ready(repo);
+   const full=await repo.reviewModel(period,prior,today,overviewZone(),await repo.catalogVersion());
+   const commands=p4Exact(await p4Page(repo,'action',10,null,period,today)).rows;
+   assert.deepEqual(p4Sort(commands),p4Sort(full.commands));
+   assert.deepEqual(commands.map(c=>[c.id,c.baseRevision,c.start]),valid?[
+    [rows[1].id,'3',p4Floating(valid)],[rows[2].id,'1',p2Date(valid.slice(0,10))]
+   ]:[]);
+  });
+ }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved}
+});
+
+test('模板变量展开对标题、备注和检查项统一按 Unicode 标量计数，超限整次拒绝',()=>use(async repo=>{
+ for(const [index,field] of ['title','notes','checklist'].entries()){
+  const limit=field==='notes'?100000:1000,base=14500+index*10;
+  const template=id(base),taskId=id(base+1),child=id(base+2);
+  const text='文'.repeat(limit-10)+'{{项目}}';
+  const patch=field==='checklist'?{content:{tagIds:[],checklist:[text]}}:{[field]:text};
+  const fields={name:'Launch '+field,listId:list.id,title:'模板',notes:'',priority:1,durationMinutes:60,points:8,...patch};
+  await repo.execute(op(base),{type:'template.create',id:template,...fields},at);
+  const create=amount=>({type:'template.instantiate',id:taskId,templateId:template,templateRevision:'1',
+   instance:{listId:list.id,title:fields.title,start:null,durationMinutes:60,priority:1,project:'🧠'.repeat(amount)},
+   ...(field==='checklist'?{checklistIds:[child]}:{})});
+  await assert.rejects(repo.execute(op(base+1),create(11),at),/template-expanded-content-invalid/);
+  assert.equal(await repo.find(taskId),undefined);
+  assert.equal(await repo.find(child),undefined);
+  await repo.execute(op(base+1),create(10),at);
+  const saved=field==='checklist'?(await repo.find(child)).text:(await repo.find(taskId))[field];
+  assert.equal(saved==='文'.repeat(limit-10)+'🧠'.repeat(10),true);
+ }
+}));

@@ -14,7 +14,8 @@
  /* Sortable rows delegate transform transitions to dnd-kit; the pointer
     source must not inherit the generic transform easing. */
  :is(.v2,.v3-shell) .task-row{transition:background-color var(--ui-fast),border-color var(--ui-fast),color var(--ui-fast),box-shadow var(--ui-fast)}
- :is(.v2,.v3-shell) :is(.primary,.secondary,.rail button,.icon-button):active:not(:disabled),.smart-select-trigger:active:not(:disabled){transform:scale(.97)}
+ /* The select popup tracks the trigger’s measured width. Use its open color for feedback. */
+ :is(.v2,.v3-shell) :is(.primary,.secondary,.rail button,.icon-button):active:not(:disabled){transform:scale(.97)}
  :is(.v2,.v3-shell) .task-content{animation:ui-workspace-in var(--motion-popup) var(--motion-ease)}
  @keyframes ui-workspace-in{from{opacity:.82;translate:0 3px}to{opacity:1;translate:0 0}}
 }

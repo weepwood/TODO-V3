@@ -1,7 +1,7 @@
 import type {EntityRow,EntityId,Cursor,HabitRow,CheckinRow} from '../../core/v3/contracts.ts';
 import {canonical,quantityValue} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {habitTrendAccumulator} from '../../core/v3/habit-statistics.ts';
 import {taskPoints} from '../../core/points.ts';
 import type {RecordTransaction} from './record-store.ts';
@@ -22,13 +22,14 @@ function add(d:Deltas,key:string,length:number,i:number,n:number){
 }
 function taskContribution(d:Deltas,r:EntityRow|undefined,zone:string,sign:number){
  if(r?.kind!=='task'||r.status==='deleted')return;
- const plan=dayProjector(zone)(r.start),done=r.status==='completed'&&r.completedAt?aggregateDateOf(zone,r.completedAt):null,p=taskPoints(r);
+ const date=sharedDayProjector(zone)(r.start),plan=civilDay(date)?date:null;
+ const done=r.status==='completed'&&r.completedAt?aggregateDateOf(zone,r.completedAt):null,p=taskPoints(r);
+ const diff=done&&plan?dayDiff(done,plan):null;
  for(const prefix of [scope(null),scope(r.listId)]){
   const slot=(day:string,i:number,n=1)=>add(d,prefix+'month:'+day.slice(0,7),217,dayIndex(day)*7+i,sign*n);
-  if(plan&&civilDay(plan)){
+  if(plan){
    slot(plan,0);
-   if(done){
-    const diff=dayDiff(done,plan);
+   if(done&&diff!==null){
     if(diff<=0)slot(plan,1);
     else if(diff<90)add(d,prefix+'late:'+plan,89,diff-1,sign);
     slot(done,2);if(done<=plan)slot(done,3);
@@ -90,15 +91,37 @@ type PointCounts=[number,number,number];
 const pointSummary=([positive,negative,count]:PointCounts)=>({positive,negative:-negative||0,net:positive-negative,count});
 function accumulate(target:PointCounts,v:number[],offset:number){for(let i=0;i<3;i++){target[i]+=v[offset+i];if(!safe(target[i]))throw Error('invalid P2 point total')}}
 const ratio=(n:number,d:number)=>d?Math.round(n/d*1000)/10:null;
-export async function readTaskPartitions(t:RecordTransaction,today:string,range:number,listId:EntityId|null,signal?:AbortSignal){
- const prefix=scope(listId),period:PointCounts=[0,0,0],total:PointCounts=[0,0,0],months=new Map<string,number[]>();
- const month=async(day:string)=>{
-  const k=day.slice(0,7);let v=months.get(k);if(!v){v=aggregateVector(await t.get(prefix+'month:'+k),217);months.set(k,v)}return v;
- };
+// Each month contains 31 seven-slot days. The final three slots are
+// positive points, absolute negative points, and the number of awards.
+async function taskMonth(t:RecordTransaction,prefix:string,day:string){
+ return aggregateVector(await t.get(prefix+'month:'+day.slice(0,7)),217);
+}
+function monthPoints(v:number[],until:string){
+ const result:PointCounts=[0,0,0];
+ for(let n=0;n<=dayIndex(until);n++)accumulate(result,v,n*7+4);
+ return result;
+}
+export async function readMonthlyPoints(t:RecordTransaction,until:string){
+ const month=await taskMonth(t,scope(null),until);
+ return pointSummary(monthPoints(month,until)).net;
+}
+
+// A review needs only the requested interval. The statistics screen also
+// requests lifetime totals and reuses the current month already read here.
+export async function readTaskPeriod(t:RecordTransaction,today:string,range:number,listId:EntityId|null,signal?:AbortSignal){
+ if(!Number.isInteger(range)||range<1||range>90)throw Error('invalid task partition range');
+ const prefix=scope(listId),period:PointCounts=[0,0,0];
+ // Dates are visited in order, so retain just the current bucket.
+ let loaded='',v:number[]=[];
  let planned=0,plannedDone=0,dated=0,onTime=0;
  const daily:{date:string;positive:number;negative:number;net:number;count:number}[]=[];
  for(let i=range-1;i>=0;i--){
-  signal?.throwIfAborted();const date=shiftDay(today,-i),v=await month(date),j=dayIndex(date)*7;
+  signal?.throwIfAborted();
+  const date=shiftDay(today,-i),month=date.slice(0,7),j=dayIndex(date)*7;
+  if(month!==loaded){
+   v=await taskMonth(t,prefix,date);loaded=month;
+   signal?.throwIfAborted();
+  }
   planned+=v[j];plannedDone+=v[j+1];dated+=v[j+2];onTime+=v[j+3];
   if(i&&v[j]){
    const late=aggregateVector(await t.get(prefix+'late:'+date),89);
@@ -107,17 +130,25 @@ export async function readTaskPartitions(t:RecordTransaction,today:string,range:
   const counts=v.slice(j+4,j+7) as PointCounts;accumulate(period,counts,0);
   daily.push({date,...pointSummary(counts)});
  }
+ if(![planned,plannedDone,dated,onTime].every(safe)||plannedDone>planned||onTime>dated)throw Error('invalid P2 efficiency totals');
+ const efficiency={planned,plannedDone,dated,onTime,completionRate:ratio(plannedDone,planned),onTimeRate:ratio(onTime,dated)};
+ return {efficiency,points:{period:pointSummary(period),daily},monthToDate:monthPoints(v,today)};
+}
+export async function readTaskPartitions(t:RecordTransaction,today:string,range:number,listId:EntityId|null,signal?:AbortSignal){
+ const {efficiency,points,monthToDate}=await readTaskPeriod(t,today,range,listId,signal);
+ const prefix=scope(listId),total:PointCounts=[0,0,0];
  // Strictly earlier years, then months and days in the current year.
  const year=today.slice(0,4);
  for(let depth=0;depth<4;depth++){
+  signal?.throwIfAborted();
   const v=aggregateVector(await t.get(prefix+'years:'+year.slice(0,depth)),30);
   for(let n=0;n<Number(year[depth]);n++)accumulate(total,v,n*3);
  }
+ signal?.throwIfAborted();
  const y=aggregateVector(await t.get(prefix+'year:'+year),36);
  for(let n=0;n<monthIndex(today);n++)accumulate(total,y,n*3);
- const v=await month(today);for(let n=0;n<=dayIndex(today);n++)accumulate(total,v,n*7+4);
- if(![planned,plannedDone,dated,onTime].every(safe)||plannedDone>planned||onTime>dated)throw Error('invalid P2 efficiency totals');
- return {efficiency:{planned,plannedDone,dated,onTime,completionRate:ratio(plannedDone,planned),onTimeRate:ratio(onTime,dated)},points:{total:pointSummary(total),period:pointSummary(period),daily}};
+ accumulate(total,monthToDate,0);
+ return {efficiency,points:{total:pointSummary(total),...points}};
 }
 class HabitPartitionBudgetExceeded extends Error {}
 // A separate bounded-work budget includes empty month probes; large

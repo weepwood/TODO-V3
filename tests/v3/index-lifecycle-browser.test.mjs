@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -123,7 +124,7 @@ test('real IndexedDB legacy index backfill, old writer and cross-tab paginated f
    for(let i=0;i<6;i++){await a.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'x'})));await b.waitForTimeout(100)}
    assert.equal((await b.evaluate(()=>window.inspect())).sp,undefined);
    assert.equal((await b.evaluate(()=>window.inspect())).rp,undefined);
-   await b.waitForFunction(async()=>{const x=await window.inspect();return !!x.sp||!!x.rp},null,{timeout:15000});
+   await waitForState(b,async()=>{const x=await window.inspect();return !!x.sp||!!x.rp},null,{timeout:15000});
    await a.evaluate(()=>window.closeSession());
    for(let i=0;i<200;i++){if((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean))break;await b.waitForTimeout(100)}
    assert.ok((await b.evaluate(()=>window.maintenanceStatus())).every(Boolean));

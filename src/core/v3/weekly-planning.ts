@@ -225,8 +225,10 @@ export function reflowCommand(model:WeeklyModel,expected:Move[]):Command{
 }
 
 export function smartCommand(model:SmartModel,expected:Placement[],selected:EntityId[]):Command{
- if(model.blocked||canonical(model.placements)!==canonical(expected)||!selected.length||new Set(selected).size!==selected.length||selected.some(id=>!model.placements.some(p=>p.id===id)))throw Error(model.blocked??'智能安排预览已变化，请重新核对');
- const commands:TransactionMember[]=model.placements.filter(p=>selected.includes(p.id)).map(p=>{
+ const ids=new Set(selected),offered=new Set(model.placements.map(p=>p.id));
+ if(model.blocked||canonical(model.placements)!==canonical(expected)||!ids.size||
+    ids.size!==selected.length||selected.some(id=>!offered.has(id)))throw Error(model.blocked??'智能安排预览已变化，请重新核对');
+ const commands:TransactionMember[]=model.placements.filter(p=>ids.has(p.id)).map(p=>{
   const [first,...rest]=p.parts;
   return {type:'task.plan',id:p.id,baseRevision:p.revision,start:{kind:'floating',dateTime:first.date+'T'+first.time},plan:{minutes:first.minutes,segments:rest.map(r=>({id:uuid(crypto.randomUUID(),'entity'),dateTime:r.date+'T'+r.time,minutes:r.minutes})),locked:false}};
  });

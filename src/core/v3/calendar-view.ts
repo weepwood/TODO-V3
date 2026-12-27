@@ -1,7 +1,6 @@
 import {canonical,validateCommand} from './contracts.ts';
 import type {CalendarRow,TaskRow,Cursor,Command,EntityId} from './contracts.ts';
-import type {TemporalValue} from './temporal.ts';
-import {calendarSpan,dayProjector,shiftDay} from './planning.ts';
+import {calendarSpan,dayProjector,planningProjection,shiftDay} from './planning.ts';
 import {civilDay,occurrenceMatcher} from './recurrence.ts';
 import type {SeriesRow} from './contracts.ts';
 import {uniqueWallInstant} from '../wall-time.ts';
@@ -13,27 +12,22 @@ export type CalendarGesture={row:TaskRow;version:Cursor;zone:string;segmentId:st
 export type CalendarFact={id:string;title:string;start:string;end?:string;allDay:boolean;editable:boolean;startEditable:boolean;durationEditable:boolean;extendedProps:{task:boolean;ownerId?:EntityId;deadlineFor?:EntityId;periodFor?:EntityId;eventId?:EntityId;gesture?:CalendarGesture;historyKind?:'completed'|'habit'|'focus';forecast?:boolean;seriesId?:EntityId}};
 const wall=(dt:string)=>uniqueWallInstant(dt.slice(0,10),dt.slice(11));
 const localZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
-function timestamp(v:TemporalValue,zone:string):number|null{
- if(v.kind==='instant'||v.kind==='zoned')return Date.parse(v.timestamp);
- if(v.kind==='floating'&&zone===localZone())return wall(v.dateTime);
- return null;
-}
 const safe=(r:TaskRow)=>r.status==='pending'&&!r.occurrence&&!r.plan?.locked;
 export function calendarFacts(tasks:readonly TaskRow[],events:readonly CalendarRow[],version:Cursor,zone:string):CalendarFact[]{
- const day=dayProjector(zone),out:CalendarFact[]=[];
+ const {day,timestamp,wall:resolveWall}=planningProjection(zone),out:CalendarFact[]=[];
  const add=(id:string,title:string,start:string,end:string|undefined,allDay:boolean,props:CalendarFact['extendedProps'])=>{
   const editable=!!props.gesture;out.push({id,title,start,...(end?{end}:{}),allDay,editable,startEditable:editable,durationEditable:editable&&!allDay,extendedProps:props});
  };
  for(const r of tasks){
   if(r.status==='deleted')continue;
   const base={task:true,ownerId:r.id},title=(r.status==='completed'?'✓ ':'')+r.title;
-  if(r.start){const v=r.start,minutes=r.plan?.minutes??r.durationMinutes,at=timestamp(v,zone);
+  if(r.start){const v=r.start,minutes=r.plan?.minutes??r.durationMinutes,at=timestamp(v);
    if(v.kind==='date')add('task:'+r.id,title,v.date,undefined,true,{...base,...(safe(r)&&!r.plan?.segments.length?{gesture:{row:r,version,zone,segmentId:null,kind:'date' as const}}:{})});
    else if(at!==null)add('task:'+r.id,title,new Date(at).toISOString(),new Date(at+minutes*60000).toISOString(),false,{...base,...(safe(r)&&v.kind==='floating'&&minutes<=1440?{gesture:{row:r,version,zone,segmentId:null,kind:'floating' as const}}:{})});
    else add('task:'+r.id,title+' · '+(v.kind==='floating'?v.dateTime.slice(11)+'（时刻待确认）':'时刻待确认'),day(v)!,undefined,true,base);
   }
   if(r.status==='pending')for(const seg of r.plan?.segments??[]){
-   const at=zone===localZone()?wall(seg.dateTime):null;
+   const at=resolveWall(seg.dateTime);
    if(at===null)add('segment:'+r.id+':'+seg.id,title+' · 补充段 '+seg.dateTime.slice(11)+'（时刻待确认）',seg.dateTime.slice(0,10),undefined,true,base);
    else add('segment:'+r.id+':'+seg.id,title+' · 补充段',new Date(at).toISOString(),new Date(at+seg.minutes*60000).toISOString(),false,{...base,...(safe(r)?{gesture:{row:r,version,zone,segmentId:seg.id,kind:'floating' as const}}:{})});
   }
@@ -42,7 +36,7 @@ export function calendarFacts(tasks:readonly TaskRow[],events:readonly CalendarR
  }
  for(const r of events){
   if(r.archived)continue;
-  const start=timestamp(r.start,zone),end=timestamp(r.end,zone),props={task:false,eventId:r.id};
+  const start=timestamp(r.start),end=timestamp(r.end),props={task:false,eventId:r.id};
   if(start!==null&&end!==null&&end>start)add('event:'+r.id,r.title,new Date(start).toISOString(),new Date(end).toISOString(),false,props);
   else{const span=calendarSpan(r,day);add('event:'+r.id,r.title+(r.start.kind==='date'?'':' · 时刻待确认'),span.from,shiftDay(span.to,1),true,props)}
  }
@@ -85,6 +79,10 @@ export function calendarForecastDays(series:SeriesRow,from:string,to:string,toda
  for(let d=start;d<=end;d=shiftDay(d,1))if(matches(d)&&(!series.periodDays||civilDay(shiftDay(d,series.periodDays-1))))days.push(d);
  return days;
 }
+export function calendarDateProjector(zone:string){
+ const day=dayProjector(zone);
+ return (fact:CalendarFact)=>fact.allDay?fact.start.slice(0,10):day({kind:'instant',timestamp:fact.start})!;
+}
 export function calendarFactDate(f:CalendarFact,zone:string):string{
- return f.allDay?f.start.slice(0,10):dayProjector(zone)({kind:'instant',timestamp:f.start})!;
+ return f.allDay?f.start.slice(0,10):calendarDateProjector(zone)(f);
 }

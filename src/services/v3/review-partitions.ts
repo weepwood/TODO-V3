@@ -1,14 +1,17 @@
+import {monthStart,reviewMonthEnds} from '../../core/review-calendar.ts';
+import {v3ReviewTime,reviewDeviation} from '../../core/review-duration.ts';
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
-import {canonical,uuid} from '../../core/v3/contracts.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {canonical,exact,uuid,validRank} from '../../core/v3/contracts.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {conflictsOf,reviewAction,timedInstant} from '../../core/v3/review.ts';
+import {statisticsTaskDetail} from '../../core/v3/statistics.ts';
+import {conflictsOf,reviewActions,timedInstant} from '../../core/v3/review.ts';
 import type {BusyRange,ReviewRange} from '../../core/v3/review.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
-import {aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
-import {readTaskPartitions,readHabitPartition} from './statistics-partitions.ts';
-import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,ownerPrefix,parseOwned} from './statistics-evidence.ts';
+import {aggregatePrefix,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
+import {readMonthlyPoints,readTaskPeriod,readHabitPartition} from './statistics-partitions.ts';
+import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,validateDrillCursor,ownerPrefix,parseOwned} from './statistics-evidence.ts';
 import type {DrillCursor} from './statistics-evidence.ts';
 
 export const reviewPartitionState='view-p4-aggregate-state',reviewPartitionPrefix='view-p4-aggregate:';
@@ -22,10 +25,10 @@ type Projection={records:Map<string,unknown>;slots:[string,number,number,number]
 const empty=():Projection=>({records:new Map(),slots:[]});
 function project(r:EntityRow|undefined,zone:string):Projection{
  const p=empty();if(!r)return p;
- const day=dayProjector(zone),ranges:BusyRange[]=[];let unresolved=0,plannedDay:string|null=null;
+ const ranges:BusyRange[]=[];let unresolved=0,plannedDay:string|null=null;
  const add=(id:string,start:number|null,end:number|null)=>{if(start===null||end===null||end<=start){unresolved++;return}ranges.push({id,start,end})};
  if(r.kind==='task'&&r.status!=='deleted'){
-  plannedDay=day(r.start);
+  plannedDay=sharedDayProjector(zone)(r.start);
   if(plannedDay){
    p.records.set(planKey('planned',plannedDay,r),r.id);
    const i=(Number(plannedDay.slice(8))-1)*4;
@@ -113,21 +116,42 @@ const sum=(rows:readonly number[])=>rows.reduce((a,b)=>a+b,0);
 const rangeDays=(p:ReviewRange)=>Math.round((Date.parse(p.until)-Date.parse(p.since))/86400000)+1;
 export async function readReviewMetrics(t:RecordTransaction,p:ReviewRange,signal?:AbortSignal){
  signal?.throwIfAborted();
- const [activity,part,extra]=await Promise.all([readActivityDays(t,p.since,p.until),readTaskPartitions(t,p.until,rangeDays(p),null,signal),extras(t,p)]);
+ const [activity,part,extra]=await Promise.all([
+  readActivityDays(t,p.since,p.until,aggregatePrefix,signal),
+  readTaskPeriod(t,p.until,rangeDays(p),null,signal),
+  extras(t,p),
+ ]);
+ signal?.throwIfAborted();
  return {...extra,completed:sum(activity.map(d=>d.completed)),focusMinutes:Math.round(sum(activity.map(d=>d.focusMs))/60000),points:part.points.period.net,efficiency:part.efficiency,trend:activity.map((d,i)=>({date:d.date,completed:d.completed,focusMinutes:Math.round(d.focusMs/60000),points:part.points.daily[i].net}))};
 }
 export async function readReviewLongTrend(t:RecordTransaction,until:string,signal?:AbortSignal){
- const yearStart=until.slice(0,4)+'-01-01',monthStart=until.slice(0,7)+'-01',activity=await readActivityDays(t,yearStart,until);
- const goalProgress={month:until.slice(0,7),yearlyCompleted:sum(activity.map(d=>d.completed)),yearlyFocus:Math.round(sum(activity.map(d=>d.focusMs))/60000),monthlyCompleted:sum(activity.filter(d=>d.date>=monthStart).map(d=>d.completed)),monthlyFocus:Math.round(sum(activity.filter(d=>d.date>=monthStart).map(d=>d.focusMs))/60000)};
- const months=[];let end=until;
- for(let i=0;i<6;i++){
-  signal?.throwIfAborted();const since=end.slice(0,7)+'-01';
-  if(!civilDay(since))throw Error('invalid review month');
-  const days=await readActivityDays(t,since,end),part=await readTaskPartitions(t,end,rangeDays({since,until:end}),null,signal);
-  months.unshift({month:since.slice(0,7),completed:sum(days.map(d=>d.completed)),focusMinutes:Math.round(sum(days.map(d=>d.focusMs))/60000),points:part.points.period.net});
-  end=shiftDay(since,-1);
+ signal?.throwIfAborted();
+ if(!civilDay(until))throw Error('invalid review month');
+ const ends=reviewMonthEnds(until),yearStart=until.slice(0,4)+'-01-01';
+ const first=monthStart(ends[0]),current=until.slice(0,7);
+ // Before the earliest supported year, render empty chart labels only.
+ const since=civilDay(first)&&first<yearStart?first:yearStart;
+ const activity=await readActivityDays(t,since,until,aggregatePrefix,signal);
+ const byMonth=new Map<string,{completed:number;focusMs:number}>();
+ let yearlyCompleted=0,yearlyMs=0;
+ for(const day of activity){
+  const key=day.date.slice(0,7);
+  const totals=byMonth.get(key)??{completed:0,focusMs:0};
+  totals.completed+=day.completed;
+  totals.focusMs+=day.focusMs;
+  byMonth.set(key,totals);
+  if(day.date>=yearStart){yearlyCompleted+=day.completed;yearlyMs+=day.focusMs}
  }
- return {goalProgress,months};
+ const months=[];
+ for(const end of ends){
+  signal?.throwIfAborted();
+  const month=end.slice(0,7),totals=byMonth.get(month);
+  const points=civilDay(end)?await readMonthlyPoints(t,end):0;
+  months.push({month,completed:totals?.completed??0,focusMinutes:Math.round((totals?.focusMs??0)/60000),points});
+ }
+ signal?.throwIfAborted();
+ const {completed:monthlyCompleted,focusMinutes:monthlyFocus}=months[months.length-1];
+ return {goalProgress:{month:current,yearlyCompleted,yearlyFocus:Math.round(yearlyMs/60000),monthlyCompleted,monthlyFocus},months};
 }
 export async function readReviewHabits(t:RecordTransaction,p:ReviewRange,previous:ReviewRange,validate:Validate,signal?:AbortSignal){
  const habits:{id:EntityId;name:string;count:number}[]= [];let prior=0,after:string|undefined;
@@ -162,53 +186,83 @@ export async function readReviewConflicts(t:RecordTransaction,p:ReviewRange,prev
 }
 export type ReviewDetailKind='completed'|'focus'|'planned'|'outstanding'|'overdue'|'action';
 export type ReviewDetailCursor={version:Cursor;zone:string;today:string;period:ReviewRange;kind:ReviewDetailKind;date:string|null;after:string|null;drill:DrillCursor|null};
-function taskFact(row:TaskRow,zone:string){return {id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:null,completedAt:row.completedAt,date:dayProjector(zone)(row.start)??'',duration:row.durationMinutes,points:row.points}}
+function planRange(p:ReviewRange,kind:ReviewDetailKind){
+ const base=prefix+(kind==='planned'?'planned:':'pending:');
+ const since=kind==='planned'||kind==='outstanding'?p.since:null;
+ const until=kind==='overdue'?shiftDay(p.since,-1):p.until;
+ return {base,since,until};
+}
+
+// Validate the complete anchor before querying the index. A bad suffix
+// could otherwise skip the entire period and look like an empty last page.
+export function validateReviewCursor(cursor:ReviewDetailCursor|null,version:Cursor,zone:string,today:string,p:ReviewRange,kind:ReviewDetailKind){
+ if(cursor===null)return;
+ if(!exact(cursor,['version','zone','today','period','kind','date','after','drill'])||
+    cursor.version!==version||cursor.zone!==zone||cursor.today!==today||!cursor.period||
+    canonical(cursor.period)!==canonical(p)||cursor.kind!==kind)throw Error('invalid or stale review cursor');
+ if(kind==='completed'||kind==='focus'){
+  if(!civilDay(cursor.date)||cursor.date<p.since||cursor.date>p.until||cursor.after!==null)throw Error('invalid review cursor');
+  validateDrillCursor(cursor.drill,version,zone,cursor.date,null,kind==='completed'?'task':'focus');
+  return;
+ }
+ const {base,since,until}=planRange(p,kind);
+ if(cursor.date!==null||cursor.drill!==null||typeof cursor.after!=='string'||!cursor.after.startsWith(base))throw Error('invalid review cursor');
+ const parts=cursor.after.slice(base.length).split(':');
+ if(parts.length!==4||!civilDay(parts[0])||since&&parts[0]<since||parts[0]>until||!validRank(parts[2]))throw Error('invalid review cursor');
+ uuid(parts[1],'entity');uuid(parts[3],'entity');
+}
 export async function readReviewDetail(t:RecordTransaction,version:Cursor,zone:string,today:string,p:ReviewRange,kind:ReviewDetailKind,limit:number,cursor:ReviewDetailCursor|null,validate:Validate,signal?:AbortSignal){
  const next=(date:string|null,after:string|null,drill:DrillCursor|null):ReviewDetailCursor=>({version,zone,today,period:p,kind,date,after,drill});
- if(cursor&&(cursor.version!==version||cursor.zone!==zone||cursor.today!==today||canonical(cursor.period)!==canonical(p)||cursor.kind!==kind))throw Error('invalid or stale review cursor');
+ validateReviewCursor(cursor,version,zone,today,p,kind);
  if(kind==='completed'||kind==='focus'){
-  const date=cursor?.date??p.until;if(!civilDay(date)||date<p.since||date>p.until||cursor?.after!=null)throw Error('invalid review cursor');
+  const date=cursor?.date??p.until;
   const page=await readDrillPage(t,version,zone,date,null,kind==='completed'?'task':'focus',limit,cursor?.drill??null,validate,signal);
   return {rows:page.rows,next:page.next?next(date,null,page.next):date>p.since?next(shiftDay(date,-1),null,null):null};
  }
- const base=prefix+(kind==='planned'?'planned:':'pending:'),since=kind==='planned'||kind==='outstanding'?p.since:null,until=kind==='overdue'?shiftDay(p.since,-1):p.until;
- if(cursor&&(cursor.date!==null||cursor.drill!==null||typeof cursor.after!=='string'||!cursor.after.startsWith(base)))throw Error('invalid review cursor');
+ const {base,since,until}=planRange(p,kind);
  const after=cursor?.after??(since?base+since:undefined);
  const page=await t.scan(base,limit+1,after),rows=[],actionLabels:Record<string,string>={};
+ const day=sharedDayProjector(zone),actions=kind==='action'?reviewActions(today,day):null;
  const inRange=([k]:readonly [string,string])=>k.slice(base.length,base.length+10)<=until;
  for(const [k,raw] of page.slice(0,limit)){
   signal?.throwIfAborted();if(!inRange([k,raw]))break;
   const id=uuid(JSON.parse(raw),'entity'),body=await t.get('view:'+id);if(body===undefined)throw Error('missing review detail task');
   const row=validate(JSON.parse(body),'view:'+id);
   if(row.kind!=='task'||row.status==='deleted'||kind!=='planned'&&row.status!=='pending')throw Error('invalid review detail owner');
-  const date=dayProjector(zone)(row.start);if(!date||k!==planKey(kind==='planned'?'planned':'pending',date,row)||since&&date<since)throw Error('invalid review detail date');
-  if(kind==='action'){const command=reviewAction(row,today,zone);if(command){rows.push(command);actionLabels[row.id]=row.title}}else rows.push(taskFact(row,zone));
+  const date=day(row.start);if(!date||k!==planKey(kind==='planned'?'planned':'pending',date,row)||since&&date<since)throw Error('invalid review detail date');
+  if(actions){
+   const command=actions.command(row);
+   if(command){rows.push(command);actionLabels[row.id]=row.title}
+  }else rows.push(statisticsTaskDetail(row,date));
  }
  return {rows,next:page.length>limit&&inRange(page[limit])?next(null,page[limit-1][0],null):null,...(kind==='action'?{actionLabels}:{})};
 }
 // Review's recorded-focus bias is NOT P3 prediction: overlapping valid
 // sessions are summed, not excluded; no 180-day history cutoff.
 export async function readReviewDeviation(t:RecordTransaction,version:Cursor,zone:string,p:ReviewRange,validate:Validate,signal?:AbortSignal){
- let estimated=0,actual=0;const errors:number[]=[];
+ const deviation=reviewDeviation(v3ReviewTime.perMinute);
  for(let date=p.since;date<=p.until;date=shiftDay(date,1)){
   let cursor:DrillCursor|null=null;
   do{
    const page=await readDrillPage(t,version,zone,date,null,'task',100,cursor,validate,signal);
    for(const task of page.rows){
     if(!('duration' in task)||!task.completedAt)throw Error('invalid completed review fact');
-    let after:string|undefined;const sessions:{id:string;seconds:number}[]=[];
+    let after:string|undefined,elapsedMs=0;
     for(;;){
      signal?.throwIfAborted();const prefix=ownerPrefix(task.id),batch=await t.scan(prefix,201,after);
-     for(const [k,raw] of batch.slice(0,200)){const {fact}=parseOwned(k,raw,task.id);if(aggregateDateOf(zone,fact.startedAt)<=date&&Date.parse(fact.endedAt)<=Date.parse(task.completedAt))sessions.push(fact)}
+     for(const [k,raw] of batch.slice(0,200)){
+      const {fact}=parseOwned(k,raw,task.id);
+      if(aggregateDateOf(zone,fact.startedAt)<=date&&Date.parse(fact.endedAt)<=Date.parse(task.completedAt)){
+       elapsedMs+=v3ReviewTime.units(fact.seconds);
+      }
+     }
      if(batch.length<=200)break;after=batch[199][0];
     }
-    const seconds=sum(sessions.sort((a,b)=>a.id.localeCompare(b.id)).map(f=>f.seconds));if(seconds<=0)continue;
-    const minutes=seconds/60;estimated+=task.duration;actual+=minutes;errors.push(Math.abs(minutes-task.duration));
+    deviation.add(task.duration,elapsedMs);
    }
    cursor=page.next;
   }while(cursor);
   if(date===p.until)break;
  }
- errors.sort((a,b)=>a-b);const mid=Math.floor(errors.length/2),median=errors.length?(errors[mid]+errors[(errors.length-1)>>1])/2:null;
- return {matched:errors.length,estimated:Math.round(estimated),actual:Math.round(actual),bias:Math.round(actual-estimated),medianError:median===null?null:Math.round(median*10)/10};
+ return deviation.result();
 }

@@ -6,6 +6,7 @@ const files=readdirSync(new URL('../tests/',import.meta.url)).filter(name=>/\.te
 if(!files.length)throw Error('No unit tests found');
 // Inherit the TS loader in subprocess-based timezone and compatibility tests.
 const env={...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--import=tsx'].filter(Boolean).join(' ')};
-const result=spawnSync(process.execPath,['--test',...files],{cwd,env,stdio:'inherit'});
+const workers=process.env.TODO_WEB_FREEZE_SERIAL==='1'?['--test-concurrency=1']:[];
+const result=spawnSync(process.execPath,['--test',...workers,...files],{cwd,env,stdio:'inherit'});
 if(result.error)throw result.error;
 process.exitCode=result.status??1;

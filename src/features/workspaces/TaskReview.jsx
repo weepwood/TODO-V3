@@ -1,4 +1,3 @@
-import {insightsMarkdown} from '../../core/review-insights.js';
 import {ReviewInsights} from './ReviewInsights.jsx';
 import {GoalPanel} from './GoalPanel.jsx';
 import {ReviewVisual} from './ReviewVisual.jsx';
@@ -8,14 +7,16 @@ import {SmartSelect,SelectOption} from '../../components/SmartSelect.jsx';
 import {readSnapshots,saveSnapshot,deleteSnapshot} from '../../core/archive-review.js';
 import {CheckInput} from '../../design-system/Controls.jsx';
 import {closeoutEligible,closeoutPreview} from '../../core/task-lifecycle.ts';
-import React,{useMemo,useState,useRef,useCallback,useEffect} from 'react';
+import React,{useMemo,useState,useRef,useCallback} from 'react';
+import {useReportIndexes} from '../tasks/v3/useReportIndexes.ts';
+import {useBoundedReview,useReviewPage} from './useBoundedReview.js';
 import {CalendarDays,CheckCircle2,Clock,Flame,AlertCircle,Download,ChevronLeft,ChevronRight,Printer} from 'lucide-react';
 import {WorkspaceSurface} from './WorkspaceSurface.jsx';
 import {createPortal} from 'react-dom';
 import {DatePicker} from '../../components/DatePicker.jsx';
 import {Segmented} from '../../design-system/Controls.jsx';
 import {WorkspaceMetrics} from './WorkspaceMetrics.jsx';
-import {buildReview,reviewPeriod,reviewMarkdown} from '../../core/task-review.js';
+import {buildReview,reviewPeriod,reviewMarkdown,reportMarkdown} from '../../core/task-review.js';
 import {shiftDay,dayKey} from '../../core/domain.js';
 import {signedPoints} from '../../core/points.ts';
 import {useVersionedQuery} from './useGoalProgress.js';
@@ -66,37 +67,11 @@ function PeriodBaselineSection({model,ready}){
  </details>;
 }
 
-// A versioned, independent section reader. Readiness transitions can happen
-// without a data-version change, so reuse the P3 subscription/retry pattern.
-function useBoundedReview(source,version,period,previous,today,kind=null,cursor=null,enabled=true){
- const app=source?.app,zone=source?.zone,[attempt,retry]=useState(0),[state,setState]=useState(null);
- const key=JSON.stringify([version,zone,period,previous,today,kind,cursor,attempt]);
- useEffect(()=>{
-  if(!app||!version||!enabled)return;
-  let active=true,serial=0,stamp;
-  const controller=new AbortController(),status=flags=>[8,9,10,11].map(i=>String(flags[i])).join(':');
-  const wake=()=>{const n=++serial;void app.indexMaintenanceStatus().then(flags=>{if(!active||n!==serial)return;const next=status(flags);if(stamp!==undefined&&next!==stamp){stamp=next;retry(n=>n+1)}},()=>{})};
-  const off=app.subscribe(wake);
-  const run=async()=>{
-   stamp=status(await app.indexMaintenanceStatus());if(!active)return;
-   const model=kind?await app.reviewReportPage(period,today,zone,version,kind,50,cursor,controller.signal):await app.reviewReportSummary(period,previous,today,zone,version,controller.signal);
-   if(!active)return;
-   if(model.viewVersion!==version||model.zone!==zone||model.today!==today||JSON.stringify(model.period)!==JSON.stringify(period)||(kind?model.kind!==kind:JSON.stringify(model.previous)!==JSON.stringify(previous)))throw Error('回顾数据范围不一致');
-   setState({app,key,model});
-  };
-  run().catch(e=>{if(active)setState({app,key,error:String(e?.message??e)})}).finally(()=>{if(active)wake()});
-  return()=>{active=false;controller.abort();off()};
- },[app,key,enabled]);
- return {result:enabled&&state?.app===app&&state.key===key?state:null,retry:()=>retry(n=>n+1)};
-}
 const exactReview=section=>section?.status==='exact'?section.value:null;
 const sectionMessage=(section,name)=>section?.status==='budget'?name+'超过安全读取预算，未生成不完整结果。':section?.status==='not-ready'?name+'尚未就绪或已失效，后台维护完成后自动刷新。':section?.status==='full-path-required'?name+'需要完整报告。':'正在读取'+name+'…';
-function ReviewPageSection({source,version,period,previous,today,kind,label,total,select,blocked,onApplyCommands}){
- const [cursor,setCursor]=useState(null),[page,setPage]=useState(1),[chosen,setChosen]=useState([]);
- const stale=!!cursor&&cursor.version!==version;
- const {result,retry}=useBoundedReview(source,version,period,previous,today,kind,cursor,!blocked&&!stale);
- const model=result?.model,value=exactReview(model),expired=stale||/cursor|view-changed/.test(result?.error||'');
- const reset=()=>{setCursor(null);setPage(1);setChosen([]);retry()};
+function ReviewPageSection({reader,version,label,total,select,blocked,onApplyCommands}){
+ const {kind,page,chosen,choose,result,expired,reset,advance}=reader;
+ const model=result?.model,value=exactReview(model);
  const action=kind==='action';
  const selected=value?.rows.filter(r=>chosen.includes(r.id))||[];
  const apply=async commands=>{
@@ -109,37 +84,54 @@ function ReviewPageSection({source,version,period,previous,today,kind,label,tota
  <h3>{label}{total!==undefined&&total!==null?' · '+total:''}</h3>
  {action&&<details className="v3-analysis-notes"><summary>安排规则</summary><p className="muted small">每页读取最多50项候选，仅展示可安全重新安排的普通待办；每次最多原子安排20项，选择仅限本页。</p></details>}
  {expired?<p role="status">回顾明细已变化，当前游标失效，请重新加载首页。</p>:result?.error?<p role="alert">读取失败：{result.error}</p>:!value?<p role="status">{sectionMessage(model,label)}</p>:<>
- <div className="review-rows">{value.rows.map(r=>action?<div className="review-task-row" key={r.id}><CheckInput checked={chosen.includes(r.id)} disabled={blocked||!chosen.includes(r.id)&&selected.length>=20} onChange={e=>setChosen(old=>e.target.checked?[...new Set([...old,r.id])]:old.filter(id=>id!==r.id))}/><button className="review-task-link" onClick={()=>select(r.id)}><strong>{value.actionLabels?.[r.id]||'未命名任务'}</strong><small>安排至 {r.start.date??r.start.dateTime}</small></button><button className="secondary compact" disabled={blocked} onClick={()=>void apply([r])}>安排明天</button></div>:kind==='focus'?<div className="record-row" key={r.id}><span>{r.availableTask?<button className="text-link" onClick={()=>select(r.taskId)}>{r.title}</button>:r.title}</span><small>{Math.round(r.seconds/60)} 分钟</small></div>:<div className="review-task-row" key={r.id}><button className="review-task-link" onClick={()=>select(r.id)}><strong>{r.title||'未命名任务'}</strong><small>{r.date||'未安排'} · {r.duration} 分钟</small></button></div>)}</div>
+ <div className="review-rows">{value.rows.map(r=>action?<div className="review-task-row" key={r.id}><CheckInput checked={chosen.includes(r.id)} disabled={blocked||!chosen.includes(r.id)&&selected.length>=20} onChange={e=>choose(r.id,e.target.checked)}/><button className="review-task-link" onClick={()=>select(r.id)}><strong>{value.actionLabels?.[r.id]||'未命名任务'}</strong><small>安排至 {r.start.date??r.start.dateTime}</small></button><button className="secondary compact" disabled={blocked} onClick={()=>void apply([r])}>安排明天</button></div>:kind==='focus'?<div className="record-row" key={r.id}><span>{r.availableTask?<button className="text-link" onClick={()=>select(r.taskId)}>{r.title}</button>:r.title}</span><small>{Math.round(r.seconds/60)} 分钟</small></div>:<div className="review-task-row" key={r.id}><button className="review-task-link" onClick={()=>select(r.id)}><strong>{r.title||'未命名任务'}</strong><small>{r.date||'未安排'} · {r.duration} 分钟</small></button></div>)}</div>
  {!value.rows.length&&<p className="muted small">{value.next?'本批没有匹配记录，可继续下一页。':'暂无更多记录。'}</p>}
  {action&&selected.length>0&&<button className="secondary compact" disabled={blocked} onClick={()=>void apply(selected)}>安排所选 {selected.length} 项到明天</button>}
- <div className="workspace-actions"><small className="muted">第 {page} 页</small>{page>1&&<button className="secondary compact" disabled={blocked} onClick={reset}>返回首页</button>}{value.next&&<button className="secondary compact" disabled={blocked} onClick={()=>{setChosen([]);setCursor(value.next);setPage(n=>n+1)}}>下一页</button>}</div>
+ <div className="workspace-actions"><small className="muted">第 {page} 页</small>{page>1&&<button className="secondary compact" disabled={blocked} onClick={reset}>返回首页</button>}{value.next&&<button className="secondary compact" disabled={blocked} onClick={()=>advance(value.next)}>下一页</button>}</div>
  </>}
  {(expired||result?.error||model&&!value)&&<button className="secondary compact" disabled={blocked} onClick={reset}>重新加载首页</button>}
  </section>;
 }
 function BoundedReview({source,version,period,previous,today,storage,select,blocked,onApplyCommands,onEditingChange,progressSource,onFullReport,comparisonLabel}){
- const {result,retry}=useBoundedReview(source,version,period,previous,today,null,null,!blocked),model=result?.model;
+ const indexes=useReportIndexes(source.app,version,!blocked);
+ const query={source,version,period,previous,today,indexes};
+ const {result,retry}=useBoundedReview(query),model=result?.model;
+ const closing=period.since===today&&period.until===today;
+ const action=useReviewPage(query,'action',closing),completed=useReviewPage(query,'completed');
+ const outstanding=useReviewPage(query,'outstanding'),overdue=useReviewPage(query,'overdue');
+ // Avoid a moving click target during the initial reads. Either a ready
+ // evidence page or a ready plan page can unlock its own details.
+ const [expanded,setExpanded]=useState(false);
+ const warming=completed.result?.model?.status==='not-ready'&&outstanding.result?.model?.status==='not-ready';
+ const showDetails=expanded||!warming&&!!result&&[action,completed,outstanding,overdue].every(page=>page.settled);
+ const planned=useReviewPage(query,'planned',expanded),focus=useReviewPage(query,'focus',expanded);
  const metrics=exactReview(model?.metrics),m=metrics?.current,prior=metrics?.previous,habits=exactReview(model?.habits),conflicts=exactReview(model?.conflicts),deviation=exactReview(model?.deviation),long=exactReview(model?.longTrend);
  const cards=[...(m?[{label:'已完成',value:m.completed,unit:'项',icon:CheckCircle2},{label:'当前计划',value:m.plannedMinutes,unit:'分钟',icon:CalendarDays},{label:'实际专注',value:m.focusMinutes,unit:'分钟',icon:Clock},{label:'净任务积分',value:signedPoints(m.points)}]:[]),...(habits?[{label:'习惯打卡',value:habits.habitCount,unit:'次',icon:Flame}]:[]),...(conflicts?[{label:'当前待办冲突',value:conflicts.conflictCount,unit:'项',icon:AlertCircle,tone:conflicts.conflictCount?'warning':undefined}]:[])];
  const visual=m?{metrics:{...m,...(habits?{habitCount:habits.habitCount}:{}),...(conflicts?{conflicts:conflicts.conflictCount}:{})},trend:m.trend,...(long?{months:long.months}:{})}:null;
  const compare=prior?{metrics:{...prior,...(habits?{habitCount:habits.previousHabitCount}:{}),...(conflicts?{conflicts:conflicts.previousConflictCount}:{})}}:null;
- const pageProps={source,version,period,previous,today,select,blocked,onApplyCommands},closing=period.since===today&&period.until===today;
+ const pageProps={version,select,blocked,onApplyCommands};
  return <div className="review-scroll" data-p4-review="true">
  {result?.error?<p role="alert">读取回顾失败：{result.error}</p>:null}
  {cards.length>0&&<WorkspaceMetrics className="stat-grid review-metrics" label="回顾指标" items={cards}/>}
- {!m&&<p role="status">{sectionMessage(model?.metrics,'回顾摘要')}</p>}
- {!habits&&<p role="status">{sectionMessage(model?.habits,'习惯记录')}</p>}
- {!conflicts&&<p role="status" data-p4-conflicts="unavailable">{sectionMessage(model?.conflicts,'冲突区间')}</p>}
- {!deviation&&<p role="status">{sectionMessage(model?.deviation,'估时偏差')}</p>}
- {!long&&<p role="status">{sectionMessage(model?.longTrend,'月度与年度进展')}</p>}
+ {!result?.error&&!m&&<p role="status">{sectionMessage(model?.metrics,'回顾摘要')}</p>}
+ {!result?.error&&!habits&&<p role="status">{sectionMessage(model?.habits,'习惯记录')}</p>}
+ {!result?.error&&!conflicts&&<p role="status" data-p4-conflicts="unavailable">{sectionMessage(model?.conflicts,'冲突区间')}</p>}
+ {!result?.error&&!deviation&&<p role="status">{sectionMessage(model?.deviation,'估时偏差')}</p>}
+ {!result?.error&&!long&&<p role="status">{sectionMessage(model?.longTrend,'月度与年度进展')}</p>}
  {result&&(!m||!habits||!conflicts||!deviation||!long)&&<button className="secondary compact" disabled={blocked} onClick={retry}>重新读取回顾摘要</button>}
  <details className="v3-analysis-notes v3-review-notes"><summary>数据口径与读取限制</summary><p>当前状态的分区回顾；计划并非历史快照。未就绪或超预算的指标不视为零。各分区独立读取与恢复。</p><p>冻结基线、习惯关联、清单时间分布、完整 Markdown、打印和快照仍需要原完整报告。超过原安全预算时不会生成不完整报告。</p></details>
- {closing&&<ReviewPageSection {...pageProps} kind="action" label="每日收尾 · 行动预览"/>}
+ {closing&&<ReviewPageSection {...pageProps} reader={action} label="每日收尾 · 行动预览"/>}
  {conflicts&&<details className="review-section"><summary>当前待办冲突 · {conflicts.conflictCount} 项</summary><p className="muted small">含跨日期及独立补充时间块；仅展示当前区间内待办。{conflicts.unresolvedIntervals?'另有 '+conflicts.unresolvedIntervals+' 个时间段无法唯一解析。':''}</p>{conflicts.current.slice(0,100).map(id=><button className="text-link" key={id} onClick={()=>select(id)}>查看冲突任务 {id.slice(-6)}</button>)}{conflicts.current.length>100&&<p className="muted small">此处仅展示前100项冲突引用，总数仍为完整结果。</p>}</details>}
- <ReviewPageSection {...pageProps} kind="completed" label="已完成" total={m?.completed}/>
- <ReviewPageSection {...pageProps} kind="outstanding" label="当前未完成的区间计划" total={m?.outstanding}/>
- <ReviewPageSection {...pageProps} kind="overdue" label="当前早于区间的积压" total={m?.overdue}/>
- <details className="review-section"><summary>当前计划及专注明细</summary><ReviewPageSection {...pageProps} kind="planned" label="当前计划" total={m?.efficiency.planned}/><ReviewPageSection {...pageProps} kind="focus" label="专注记录"/></details>
+ <ReviewPageSection {...pageProps} reader={completed} label="已完成" total={m?.completed}/>
+ <ReviewPageSection {...pageProps} reader={outstanding} label="当前未完成的区间计划" total={m?.outstanding}/>
+ <ReviewPageSection {...pageProps} reader={overdue} label="当前早于区间的积压" total={m?.overdue}/>
+ {showDetails&&<details className="review-section" onToggle={e=>setExpanded(e.currentTarget.open)}>
+  <summary>当前计划及专注明细</summary>
+  {expanded&&<>
+   <ReviewPageSection {...pageProps} reader={planned} label="当前计划" total={m?.efficiency.planned}/>
+   <ReviewPageSection {...pageProps} reader={focus} label="专注记录"/>
+  </>}
+ </details>}
  <section className="review-section review-insights"><h3>完成效率与计划偏差</h3>
  {m&&<WorkspaceMetrics label="完成效率" items={[{label:'当前计划完成率',value:m.efficiency.completionRate===null?'—':m.efficiency.completionRate+'%'},{label:'按时完成率',value:m.efficiency.onTimeRate===null?'—':m.efficiency.onTimeRate+'%'},{label:'截止达成率',value:m.deadlineTotal?Math.round(m.deadlineMet/m.deadlineTotal*1000)/10+'%':'—'}]}/>}
  {deviation?<><WorkspaceMetrics label="计划偏差" items={[{label:'时长总偏差',value:deviation.matched?deviation.bias+' 分钟':'—'},{label:'典型绝对偏差',value:deviation.medianError===null?'—':deviation.medianError+' 分钟'}]}/><p className="muted small">{deviation.matched} 项绑定专注样本 · 预计 {deviation.estimated} 分钟 · 实际 {deviation.actual} 分钟。</p><details className="v3-analysis-notes"><summary>偏差计算口径</summary><p>仅计完成前已结束的绑定专注；重叠记录仍累计。</p></details></>:null}
@@ -186,7 +178,7 @@ export function TaskReview({storage,open,onClose,data,today,select,schedule,clos
  const changeAnchor=value=>{if(value!==anchor&&value&&value<=today&&canLeave()){setAnchor(value);setChosen([]);setFullRequested(false)}};
  const step=mode==='week'?7:1;const movePeriod=direction=>mode==='month'?new Date(Number(anchor.slice(0,4)),Number(anchor.slice(5,7))-1+direction,1,12):null;const move=direction=>mode==='month'?dayKey(movePeriod(direction)):shiftDay(anchor,direction*step);
  const exportMd=()=>{if(!snapshot&&(!ready||!r||!visual))return;
-  const url=URL.createObjectURL(new Blob([snapshot?snapshot.markdown:reviewMarkdown(r)+insightsMarkdown(visual.insights)],{type:'text/markdown;charset=utf-8'}));
+  const url=URL.createObjectURL(new Blob([snapshot?snapshot.markdown:reportMarkdown(r,visual)],{type:'text/markdown;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;const period=snapshot||r;a.download='TODO-'+(snapshot?'回顾快照-':'回顾-')+period.since+(period.since!==period.until?'至'+period.until:'')+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
  const Closeout=reviewSource?"details":"section";
@@ -200,7 +192,7 @@ export function TaskReview({storage,open,onClose,data,today,select,schedule,clos
   {reviewSource&&!bounded&&!ready&&<p role={remote.error?'alert':'status'}>{remote.error?'读取回顾失败：'+remote.error:'正在读取当前版本的回顾…'}{remote.error&&<button className="secondary compact" onClick={remote.retry}>重试</button>}</p>}
   {bounded&&<BoundedReview key={period.since+':'+period.until+':'+boundedSource.zone} source={boundedSource} version={progressVersion} period={period} previous={previousPeriod} today={today} storage={storage} select={select} blocked={blocked||!progressVersion} onApplyCommands={onApplyCommands} onEditingChange={trackEditing} progressSource={progressSource} onFullReport={()=>{if(canLeave())setFullRequested(true)}} comparisonLabel={'对照期 '+previousPeriod.since+' 至 '+previousPeriod.until+comparisonCoverage}/>}
   {boundedSource&&!bounded&&!reading&&<button className="secondary compact" onClick={()=>{if(canLeave())setFullRequested(false)}}>返回分区回顾</button>}
-  {r&&visual&&<div className="review-scroll">{reviewSource&&r.notes?.length?<details className="v3-analysis-notes v3-review-notes"><summary>数据说明</summary>{r.notes.map(note=><p key={note} className="muted small">{note}</p>)}</details>:r.notes?.map(note=><p key={note} className="muted small">{note}</p>)}{page&&reading?<article className="report-reading markdown-preview"><MarkdownPreview value={reviewMarkdown(r)}/><ReviewInsights insights={visual.insights}/></article>:<><WorkspaceMetrics className="stat-grid review-metrics" label="回顾指标" items={[{label:'已完成',value:r.completed.length,unit:'项',icon:CheckCircle2},{label:'当前计划',value:r.plannedMinutes,unit:'分钟',icon:CalendarDays},{label:'实际专注',value:r.focusMinutes,unit:'分钟',icon:Clock},{label:'习惯打卡',value:r.habitCount,unit:'次',icon:Flame},{label:'净任务积分',value:signedPoints(r.points)},{label:'当前待办冲突',value:r.conflictCount,unit:'项',icon:AlertCircle,tone:r.conflictCount?'warning':undefined}]}/>
+  {r&&visual&&<div className="review-scroll">{reviewSource&&r.notes?.length?<details className="v3-analysis-notes v3-review-notes"><summary>数据说明</summary>{r.notes.map(note=><p key={note} className="muted small">{note}</p>)}</details>:r.notes?.map(note=><p key={note} className="muted small">{note}</p>)}{page&&reading?<article className="report-reading markdown-preview"><MarkdownPreview value={reviewMarkdown(r,visual.trend)}/><ReviewInsights insights={visual.insights}/></article>:<><WorkspaceMetrics className="stat-grid review-metrics" label="回顾指标" items={[{label:'已完成',value:r.completed.length,unit:'项',icon:CheckCircle2},{label:'当前计划',value:r.plannedMinutes,unit:'分钟',icon:CalendarDays},{label:'实际专注',value:r.focusMinutes,unit:'分钟',icon:Clock},{label:'习惯打卡',value:r.habitCount,unit:'次',icon:Flame},{label:'净任务积分',value:signedPoints(r.points)},{label:'当前待办冲突',value:r.conflictCount,unit:'项',icon:AlertCircle,tone:r.conflictCount?'warning':undefined}]}/>
    {reviewSource&&mode!=='day'&&<PeriodBaselineSection model={model} ready={ready}/>}
    {reviewSource&&onFreezePlan&&mode==='day'&&<PlanBaselineSection model={model} ready={ready} blocked={actionBlocked} today={today} anchor={anchor} onFreeze={onFreezePlan}/>}
    {closing&&<Closeout className="review-section closeout-section">{reviewSource?<summary>每日收尾 · {eligible.length} 项可重新安排</summary>:<h3>每日收尾 · {eligible.length} 项可重新安排</h3>}<p className="muted small">选择今天及更早的普通待办，统一安排明天；重复任务、无日期及历史任务不参与。固定提醒不移动，相对提醒随锚点更新。</p>{reviewSource&&<p className="muted small">每次最多原子安排20项，绝对时间、重复任务及无法唯一解析的本地时间不会自动移动。</p>}{eligible.length>0&&<><button className="text-link" onClick={()=>setChosen(selected.length===eligible.length?[]:eligible.map(t=>t.id))}>{selected.length===eligible.length?'取消收尾全选':'选择全部可安排任务'}</button><div className="closeout-rows">{eligible.slice(0,100).map(t=><label key={t.id} className="closeout-row"><CheckInput checked={chosen.includes(t.id)} onChange={e=>setChosen(old=>e.target.checked?[...new Set([...old,t.id])]:old.filter(id=>id!==t.id))}/><span>{t.title}</span><small>{t.date}</small></label>)}</div>{eligible.length>100&&<p className="muted small">显示前100项；全选包含全部可安排任务。</p>}<button className="secondary compact" disabled={actionBlocked||!selected.length||!!reviewSource&&selected.length>20} onClick={()=>{if(confirm('将 '+selected.length+' 项任务安排到明天？固定提醒不移动，相对提醒随锚点更新。')){if(reviewSource)void applyCommands(selected).then(ok=>{if(ok)setChosen([])});else{closeout(selected,today);setChosen([])}}}}>安排所选 {selected.length} 项到明天</button></>}</Closeout>}
@@ -210,6 +202,6 @@ export function TaskReview({storage,open,onClose,data,today,select,schedule,clos
   <ReviewInsights insights={visual.insights} storage={storage} live reportDate={r.until} today={today} onEditingChange={trackEditing} progressSource={progressSource} progressVersion={progressVersion} progressReady={ready}/><ReviewVisual visual={visual} comparison={previous} label={(mode==='month'?'上月对应天数（受月末限制）':mode==='week'?'上一周相同天数':'前一天')+' · '+previousPeriod.since+(previousPeriod.since!==previousPeriod.until?' 至 '+previousPeriod.until:'')+comparisonCoverage}/><section className="review-section"><h3>习惯记录</h3>{r.habits.length?r.habits.map(h=><div className="record-row" key={h.id}><span>{h.name}</span><small>{h.count} 次</small></div>):<p className="muted small">暂无习惯</p>}</section>
   <p className="muted small">专注按开始日期归属；净任务积分不扣除兑换支出。重新安排只改变计划日期及重复锚点，固定提醒不移动，相对提醒随锚点更新。</p>
   </>}</div>}</>}{(saved.error||snapshotMessage)&&<p role="status" className="muted small">{saved.error||snapshotMessage}</p>}<div className="review-footer">{snapshot?<button className="secondary" onClick={()=>{if(!confirm('删除这份本机回顾快照？原任务不会改变。'))return;try{setSaved({rows:deleteSnapshot(storage,snapshot.id),error:''});setSnapshotId('');setSnapshotMessage('已删除快照')}catch(e){setSnapshotMessage(e.message)}}}>删除快照</button>:<button className="secondary" disabled={!!saved.error||!ready||!r||!visual} onClick={()=>{if(!canLeave()||!ready||!r||!visual)return;try{const rows=saveSnapshot(storage,r,mode,new Date(),visual);setSaved({rows,error:''});setSnapshotId(rows[0].id);setRawReport(false);setCompareId('');setSnapshotMessage('已保存本机快照')}catch(e){setSnapshotMessage(e.message)}}}>保存快照</button>}<button className="primary" disabled={!snapshot&&(!ready||!r||!visual)} onClick={exportMd}><Download size={16}/> 导出 Markdown</button></div>
- {page&&(snapshot||ready&&r&&visual)&&createPortal(<article className="todo-print-report"><header><span>TODO · 工作空间回顾</span><small>{snapshot?'保存于 '+new Date(snapshot.savedAt).toLocaleString('zh-CN'):'实时报告 · '+today}</small></header><div className="markdown-preview"><MarkdownPreview value={snapshot?snapshot.markdown:reviewMarkdown(r)}/></div>{(snapshot?snapshot.visual:visual)&&<>{!snapshot&&<ReviewInsights insights={visual.insights} print/>}<ReviewVisual visual={snapshot?snapshot.visual:visual}/></>}</article>,document.body)}
+ {page&&(snapshot||ready&&r&&visual)&&createPortal(<article className="todo-print-report"><header><span>TODO · 工作空间回顾</span><small>{snapshot?'保存于 '+new Date(snapshot.savedAt).toLocaleString('zh-CN'):'实时报告 · '+today}</small></header><div className="markdown-preview"><MarkdownPreview value={snapshot?snapshot.markdown:reviewMarkdown(r,visual.trend)}/></div>{(snapshot?snapshot.visual:visual)&&<>{!snapshot&&<ReviewInsights insights={visual.insights} print/>}<ReviewVisual visual={snapshot?snapshot.visual:visual}/></>}</article>,document.body)}
  </WorkspaceSurface>;
 }

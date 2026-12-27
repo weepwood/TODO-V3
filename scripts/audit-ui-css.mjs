@@ -10,6 +10,8 @@ const postcss=createRequire(require.resolve('vite/package.json'))('postcss');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 const files=[...read('src/app-styles.js').matchAll(/import '\.\/(.+\.css)'/g)].map(m=>'src/'+m[1]);
 files.push(...[...read('src/features/tasks/v3/task-workspace.css').matchAll(/@import "(.+\.css)"/g)].map(m=>'src/features/tasks/v3/'+m[1].replace(/^\.\//,'')));
+// Include the standalone phone surface even though its stylesheet is lazy.
+files.push(...fs.readdirSync(path.join(root,'src/features/mobile/v3')).filter(f=>f.endsWith('.css')).map(f=>'src/features/mobile/v3/'+f));
 const declarations=new Map(),rules=new Map();
 let declarationCount=0,ruleCount=0;
 for(const file of files){

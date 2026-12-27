@@ -28,3 +28,11 @@ test('migrated V3 board has one original view, not a second UI tree',()=>{
  assert.ok(inspectSharedBoardAdapter(prefix+'export const View=()=> <div><OriginalBoard/></div>;',file).length);
  assert.ok(inspectSharedBoardAdapter('export const View=()=> <OriginalBoard/>;',file).length);
 });
+
+test('phone UI shares task logic but never imports desktop screens or reads data directly',()=>{
+ const file=fileURLToPath(new URL('../src/features/mobile/v3/fixture.tsx',import.meta.url));
+ assert.deepEqual(inspectV3UIImports("import {persistDraft} from '../../tasks/v3/task-draft.ts'; import './phone.css'; import type {V3Application} from '../../../services/v3/web-session.ts';",file),[]);
+ for(const source of ["import '../../tasks/v3/TaskWorkspace.tsx'", "import('../../tasks/v3/TaskEditor.tsx')","import '../../../components/TaskRow.jsx'","import '../../../services/v3/indexeddb.ts'","window.localStorage.getItem('x')","indexedDB.open('x')"]){
+  assert.ok(inspectV3UIImports(source,file).length,source);
+ }
+});

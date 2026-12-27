@@ -5,9 +5,10 @@ import {relationshipError} from './task-domain.ts';
 export const ARCHIVE_LIMIT=24*1024*1024,ARCHIVE_ROWS=100000;
 export type ContentImage={workspaceId:WorkspaceId;cursor:Cursor;viewVersion:Cursor;pendingCount:number;rows:EntityRow[]};
 export type ContentArchive={format:'todo-v3-content';version:1;createdAt:string;image:ContentImage;sha256:string};
-const bytes=(value:string)=>new TextEncoder().encode(value);
-async function digest(value:unknown){
- return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(canonical(value)))),b=>b.toString(16).padStart(2,'0')).join('');
+const encoder=new TextEncoder();
+const bytes=(value:string)=>encoder.encode(value);
+async function digest(encoded:ReturnType<typeof bytes>){
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoded)),b=>b.toString(16).padStart(2,'0')).join('');
 }
 export function validateContentImage(v:unknown):asserts v is ContentImage{
  if(!exact(v,['workspaceId','cursor','viewVersion','pendingCount','rows'])||!Number.isSafeInteger(v.pendingCount)||Number(v.pendingCount)<0||!Array.isArray(v.rows)||v.rows.length>ARCHIVE_ROWS)throw Error('无效 V3 内容归档');
@@ -20,17 +21,22 @@ export function validateContentImage(v:unknown):asserts v is ContentImage{
 }
 export async function createContentArchive(image:ContentImage,createdAt:string):Promise<string>{
  validateContentImage(image);if(!instant(createdAt))throw Error('无效归档时间');
- const payload={format:'todo-v3-content' as const,version:1 as const,createdAt,image};
- const text=canonical({...payload,sha256:await digest(payload)});
- if(bytes(text).byteLength>ARCHIVE_LIMIT)throw Error('归档超过 24 MiB 安全上限，未导出部分数据');
- return text;
+ // The canonical v1 key order is createdAt, format, image, [sha256], version.
+ // Freeze the large part once, before yielding to WebCrypto. The two tails
+ // contain only ASCII, so their character counts are their byte lengths.
+ const prefix=canonical({createdAt,format:'todo-v3-content',image}).slice(0,-1)+',';
+ const suffix=(sha256?:string)=>canonical(sha256===undefined?{version:1}:{sha256,version:1}).slice(1);
+ const tail=suffix(),encoded=bytes(prefix+tail);
+ const size=encoded.byteLength-tail.length+suffix('0'.repeat(64)).length;
+ if(size>ARCHIVE_LIMIT)throw Error('归档超过 24 MiB 安全上限，未导出部分数据');
+ return prefix+suffix(await digest(encoded));
 }
 export async function inspectContentArchive(text:string):Promise<ContentArchive>{
- if(bytes(text).byteLength>ARCHIVE_LIMIT)throw Error('归档超过 24 MiB 安全上限');
+ if(text.length>ARCHIVE_LIMIT||bytes(text).byteLength>ARCHIVE_LIMIT)throw Error('归档超过 24 MiB 安全上限');
  const v:unknown=JSON.parse(text);
  if(!exact(v,['format','version','createdAt','image','sha256'])||v.format!=='todo-v3-content'||v.version!==1||!instant(v.createdAt)||typeof v.sha256!=='string'||!/^[0-9a-f]{64}$/.test(v.sha256))throw Error('不支持此归档格式');
  validateContentImage(v.image);const {sha256,...payload}=v;
- if(await digest(payload)!==sha256)throw Error('归档 SHA-256 校验失败');
+ if(await digest(bytes(canonical(payload)))!==sha256)throw Error('归档 SHA-256 校验失败');
  return v as ContentArchive;
 }
 export function compareContent(current:ContentImage,incoming:ContentImage){
@@ -108,22 +114,27 @@ export async function archiveImportId(space:WorkspaceId,source:WorkspaceId,id:En
  return result;
 }
 export async function archiveImportCandidates(current:ContentImage,incoming:ContentImage,signal?:AbortSignal){
+ signal?.throwIfAborted();
+ const space=current.workspaceId,source=incoming.workspaceId;
  const rows=new Map(current.rows.map(r=>[r.id,r])),sourceLists=new Map(incoming.rows.filter((r):r is ListRow=>r.kind==='list').map(r=>[r.id,r.name]));
- const eligible:TaskRow[]=[],candidates:ImportCandidate[]=[];let excluded=0,reserved=0;
+ // Keep only scalar fields before the first asynchronous ID calculation.
+ const eligible:Omit<ImportCandidate,'targetId'>[]=[],candidates:ImportCandidate[]=[];let excluded=0,reserved=0;
  for(const r of incoming.rows){
   if(r.kind!=='task')continue;
   if(!importable(r)){excluded++;continue}
-  if(reservedSource(current.workspaceId,incoming.workspaceId,rows.get(r.id))){reserved++;continue}
-  eligible.push(r);
+  if(reservedSource(space,source,rows.get(r.id))){reserved++;continue}
+  eligible.push({sourceId:r.id,...fieldsOf(r),sourceList:sourceLists.get(r.listId)??r.listId});
   if(eligible.length>IMPORT_PREVIEW_LIMIT)throw Error('可导入任务超过10000项预览预算，请使用较小归档');
  }
+ const lists=current.rows.filter((r):r is ListRow=>r.kind==='list').map(r=>({id:r.id,name:r.name})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
  for(let i=0;i<eligible.length;i+=128){
   signal?.throwIfAborted();
-  const batch=await Promise.all(eligible.slice(i,i+128).map(async r=>({sourceId:r.id,targetId:await archiveImportId(current.workspaceId,incoming.workspaceId,r.id),...fieldsOf(r),sourceList:sourceLists.get(r.listId)??r.listId})));
+  const batch=await Promise.all(eligible.slice(i,i+128).map(async({sourceId,...fields})=>({
+   sourceId,targetId:await archiveImportId(space,source,sourceId),...fields
+  })));
   signal?.throwIfAborted();
   for(const row of batch)if(rows.has(row.targetId))reserved++;else candidates.push(row);
  }
- const lists=current.rows.filter((r):r is ListRow=>r.kind==='list').map(r=>({id:r.id,name:r.name})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
  return {candidates,excluded,reserved,lists};
 }
 export function validateImportSelection(selection:unknown):asserts selection is EntityId[]{

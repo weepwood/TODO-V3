@@ -16,7 +16,7 @@ import {directRelationshipError,entityReferences,commandTargets} from '../../cor
 import {businessKey} from '../../core/v3/life-domain.ts';
 import type {BackupRecord,BackupSection,BackupSource} from '../../core/v3/backup-registry.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
-import {hasReferenceCycle} from './snapshot-validation.ts';
+import {hasReferenceCycle} from '../../core/v3/reference-graph.ts';
 
 export const ATTACHMENT_CHUNK_BYTES=256*1024;
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');

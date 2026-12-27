@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {chromium,webkit} from 'playwright';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 navigation indicators follow committed selection and fall back during layout changes',async()=>{
@@ -14,9 +15,11 @@ test('V3 navigation indicators follow committed selection and fall back during l
   const b=await engine.launch();try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
    const p=await b.newPage({viewport,reducedMotion:'no-preference'});p.setDefaultTimeout(10000);
    try{
-    await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
+    await p.goto('http://127.0.0.1:'+server.address().port+'/?ui=desktop');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
     const side=p.locator('.sidebar'),rail=p.locator('.rail'),mobile=viewport.width<860;
-    const alignment=kind=>p.waitForFunction(kind=>{const root=document.querySelector(kind==='rail'?'.rail':'.sidebar'),i=root.querySelector('.navigation-indicator'),b=[...root.querySelectorAll(kind==='rail'?':scope > button[aria-pressed=true]':'button.nav-row[aria-current=page]')].find(b=>!b.closest('[inert],[hidden]')&&b.clientWidth);if(!b||!i||root.dataset.navigationReady!=='true')return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return kind==='rail'?Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1:Math.abs(a.y+a.height/2-r.y-r.height/2)<1&&Math.abs(a.x-r.x-4)<1},kind);
+    // The fixture creates the data session before the lazy workspace mounts.
+    await p.locator('.task-body').first().waitFor();
+    const alignment=kind=>p.waitForFunction(kind=>{const root=document.querySelector(kind==='rail'?'.rail':'.sidebar');if(!root)return false;const i=root.querySelector('.navigation-indicator'),b=[...root.querySelectorAll(kind==='rail'?':scope > button[aria-pressed=true]':'button.nav-row[aria-current=page]')].find(b=>!b.closest('[inert],[hidden]')&&b.clientWidth);if(!b||!i||root.dataset.navigationReady!=='true')return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return kind==='rail'?Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1:Math.abs(a.y+a.height/2-r.y-r.height/2)<1&&Math.abs(a.x-r.x-4)<1},kind);
     const openSidebar=async()=>{if(mobile)await p.getByRole('button',{name:'打开导航',exact:true}).click();await alignment('sidebar')};
     if(!mobile)await alignment('rail');await openSidebar();
     const order=await side.locator('.sidebar-section-toggle').allTextContents();
@@ -60,3 +63,31 @@ test('V3 navigation indicators follow committed selection and fall back during l
   }}finally{await b.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('侧栏展开中滚动到末项，焦点和按下的位置保持一致',()=>localWorkspace(async(page,engine)=>{
+ const toggle=page.locator('.sidebar').getByRole('button',{name:'工作台工具',exact:true});
+ const result=await toggle.evaluate(async button=>{
+  const section=document.getElementById(button.getAttribute('aria-controls'));
+  const clip=section.querySelector('.shared-disclosure-clip');
+  const target=section.querySelector('[data-view-key="activity"]');
+  const top=()=>target.getBoundingClientRect().top-section.getBoundingClientRect().top;
+  // Pause a real transition before the last row is fully revealed. Focus
+  // and scrollIntoView must scroll the sidebar, never its temporary clip.
+  void section.offsetHeight;
+  button.click();
+  await Promise.resolve();
+  const motion=section.getAnimations().find(a=>a.transitionProperty==='grid-template-rows');
+  if(!motion)throw Error('Expected sidebar expansion');
+  motion.pause();motion.currentTime=30;
+  const partial=clip.clientHeight>0&&clip.clientHeight<clip.scrollHeight;
+  const before=top();
+  target.focus();
+  target.scrollIntoView({block:'nearest'});
+  const offset=top()-before;
+  motion.finish();
+  return {partial,offset,focused:document.activeElement===target};
+ });
+ assert.deepEqual(result,{partial:true,offset:0,focused:true},engine);
+ await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click({delay:95});
+ await page.getByRole('region',{name:'活动分析',exact:true}).waitFor();
+},{reducedMotion:'no-preference'}));

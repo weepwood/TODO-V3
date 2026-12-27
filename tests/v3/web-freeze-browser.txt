@@ -7,6 +7,20 @@ tests/v3/inspector-targets-ui.test.mjs
 tests/v3/entry-loading-ui.test.mjs
 tests/v3/focus-habit-binding-ui.test.mjs
 tests/v3/index-lifecycle-browser.test.mjs
+tests/v3/mobile-workspace-ui.test.mjs
+tests/v3/mobile-calendar-ui.test.mjs
+tests/v3/mobile-focus-ui.test.mjs
+tests/v3/mobile-habit-ui.test.mjs
+tests/v3/mobile-settings-ui.test.mjs
+tests/v3/mobile-move-ui.test.mjs
+tests/v3/mobile-capture-ui.test.mjs
+tests/v3/mobile-context-ui.test.mjs
+tests/v3/mobile-search-ui.test.mjs
+tests/v3/mobile-tags-ui.test.mjs
+tests/v3/mobile-advance-ui.test.mjs
+tests/v3/mobile-reminders-ui.test.mjs
+tests/v3/checklist-write-ui.test.mjs
+tests/v3/mobile-checklist-ui.test.mjs
 tests/v3/multitab-ui.test.mjs
 tests/v3/navigation-continuity-ui.test.mjs
 tests/v3/phone-commands-ui.test.mjs
@@ -44,3 +58,6 @@ tests/v3/parity-attachment-ui.test.mjs
 tests/v3/backup-webkit-stream-fence.test.mjs
 tests/v3/workspace-journey-ui.test.mjs
 tests/v3/checklist-capture-ui.test.mjs
+tests/v3/detail-lifecycle-ui.test.mjs
+tests/v3/detail-save-ui.test.mjs
+tests/v3/palette-selection-ui.test.mjs

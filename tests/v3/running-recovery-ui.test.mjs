@@ -1,3 +1,5 @@
+import {localWorkspace} from './fixtures/local-workspace.mjs';
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -83,7 +85,7 @@ test('R3 running queue interruption and editing remaining confirmed plan',async(
     assert.match(await dialog.locator('.record-row').first().innerText(),/散步与运动/);
     await second.uncheck();assert.equal(await dialog.getByRole('button',{name:'确认启动新计划',exact:true}).isEnabled(),false);
     await second.check();await dialog.getByRole('button',{name:'确认启动新计划',exact:true}).click();
-    await p.waitForFunction(async()=>{const r=(await window.fixture.app.modulePage('focus',new Date().toLocaleDateString('en-CA'))).running;return r?.taskId==='40000000-0000-4000-8000-000000000108'});
+    await waitForState(p,async()=>{const r=(await window.fixture.app.modulePage('focus',new Date().toLocaleDateString('en-CA'))).running;return r?.taskId==='40000000-0000-4000-8000-000000000108'},undefined,{timeout:12000});
     const old=await p.evaluate(()=>window.fixture.app.find('40000000-0000-4000-8000-000000000480'));assert.equal(old.status,'finished');
     await p.evaluate(()=>window.fixture.close());
     console.log('V3_RECOVERY_EDIT_OK',engine.name(),viewport.width);
@@ -106,3 +108,149 @@ test('R3 running queue interruption and editing remaining confirmed plan',async(
   }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('专注队列同步两个标签页，冲突时保留新内容并阻止旧队列启动',()=>localWorkspace(async(a,engine)=>{
+ const find=(node,role,name)=>node.getByRole(role,{name,exact:true});
+ const button=(node,name)=>find(node,'button',name);
+ const names=['散步与运动','购买日常用品'];
+ async function show(page){
+  const side=page.locator('.sidebar');
+  const group=button(side,'业务模块');
+  if(await group.getAttribute('aria-expanded')==='false')await group.click();
+  await button(side,'专注').click();
+  const q=find(page,'region','今日专注队列');
+  await q.locator('summary').click();
+  await q.getByText(/显示 [1-9]\d*\/\d+ 项候选/).waitFor();
+  return q;
+ }
+ async function pick(page,q,name){
+  await find(q,'textbox','搜索队列候选任务').fill(name);
+  await button(q,'搜索任务').click();
+  await q.getByText('显示 1/1 项候选',{exact:false}).waitFor();
+  await find(q,'combobox','选择队列任务').click();
+  await find(page,'option',name).click();
+ }
+ const opened=a.waitForEvent('popup');
+ await a.evaluate(()=>{window.open(location.href)});
+ const b=await opened;
+ b.setDefaultTimeout(12000);
+ const errors=[];
+ b.on('pageerror',e=>errors.push(e));
+ try{
+  await b.locator('.task-body').first().waitFor();
+  const qa=await show(a),qb=await show(b);
+  // B's unsaved selection should survive A adding an unrelated task.
+  await pick(b,qb,names[1]);
+  const picker=find(qb,'combobox','选择队列任务');
+  const choice=await picker.getAttribute('data-value');
+  assert.ok(choice);
+  await pick(a,qa,names[0]);
+  await button(qa,'加入队列').click();
+  await button(qb,'移出队列 '+names[0]).waitFor();
+  assert.equal(await picker.getAttribute('data-value'),choice);
+  await button(qb,'加入队列').click();
+  await a.bringToFront();
+  await button(qa,'移出队列 '+names[1]).waitFor();
+  const key=await a.evaluate(()=>Object.keys(localStorage).find(k=>k.endsWith(':todo-v3-focus-queue-v1')));
+  assert.ok(key);
+  const read=()=>a.evaluate(k=>localStorage.getItem(k),key);
+  const saved=await read();
+  assert.deepEqual(JSON.parse(saved).items.map(i=>i.id.slice(-3)),['108','109']);
+
+  // Hold a real writer lease. A competing removal cannot replace the queue.
+  await b.evaluate(k=>new Promise(entered=>{
+   window.holdQueue=navigator.locks.request(k,()=>new Promise(release=>{
+    window.releaseQueue=release;entered();
+   }));
+  }),key);
+  try{
+   await button(qa,'移出队列 '+names[0]).click();
+   await qa.getByRole('alert').filter({hasText:'本次操作未执行'}).waitFor();
+   assert.equal(await read(),saved);
+  }finally{await b.evaluate(()=>{window.releaseQueue();return window.holdQueue})}
+  await button(qa,'重新读取队列').click();
+  await qa.getByRole('alert').waitFor({state:'hidden'});
+
+  // A same-document write sends no storage event to A. Simulate a late
+  // notification and verify that even an enabled stale Start cannot commit.
+  await a.waitForFunction(()=>[...document.querySelectorAll('.focus-queue-section button')].some(b=>b.textContent==='启动下一任务'&&!b.disabled));
+  const changed=await a.evaluate(k=>{
+   const q=JSON.parse(localStorage.getItem(k));
+   q.items.shift();
+   localStorage.setItem(k,JSON.stringify(q));
+   return JSON.stringify(q);
+  },key);
+  await button(qa,'启动下一任务').click();
+  await qa.getByRole('alert').filter({hasText:'本次操作未执行'}).waitFor();
+  assert.equal(await read(),changed);
+  assert.equal(await a.evaluate(async()=>(await window.fixture.app.contentImage()).pendingCount),0);
+  await button(qa,'重新读取队列').click();
+  await button(qa,'移出队列 '+names[0]).waitFor({state:'detached'});
+  await button(qa,'移出队列 '+names[1]).waitFor();
+  await qa.getByRole('alert').waitFor({state:'hidden'});
+  assert.deepEqual(errors,[],engine);
+ }finally{
+  await b.evaluate(()=>window.fixture.close());
+  await b.close();
+ }
+}));
+
+test('长下拉列表滚动不回弹，滚轮、键盘和指针仍能操作专注候选',()=>localWorkspace(async(page,engine)=>{
+ const find=(node,role,name)=>node.getByRole(role,{name,exact:true});
+ const side=page.locator('.sidebar'),group=find(side,'button','业务模块');
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await find(side,'button','专注').click();
+ const queue=find(page,'region','今日专注队列');
+ await queue.locator('summary').click();
+ await queue.getByText(/显示 [1-9]\d*\/\d+ 项候选/).waitFor();
+ const select=find(queue,'combobox','选择队列任务');
+ const viewport=page.locator('.smart-select-viewport');
+ async function open(){
+  await select.click();
+  await viewport.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='option');
+ }
+ async function keyboard(key,last){
+  await page.keyboard.press(key);
+  await page.waitForFunction(last=>{
+   const options=document.querySelectorAll('.smart-select-viewport [role=option]:not([aria-disabled=true])');
+   return options[last?options.length-1:0]===document.activeElement;
+  },last);
+ }
+ await open();
+ assert(await viewport.evaluate(el=>el.scrollHeight>el.clientHeight));
+ // Wait through the mounting of the scroll arrows, then inspect the destination.
+ await viewport.evaluate(el=>{el.scrollTop=el.scrollHeight});
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='listbox');
+ await page.locator('.smart-select-scroll ~ .smart-select-viewport').waitFor();
+ assert(await viewport.evaluate(el=>el.scrollTop>0&&el.scrollTop+el.clientHeight>=el.scrollHeight-1));
+ await keyboard('Home',false);
+ await keyboard('End',true);
+ const last=await page.locator('[role=option]:focus').getAttribute('data-option-value');
+ await page.keyboard.press('Enter');
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),last);
+
+ await open();
+ const box=await viewport.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ await page.mouse.wheel(0,-300);
+ await page.waitForFunction(()=>document.querySelector('.smart-select-viewport')?.scrollTop===0);
+ await page.keyboard.press('Escape');
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),last);
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='combobox');
+ await open();
+ await keyboard('Home',false);
+ await page.keyboard.press('Enter');
+ await viewport.waitFor({state:'detached'});
+
+ await open();
+ const chosen=find(page,'option','散步与运动');
+ assert(await chosen.evaluate(el=>el.getBoundingClientRect().bottom>el.closest('.smart-select-viewport').getBoundingClientRect().bottom));
+ const expected=await chosen.getAttribute('data-option-value');
+ await chosen.click();
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),expected);
+ console.log('V3_SELECT_SCROLL_OK',engine);
+}));

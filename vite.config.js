@@ -2,12 +2,14 @@ import {readFileSync} from 'node:fs';
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import {generateWorker} from './scripts/pwa.mjs';
+import {v3PreviewAlias} from './scripts/v3-preview-alias.mjs';
 // Standalone V3 is the normal application. V2 is available only for explicit regression builds.
 process.env.VITE_TODO_V3_HOST ??= '1';
 process.env.VITE_TODO_V3_PREVIEW ??= '0';
 // Radix modal primitives must share focus and dismissal registries even
 // when the locked Select transitives differ from the other components.
-export default defineConfig({server:{host:'127.0.0.1',port:4198,strictPort:true},preview:{host:'127.0.0.1',port:4198,strictPort:true},resolve:{dedupe:['@radix-ui/react-dismissable-layer','@radix-ui/react-focus-scope','@radix-ui/react-focus-guards']},plugins:[{name:'todo-v3-standalone-entry',transformIndexHtml:{order:'pre',handler(html,ctx){
+const useV3Preview=process.env.VITE_TODO_V3_HOST==='1'&&process.env.VITE_TODO_UI_RECOVERY!=='1';
+export default defineConfig({server:{host:'127.0.0.1',port:4198,strictPort:true},preview:{host:'127.0.0.1',port:4198,strictPort:true},resolve:{alias:useV3Preview?v3PreviewAlias:{},dedupe:['@radix-ui/react-dismissable-layer','@radix-ui/react-focus-scope','@radix-ui/react-focus-guards']},plugins:[{name:'todo-v3-standalone-entry',transformIndexHtml:{order:'pre',handler(html,ctx){
  if(process.env.VITE_TODO_V3_HOST!=='1'||process.env.VITE_TODO_UI_RECOVERY==='1'||!ctx.path.endsWith('/index.html')&&ctx.path!=='/')return html;
  const entry='src="/src/main.jsx"';
  if(!html.includes(entry))throw Error('V3 HTML entry contract changed');

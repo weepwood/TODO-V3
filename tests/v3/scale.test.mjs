@@ -92,7 +92,7 @@ for(const listCount of [4,1])test('R5.8 P1 scale '+listCount+' list 100000 tasks
   for(let l=0;l<lists.length;l++){
    reset();t=performance.now();
    const model=await repo.statisticsOverview(today,zone,version,undefined,lists[l].id),aggregate=metrics(t,'ok'),e=expected[l];
-   assert.deepEqual(model,{viewVersion:version,today,zone,balance:80000,...e});
+   assert.deepEqual(model,{viewVersion:version,today,zone,scopeListId:lists[l].id,balance:80000,...e});
    assert.equal(aggregate.scanCalls,1);assert.equal(aggregate.scanRows,0);assert.equal(aggregate.entityReads,1);assert.ok(aggregate.pointReads<=21);assert.ok(aggregate.logicalBytes<20000);
    const total=k=>e.days.reduce((n,d)=>n+d[k],0);
    assert.equal(e.active,count/listCount);assert.equal(e.pending,20000/listCount);assert.equal(total('completed'),80000/listCount);assert.equal(total('focusCount'),focusCount/listCount);

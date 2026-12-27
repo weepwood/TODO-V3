@@ -3,6 +3,12 @@ export const motion={fast:120,popup:180,selection:200,reorder:200,panel:240,exit
 // List-only bounded paths. Samples are linear WAAPI segments; carrying the
 // current segment's velocity preserves the direction of an interrupted move.
 export const taskListMotion=Object.freeze({limit:80,maxDistance:480,maxExits:4,enter:180,exit:150,min:200,max:340,samples:32});
+// Snapshot maps follow DOM order. Only rows present in both snapshots can
+// exchange places. Inserts and removals by themselves keep that order.
+export function taskRowsCross(before,after){
+ const retained=[...before.keys()].filter(id=>after.has(id));
+ return [...after.keys()].filter(id=>before.has(id)).some((id,i)=>id!==retained[i]);
+}
 export function taskListPath(delta,velocity=0){
  const {min,max,samples}=taskListMotion;
  if(!Number.isFinite(delta)||!Number.isFinite(velocity)||Math.abs(delta)>taskListMotion.maxDistance)return null;

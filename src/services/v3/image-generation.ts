@@ -15,7 +15,11 @@ export function imageTransaction(t:RecordTransaction,id:string|null):RecordTrans
   get:k=>t.get(mapped(k)),put:(k,b)=>t.put(mapped(k),b),remove:k=>t.remove(mapped(k)),
   async scan(p,limit,after){
    const physical=mapped(p),rows=await t.scan(physical,limit,after===undefined?undefined:mapped(after));
-   return physical===p?rows:rows.map(([k,b])=>[k.slice(prefix.length),b] as const);
+   if(physical===p)return rows;
+   return rows.map(([k,b])=>{
+    if(!k.startsWith(physical))throw Error('invalid image scan key');
+    return [k.slice(prefix.length),b] as const;
+   });
   }
  };
 }

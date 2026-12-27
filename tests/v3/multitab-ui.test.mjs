@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -62,7 +63,7 @@ test('shared V3 browser sessions serialize initialization, sync, reminders and b
    await a.evaluate(()=>{window.probe.hold=true;window.pendingSync=window.syncFixture()});
    await a.waitForFunction(()=>window.probe.pulls===1);
    await b.evaluate(()=>{window.pendingSync=window.syncFixture()});
-   await b.waitForFunction(async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':sync'))});
+   await waitForState(b,async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':sync'))});
    assert.deepEqual(await counts('pulls'),[1,0]);
    await a.evaluate(()=>{window.probe.hold=false;window.probe.release()});
    await Promise.all([a,b].map(p=>p.evaluate(()=>window.pendingSync)));
@@ -72,7 +73,7 @@ test('shared V3 browser sessions serialize initialization, sync, reminders and b
    await a.evaluate(()=>{window.pendingDelivery=window.deliverFixture(true)});
    await a.waitForFunction(()=>window.probe.deliveries===1);
    await b.evaluate(()=>{window.pendingDelivery=window.deliverFixture()});
-   await b.waitForFunction(async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':delivery'))});
+   await waitForState(b,async()=>{const s=await navigator.locks.query();return s.pending.some(l=>l.name.endsWith(':delivery'))});
    assert.deepEqual(await counts('deliveries'),[1,0]);
    await a.evaluate(()=>window.probe.deliveryRelease());
    assert.deepEqual(await Promise.all([a,b].map(p=>p.evaluate(()=>window.pendingDelivery))),[true,false]);

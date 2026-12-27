@@ -26,7 +26,8 @@ import {canonical} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {PlanningToken} from '../../../services/v3/repository.ts';
 import type {PlanningMode,PlanningQuery} from '../../../core/v3/planning.ts';
-import {calendarSpan,dayProjector,planningDays,taskSpan,shiftDay,planSegments,blockSpan} from '../../../core/v3/planning.ts';
+import {planningDays,shiftDay} from '../../../core/v3/planning.ts';
+import {planningDay} from './planning-day.ts';
 import type {CalendarRow,Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
 import {newEntityId,temporalLabel} from './task-intents.ts';
 import {browseQuery} from './browse-query.ts';
@@ -89,7 +90,8 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false)},[dirty,onDirty]);
  const query=useMemo<PlanningQuery>(()=>({mode,day:anchor,timeZone,listId}),[mode,anchor,timeZone,listId]);
  const shown=published?.app===app?published.query:query,shownTokens=published?.app===app?published.tokens:FIRST_BATCH;
- const days=useMemo(()=>planningDays(shown),[shown]),day=useMemo(()=>dayProjector(shown.timeZone),[shown.timeZone]);
+ const days=useMemo(()=>planningDays(shown),[shown]);
+ const dayView=useMemo(()=>data&&mode==='day'?planningDay(data.tasks,data.events,shown.day,shown.timeZone):null,[data,mode,shown.day,shown.timeZone]);
  const requestKey=canonical([query,tokens,version,retry]),pending=loading||published?.app!==app||published.key!==requestKey;
  const changing=!!data&&canonical([query,tokens])!==canonical([shown,shownTokens]);
  useEffect(()=>{
@@ -99,7 +101,7 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
  useEffect(()=>{
   let active=true;const controller=new AbortController(),generation=epoch.current;setLoading(true);setError('');
   const current=()=>active&&generation===epoch.current;
-  const request=['board','matrix','month','week'].includes(mode)&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null);
+  const request=['board','matrix','month','week'].includes(mode)&&tokens.length===1?app.boardWindow(query,version,controller.signal):app.planningPage(query,tokens.at(-1)??null,controller.signal);
   request.then(p=>{
    if(!current())return;
    if(p.status==='restart'){if(tokens.length>1)setTokens(FIRST_BATCH);else setError('规划读取版本已变化，请重新读取');return}
@@ -152,19 +154,17 @@ export function PlanningWorkspace({app,mode,version,lists,busy,run,onOpen,onDirt
   {!data&&!error&&<p role="status">正在读取规划…</p>}
  </>;
  const habits=mode==='day'&&data&&<PlannedHabits key={shown.day} app={app} day={shown.day} version={data.viewVersion} busy={locked} run={run} onDirty={setHabitDirty}/>;
- const timeline=blocks&&data&&<section aria-label="每日时间块">
+ const timeline=blocks&&data&&dayView&&<section aria-label="每日时间块">
     <p className="muted small">本批浮动时间块（跨日延续按本地时间显示）；仅用于操作当前批次，不计算完整容量。绝对时间、指定时区及无法唯一解析的时间保留原日期标记。</p>
     {blocks.omitted>0&&<p role="status">有 {blocks.omitted} 个时间块未投影至可编辑时间轴。</p>}
     <div className="workspace-actions v3-timeline-tools"><button type="button" className="secondary compact" aria-pressed={visual} onClick={()=>changePrefs({visual:!visual})}>{visual?"列表模式":"时间块模式"}</button><button type="button" className="secondary compact" aria-pressed={allHours} onClick={()=>changePrefs({allHours:!allHours})}>{allHours?"仅工作时段":"显示全天"}</button><button type="button" className="secondary compact" disabled={busy||dirty} onClick={()=>setHoursOpen(true)}>工作时段</button><V3Select aria-label="时间轴密度" value={String(hourHeight)} onValueChange={v=>changePrefs({hourHeight:Number(v)})}><V3Option value="56">紧凑</V3Option><V3Option value="80">标准</V3Option><V3Option value="112">展开</V3Option></V3Select></div>
-    {visual?<TimeBlocks hourHeight={hourHeight} segments={locked||dirty?blocks.segments.map(t=>({...t,planLocked:true})):blocks.segments} start={range.start} end={range.end} workStart={plannerPrefs.workStart} workEnd={plannerPrefs.workEnd} date={shown.day} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||dirty||!data)throw Error('view-changed');const row=data.tasks.find(t=>t.id===expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(data.tasks.find(t=>t.id===id)?.revision??'missing')} capacityPreview={false} externalDrop={(transfer:DataTransfer,date:string,time:string)=>{if(!transfer.types.includes(AGENDA_DRAG_TYPE))return false;placement.drop(transfer.getData(AGENDA_DRAG_TYPE),date,time);return true}} today={browseQuery().day} onDateChange={undefined}/>:<div className="v3-timeline-list">{[...blocks.segments].sort((a,b)=>a.time.localeCompare(b.time)).map(t=><div key={t.id} className="record-row"><small>{t.time}–{t.endTime}</small><button type="button" className="text-link" disabled={locked} onClick={()=>onOpen((t.ownerId||t.id) as EntityId)}>{data.tasks.find(r=>r.id===(t.ownerId||t.id))?.title??t.id}</button></div>)}{!blocks.segments.length&&<small className="muted">本批没有可显示的浮动时间块。</small>}</div>}
+    {visual?<TimeBlocks hourHeight={hourHeight} segments={locked||dirty?blocks.segments.map(t=>({...t,planLocked:true})):blocks.segments} start={range.start} end={range.end} workStart={plannerPrefs.workStart} workEnd={plannerPrefs.workEnd} date={shown.day} tasks={blocks.tasks} busy={blocks.tasks} lists={lists} conflicts={blocks.conflicts} patch={undefined} select={(id:string)=>{if(!locked)onOpen(id as EntityId)}} changeBlock={(expected:GestureSnapshot,fields:{date?:string;time?:string;planMinutes?:number})=>void run(async()=>{if(locked||dirty||!data)throw Error('view-changed');const row=dayView.byId.get(expected.id);if(!row)throw Error('任务已变化');const command=blockCommand(row,expected,fields,data.viewVersion);if(command)await app.executeFromView(command,data.viewVersion)})} snapshotFence={(id:string)=>data.viewVersion+':'+(dayView.byId.get(id)?.revision??'missing')} capacityPreview={false} externalDrop={(transfer:DataTransfer,date:string,time:string)=>{if(!transfer.types.includes(AGENDA_DRAG_TYPE))return false;placement.drop(transfer.getData(AGENDA_DRAG_TYPE),date,time);return true}} today={browseQuery().day} onDateChange={undefined}/>:<div className="v3-timeline-list">{[...blocks.segments].sort((a,b)=>a.time.localeCompare(b.time)).map(t=><div key={t.id} className="record-row"><small>{t.time}–{t.endTime}</small><button type="button" className="text-link" disabled={locked} onClick={()=>onOpen((t.ownerId||t.id) as EntityId)}>{dayView.byId.get(t.ownerId||t.id)?.title??t.id}</button></div>)}{!blocks.segments.length&&<small className="muted">本批没有可显示的浮动时间块。</small>}</div>}
    </section>;
- const surface=data&&(mode==='board'||mode==='matrix'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={shown.listId} version={data.viewVersion} busy={locked} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences} mode={mode} today={shown.day} zone={shown.timeZone}/>:mode==='month'||mode==='week'?<CalendarWorkspace app={app} key={mode} mode={mode} anchor={shown.day} zone={shown.timeZone} version={data.viewVersion} rows={data.tasks} events={data.events} busy={locked||dirty} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} onEvent={row=>{if(permitEvent())setEditEvent(row)}} onDay={d=>{if(!locked)jump(d)}} preferences={preferences} lists={lists} listId={shown.listId}/>:<div className={'v3-calendar-grid '+(mode==='day'?'single':'')} role="group" aria-label="日期网格">
-    {days.map(d=><section className={'v3-day'} key={d} aria-label={d}><strong>{d}</strong>
-     {data.tasks.flatMap(t=>{const s=taskSpan(t,day);return s.start===d&&s.deadline===d?[taskButton(t,' · 开始/截止')]:[...(s.start===d?[taskButton(t,' · 开始')]:[]),...(s.deadline===d?[taskButton(t,' · 截止')]:[]),...(s.span&&d>s.span.from&&d<s.span.to?[taskButton(t,' · 计划区间')]:[])]})}
-     {data.tasks.filter(t=>t.status==='pending'&&t.start&&t.start.kind!=='date'&&(()=>{const s=blockSpan(t.start,t.plan?.minutes??t.durationMinutes,shown.timeZone);return d>s.from&&d<=s.to})()).map(t=>taskButton(t,' · 主时间块延续'))}
-     {data.tasks.flatMap(t=>t.status==='pending'?planSegments(t,shown.timeZone).filter(s=>d>=s.from&&d<=s.to).map(s=>taskButton(t,' · 补充段 '+s.dateTime+' ('+s.minutes+' 分钟)',s.id)):[])}
-     {data.events.filter(r=>{const s=calendarSpan(r,day);return d>=s.from&&d<=s.to}).map(eventButton)}
-    </section>)}
+ const surface=data&&(mode==='board'||mode==='matrix'?<BoardWorkspace app={app} rows={data.tasks} owners={data.boardLists} tags={data.boardTags} lists={lists} listId={shown.listId} version={data.viewVersion} busy={locked} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} preferences={preferences} mode={mode} today={shown.day} zone={shown.timeZone}/>:mode==='month'||mode==='week'?<CalendarWorkspace app={app} key={mode} mode={mode} anchor={shown.day} zone={shown.timeZone} version={data.viewVersion} rows={data.tasks} events={data.events} busy={locked||dirty} partial={shownTokens.length>1||!!data.next} run={run} onOpen={onOpen} onEvent={row=>{if(permitEvent())setEditEvent(row)}} onDay={d=>{if(!locked)jump(d)}} preferences={preferences} lists={lists} listId={shown.listId}/>:dayView&&<div className="v3-calendar-grid single" role="group" aria-label="日期网格">
+    <section className="v3-day" aria-label={shown.day}><strong>{shown.day}</strong>
+     {dayView.markers.map(({row,label,key})=>taskButton(row,label,key))}
+     {dayView.events.map(eventButton)}
+    </section>
    </div>);
  const footer=data&&<>
    {(shownTokens.length>1||data.next)&&<div className="v3-actions v3-planning-pagination"><button className="secondary" disabled={locked||dirty||shownTokens.length===1} onClick={()=>{epoch.current++;setLoading(true);setTokens(t=>t.slice(0,-1))}}>上一批规划</button><small>第 {shownTokens.length} 批 · {data.tasks.length} 个任务、{data.events.length} 个事件</small><button className="secondary" disabled={locked||dirty||!data.next} onClick={()=>{epoch.current++;setLoading(true);setTokens(t=>[...t,data.next!])}}>下一批规划</button></div>}

@@ -1,3 +1,4 @@
+import {statisticsTaskDetail} from './statistics.ts';
 import type {StatisticsFocus,StatisticsCheckin} from './statistics.ts';
 import type {ReviewSummaryTask} from './review-fact.ts';
 import {executionHeld} from './next-action.ts';
@@ -11,7 +12,7 @@ import {uniqueWallInstant} from '../wall-time.ts';
 import {buildReview} from '../task-review.js';
 import {makeVisual,reviewMetricValues} from '../review-visual.js';
 export type ReviewRange={since:string;until:string};
-type ReviewTaskFact={id:TaskRow['id'];title:string;listId:TaskRow['listId'];status:'pending'|'completed';deletedAt:null;completedAt:string|null;date:string;duration:number;points:number};
+type ReviewTaskFact=ReturnType<typeof statisticsTaskDetail>;
 type FocusFact=StatisticsFocus;
 type HabitFact={id:HabitRow['id'];name:string;days:string[];target:number;sampleDays?:string[]};
 export type BusyRange={id:string;start:number;end:number};
@@ -37,13 +38,30 @@ export function validateReviewQuery(period:ReviewRange,previous:ReviewRange,toda
  validRange(period);validRange(previous);
  if(!civilDay(today)||period.until>today||previous.until>=period.since||timeZone!==Intl.DateTimeFormat().resolvedOptions().timeZone)throw Error('invalid local review query');
 }
+// Summary rows may omit the execution hold and occurrence. Use the same
+// date boundary for the cheap filter and the authoritative row check.
+export function reviewActions(today:string,day:ReturnType<typeof dayProjector>){
+ const tomorrow=shiftDay(today,1),canMove=civilDay(tomorrow);
+ function needsAction(row:ReviewSummaryTask|TaskRow){
+  const {start,plan}=row;
+  return canMove&&row.status==='pending'&&!plan?.locked&&!plan?.segments.length&&start!==null&&
+   (start.kind==='date'||start.kind==='floating')&&(day(start)??'')<=today;
+ }
+ function command(row:TaskRow):ScheduleCommand|null{
+  if(!needsAction(row)||row.occurrence||executionHeld(row,today))return null;
+  const {start,id,revision,deadline,durationMinutes}=row;
+  if(!start||(start.kind!=='date'&&start.kind!=='floating'))return null;
+  const next=start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+start.dateTime.slice(10)};
+  if(next.kind==='floating'&&timedInstant(next)===null)return null;
+  return {type:'task.schedule',id,baseRevision:revision,start:next,deadline,durationMinutes};
+ }
+ return {needsAction,command};
+}
 export function reviewActionCandidate(row:ReviewSummaryTask,today:string,zone:string){
- return row.status==='pending'&&!row.plan?.locked&&!row.plan?.segments.length&&row.start!==null&&(row.start.kind==='date'||row.start.kind==='floating')&&(dayProjector(zone)(row.start)??'')<=today&&civilDay(shiftDay(today,1));
+ return reviewActions(today,dayProjector(zone)).needsAction(row);
 }
 export function reviewAction(row:TaskRow,today:string,zone:string):ScheduleCommand|null{
- if(!reviewActionCandidate({...row,plan:row.plan??null},today,zone)||row.occurrence||executionHeld(row,today)||!row.start||(row.start.kind!=='date'&&row.start.kind!=='floating'))return null;
- const tomorrow=shiftDay(today,1),start=row.start.kind==='date'?{kind:'date' as const,date:tomorrow}:{kind:'floating' as const,dateTime:tomorrow+row.start.dateTime.slice(10)};
- return start.kind==='date'||timedInstant(start)!==null?{type:'task.schedule',id:row.id,baseRevision:row.revision,start,deadline:row.deadline,durationMinutes:row.durationMinutes}:null;
+ return reviewActions(today,dayProjector(zone)).command(row);
 }
 export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:string,timeZone:string){
  validateReviewQuery(period,previous,today,timeZone);
@@ -51,13 +69,13 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
  const deadlines=new Map<string,boolean>(),habitRows=new Map<string,HabitRow>(),firstObserved=new Map<string,string>();
  let count=0,bytes=0,unresolved=0;
  const take=(cost=0)=>{count++;bytes+=cost;if(count>MAX_FACTS||bytes>MAX_BYTES)throw Error('回顾数据超出本机安全查询上限，请缩小工作空间规模；未生成不完整报告')};
- const needsAction=(row:ReviewSummaryTask)=>reviewActionCandidate(row,today,timeZone);
+ const actions=reviewActions(today,day);
  return {
-  needsAction,
+  needsAction:actions.needsAction,
   task(row:ReviewSummaryTask){
    if(row.status==='deleted')return;
-   take(row.title.length*4+150);const date=day(row.start)??'';
-   tasks.push({id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:null,completedAt:row.completedAt,date,duration:row.durationMinutes,points:row.points});
+   take(row.title.length*4+150);
+   tasks.push(statisticsTaskDetail(row,day(row.start)));
    if(row.status==='pending'&&row.start&&row.start.kind!=='date'){
     const at=timedInstant(row.start);
     if(at===null)unresolved++;else ranges.push({id:row.id,start:at,end:at+(row.plan?.minutes??row.durationMinutes)*60000});
@@ -72,7 +90,7 @@ export function reviewAccumulator(period:ReviewRange,previous:ReviewRange,today:
     else{const deadline=timedInstant(row.deadline);if(deadline===null)unresolved++;else deadlines.set(row.id,Date.parse(row.completedAt)<=deadline)}
    }
   },
-  action(row:TaskRow){const command=reviewAction(row,today,timeZone);if(command)commands.push(command)},
+  action(row:TaskRow){const command=actions.command(row);if(command)commands.push(command)},
   focusFact(fact:StatisticsFocus){take(150);sessions.push(fact)},
   list(row:ListRow){take(row.name.length*4+80);lists.push({id:row.id,name:row.name})},
   habit(row:HabitRow){take(row.name.length*4+80);habits.set(row.id,{id:row.id,name:row.name,days:[],target:row.target});if(habitRows.size<30){take(JSON.stringify([row.rhythm??null,row.lifecycle??null]).length*4);habitRows.set(row.id,row)}},

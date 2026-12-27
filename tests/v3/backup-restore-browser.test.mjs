@@ -15,6 +15,7 @@ test('R7-04 real IndexedDB isolation, interrupted page, atomic root abort and re
    const context=await browser.newContext({acceptDownloads:true}),url='http://127.0.0.1:'+server.address().port;
    const page=async()=>{const p=await context.newPage();p.setDefaultTimeout(45000);await p.goto(url);await p.waitForFunction(()=>window.recoveryFixture);return p};
    const src=await page();await src.evaluate(()=>window.fixture.seed());
+   await src.evaluate(()=>window.recoveryFixture.retainDraft());
    const dl=src.waitForEvent('download');await src.locator('#export').click();const download=await dl,path=await download.path();
    const frames=readFileSync(path,'utf8').trimEnd().split('\n').map(JSON.parse);
    const expectedHashes=frames.filter(f=>f.type==='record'&&f.section==='attachment-metadata').map(f=>f.payload.sha256);
@@ -34,7 +35,7 @@ test('R7-04 real IndexedDB isolation, interrupted page, atomic root abort and re
     const result=await inspect.evaluate(key=>window.recoveryFixture.status(key),key);
     assert.deepEqual(result.current,initial.current);
     if(mode==='after-root'||mode==='success'){
-     published++;assert.equal(result.published,true);assert.equal(result.records,27);assert.equal(result.visible,8);
+     published++;assert.equal(result.published,true);assert.equal(result.records,28);assert.equal(result.draftMatches,true);assert.equal(result.visible,8);
      assert.deepEqual(result.indexes,Array(12).fill(true));assert.deepEqual(result.hashes,expectedHashes);
      assert.equal(result.pending,0);assert.equal(result.nextPush,null);assert.equal(result.theme,'dark');assert.equal(result.syncRejected,true);
     }else{

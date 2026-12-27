@@ -25,3 +25,44 @@ for(const count of [10000,100000]){
   }
  }finally{store.destroy()}
 }
+
+// The opening palette ranks all tasks, including recent items on later pages.
+// Count bytes returned to JS (get values and scan key/value pairs), not disk IO.
+{
+ const count=1200,notes='q'.repeat(8000),store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,scope);
+  await repo.bootstrap({workspaceId:w,cursor:'0',rows:[list,...Array.from({length:count},(_,i)=>({...task(i+1),notes}))]});
+  const version=await repo.catalogVersion(),last=id(count-2);
+  async function query(useFacts){
+   const metrics={get:0,taskGets:0,scan:0,logicalBytes:0};
+   const reader=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+    async get(k){
+     if(!useFacts&&k==='view-stat-ready')return;
+     const v=await t.get(k);
+     metrics.get++;
+     if(k.startsWith('view:')&&k!=='view:'+list.id)metrics.taskGets++;
+     metrics.logicalBytes+=Buffer.byteLength(v??'');
+     return v;
+    },
+    async scan(...args){
+     const page=await t.scan(...args);
+     metrics.scan++;
+     for(const [k,v] of page)metrics.logicalBytes+=Buffer.byteLength(k)+Buffer.byteLength(v);
+     return page;
+    }
+   }))},scope);
+   const start=performance.now();
+   const result=await reader.searchCommands('','all',['task:'+last],version);
+   return {result,metrics,ms:+(performance.now()-start).toFixed(2)};
+  }
+  const {result:original,...full}=await query(false),{result,...compact}=await query(true);
+  assert.deepEqual(result,original);
+  assert.equal(result.matched,count+1);
+  assert.equal(result.hits[0].entityId,last);
+  assert.equal(full.metrics.taskGets,count);
+  assert.equal(compact.metrics.taskGets,0);
+  assert.ok(compact.metrics.logicalBytes<full.metrics.logicalBytes);
+  console.log('V3_BLANK_SEARCH_BENCH '+JSON.stringify({count,notesBytes:Buffer.byteLength(notes),full,compact}));
+ }finally{store.destroy()}
+}

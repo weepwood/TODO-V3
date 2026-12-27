@@ -1,9 +1,10 @@
 import {updateReviewPartitions} from './review-partitions.ts';
 import {updateStatisticsEvidence} from './statistics-evidence.ts';
 import {canonical} from '../../core/v3/contracts.ts';
-import type {EntityId,EntityRow} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {businessKey,walletContribution} from '../../core/v3/life-domain.ts';
 import type {RecordTransaction} from './record-store.ts';
+import {lookupEntity} from './entity-record.ts';
 import {key,get,put} from './record-json.ts';
 import {searchKey,searchDocument} from './search-prefilter.ts';
 import {browseKey,browseDocument} from './browse-index.ts';
@@ -18,7 +19,11 @@ import {updateStatisticsAggregate} from './statistics-aggregate.ts';
 // and speculative overlays). They must not open, commit or retry transactions.
 export const listIndex=(row:EntityRow)=>row.kind==='task'?'view-list:'+row.listId+':'+row.sortKey+':'+row.id:null;
 export const childIndex=(row:EntityRow)=>row.kind==='checklist'?'view-child:'+row.taskId+':checklist:'+row.sortKey+':'+row.id:row.kind==='reminder'||row.kind==='field-value'||row.kind==='attachment'?'view-child:'+row.taskId+':'+row.kind+':'+row.id:null;
-const catalogIndex=(row:EntityRow)=>['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'].includes(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
+const catalogs=['list','folder','tag','section','habit','focus','series','reward','redemption','calendar','template','field','smart-list'] as const;
+export type CatalogKind=typeof catalogs[number];
+const catalogKinds:ReadonlySet<string>=new Set(catalogs);
+export const isCatalogKind=(kind:string):kind is CatalogKind=>catalogKinds.has(kind);
+const catalogIndex=(row:EntityRow)=>isCatalogKind(row.kind)?'view-kind:'+row.kind+':'+row.id:row.kind==='checkin'?'view-checkin:'+row.habitId+':'+row.day+':'+row.id:null;
 export const lifecycleIndex=(row:EntityRow)=>row.kind==='task'?(row.status==='deleted'?'view-trash:'+row.deletedAt+':'+row.id:'view-active:'+row.listId+':'+row.sortKey+':'+row.id):null;
 export const autoSeriesIndex=(r:EntityRow)=>r.kind==='series'&&!r.archived&&r.options?.automatic?'view-auto-series:'+r.id:null;
 export const viewIndex=(row:EntityRow)=>listIndex(row)??childIndex(row)??catalogIndex(row);
@@ -44,12 +49,37 @@ export async function updateBusiness(t:RecordTransaction,prefix:string,old:Entit
 export async function wallet(t:RecordTransaction){
  const n=await get<number>(t,'wallet:balance');if(typeof n!=='number'||!Number.isSafeInteger(n))throw Error('invalid wallet balance');return n;
 }
+function applyWalletDelta(balance:number,delta:number){
+ const n=balance+delta;
+ if(!Number.isSafeInteger(n))throw Error('wallet overflow');
+ return n;
+}
 async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow|undefined){
  const delta=(row?walletContribution(row):0)-(old?walletContribution(old):0);
- if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
+ if(delta!==0)await put(t,'wallet:balance',applyWalletDelta(await wallet(t),delta));
 }
 export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false){
- const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
+ const old=await lookupEntity(t,row.id,row.workspaceId);
+ await projectView(t,old,row,baseOnly?'base':'incremental');
+}
+
+// Only for unique, validated rows in an empty image range. The importer
+// owns aggregate construction and publishes the balance before replay.
+export async function insertImageBatch(t:RecordTransaction,rows:readonly EntityRow[],balance:number){
+ for(const row of rows){
+  const raw=canonical(row);
+  await t.put(key('confirmed:',row.id),raw);
+  await updateBusiness(t,'confirmed-business:',undefined,row);
+  await projectView(t,undefined,row,{initialBody:raw});
+  balance=applyWalletDelta(balance,walletContribution(row));
+ }
+ return balance;
+}
+
+type ProjectionMode='incremental'|'base'|{initialBody:string};
+async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,mode:ProjectionMode='incremental'){
+ const baseOnly=mode==='base';
+ const oldIndex=old?viewIndex(old):null,index=viewIndex(row);
  // Recovery builds only fresh base rows; the 12 deferred families must
  // subsequently pass normal maintenance readiness before publication.
  if(baseOnly&&old)throw Error('base-only projection requires a fresh row');
@@ -64,7 +94,8 @@ export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false
  if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
- await updateBusiness(t,'view-business:',old,row);await updateWallet(t,old,row);
+ await updateBusiness(t,'view-business:',old,row);
+ if(typeof mode==='string')await updateWallet(t,old,row);
  if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
  if(index&&oldIndex!==index)await put(t,index,row.id);
  if(baseOnly){await put(t,key('view:',row.id),row);return}
@@ -83,6 +114,10 @@ export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false
  const priorReview=old?reviewRecord(old):null,nextReview=reviewRecord(row);
  if(priorReview&&priorReview.key!==nextReview?.key)await t.remove(priorReview.key);
  if(nextReview&&(!priorReview||priorReview.key!==nextReview.key||canonical(priorReview.value)!==canonical(nextReview.value)))await put(t,nextReview.key,nextReview.value);
+ if(typeof mode==='object'){
+  await t.put(key('view:',row.id),mode.initialBody);
+  return;
+ }
  await updateStatisticsAggregate(t,old,row);
  await updateListStatisticsAggregate(t,old,row);
  await updateStatisticsPartitions(t,old,row);
@@ -90,9 +125,12 @@ export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false
  await updateReviewPartitions(t,old,row);
  await put(t,key('view:',row.id),row);
 }
-export async function removeView(t:RecordTransaction,id:EntityId){
- const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
- if(!old)return;
+export async function removeView(t:RecordTransaction,id:EntityId,space:WorkspaceId){
+ const old=await lookupEntity(t,id,space);
+ if(old)await removeProjection(t,old);
+}
+async function removeProjection(t:RecordTransaction,old:EntityRow){
+ const id=old.id,index=viewIndex(old);
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
  if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);const taskFocus=taskFocusIndex(old);if(taskFocus)await t.remove(taskFocus);
  for(const k of sessionKeys(old))await t.remove(k);
@@ -107,4 +145,31 @@ export async function removeView(t:RecordTransaction,id:EntityId){
  await updateStatisticsEvidence(t,old,undefined);
  await updateReviewPartitions(t,old,undefined);
  await t.remove(key('view:',id));
+}
+
+// Clear old owners before rebuilding any unique index. The transaction
+// guarantees each cleared slot is empty until this second pass writes it.
+export async function restoreConfirmedViews(
+ t:RecordTransaction,space:WorkspaceId,affected:ReadonlySet<EntityId>,
+ readConfirmed:(id:EntityId)=>Promise<EntityRow|undefined> = id=>lookupEntity(t,id,space,'confirmed:'),
+ retain?:ReadonlySet<EntityId>,
+){
+ const kept=new Set<EntityId>();
+ for(const id of affected){
+  const old=await lookupEntity(t,id,space);
+  if(!old)continue;
+  if(retain?.has(id)&&old.kind==='task'&&old.status==='pending'&&!old.occurrence){
+   const row=await readConfirmed(id);
+   if(row?.kind==='task'&&canonical(row)===canonical(old)
+    &&await get(t,listIndex(old)!)===id&&await get(t,lifecycleIndex(old)!)===id){
+    kept.add(id);continue;
+   }
+  }
+  await removeProjection(t,old);
+ }
+ for(const id of affected){
+  if(kept.has(id))continue;
+  const row=await readConfirmed(id);
+  if(row)await projectView(t,undefined,row);
+ }
 }

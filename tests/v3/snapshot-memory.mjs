@@ -17,8 +17,9 @@ const store=sqliteFixture();let bytes=0;
 try{
  await store.transact('benchmark','readwrite',async t=>{
   for(let i=1;i<=count+1;i++){
-   const row=i===1?list:task(i);validateRow(row,w);bytes+=jsonBytes(row)+2;await t.put('confirmed:'+row.id,JSON.stringify(row));
+   const row=i===1?list:task(i);validateRow(row,w);bytes+=jsonBytes(row)+2;const raw=JSON.stringify(row);await t.put('confirmed:'+row.id,raw);await t.put('view:'+row.id,raw);
   }
+  await t.put('wallet:balance','0');
  });
  const p={workspaceId:w,snapshotId:id(1000),cursor:'0',total:count+1,count:count+1,bytes,afterId:id(count+1),complete:true};
  const measure=async(mode)=>{

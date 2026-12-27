@@ -1,9 +1,11 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 secondary workspace creation, state feedback and archive recovery',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'navigation-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
@@ -168,7 +170,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const quickHabit=habit.getByRole('textbox',{name:'习惯名称',exact:true});
  await quickHabit.fill('Quick habit fixture');await quickHabit.press('Enter');
  await habit.locator('.habit-row').filter({hasText:'Quick habit fixture'}).waitFor();
- await p.waitForFunction(async()=>{const rows=await window.fixture.app.listCatalog('habit');return rows.some(h=>h.name==='Quick habit fixture'&&h.mode==='binary'&&h.target===1)});
+ await waitForState(p,async()=>{const rows=await window.fixture.app.listCatalog('habit');return rows.some(h=>h.name==='Quick habit fixture'&&h.mode==='binary'&&h.target===1)});
  assert.equal(await quickHabit.inputValue(),'');
  // Hold the first month request: missing data is unknown, never an empty record.
  await p.evaluate(()=>{const app=window.fixture.app,original=app.habitMonth;let release;const gate=new Promise(resolve=>release=resolve);app.habitMonth=async(...args)=>{await gate;return original(...args)};window.fixture.releaseHabitMonth=()=>{app.habitMonth=original;release()}});
@@ -231,12 +233,12 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  await editQty.fill('2');assert.equal(await saveLog.isDisabled(),true);
  await editQty.fill('3');assert.equal(await saveLog.isEnabled(),true);
  await saveLog.click();await editLog.waitFor({state:'hidden'});
- await p.waitForFunction(async id=>(await window.fixture.app.find(id)).amount===0,ledgerId);
+ await waitForState(p,async id=>(await window.fixture.app.find(id)).amount===0,ledgerId);
  const increment=ledger.getByRole('spinbutton',{name:'增加数量 Ledger boundary fixture',exact:true}),saveIncrement=ledger.getByRole('button',{name:'增加数量 Ledger boundary fixture',exact:true});
  await increment.fill('1000000001');assert.equal(await saveIncrement.isDisabled(),true);
  await increment.fill('1.5');assert.equal(await saveIncrement.isDisabled(),true);
  await increment.fill('2');assert.equal(await saveIncrement.isEnabled(),true);
- await saveIncrement.click();await p.waitForFunction(async id=>(await window.fixture.app.find(id)).amount===2,ledgerId);
+ await saveIncrement.click();await waitForState(p,async id=>(await window.fixture.app.find(id)).amount===2,ledgerId);
  await ledger.getByText('更正当日总量',{exact:true}).click();
  const correction=ledger.getByRole('spinbutton',{name:'数量 Ledger boundary fixture',exact:true}),saveCorrection=ledger.getByRole('button',{name:'保存数量 Ledger boundary fixture',exact:true});
  await correction.fill('2.5');assert.equal(await saveCorrection.isDisabled(),true);
@@ -295,7 +297,7 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const form=p.getByRole('dialog',{name:'新建重复规则',exact:true});await form.getByLabel('业务名称').fill('Fixture repeat');await form.getByRole('combobox',{name:'业务目标清单',exact:true}).click();await p.getByRole('option',{name:'工作项目',exact:true}).click();
  await form.getByRole('button',{name:'创建重复规则',exact:true}).click();await form.waitFor({state:'hidden'});
  const rule=series.getByRole('article').filter({hasText:'Fixture repeat'});await rule.waitFor();await geometry('series');await rule.getByRole('button',{name:'生成实例 Fixture repeat',exact:true}).click();
- await p.waitForFunction(async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');return JSON.stringify(await app.listTasks(list.id)).includes('Fixture repeat')});
+ await waitForState(p,async()=>{const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');return JSON.stringify(await app.listTasks(list.id)).includes('Fixture repeat')});
  const readSeries=()=>p.evaluate(async()=>{const a=window.fixture.app;const rule=(await a.listCatalog('series')).find(r=>r.title==='Fixture repeat');const rows=(await a.listTasks(rule.listId)).filter(t=>t.occurrence?.seriesId===rule.id);return {rule,rows}});
  const original=await readSeries();assert.equal(original.rows.length,1);
  const originalDay=original.rows[0].occurrence.day;
@@ -309,11 +311,11 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  assert.equal(await skip.isDisabled(),true);
  const skipped=await readSeries();assert.deepEqual(skipped.rows,original.rows);assert.ok(skipped.rule.options.excludedDays.includes(plus(1)));
  await dateInput.fill(plus(2));await rule.getByRole('button',{name:'生成实例 Fixture repeat',exact:true}).click();
- await p.waitForFunction(async day=>{const a=window.fixture.app,r=(await a.listCatalog('series')).find(r=>r.title==='Fixture repeat');return (await a.listTasks(r.listId)).some(t=>t.occurrence?.seriesId===r.id&&t.occurrence.day===day)},plus(2));
+ await waitForState(p,async day=>{const a=window.fixture.app,r=(await a.listCatalog('series')).find(r=>r.title==='Fixture repeat');return (await a.listTasks(r.listId)).some(t=>t.occurrence?.seriesId===r.id&&t.occurrence.day===day)},plus(2));
  const after=await readSeries();assert.equal(after.rows.length,2);assert.deepEqual(after.rows.find(t=>t.id===original.rows[0].id),original.rows[0]);
  const next=after.rows.find(t=>t.occurrence.day===plus(2));assert.equal(next.occurrence.ruleRevision,after.rule.revision);assert.equal(next.title,original.rule.title);
  await p.evaluate(async task=>{await window.fixture.app.execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{title:'Only this instance',priority:0}})},original.rows[0]);
- await p.waitForFunction(async id=>(await window.fixture.app.find(id)).title==='Only this instance',original.rows[0].id);
+ await waitForState(p,async id=>(await window.fixture.app.find(id)).title==='Only this instance',original.rows[0].id);
  const edited=await readSeries();assert.deepEqual(edited.rule,after.rule);assert.deepEqual(edited.rows.find(t=>t.id===next.id),next);assert.deepEqual(edited.rows.find(t=>t.id===original.rows[0].id).occurrence,original.rows[0].occurrence);
  await geometry('series-skip');
  console.log('R703_SERIES_OK',engine.name(),viewport.width);
@@ -342,4 +344,69 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  }finally{await p.close()}
  }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
+});
+
+test('展开流水后刷新当日总量，按住的更正入口保持位置且使用最新数量',async()=>{
+ for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+  await localWorkspace(async(p,engine)=>{
+   if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+   const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+   if(await group.getAttribute('aria-expanded')==='false')await group.click();
+   await side.getByRole('button',{name:'习惯',exact:true}).click();
+   const habits=p.getByRole('region',{name:'习惯',exact:true});
+   const day=await habits.getByRole('textbox',{name:'打卡日期',exact:true}).inputValue();
+   await p.evaluate(async day=>{
+    const app=window.fixture.app,habitId=crypto.randomUUID(),id=crypto.randomUUID();
+    await app.execute({type:'habit.create',id:habitId,name:'刷新中的记录',mode:'quantity',target:20,unit:'分钟'});
+    await app.execute({type:'habit.checkin',id,habitId,habitRevision:'1',day,amount:5});
+    const read=app.modulePage,state=window.ledgerRead={id};
+    const gate=new Promise(resolve=>state.resume=resolve);
+    app.modulePage=async(...args)=>{
+     const page=await read(...args);
+     if(args[0]==='habit'&&page.checkins.some(c=>c.id===id&&c.amount===7)){
+      state.paused=true;
+      await gate;
+     }
+     return page;
+    };
+   },day);
+   const row=habits.locator('.habit-row').filter({hasText:'刷新中的记录'});
+   const history=row.getByText(/当日逐笔记录/),entries=row.getByText('手动记录',{exact:true});
+   await row.getByText('5 / 20 分钟',{exact:true}).waitFor();
+   assert.equal(await entries.count(),0);
+   await history.click();await entries.waitFor();
+   await row.getByRole('spinbutton',{name:'增加数量 刷新中的记录',exact:true}).fill('2');
+   await row.getByRole('button',{name:'增加数量 刷新中的记录',exact:true}).click();
+   await p.waitForFunction(()=>window.ledgerRead.paused);
+   const toggle=row.getByText('更正当日总量',{exact:true});
+   await toggle.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+   const before=await toggle.boundingBox();
+   await p.mouse.move(before.x+before.width/2,before.y+before.height/2);
+   await p.mouse.down();
+   await p.evaluate(()=>window.ledgerRead.resume());
+   await row.getByText('当日逐笔记录 · 2 项',{exact:true}).waitFor();
+   await entries.nth(1).waitFor();
+   const after=await toggle.boundingBox();
+   await p.mouse.up();
+   assert.ok(Math.abs(after.y-before.y)<=1,JSON.stringify({engine,viewport,before,after}));
+   const field=row.getByRole('spinbutton',{name:'数量 刷新中的记录',exact:true});
+   await field.waitFor();
+   assert.equal(await field.inputValue(),'7');
+   await history.click();await entries.first().waitFor({state:'detached'});
+   // A pending correction still belongs to its original revision.
+   await field.fill('9');
+   await p.evaluate(async()=>{
+    const {id}=window.ledgerRead,app=window.fixture.app,current=await app.find(id);
+    await app.execute({type:'habit.correct',id,baseRevision:current.revision,amount:6});
+   });
+   const reload=row.getByRole('button',{name:'载入数量 刷新中的记录',exact:true});
+   await reload.waitFor();
+   assert.equal(await field.inputValue(),'9');
+   assert.equal(await field.isDisabled(),true);
+   p.once('dialog',d=>d.accept());
+   await reload.click();
+   assert.equal(await field.inputValue(),'6');
+   assert.equal(await field.isEnabled(),true);
+  },{viewport});
+ }
 });

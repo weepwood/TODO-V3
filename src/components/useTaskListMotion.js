@@ -1,4 +1,4 @@
-import {taskListMotion,taskListPath,sampleTaskListPath,motion} from '../design-system/motion.js';
+import {taskListMotion,taskListPath,sampleTaskListPath,taskRowsCross,motion} from '../design-system/motion.js';
 import {useLayoutEffect,useRef} from 'react';
 
 // Layout coordinates deliberately exclude WAAPI translate, scroll and dnd-kit
@@ -50,6 +50,9 @@ export function useTaskListMotion(container,{scope,order,enabled,layoutKey,visib
   if(next)next.visibleIds=new Set(visibleIds);
   if(!next||!old||old.host!==host||old.scope!==scope||old.width!==next.width||old.layoutKey!==layoutKey){stop();return}
   if(old.order===order){if(geometryChanged(old,next))stop();return}
+  // Translating live controls through each other lets a neighboring row
+  // intercept a tap. Commit swaps in place before the next paint.
+  if(taskRowsCross(old.positions,next.positions)){stop();return}
   const offsets=new Map();
   for(const [id,{animation,path,opacity}] of running.current){
    const time=animation.currentTime,state=sampleTaskListPath(path,time);

@@ -1,0 +1,18 @@
+.phone-checklist li{display:flex;align-items:center;gap:6px}
+.phone-checklist li>[role=checkbox]{flex:1;min-width:0}
+.phone-step-open{display:grid;place-items:center;flex:none;color:var(--phone-sub);border-radius:10px}
+.phone-step-editor{
+ flex:1;min-width:0;margin-block:6px;padding:12px 14px 4px;background:var(--panel);
+ border-radius:12px;overflow-wrap:anywhere;
+}
+.phone-step-editor label,.phone-step-compare{font-size:14px;color:var(--phone-sub)}
+.phone-step-editor textarea{
+ display:block;width:100%;min-height:66px;margin:8px 0 4px;padding:10px 12px;
+ color:var(--text);background:var(--bg);border-radius:8px;line-height:1.5;resize:vertical;
+}
+.phone-step-compare{padding-top:8px}
+.phone-step-compare p{white-space:pre-wrap;color:var(--text)}
+.phone-step-actions{display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.phone-step-actions button,.phone-step-compare button{color:var(--accent-text);padding-inline:8px;font-size:15px}
+.phone-step-actions button:first-child{color:var(--phone-sub)}
+.phone-step-actions button:last-child{font-weight:600}

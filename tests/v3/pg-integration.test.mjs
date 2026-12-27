@@ -1,3 +1,4 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import {shiftDay} from '../../src/core/civil-date.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1060,7 +1061,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await groupDialog.waitFor({state:'hidden'});
     await selectV3Option(page,page,'任务分组',{label:'Phase 1'});
     await page.getByRole('combobox',{name:'任务分组',exact:true}).filter({hasText:'Phase 1'}).waitFor();
-    await page.waitForFunction(async()=>{const app=window.ui.app,lists=await app.listCatalog('list'),list=lists.find(l=>l.name==='UI Project');if(!list)return false;const row=(await app.listActiveTasks(list.id)).find(r=>r.title==='Batch beta');return !!row?.sectionId&&(await app.find(row.sectionId))?.name==='Phase 1'});
+    await waitForState(page,async()=>{const app=window.ui.app,lists=await app.listCatalog('list'),list=lists.find(l=>l.name==='UI Project');if(!list)return false;const row=(await app.listActiveTasks(list.id)).find(r=>r.title==='Batch beta');return !!row?.sectionId&&(await app.find(row.sectionId))?.name==='Phase 1'});
     await page.getByLabel('搜索关联任务').fill('Batch alpha');
     await page.getByRole('button',{name:'查找关联任务',exact:true}).click();
     await page.getByRole('button',{name:'Batch alpha · 待办',exact:true}).click();
@@ -2006,7 +2007,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await inline.fill('Original row edited');await inline.press('Enter');
     await firstRow.getByText('Original row edited',{exact:true}).waitFor();
     await firstRow.locator('.task-body').press('t');
-    await page.waitForFunction(async id=>(await window.ui.app.find(id)).start?.kind==='date',rowFixture.first);
+    await waitForState(page,async id=>(await window.ui.app.find(id)).start?.kind==='date',rowFixture.first);
     await syncUi();
     await firstRow.getByRole('button',{name:'拖动 Original row edited',exact:true}).waitFor();
     const before=await page.evaluate(async id=>(await window.ui.app.listActiveTasks(id)).map(r=>r.id),rowFixture.listId);
@@ -2016,7 +2017,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await page.mouse.move(fb.x+fb.width/2,fb.y+fb.height/2);await page.mouse.down();
     await page.mouse.move(fb.x+fb.width/2+8,fb.y+fb.height/2,{steps:4});
     await page.mouse.move(tb.x+tb.width/2,tb.y+tb.height/2,{steps:12});await page.mouse.up();
-    await page.waitForFunction(async ({listId,expected})=>(await window.ui.app.listActiveTasks(listId)).map(r=>r.id).join(',')===expected,{listId:rowFixture.listId,expected:before.slice().reverse().join(',')});
+    await waitForState(page,async ({listId,expected})=>(await window.ui.app.listActiveTasks(listId)).map(r=>r.id).join(',')===expected,{listId:rowFixture.listId,expected:before.slice().reverse().join(',')});
     // dnd-kit deliberately suppresses the release click for 50ms. Wait for
     // the persisted pending state and allow that documented cleanup window.
     await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 1 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
@@ -2090,7 +2091,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await periodDialog.getByLabel('周期开始日期',{exact:true}).fill('2026-12-06');
     await periodDialog.getByLabel('周期结束日期',{exact:true}).fill('2026-12-09');
     await periodDialog.getByRole('button',{name:'保存周期',exact:true}).click();
-    await page.waitForFunction(async id=>(await window.ui.app.find(id)).taskPeriod?.end==='2026-12-09',rowFixture.first);
+    await waitForState(page,async id=>(await window.ui.app.find(id)).taskPeriod?.end==='2026-12-09',rowFixture.first);
     await syncUi();
     const parentFact=(await remote.bootstrap()).rows.find(r=>r.id===rowFixture.first);
     assert.deepEqual(parentFact.taskPeriod,{start:'2026-12-06',end:'2026-12-09'});

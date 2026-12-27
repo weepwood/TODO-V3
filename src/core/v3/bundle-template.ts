@@ -1,4 +1,4 @@
-import {exact,uuid,validText,validPriority,validateCommand,transactionCommand,counter,TRANSACTION_LIMIT,canonical} from './contracts.ts';
+import {exact,uuid,validText,validPriority,validateCommand,transactionCommand,counter,TRANSACTION_LIMIT,canonical,TASK_NOTES_LIMIT} from './contracts.ts';
 import type {Command,EntityId,Priority,TransactionMember} from './contracts.ts';
 import {civilDay} from './recurrence.ts';
 import {shiftDay} from '../civil-date.ts';
@@ -25,7 +25,7 @@ export function validateBundle(v:unknown):asserts v is BundleTemplate{
  uuid(v.id,'entity');
  let count=v.nodes.length;
  for(const n of v.nodes){
-  if(!exact(n,['key','title','notes','priority','durationMinutes','points','dayOffset','deadlineOffset','parent','dependencies','checklist','tagIds'])||!validText(n.title,1000,true)||!validText(n.notes,100000)||!validPriority(n.priority)||!integer(n.durationMinutes,1,10080)||!integer(n.points,-99999,99999)||!integer(n.dayOffset,-365,365)||n.deadlineOffset!==null&&(!integer(n.deadlineOffset,-365,365)||n.deadlineOffset<n.dayOffset)||!Array.isArray(n.dependencies)||!Array.isArray(n.checklist)||!Array.isArray(n.tagIds)||n.checklist.length>40||n.tagIds.length>100||n.dependencies.length>BUNDLE_TASK_LIMIT||n.checklist.some(t=>!validText(t,1000,true)))throw Error('组合任务字段无效');
+  if(!exact(n,['key','title','notes','priority','durationMinutes','points','dayOffset','deadlineOffset','parent','dependencies','checklist','tagIds'])||!validText(n.title,1000,true)||!validText(n.notes,TASK_NOTES_LIMIT)||!validPriority(n.priority)||!integer(n.durationMinutes,1,10080)||!integer(n.points,-99999,99999)||!integer(n.dayOffset,-365,365)||n.deadlineOffset!==null&&(!integer(n.deadlineOffset,-365,365)||n.deadlineOffset<n.dayOffset)||!Array.isArray(n.dependencies)||!Array.isArray(n.checklist)||!Array.isArray(n.tagIds)||n.checklist.length>40||n.tagIds.length>100||n.dependencies.length>BUNDLE_TASK_LIMIT||n.checklist.some(t=>!validText(t,1000,true)))throw Error('组合任务字段无效');
   uuid(n.key,'entity');if(n.parent!==null)uuid(n.parent,'entity');
   for(const ids of [n.dependencies,n.tagIds]){if(new Set(ids).size!==ids.length)throw Error('重复关联');for(const id of ids)uuid(id,'entity')}
   count+=n.checklist.length;
@@ -53,7 +53,7 @@ export function bundlePreview(template:BundleTemplate,input:BundleInput,listName
    return s.replace(/\{\{(项目|日期|清单)\}\}/g,(_m,k:string)=>k==='项目'?input.project:k==='日期'?date:listName);
   };
   const title=replace(n.title),notes=replace(n.notes),checklist=n.checklist.map(replace);
-  if(!validText(title,1000,true)||!validText(notes,100000)||checklist.some(t=>!validText(t,1000,true)))throw Error('变量展开后内容无效');
+  if(!validText(title,1000,true)||!validText(notes,TASK_NOTES_LIMIT)||checklist.some(t=>!validText(t,1000,true)))throw Error('变量展开后内容无效');
   return {...n,title,notes,checklist,date,deadlineDate};
  });
  const model={...input,listName,rows,entityCount:rows.reduce((s,r)=>s+1+r.checklist.length,0),totalMinutes:rows.reduce((s,r)=>s+r.durationMinutes,0)};

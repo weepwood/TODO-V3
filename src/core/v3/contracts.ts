@@ -1,3 +1,5 @@
+import {validText} from '../text-validation.ts';
+export {validText} from '../text-validation.ts';
 import {civilWeekday,shiftDay} from '../civil-date.ts';
 import {LIST_SYMBOLS,LIST_EMOJIS} from '../list-appearance.ts';
 import {civilDay,validRule} from './recurrence.ts';
@@ -42,6 +44,7 @@ export function validateStatusConfig(v:unknown):asserts v is StatusConfig{
  if(v.defaultId!==null&&!v.rows.some(r=>r.id===v.defaultId&&r.stage==='todo'))throw Error('invalid default status');
 }
 export type TaskStatus='pending'|'completed'|'deleted';
+export const TASK_NOTES_LIMIT=100000;
 export type TaskFields={title:string;notes:string;priority:Priority};
 export type TaskOrganization={listId:EntityId;sectionId:EntityId|null;parentId:EntityId|null;tagIds:EntityId[];dependsOn:EntityId[];sortKey:string};
 export type TaskTiming={start:TemporalValue|null;deadline:TemporalValue|null;durationMinutes:number};
@@ -248,7 +251,7 @@ const templateInstance=(v:unknown):v is TemplateInstance=>{
  if(!exact(v,['listId','title','start','durationMinutes','priority','project'])||!validText(v.title,1000,true)||!validText(v.project,100)||!validPriority(v.priority)||typeof v.durationMinutes!=='number'||!Number.isInteger(v.durationMinutes)||v.durationMinutes<1||v.durationMinutes>10080)return false;
  uuid(v.listId,'entity');nullableTemporal(v.start);return v.start===null||isRecord(v.start)&&(v.start.kind==='date'||v.start.kind==='floating');
 };
-const templateFields=(v:Record<string,unknown>)=>validText(v.name,200,true)&&validText(v.title,1000,true)&&validText(v.notes,100000)&&validPriority(v.priority)&&Number.isInteger(v.durationMinutes)&&Number(v.durationMinutes)>=1&&Number(v.durationMinutes)<=10080&&pointsValue(v.points);
+const templateFields=(v:Record<string,unknown>)=>validText(v.name,200,true)&&validText(v.title,1000,true)&&validText(v.notes,TASK_NOTES_LIMIT)&&validPriority(v.priority)&&Number.isInteger(v.durationMinutes)&&Number(v.durationMinutes)>=1&&Number(v.durationMinutes)<=10080&&pointsValue(v.points);
 export type TaskTombstone=BaseRow&{kind:'task-tombstone'};
 export const childTombstoneKinds=['checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone','section-tombstone'] as const;
 export type ChildTombstone=BaseRow&{kind:typeof childTombstoneKinds[number]};
@@ -258,7 +261,7 @@ export const pointsValue=(v:unknown):v is number=>typeof v==='number'&&Number.is
 const positivePoints=(v:unknown):v is number=>pointsValue(v)&&v>0;
 export const quantityValue=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=1000000000;
 const habitFields=(v:Record<string,unknown>)=>validText(v.name,200,true)&&validText(v.unit,32)&&quantityValue(v.target)&&v.target>0&&(v.mode==='binary'?v.target===1&&v.unit==='':v.mode==='quantity'&&v.unit.trim().length>0);
-const seriesFields=(v:Record<string,unknown>)=>validRule(v as unknown as FixedRule)&&validText(v.title,1000,true)&&validText(v.notes,100000)&&validPriority(v.priority);
+const seriesFields=(v:Record<string,unknown>)=>validRule(v as unknown as FixedRule)&&validText(v.title,1000,true)&&validText(v.notes,TASK_NOTES_LIMIT)&&validPriority(v.priority);
 const durationValid=(a:string,b:string)=>Date.parse(b)-Date.parse(a)>=60000&&Date.parse(b)-Date.parse(a)<=86400000;
 export const focusDurationValid=durationValid;
 export const focusTargetValid=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=1440;
@@ -375,7 +378,6 @@ export const canonical=(v:unknown):string=>{
  if(isRecord(v))return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
  throw Error('non-JSON value');
 };
-export const validText=(v:unknown,max:number,nonblank=false):v is string=>typeof v==='string'&&[...v].length<=max&&!v.includes('\0')&&(!nonblank||v.trim().length>0)&&!(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u).test(v);
 export const validManualProgress=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=100;
 export const validPriority=(v:unknown):v is Priority=>v===0||v===1||v===2||v===3;
 
@@ -532,14 +534,14 @@ export function validateCommand(value:unknown):asserts value is Command{
   counter(c.baseRevision,'revision');const seen=new Set([c.id]);for(const m of c.others){if(!exact(m,['id','baseRevision']))throw Error('invalid member');uuid(m.id,'entity');counter(m.baseRevision,'revision');if(seen.has(m.id))throw Error('duplicate batch member');seen.add(m.id)}return;
  }
  case 'task.create':
-  if(!exact(c,['type','id','listId','title','notes','priority',...(Object.hasOwn(c,'parent')?['parent']:[]),...(Object.hasOwn(c,'initial')?['initial']:[])])||!validText(c.title,1000,true)||!validText(c.notes,100000)||!validPriority(c.priority))throw Error('invalid task');uuid(c.listId,'entity');if(Object.hasOwn(c,'initial')&&(!exact(c.initial,['durationMinutes','points','startDate',...(isRecord(c.initial)&&Object.hasOwn(c.initial,'sectionId')?['sectionId']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'start')?['start']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'tagIds')?['tagIds']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'dependsOn')?['dependsOn']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'deadlineDate')?['deadlineDate']:[])])||typeof c.initial.durationMinutes!=='number'||!Number.isInteger(c.initial.durationMinutes)||c.initial.durationMinutes<1||c.initial.durationMinutes>10080||!pointsValue(c.initial.points)||c.initial.startDate!==null&&!civilDay(c.initial.startDate)))throw Error('invalid initial task attributes');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'start')){if(c.initial.startDate!==null)throw Error('ambiguous initial start');validateTemporal(c.initial.start)}if(isRecord(c.initial)&&Object.hasOwn(c.initial,'tagIds'))ids(c.initial.tagIds);if(isRecord(c.initial)&&Object.hasOwn(c.initial,'dependsOn')&&ids(c.initial.dependsOn).includes(c.id as EntityId))throw Error('invalid initial dependencies');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'deadlineDate')&&!civilDay(c.initial.deadlineDate))throw Error('invalid initial deadline');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'sectionId')){nullableId(c.initial.sectionId);if(Object.hasOwn(c,'parent'))throw Error('child inherits parent section')}if(Object.hasOwn(c,'parent')){if(!exact(c.parent,['id','revision'])||uuid(c.parent.id,'entity')===c.id)throw Error('invalid child parent');counter(c.parent.revision,'revision')}return;
+  if(!exact(c,['type','id','listId','title','notes','priority',...(Object.hasOwn(c,'parent')?['parent']:[]),...(Object.hasOwn(c,'initial')?['initial']:[])])||!validText(c.title,1000,true)||!validText(c.notes,TASK_NOTES_LIMIT)||!validPriority(c.priority))throw Error('invalid task');uuid(c.listId,'entity');if(Object.hasOwn(c,'initial')&&(!exact(c.initial,['durationMinutes','points','startDate',...(isRecord(c.initial)&&Object.hasOwn(c.initial,'sectionId')?['sectionId']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'start')?['start']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'tagIds')?['tagIds']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'dependsOn')?['dependsOn']:[]),...(isRecord(c.initial)&&Object.hasOwn(c.initial,'deadlineDate')?['deadlineDate']:[])])||typeof c.initial.durationMinutes!=='number'||!Number.isInteger(c.initial.durationMinutes)||c.initial.durationMinutes<1||c.initial.durationMinutes>10080||!pointsValue(c.initial.points)||c.initial.startDate!==null&&!civilDay(c.initial.startDate)))throw Error('invalid initial task attributes');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'start')){if(c.initial.startDate!==null)throw Error('ambiguous initial start');validateTemporal(c.initial.start)}if(isRecord(c.initial)&&Object.hasOwn(c.initial,'tagIds'))ids(c.initial.tagIds);if(isRecord(c.initial)&&Object.hasOwn(c.initial,'dependsOn')&&ids(c.initial.dependsOn).includes(c.id as EntityId))throw Error('invalid initial dependencies');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'deadlineDate')&&!civilDay(c.initial.deadlineDate))throw Error('invalid initial deadline');if(isRecord(c.initial)&&Object.hasOwn(c.initial,'sectionId')){nullableId(c.initial.sectionId);if(Object.hasOwn(c,'parent'))throw Error('child inherits parent section')}if(Object.hasOwn(c,'parent')){if(!exact(c.parent,['id','revision'])||uuid(c.parent.id,'entity')===c.id)throw Error('invalid child parent');counter(c.parent.revision,'revision')}return;
  case 'task.patch':
   if(!exact(c,['type','id','baseRevision','patch'])||!isRecord(c.patch)||Object.keys(c.patch).length===0)throw Error('invalid task patch');
   counter(c.baseRevision,'revision');
   for(const [k,v] of Object.entries(c.patch)){
    switch(k){
     case 'title':if(!validText(v,1000,true))throw Error('invalid task patch title');break;
-    case 'notes':if(!validText(v,100000))throw Error('invalid task patch notes');break;
+    case 'notes':if(!validText(v,TASK_NOTES_LIMIT))throw Error('invalid task patch notes');break;
     case 'priority':if(!validPriority(v))throw Error('invalid task patch priority');break;
     case 'start':case 'deadline':nullableTemporal(v);break;
     case 'durationMinutes':if(typeof v!=='number'||!Number.isInteger(v)||v<1||v>10080)throw Error('invalid task patch duration');break;
@@ -552,7 +554,7 @@ export function validateCommand(value:unknown):asserts value is Command{
   }
   return;
  case 'task.edit':case 'task.undoEdit':
-  if(!exact(c,['type','id','baseRevision','patch',...(c.type==='task.undoEdit'?['originalOperationId']:[])])||!isRecord(c.patch)||Object.keys(c.patch).length===0||Object.entries(c.patch).some(([k,v])=>k==='title'?!validText(v,1000,true):k==='notes'?!validText(v,100000):k==='priority'?!validPriority(v):true))throw Error('invalid edit');
+  if(!exact(c,['type','id','baseRevision','patch',...(c.type==='task.undoEdit'?['originalOperationId']:[])])||!isRecord(c.patch)||Object.keys(c.patch).length===0||Object.entries(c.patch).some(([k,v])=>k==='title'?!validText(v,1000,true):k==='notes'?!validText(v,TASK_NOTES_LIMIT):k==='priority'?!validPriority(v):true))throw Error('invalid edit');
   counter(c.baseRevision,'revision');if(c.type==='task.undoEdit')uuid(c.originalOperationId,'operation');return;
  case 'task.complete':case 'task.delete':case 'task.restore':case 'task.reopen':
   if(!exact(c,['type','id','baseRevision']))throw Error('invalid lifecycle command');counter(c.baseRevision,'revision');return;
@@ -628,7 +630,7 @@ export function validateRow(v:unknown,space:WorkspaceId):asserts v is EntityRow{
   if(!exact(v,['kind','id','workspaceId','revision','taskId','text','done','sortKey'])||!validText(v.text,1000,true)||typeof v.done!=='boolean'||!validRank(v.sortKey))throw Error('invalid checklist row');
   uuid(v.taskId,'entity');return;
  }
- if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'taskPeriod')?['taskPeriod']:[]),...(Object.hasOwn(v,'executionHold')?['executionHold']:[]),...(Object.hasOwn(v,'plan')?['plan']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,100000)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
+ if(v.kind!=='task'||!exact(v,['kind','id','workspaceId','revision','listId','sectionId','parentId','tagIds','dependsOn','sortKey','start','deadline','durationMinutes','occurrence','points','title','notes','priority','status','completedAt','deletedAt','createdAt','updatedAt',...(Object.hasOwn(v,'manualProgress')?['manualProgress']:[]),...(Object.hasOwn(v,'taskPeriod')?['taskPeriod']:[]),...(Object.hasOwn(v,'executionHold')?['executionHold']:[]),...(Object.hasOwn(v,'plan')?['plan']:[]),...(Object.hasOwn(v,'stage')?['stage']:[]),...(Object.hasOwn(v,'customStage')?['customStage']:[])])||Object.hasOwn(v,'manualProgress')&&!validManualProgress(v.manualProgress)||!validText(v.title,1000,true)||!validText(v.notes,TASK_NOTES_LIMIT)||!validPriority(v.priority)||!instant(v.createdAt)||!instant(v.updatedAt)||v.updatedAt<v.createdAt)throw Error('invalid task row');
  if(Object.hasOwn(v,'executionHold')&&!validExecutionHold(v.executionHold))throw Error('invalid execution hold');
  if(Object.hasOwn(v,'taskPeriod')&&!validExecutionPeriod(v.taskPeriod))throw Error('invalid execution period');
  if(Object.hasOwn(v,'plan'))validateTaskPlan(v.plan);

@@ -26,26 +26,34 @@ test('WebKit file-backed streaming and exact 8 MiB fallback fence',async()=>{
    const count=async()=>{let n=0;for await(const key of root.keys())if(key.startsWith('todo-v3-export-'))n++;return n};
    const initial=await count();const streamed=await window.makeSink();
    try{
-    for(let i=0;i<129;i++)await streamed.write(chunk);
-    const sealed=await streamed.seal();if(sealed.mode!=='opfs'||sealed.size!==129*chunk.length)throw Error('OPFS streaming mismatch');
+    // Concurrent initial writes and an overlapping seal must preserve order.
+    await Promise.all([streamed.write(chunk),streamed.write(new Uint8Array(chunk.length).fill(42))]);
+    for(let i=2;i<128;i++)await streamed.write(chunk);
+    const [,sealed]=await Promise.all([streamed.write(new Uint8Array(chunk.length).fill(99)),streamed.seal()]);
+    if(sealed.mode!=='opfs'||sealed.size!==129*chunk.length)throw Error('OPFS streaming mismatch');
     let file;for await(const key of root.keys())if(key.startsWith('todo-v3-export-'))file=await (await root.getFileHandle(key)).getFile();
     if(!file||file.size!==sealed.size)throw Error('OPFS file missing');
-    for(let i=0;i<file.size;i+=chunk.length){const b=new Uint8Array(await file.slice(i,i+chunk.length).arrayBuffer());if(b.length!==chunk.length||b.some(v=>v!==91))throw Error('OPFS slice mismatch')}
+    for(let i=0;i<file.size;i+=chunk.length){const b=new Uint8Array(await file.slice(i,i+chunk.length).arrayBuffer());const expected=i===chunk.length?42:i===128*chunk.length?99:91;if(b.length!==chunk.length||b.some(v=>v!==expected))throw Error('OPFS slice mismatch')}
    }finally{await streamed.dispose()}
    const clean=await count()===initial;
-   // Force the unsupported-OPFS branch, independent of actual browser capability.
-   Object.defineProperty(navigator.storage,'getDirectory',{configurable:true,value:async()=>{throw Error('synthetic OPFS unavailable')}});
+   // Inject only the unavailable directory operation. WebKit can replace
+   // the JS wrapper for navigator.storage between the two fallback runs.
+   let attempts=0;
+   const unavailable=async()=>{attempts++;throw Error('synthetic OPFS unavailable')};
+   const exact=await window.makeSink(unavailable);
    try{
-    const exact=await window.makeSink();
-    try{for(let i=0;i<128;i++)await exact.write(chunk);const sealed=await exact.seal();if(sealed.mode!=='bounded-blob'||sealed.size!==limit)throw Error('exact fallback mismatch')}finally{await exact.dispose()}
-    const over=await window.makeSink();let rejected=false,unsealable=false;
-    try{
-     for(let i=0;i<128;i++)await over.write(chunk);
-     try{await over.write(Uint8Array.of(1))}catch(e){rejected=/cannot deliver large streamed backup/.test(String(e))}
-     try{await over.seal()}catch(e){unsealable=/size mismatch/.test(String(e))}
-    }finally{await over.dispose()}
-    return {opfsBytes:129*chunk.length,fallbackBytes:limit,rejected,unsealable,clean,remaining:await count()}
-   }finally{delete navigator.storage.getDirectory}
+    for(let i=0;i<128;i++)await exact.write(chunk);
+    const sealed=await exact.seal();
+    if(sealed.mode!=='bounded-blob'||sealed.size!==limit)throw Error('exact fallback mismatch');
+   }finally{await exact.dispose()}
+   const over=await window.makeSink(unavailable);let rejected=false,unsealable=false;
+   try{
+    for(let i=0;i<128;i++)await over.write(chunk);
+    if(over.mode!=='bounded-blob'||attempts!==2)throw Error('over-limit fallback did not run');
+    try{await over.write(Uint8Array.of(1))}catch(e){rejected=/cannot deliver large streamed backup/.test(String(e))}
+    try{await over.seal()}catch(e){unsealable=/size mismatch/.test(String(e))}
+   }finally{await over.dispose()}
+   return {opfsBytes:129*chunk.length,fallbackBytes:limit,rejected,unsealable,clean,remaining:await count()}
   });
   assert.deepEqual(evidence,{opfsBytes:8454144,fallbackBytes:8388608,rejected:true,unsealable:true,clean:true,remaining:0});console.log('WEBKIT_STREAM_FENCE',JSON.stringify(evidence));
  }finally{await context?.close();await new Promise(r=>server.close(r));rmSync(profile,{recursive:true,force:true})}

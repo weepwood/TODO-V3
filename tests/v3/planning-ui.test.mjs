@@ -1,15 +1,12 @@
+import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 import {fileURLToPath} from 'node:url';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-async function waitForState(page,predicate,arg){
- const until=Date.now()+10000;
- do{if(await page.evaluate(predicate,arg))return;await new Promise(resolve=>setTimeout(resolve,50))}while(Date.now()<until);
- throw Error('Timed out waiting for persisted browser state: '+predicate.toString());
-}
 
 const fixture=`
 import {createRoot} from 'react-dom/client';
@@ -55,6 +52,14 @@ const offline=async()=>{throw Error('fixture has no network transport')};
   return {...r,website_ms:0,website_available:false,websites:[],website_timeline:[],days:r.days.map(d=>({...d,website_ms:0,website_available:false,websites:[]}))};
  }}:undefined;
  window.fixture={app:session.app,taskId:task.id,lockedId:locked.id,futureId:future.id,cycleId:cycle.id,queueTimerId:queueTimer.id,activityCalls};
+ if(new URLSearchParams(location.search).has('holdNavigation')){
+  const app=session.app,read=app.taskWorkspace;
+  const pending=new Promise(resolve=>window.releaseNavigation=resolve);
+  app.taskWorkspace=async(...args)=>{
+   const result=await read(...args);window.navigationWaiting=true;
+   await pending;return result;
+  };
+ }
  const preferences=accountUiPreferences(owner,window.localStorage);preferences.setItem('todo-v3-detail-save-mode','manual');
  createRoot(document.getElementById('root')).render(<V3TaskWorkspace app={session.app} preferences={preferences} activityScope={owner} activityPort={activityPort}/>);
 })().catch(e=>window.fixtureError=String(e));
@@ -455,13 +460,33 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
      const source=groupPage.getByRole('button',{name:'拖动 Calendar drag fixture',exact:true});await source.waitFor();
      const dest=target==='empty'?empty:groupPage.locator('.task-body').filter({hasText:'Locked fixture'});
      await source.scrollIntoViewIfNeeded();await dest.scrollIntoViewIfNeeded();
+     const settings=groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true});
+     // The drag can already be committed while the displayed snapshot is
+     // still from before the drop. Hold the new read at that boundary.
+     await groupPage.evaluate(()=>{
+      const app=window.fixture.app,read=app.taskWorkspace;
+      const gate=window.fixture.dropGate={hits:0};
+      gate.pause=()=>{gate.hits=0;gate.pending=new Promise(resolve=>gate.release=resolve)};
+      gate.pause();
+      app.taskWorkspace=async(...args)=>{
+       const data=await read(...args);
+       if(data.page?.rows?.some(t=>t.id===window.fixture.taskId&&t.sectionId)){
+        gate.hits++;await gate.pending;
+       }
+       return data;
+      };
+     });
      const from=await source.boundingBox(),to=await dest.boundingBox();assert.ok(from&&to);
      await groupPage.mouse.move(from.x+from.width/2,from.y+from.height/2);await groupPage.mouse.down();await groupPage.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await groupPage.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:18});await groupPage.mouse.up();
      await waitForState(groupPage,async target=>{const a=window.fixture.app,r=await a.find(window.fixture.taskId);return r.sectionId?.endsWith(target==='empty'?'000000000911':'000000000910')},target);
      const data=await groupPage.evaluate(async()=>({task:await window.fixture.app.find(window.fixture.taskId),locked:await window.fixture.app.find(window.fixture.lockedId),pending:(await window.fixture.app.syncState()).pendingCount}));
      assert.equal(data.pending,1);assert.deepEqual(data.task.deadline,{kind:'date',date:'2026-12-09'});assert.deepEqual(data.locked.plan,{minutes:30,segments:[],locked:true});
      if(target==='row')assert.ok(data.task.sortKey<data.locked.sortKey);
-     await groupPage.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
+     await groupPage.waitForFunction(()=>window.fixture.dropGate.hits>0);
+     assert.equal(await settings.isDisabled(),true);
+     assert.equal(await groupPage.getByRole('button',{name:'分组操作 Empty group',exact:true}).isDisabled(),true);
+     await groupPage.evaluate(()=>window.fixture.dropGate.release());
+     await settings.click();await groupPage.getByRole('menuitem',{name:'新建分组',exact:true}).click();
      const create=groupPage.getByRole('dialog',{name:'新建分组'});await create.getByLabel('新分组名称').fill('New group');await create.getByRole('button',{name:'创建分组'}).click();
      await groupPage.getByRole('button',{name:'分组操作 New group',exact:true}).click();await groupPage.getByRole('menuitem',{name:'编辑分组',exact:true}).click();
      const rename=groupPage.getByRole('dialog',{name:'重命名分组'});await rename.getByLabel('分类名称').fill('Renamed group');await rename.getByRole('button',{name:'保存分类'}).click();
@@ -474,6 +499,28 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
      await remove('Renamed group');
      await waitForState(groupPage,async id=>(await window.fixture.app.find(id))?.kind==='section-tombstone',sectionId);
      await groupPage.getByRole('button',{name:'折叠分组 Renamed group',exact:true}).waitFor({state:'detached'});
+     if(target==='empty'){
+      const item=groupPage.getByRole('menuitem',{name:'新建分组',exact:true});
+      await settings.click();await item.waitFor();
+      await groupPage.evaluate(()=>{window.fixture.dropGate.pause();window.fixture.app.refreshFromPeer()});
+      await groupPage.waitForFunction(()=>window.fixture.dropGate.hits>0);
+      await item.waitFor({state:'hidden'});
+      assert.ok(await settings.isDisabled());
+      await groupPage.evaluate(()=>window.fixture.dropGate.release());
+      await groupPage.waitForFunction(()=>document.querySelector('.task-view-trigger:enabled'));
+      assert.equal(await item.isVisible(),false);
+     }else{
+      await groupPage.locator('.task-body').filter({hasText:'Locked fixture'}).click();
+      const title=groupPage.locator('.details').getByRole('textbox',{name:'任务标题',exact:true});
+      await title.fill('Unsaved section draft');
+      await settings.click();
+      for(const name of ['批量创建','新建分组'])assert.ok(await groupPage.getByRole('menuitem',{name,exact:true}).isDisabled());
+      await groupPage.keyboard.press('Escape');
+      assert.equal(await title.inputValue(),'Unsaved section draft');
+      await title.fill('Locked fixture');
+      await settings.click();
+      for(const name of ['批量创建','新建分组'])assert.ok(await groupPage.getByRole('menuitem',{name,exact:true}).isEnabled());
+     }
      console.log('V3_SECTION_DELETE_UI_OK '+target+' '+engine.name());
      console.log('V3_SECTION_DRAG_CATALOG_UI_OK '+target+' '+engine.name());
     }finally{await groupPage.close()}
@@ -702,8 +749,13 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    }finally{await autoQueuePage.close()}
    const boundQueuePage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});boundQueuePage.setDefaultTimeout(10000);
    try{
-    await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1');
+    await boundQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?bindQueue=1&holdNavigation=1');
     await boundQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await boundQueuePage.evaluate(()=>window.fixtureError),undefined);
+    await boundQueuePage.waitForFunction(()=>window.navigationWaiting);
+    const sidebar=boundQueuePage.locator('.sidebar');
+    assert.ok(await sidebar.getByText('正在读取导航…',{exact:true}).isVisible());
+    assert.equal(await sidebar.getByRole('button',{name:'业务模块',exact:true}).count(),0);
+    await boundQueuePage.evaluate(()=>window.releaseNavigation());
     await expandSidebarSection(boundQueuePage,'业务模块');await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=boundQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){
@@ -795,3 +847,156 @@ async function expandSidebarSection(page,name){
  const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
  if(await button.getAttribute('aria-expanded')==='false')await button.click();
 }
+
+test('a daily page switch cancels the obsolete read and ignores late failures',()=>localWorkspace(async(page,engine)=>{
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'每日规划',exact:true}).click();
+ const next=page.getByRole('button',{name:'下一时间范围',exact:true});
+ await next.waitFor();
+ await page.waitForFunction(()=>document.querySelector('.v3-day'));
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.planningPage;
+  const held=window.fixture.dailyReads=[];
+  app.planningPage=async(query,token,signal)=>{
+   const result=await read(query,token,signal);
+   return new Promise((resolve,reject)=>held.push({date:query.day,signal,finish:()=>resolve(result),fail:()=>reject(Error('late daily failure'))}));
+  };
+ });
+ await next.click();
+ await page.waitForFunction(()=>window.fixture.dailyReads.length===1);
+ await next.click();
+ await page.waitForFunction(()=>window.fixture.dailyReads.length===2);
+ const state=await page.evaluate(()=>{
+  const [old,current]=window.fixture.dailyReads;
+  current.finish();
+  return {previous:old.signal?.aborted,current:current.signal?.aborted,date:current.date};
+ });
+ assert.equal(state.previous,true);
+ assert.equal(state.current,false);
+ await page.locator('.v3-day[aria-label="'+state.date+'"]').waitFor();
+ await page.evaluate(async()=>{
+  window.fixture.dailyReads[0].fail();
+  await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+ });
+ assert.equal(await page.locator('.v3-planning-read-error').count(),0);
+ assert.equal(await page.locator('.v3-day').getAttribute('aria-label'),state.date);
+ console.log('V3_DAY_READ_CANCEL_OK',engine);
+}));
+
+test('日历拒绝错版图层，复用同一版本的完整统计并取消旧年度读取',()=>localWorkspace(async(page,engine)=>{
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.calendarSupplement,readYear=app.calendarYear;
+  const state=window.fixture.calendarRead={months:0,years:0};
+  app.calendarSupplement=async(...args)=>{
+   const result=await read(...args);
+   return ++state.months===1?{...result,viewVersion:'999999'}:result;
+  };
+  app.calendarYear=async(...args)=>{
+   const n=++state.years;
+   const result=await readYear(...args);
+   if(n===1)return {...result,viewVersion:'999999'};
+   if(n===3){
+    state.signal=args[2];
+    await new Promise(resolve=>state.release=resolve);
+    throw Error('stale annual response');
+   }
+   return result;
+  };
+ });
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ const calendar=page.getByRole('region',{name:'月历',exact:true});
+ await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
+ await calendar.getByRole('checkbox',{name:'完成记录',exact:true}).check();
+ const retry=calendar.getByRole('button',{name:'重新读取',exact:true});
+ const stale=calendar.getByRole('alert').filter({hasText:'日历数据版本已变化'});
+ await stale.waitFor();
+ await retry.click();
+ await page.waitForFunction(()=>window.fixture.calendarRead.months===2);
+ await calendar.getByText('正在读取补充图层…',{exact:true}).waitFor({state:'hidden'});
+ await stale.waitFor({state:'hidden'});
+ const showYear=calendar.getByRole('button',{name:'年度日历',exact:true});
+ await showYear.click();
+ const annual=calendar.getByRole('region',{name:'年度日历',exact:true});
+ const dates=annual.locator('button[data-density]:not([data-density=unknown])');
+ await stale.waitFor();
+ assert.equal(await dates.count(),0);
+ await retry.click();
+ await dates.first().waitFor();
+ const monthButton=calendar.getByRole('button',{name:'返回月历',exact:true});
+ await monthButton.click();
+ await showYear.click();
+ await dates.first().waitFor();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.deepEqual(await page.evaluate(()=>{const {months,years}=window.fixture.calendarRead;return {months,years}}),{months:2,years:2});
+ const start=await annual.getByRole('heading',{level:3}).textContent();
+ await annual.getByRole('button',{name:'下一年',exact:true}).click();
+ await page.waitForFunction(()=>!!window.fixture.calendarRead.release);
+ await annual.getByRole('button',{name:'上一年',exact:true}).click();
+ await annual.getByRole('heading',{name:start,exact:true}).waitFor();
+ await dates.first().waitFor();
+ await page.waitForFunction(()=>window.fixture.calendarRead.signal.aborted);
+ await page.evaluate(()=>window.fixture.calendarRead.release());
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.equal(await page.getByText(/stale annual response/).count(),0);
+ assert.equal(await page.evaluate(()=>window.fixture.calendarRead.years),3);
+ console.log('V3_CALENDAR_VERSION_OK',engine);
+}));
+
+test('窄屏月历更新密集历史图层时保持网格、焦点和更多日程入口',()=>localWorkspace(async(page,engine)=>{
+ await page.evaluate(()=>{
+  localStorage.setItem('todo-v3-ui:30000000-0000-4000-8000-000000063070:todo-calendar-display-v1',
+   JSON.stringify({density:'comfortable',titleMode:'wrap',dayMaxEvents:4}));
+  const app=window.fixture.app,read=app.calendarSupplement,state=window.fixture.dense={};
+  app.calendarSupplement=async(...args)=>{
+   const result=await read(...args);
+   await new Promise(resolve=>state.release=resolve);
+   const facts=Array.from({length:14},(_,n)=>({
+    id:'history:completed:'+n,title:'完成 · 第 '+n+' 项 '+'长标题计划'.repeat(9),start:state.date,allDay:true,
+    editable:false,startEditable:false,durationEditable:false,extendedProps:{task:false,historyKind:'completed'}
+   }));
+   return {...result,facts};
+  };
+ });
+ await page.getByRole('button',{name:'打开导航',exact:true}).click();
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ const calendar=page.getByRole('region',{name:'月历',exact:true});
+ await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
+ const surface=calendar.locator('.v3-calendar-surface');
+ await surface.locator('.workspace-event').first().waitFor();
+ const done=calendar.getByRole('checkbox',{name:'完成记录',exact:true});
+ await done.check();
+ await page.waitForFunction(()=>!!window.fixture.dense.release);
+ await done.focus();
+ const selected=await surface.evaluate(el=>{
+  const state=window.fixture.dense,rows=Array.from(el.querySelectorAll('[role=row]'));
+  const week=rows.find(r=>r.querySelector('.v3-calendar-day[data-date]')&&!r.querySelector('.workspace-event,.v3-calendar-more'));
+  state.date=week.querySelectorAll('.v3-calendar-day[data-date]')[2].dataset.date;
+  state.table=el.querySelector('[role=table]');
+  state.scroll=document.querySelector('.task-content').scrollTop;
+  return {height:week.getBoundingClientRect().height,date:state.date};
+ });
+ await page.evaluate(()=>window.fixture.dense.release());
+ const cell=surface.locator('.v3-calendar-day[data-date="'+selected.date+'"]');
+ const more=cell.locator('.v3-calendar-more');
+ await more.waitFor();
+ await page.waitForFunction(({height,date})=>{
+  const day=document.querySelector('.v3-calendar-day[data-date="'+date+'"]');
+  return day.getBoundingClientRect().height>height&&day.querySelector('.v3-calendar-more')?.getBoundingClientRect().bottom<=day.getBoundingClientRect().bottom+1;
+ },selected);
+ assert.ok(await done.evaluate(el=>document.activeElement===el));
+ assert.ok(await surface.evaluate(el=>{
+  const state=window.fixture.dense;
+  return el.querySelector('[role=table]')===state.table&&Math.abs(document.querySelector('.task-content').scrollTop-state.scroll)<1&&document.documentElement.scrollWidth<=innerWidth+1;
+ }));
+ await more.click();
+ const popup=page.locator('.v3-calendar-popover');
+ await popup.getByText(/长标题计划/).first().waitFor();
+ await page.keyboard.press('Escape');
+ await popup.waitFor({state:'hidden'});
+ await done.uncheck();
+ await more.waitFor({state:'detached'});
+ await page.waitForFunction(({date,height})=>Math.abs(document.querySelector('.v3-calendar-day[data-date="'+date+'"]').closest('[role=row]').getBoundingClientRect().height-height)<1,selected);
+ console.log('V3_DENSE_CALENDAR_LAYER_OK',engine);
+},{viewport:{width:390,height:844}}));

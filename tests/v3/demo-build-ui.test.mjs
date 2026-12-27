@@ -1,4 +1,6 @@
+import {shiftCivilClock} from './fixtures/shift-civil-clock.mjs';
 import test from 'node:test';
+import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -6,6 +8,60 @@ import {readFileSync,existsSync,statSync,readdirSync,rmSync} from 'node:fs';
 import {resolve,sep,extname} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {chromium,webkit} from 'playwright';
+
+// The popup follows the trigger's measured box, including CSS transforms.
+async function openStableSelect(page,trigger){
+ await trigger.scrollIntoViewIfNeeded();
+ const box=await trigger.boundingBox();
+ assert.ok(box?.width>0);
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ // Radix hides the trigger from the accessibility tree while open.
+ const anchor=await trigger.elementHandle();
+ const sample=()=>anchor.evaluate(async el=>{
+  const widths=[];
+  for(let i=0;i<6;i++){
+   await new Promise(requestAnimationFrame);
+   widths.push(el.getBoundingClientRect().width);
+  }
+  return widths;
+ });
+ let pressed;
+ await page.mouse.down();
+ try{pressed=await sample()}finally{await page.mouse.up()}
+ await page.locator('.smart-select-content[data-state=open]').waitFor();
+ const widths=[...pressed,...await sample()];
+ assert.ok(widths.every(w=>Math.abs(w-box.width)<=1),JSON.stringify({initial:box.width,widths}));
+}
+
+async function verifyCalendarHeaders(region,name,expectedDate){
+ const headers=region.locator('.v3-calendar-header');
+ await headers.first().waitFor();
+ const colors=await headers.evaluateAll(nodes=>nodes.filter(el=>el.getClientRects().length).map(el=>{
+  const frame=el.closest('.v3-calendar-surface'),probe=document.createElement('span');
+  probe.hidden=true;
+  el.append(probe);
+  const read=token=>{probe.style.backgroundColor='var('+token+')';return getComputedStyle(probe).backgroundColor};
+  const result={date:el.dataset.date,chosen:el.classList.contains('todo-selected-day'),
+   color:getComputedStyle(el).backgroundColor,base:getComputedStyle(frame).backgroundColor,
+   normal:read('--v3-editor'),active:read('--active')};
+  probe.remove();
+  return result;
+ }));
+ assert.equal(colors.length,7);
+ const selected=colors.filter(c=>c.chosen);
+ assert.equal(selected.length,name==='周历'?1:0,JSON.stringify(colors));
+ // A Monday can be selected. It must use the active surface, like any other day.
+ for(const c of colors){
+  assert.notEqual(c.normal,c.active);
+  assert.notEqual(c.normal,'rgba(0, 0, 0, 0)');
+  assert.equal(c.color,c.chosen?c.active:c.normal);
+  assert.notEqual(c.color,c.base);
+ }
+ if(expectedDate){
+  if(name==='周历')assert.equal(selected[0].date,expectedDate);
+  else assert.deepEqual(await region.locator('.v3-calendar-day.todo-selected-day').evaluateAll(days=>days.map(d=>d.dataset.date)),[expectedDate]);
+ }
+}
 
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 function response(dir,path){
@@ -24,6 +80,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
    const files=readdirSync(dir,{recursive:true}).filter(f=>f.endsWith('.js'));
    const bytes=files.reduce((n,f)=>n+statSync(resolve(dir,f)).size,0);
    // Standalone gallery has a separate 100 KB distribution allowance; initial workbench budget below is unchanged.
+   console.log('V3_DEMO_ALL_JS',dir===local?'local':'hosted',bytes);
    assert.ok(files.length>1&&bytes<=3700000,JSON.stringify({files:files.length,bytes}));
   }
   server=createServer((req,res)=>{const path=new URL(req.url,'http://127.0.0.1').pathname.slice(1),r=response(local,path);res.writeHead(r.status,{'content-type':r.contentType??'text/plain'});res.end(r.body)});
@@ -33,7 +90,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
    const browser=await engine.launch();
    try{
     for(const [dir,url,isHosted] of [[local,origin+'/?settings',false],[hosted,hostOrigin+hostBase+'?settings',true]]){
-     const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+     const context=await browser.newContext({timezoneId:isHosted?'Asia/Shanghai':undefined,serviceWorkers:'block',viewport:{width:1440,height:1000},reducedMotion:'reduce'});
      await context.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(isHosted&&u.origin===hostOrigin&&u.pathname.startsWith(hostBase))return r.fulfill(response(hosted,u.pathname.slice(hostBase.length)));
@@ -42,6 +99,8 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      });
      const p=await context.newPage();p.setDefaultTimeout(15000);const requested=new Set(),errors=[];
      p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('.js'))requested.add(isHosted?u.pathname.slice(hostBase.length):u.pathname.slice(1))});
+     // Exercise both a live date and a first-of-month Monday in the isolated hosted build.
+     if(isHosted)await shiftCivilClock(p,'2027-02-01T03:00:00Z');
      await p.goto(url);await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});
      if(!isHosted){await settings.waitFor();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
@@ -141,6 +200,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
 
      assert.notEqual(await row.evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
      assert.ok(Math.abs(await row.evaluate(el=>el.getBoundingClientRect().height)-rowHeight)<1);
+     await verifyNoteWorkbench(p);
      await p.getByRole('button',{name:'关闭详情',exact:true}).click();await p.locator('.detail-content[data-inspector=true]').waitFor({state:'detached'});
      const planningNav=side.getByRole('button',{name:'规划视图',exact:true});
      if(await planningNav.getAttribute('aria-expanded')==='false')await planningNav.click();
@@ -150,18 +210,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       await region.waitFor();
       await headingGeometry(region.locator('.v3-planning-heading'));
       if(name==='月历'||name==='周历'){
-       const header=region.locator('.v3-calendar-header').first();await header.waitFor();
-       // Studio calendars use a recessed surface that must remain distinct from the frame.
-       const palette=await header.evaluate(el=>{
-        const frame=el.closest('.v3-calendar-surface'),probe=document.createElement('span');
-        probe.hidden=true;
-        probe.style.backgroundColor='var(--v3-editor)';
-        el.append(probe);
-        const out={header:getComputedStyle(el).backgroundColor,expected:getComputedStyle(probe).backgroundColor,base:getComputedStyle(frame).backgroundColor};
-        probe.remove();
-        return out;
-       });
-       assert.equal(palette.header,palette.expected);assert.notEqual(palette.header,palette.base);assert.notEqual(palette.expected,'rgba(0, 0, 0, 0)');
+       await verifyCalendarHeaders(region,name,isHosted?'2027-02-01':undefined);
        const surface=region.locator('.v3-calendar-surface');
        assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'10px');
        const calendar=await surface.evaluate(el=>{const s=getComputedStyle(el,'::after');return {frame:s.pointerEvents,tint:getComputedStyle(el).getPropertyValue('--calendar-event-tint').trim()}});
@@ -315,8 +364,11 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       const s=getComputedStyle(document.documentElement),lum=c=>{const h=c.trim().slice(1),rgb=(h.length===3?[...h].map(v=>v+v).join(''):h).match(/../g).slice(0,3).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return rgb.reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)};
       return [['--text','--bg',4.5],['--muted','--detail',4.5],['--accent-text','--active',4.5],['--accent-contrast','--accent',4.5],['--input-border','--bg',3],['--priority-low','--bg',3],['--priority-medium','--bg',3],['--priority-high','--bg',3]].map(([fg,bg,min])=>{const a=lum(s.getPropertyValue(fg)),b=lum(s.getPropertyValue(bg));return {fg,bg,min,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)}});
      });
+     const accentSelect=gallery.getByRole('combobox',{name:'展厅强调色',exact:true});
      for(const accent of ['晴空','松石','鸢尾','蔷薇','石墨']){
-      await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:accent,exact:true}).click();
+      if(accent==='晴空')await openStableSelect(gallery,accentSelect);
+      else await accentSelect.click();
+      await gallery.getByRole('option',{name:accent,exact:true}).click();
       const contrast=await themeContrast();assert.ok(contrast.every(c=>c.ratio>=c.min),JSON.stringify({accent,contrast}));
      }
      await gallery.getByRole('combobox',{name:'展厅强调色'}).click();await gallery.getByRole('option',{name:'晴空',exact:true}).click();

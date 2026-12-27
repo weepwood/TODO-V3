@@ -1,3 +1,12 @@
+export const longPressMs=500,longPressDistance=8;
+
+// Delivery can lag behind both the user's release and the visual timer.
+// Keep a monotonic fallback for events without usable input timestamps.
+export function isLongPress(startAt,endAt,elapsed){
+ const valid=Number.isFinite(startAt)&&startAt>0&&Number.isFinite(endAt)&&endAt>=startAt;
+ return (valid?endAt-startAt:elapsed)>=longPressMs;
+}
+
 // Axis locking protects vertical scrolling and avoids accidental destructive actions.
 export function gestureAxis(dx,dy){if(Math.max(Math.abs(dx),Math.abs(dy))<10)return null;return Math.abs(dx)>Math.abs(dy)*1.6?'x':'y'}
 export function gestureAction(dx,dy,axis,kind='row'){

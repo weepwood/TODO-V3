@@ -5,7 +5,10 @@ import type {UiPreferences} from './ui-preferences.ts';
 export const FOCUS_QUEUE_KEY='todo-v3-focus-queue-v1';
 export type Queue={date:string;items:{id:EntityId;skipped:boolean}[]};
 export function readQueue(storage:UiPreferences,today:string):Queue{
- const raw=storage.getItem(FOCUS_QUEUE_KEY);if(!raw)return {date:today,items:[]};
+ return parseQueue(storage.getItem(FOCUS_QUEUE_KEY),today);
+}
+export function parseQueue(raw:string|null,today:string):Queue{
+ if(raw===null)return {date:today,items:[]};
  const q:unknown=JSON.parse(raw);
  if(!exact(q,['date','items'])||!civilDay(q.date)||q.date>today||!Array.isArray(q.items)||q.items.length>100)throw Error('专注队列配置损坏，保留原配置');
  const items=q.items.map(i=>{if(!exact(i,['id','skipped'])||typeof i.skipped!=='boolean')throw Error('invalid queue item');return {id:uuid(i.id,'entity'),skipped:i.skipped}});

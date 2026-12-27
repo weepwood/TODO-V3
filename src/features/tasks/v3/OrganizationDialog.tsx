@@ -9,7 +9,7 @@ import type {Cursor,EntityId,TaskRow} from '../../../core/v3/contracts.ts';
 import type {BrowseQuery} from '../../../core/v3/task-query.ts';
 import type {TaskPageToken} from '../../../services/v3/repository.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import {readMoveCatalog} from './BulkPropertiesDialog.tsx';
+import {readMoveCatalog} from './move-catalog.ts';
 import {bulkPropertyPlan} from './task-intents.ts';
 type MoveFields={listId:EntityId;sectionId:EntityId|null};
 type Props=DialogPresentation&{app:V3Application;version:Cursor;day:string;timeZone:string;blocked:boolean;onClose:()=>void;run:(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;onSaved:()=>void};

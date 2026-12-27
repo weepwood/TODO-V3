@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {mkdtempSync,readFileSync,existsSync,rmSync,statSync} from 'node:fs';
@@ -56,9 +57,20 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
  const m=JSON.parse(readFileSync(resolve(dir,'.vite/manifest.json')));
  const root='index.html',account=Object.keys(m).find(k=>m[k].name==='AccountRoot'&&m[k].file.endsWith('.js')),host=Object.keys(m).find(k=>m[k].name==='AuthenticatedHost'&&m[k].file.endsWith('.js'));
  assert.ok(m[root]?.isEntry&&account&&host);
- const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host]);
+ const entryFor=name=>Object.keys(m).find(k=>m[k].name===name&&m[k].file.endsWith('.js'));
+ const desktop=entryFor('TaskWorkspace'),mobile=entryFor('MobileWorkspace');
+ assert.ok(m[mobile]?.isDynamicEntry&&m[desktop]?.isDynamicEntry);
+ const entry=measure(dir,m,[root]),gate=measure(dir,m,[root,account]),workspace=measure(dir,m,[root,account,host,desktop]);
+ const phone=measure(dir,m,[root,account,host,mobile]);
+ assert.ok(!phone.files.includes(m[desktop].file)&&!workspace.files.includes(m[mobile].file));
+ assert.ok(phone.bytes<=1750000&&phone.gzip<=540000,JSON.stringify(phone));
+ console.log('V3_PHONE_BUDGET_OK',JSON.stringify({bytes:phone.bytes,gzip:phone.gzip}));
  const optional=Object.fromEntries(['TaskEditor','PlanningWorkspace','TimelineWorkspace','BusinessWorkspace','StatisticsWorkspace','SmartLists','WorkflowWorkspace','WorkspaceSettings','GoalsWorkspace','ReviewWorkspace','TaskReview','markdown-preview'].map(name=>[name,Object.values(m).find(n=>n.name===name&&n.file.endsWith('.js'))?.file]));
  for(const [name,file] of Object.entries(optional)){assert.ok(file,name);assert.ok(!workspace.files.includes(file),name+' loaded eagerly')}
+ const planningKey=Object.keys(m).find(k=>m[k].file===optional.PlanningWorkspace);
+ const planning=measure(dir,m,[root,account,host,desktop,planningKey]);
+ assert.ok(!planning.files.includes(optional.BusinessWorkspace),'planned habits should not import the entire business workspace');
+ console.log('V3_PLANNING_CHUNK_OK',JSON.stringify({bytes:planning.bytes-workspace.bytes,gzip:planning.gzip-workspace.gzip}));
  assert.ok(workspace.bytes<=1750000&&workspace.gzip<=540000,JSON.stringify(workspace));
  console.log('V3_AUTHENTICATED_BUDGET_OK',JSON.stringify({bytes:workspace.bytes,gzip:workspace.gzip}));
  assert.ok(!gate.files.includes(m[host].file),'authenticated host is a static dependency of login');
@@ -118,6 +130,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
   await rail.getByRole('button',{name:'日历',exact:true}).click();await p.getByRole('region',{name:'月历',exact:true}).waitFor();
   assert.ok(requests.has(optional.PlanningWorkspace));assert.equal(await navNode.evaluate(el=>el.isConnected),true);
+  assert.ok(!requests.has(optional.BusinessWorkspace),'opening the calendar loaded the business workspace');
   // Abort an actual module request; the error boundary must not replace the shell.
   await p.route('**/'+optional.TimelineWorkspace,r=>r.abort());
   const section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
@@ -170,6 +183,24 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
    await p.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor({state:'hidden'});
   }
   console.log('V3_OPTIONAL_MODULE_BOUNDARY_OK',engine.name());
+  assert.equal(requests.has(m[mobile].file),false);
+  await p.close();
+  const mobilePage=await context.newPage();mobilePage.setDefaultTimeout(15000);
+  const mobileFiles=new Set();
+  mobilePage.on('request',r=>mobileFiles.add(new URL(r.url()).pathname.slice(1)));
+  await mobilePage.goto(origin+'/?ui=mobile');
+  await mobilePage.getByRole('navigation',{name:'手机导航'}).waitFor();
+  await mobilePage.getByRole('button',{name:'清单',exact:true}).click();
+  await mobilePage.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();
+  await mobilePage.getByRole('button',{name:'查看「'+fixtureTask.title+'」',exact:true}).click();
+  await mobilePage.getByRole('dialog',{name:'任务详情'}).getByLabel('任务标题',{exact:true}).waitFor();
+  assert.ok(mobileFiles.has(m[mobile].file));
+  assert.ok(!mobileFiles.has(m[desktop].file)&&!mobileFiles.has(optional.TaskEditor));
+  await mobilePage.getByRole('dialog',{name:'任务详情'}).getByRole('button',{name:'返回',exact:true}).click();
+  await mobilePage.locator('dialog[open]').waitFor({state:'hidden'});
+  await mobilePage.getByRole('button',{name:'返回',exact:true}).click();
+  await mobilePage.getByRole('button',{name:'更多',exact:true}).click();
+  await mobilePage.getByRole('button',{name:'账号与同步',exact:true}).waitFor();
   await context.close();console.log('V3_ENTRY_AUTH_BOUNDARY_OK',engine.name());
   // In a separate installed PWA context, even optional modules that have
   // not been rendered yet must remain available in the offline cache.
@@ -179,12 +210,13 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await offlinePage.getByLabel('邮箱',{exact:true}).fill(user.email);await offlinePage.getByLabel('密码',{exact:true}).fill('isolated-entry-password');await offlinePage.getByRole('button',{name:'登录',exact:true}).click();
   await offlinePage.getByRole('button',{name:'Entry fixture inbox',exact:true}).waitFor();
   await offlinePage.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  const cached=await offlinePage.evaluate(async files=>(await Promise.all(files.map(f=>caches.match(new URL(f,location.href).href)))).every(Boolean),Object.values(optional));
+  const cached=await offlinePage.evaluate(async files=>(await Promise.all(files.map(f=>caches.match(new URL(f,location.href).href)))).every(Boolean),[...Object.values(optional),m[mobile].file]);
   assert.equal(cached,true);
   await installed.setOffline(true);
   await offlinePage.locator('.task-body').filter({hasText:fixtureTask.title}).click();
   const offlineDetail=offlinePage.getByRole('complementary',{name:'任务详情',exact:true});
   await offlineDetail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+  await verifyNoteWorkbench(offlinePage);
   await offlineDetail.getByRole('button',{name:'关闭详情',exact:true}).click();
   await offlineDetail.waitFor({state:'detached'});
   console.log('V3_OFFLINE_DETAIL_CHUNK_OK',engine.name());

@@ -4,6 +4,11 @@ import {habitTrendAccumulator} from './habit-statistics.ts';
 import {civilDay} from './recurrence.ts';
 import {dayProjector,shiftDay} from './planning.ts';
 export type StatisticsTask=Pick<TaskRow,'id'|'title'|'listId'|'status'|'completedAt'|'start'|'durationMinutes'|'points'>;
+export function statisticsTaskDetail(row:StatisticsTask,date:string|null){
+ const {id,title,listId,status,completedAt,durationMinutes,points}=row;
+ if(status==='deleted')throw Error('deleted statistics task');
+ return {id,title,listId,status,deletedAt:null,completedAt,date:date??'',duration:durationMinutes,points};
+}
 export type StatisticsCheckin=Pick<CheckinRow,'habitId'|'day'|'amount'|'targetAtRecord'>;
 export type StatisticsFocus={id:FocusRow['id'];taskId:FocusRow['taskId'];startedAt:string;endedAt:string;seconds:number;mode:'stopwatch'|'focus'};
 export function statisticsFocus(r:FocusRow):StatisticsFocus|null{
@@ -12,7 +17,7 @@ export function statisticsFocus(r:FocusRow):StatisticsFocus|null{
 }
 export function statisticsAccumulator(today:string,zone:string){
  if(!civilDay(today)||zone!==Intl.DateTimeFormat().resolvedOptions().timeZone)throw Error('invalid statistics query');
- const day=dayProjector(zone),from=shiftDay(today,-363),forecastFrom=shiftDay(today,-179),eligible=new Set<string>(),tasks:{id:string;title:string;listId:string;status:'pending'|'completed';deletedAt:null;completedAt:string|null;date:string;duration:number;points:number}[]=[],sessions:StatisticsFocus[]=[],lists:{id:string;name:string}[]=[],habits=new Map<string,{id:string;name:string;days:string[];target:number}>();
+ const day=dayProjector(zone),from=shiftDay(today,-363),forecastFrom=shiftDay(today,-179),eligible=new Set<string>(),tasks:ReturnType<typeof statisticsTaskDetail>[]=[],sessions:StatisticsFocus[]=[],lists:{id:string;name:string}[]=[],habits=new Map<string,{id:string;name:string;days:string[];target:number}>();
  const forecastSessions:typeof sessions=[],habitTrend=habitTrendAccumulator(today);
  let count=0,bytes=0;
  const take=(size:number)=>{if(++count>100000||(bytes+=size)>24*1024*1024)throw Error('统计超过本机安全读取上限，未生成不完整图表')};
@@ -22,7 +27,13 @@ export function statisticsAccumulator(today:string,zone:string){
   take(224);if(recent)sessions.push(fact);if(forecast)forecastSessions.push(fact);
  };
  return {
-  task(r:StatisticsTask){if(r.status==='deleted')return;const completed=r.completedAt?day({kind:'instant',timestamp:r.completedAt}):null;if(r.status==='completed'&&completed&&completed>=forecastFrom&&completed<=today)eligible.add(r.id);take(r.title.length*4+200);tasks.push({id:r.id,title:r.title,listId:r.listId,status:r.status,deletedAt:null,completedAt:r.completedAt,date:day(r.start)??'',duration:r.durationMinutes,points:r.points})},
+  task(r:StatisticsTask){
+   if(r.status==='deleted')return;
+   const completed=r.completedAt?day({kind:'instant',timestamp:r.completedAt}):null;
+   if(r.status==='completed'&&completed&&completed>=forecastFrom&&completed<=today)eligible.add(r.id);
+   take(r.title.length*4+200);
+   tasks.push(statisticsTaskDetail(r,day(r.start)));
+  },
   focus(r:FocusRow){const fact=statisticsFocus(r);if(fact)focusFact(fact)},
   focusFact,
   list(r:ListRow){take(r.name.length*4+80);lists.push({id:r.id,name:r.name})},

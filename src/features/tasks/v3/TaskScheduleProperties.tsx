@@ -3,16 +3,18 @@ import {SharedDateTimeControl as DateTime,SharedDateControl as Day} from '../../
 import {useEffect,useState} from 'react';
 import type {ComponentType,ReactNode} from 'react';
 import {EditableProperty,PropertyPopover} from '../../../components/EditableProperty.jsx';
-import {nextCompletionDay,effectiveRecurrenceDay,civilDay} from '../../../core/v3/recurrence.ts';
+import {advanceCommand,completionDayFor,completionPreview} from './completion-advance.ts';
+import {civilDay} from '../../../core/v3/recurrence.ts';
 import {civilDateTime} from '../../../core/v3/temporal.ts';
 import {resolveReminder,reminderInstant} from '../../../core/v3/reminder-delivery.ts';
-import type {ReminderWhen,RelativeReminder,ReminderRow} from '../../../core/v3/contracts.ts';
+import type {RelativeReminder,ReminderRow} from '../../../core/v3/contracts.ts';
 import {reminderBefore} from '../../../core/civil-reminder.ts';
 import type {Command,Cursor,EntityId,TaskRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Run} from './TaskOrganization.tsx';
 import {frequencyNames} from './RecurrenceControls.tsx';
-import {newEntityId,temporalLabel} from './task-intents.ts';
+import {reminderLabel,reminderMinutes,suggestedRule,ruleDescription} from './reminder-rules.ts';
+import {newEntityId} from './task-intents.ts';
 import {localDay} from './workspace-metadata.ts';
 
 type Schedule=Awaited<ReturnType<V3Application['taskSchedule']>>;
@@ -21,19 +23,13 @@ type Props={contextual?:boolean;app:V3Application;task:TaskRow;version:Cursor;vi
 const Property=EditableProperty as unknown as ComponentType<{label:string;value:ReactNode;readOnly:boolean;children:ReactNode}>;
 const Popover=PropertyPopover as unknown as ComponentType<{label:string;value:ReactNode;className:string;disabled:boolean;children:(close:()=>void)=>ReactNode}>;
 
-export function advanceCommand(data:Pick<Schedule,'task'|'series'>,completedOn:string,newId:()=>EntityId=newEntityId):Command{
- const {task,series}=data;
- if(task.status!=='pending'||task.occurrence?.mode!=='completion'||!series||series.frequency!=='completion'||series.id!==task.occurrence.seriesId)throw Error('completion-occurrence-required');
- const day=series.archived?null:nextCompletionDay(series,completedOn);
- return {type:'series.advance',id:task.id,baseRevision:task.revision,seriesRevision:series.revision,completedOn,nextId:day?newId():null};
-}
-const reminderLabel=(when:ReminderWhen)=>when.kind==='relative'?(when.anchor==='start'?'计划开始':'截止时间')+(when.beforeMinutes?'前 '+when.beforeMinutes+' 分钟':'准时'):temporalLabel(when);
+export {advanceCommand};
 // Edit an existing rule without changing its identity, delivery history or
 // enabled state. Preserve the opened revision until explicit save/cancel.
 function RelativeRuleEditor({row,task,locked,execute,close}:{row:ReminderRow;task:TaskRow;locked:boolean;execute:Execute;close:()=>void}){
  const [base]=useState(row),[anchor,setAnchor]=useState<RelativeReminder['anchor']>(()=>(row.when as RelativeReminder).anchor),[offset,setOffset]=useState(()=>String((row.when as RelativeReminder).beforeMinutes));
  const stale=base.revision!==row.revision||row.when.kind!=='relative';
- const valid=/^\d+$/.test(offset)&&Number.isInteger(Number(offset))&&Number(offset)>=0&&Number(offset)<=10080;
+ const valid=reminderMinutes(offset)!==null;
  const rule:RelativeReminder={kind:'relative',anchor,beforeMinutes:Number(offset)};
  const at=valid?resolveReminder(rule,task):null;
  return <div className="v3-form v3-relative-rule-editor">
@@ -82,8 +78,8 @@ function Reminders({contextual,data,locked,execute,page,previous,next,close}:{co
 function RepeatInstance({data,locked,execute,close}:{data:Schedule|null;locked:boolean;execute:Execute;close:()=>void}){
  const [day,setDay]=useState<string|null>(null);
  const series=data?.series,task=data?.task;
- const completionDay=day??(series?.options?effectiveRecurrenceDay(new Date(),series.options):localDay());
- const next=series&&series.frequency==='completion'&&!series.archived&&civilDay(completionDay)?nextCompletionDay(series,completionDay):null;
+ const completionDay=day??completionDayFor(series);
+ const next=completionPreview(series,completionDay);
  return <>
   <h4>重复规则与实例</h4>
   {series&&task?.occurrence?<><strong>当前系列：{series.title}</strong><small>{frequencyNames[series.frequency]} · 间隔 {series.interval} · 实例 {task.occurrence.day}{series.archived?' · 已归档':''}</small>
@@ -95,20 +91,6 @@ function RepeatInstance({data,locked,execute,close}:{data:Schedule|null;locked:b
   <small className="muted">此处不修改整个系列的历史规则。</small>
   <button type="button" className="secondary" onClick={close}>关闭</button>
  </>;
-}
-// Use the same wall-clock resolver as delivery. Date-only or ambiguous times
-// never produce a shortcut, and an imminent start falls back to on-time.
-function suggestedRule(task:TaskRow,now:number):RelativeReminder|null{
- for(const anchor of ['start','deadline'] as const){
-  const at=resolveReminder({kind:'relative',anchor,beforeMinutes:0},task);
-  if(at!==null&&at>now)return {kind:'relative',anchor,beforeMinutes:at-now>15*60000?15:0};
- }
- return null;
-}
-function ruleDescription(when:ReminderWhen){
- if(when.kind!=='relative')return temporalLabel(when)+' 提醒';
- const label=when.anchor==='start'?'开始':'截止';
- return label+(when.beforeMinutes?'前 '+when.beforeMinutes+' 分钟':'时')+'提醒';
 }
 function ReminderShortcut({task,locked,execute}:{task:TaskRow;locked:boolean;execute:Execute}){
  const [clock,setClock]=useState(()=>Date.now());

@@ -1,7 +1,7 @@
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
-import {canonical,uuid,validRank,instant} from '../../core/v3/contracts.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
-import {statisticsFocus} from '../../core/v3/statistics.ts';
+import {canonical,exact,uuid,validRank,instant} from '../../core/v3/contracts.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {statisticsFocus,statisticsTaskDetail} from '../../core/v3/statistics.ts';
 import type {StatisticsFocus} from '../../core/v3/statistics.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {get,put} from './record-json.ts';
@@ -14,7 +14,8 @@ const ownerMarker=(id:EntityId)=>evidencePrefix+'seen:'+id;
 export const ownerPrefix=(id:EntityId)=>evidencePrefix+'owner:'+id+':';
 const queuePrefix=evidencePrefix+'queue:';
 const sampleOwner=(id:EntityId)=>evidencePrefix+'sample-owner:'+id;
-const samplePrefix=(scope:EntityId|null,day:string)=>evidencePrefix+'sample:'+(scope??'all')+':'+day+':';
+const sampleScope=(scope:EntityId|null)=>evidencePrefix+'sample:'+(scope??'all')+':';
+const samplePrefix=(scope:EntityId|null,day:string)=>sampleScope(scope)+day+':';
 const activeScope=(r:EntityRow|undefined)=>r?.kind==='task'&&r.status!=='deleted'?r.listId:null;
 const eligible=(r:EntityRow|undefined):r is TaskRow&{completedAt:string}=>r?.kind==='task'&&r.status==='completed'&&!!r.completedAt&&r.durationMinutes>0;
 const taskKeys=(r:EntityRow|undefined,zone:string)=>eligible(r)?[null,r.listId].map(list=>drillPrefix('task',list,aggregateDateOf(zone,r.completedAt))+r.listId+':'+r.sortKey+':'+r.id):[];
@@ -137,16 +138,26 @@ export async function maintainStatisticsEvidence(t:RecordTransaction,version:Cur
 
 export type DrillKind='task'|'focus';
 export type DrillCursor={version:Cursor;zone:string;date:string;listId:EntityId|null;kind:DrillKind;after:string};
-export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind,limit:number,cursor:DrillCursor|null,validate:(row:unknown,k:string)=>EntityRow,signal?:AbortSignal){
+export function validateDrillCursor(cursor:DrillCursor|null,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind){
  const prefix=drillPrefix(kind,listId,date);
- if(cursor){
-  if(cursor.version!==version||cursor.zone!==zone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind||typeof cursor.after!=='string'||!cursor.after.startsWith(prefix))throw Error('invalid or stale drill cursor');
-  const parts=cursor.after.slice(prefix.length).split(':');
-  if(kind==='task'){if(parts.length!==3||!validRank(parts[1]))throw Error('invalid drill cursor');uuid(parts[0],'entity');uuid(parts[2],'entity')}
-  else{if(parts.length!==1)throw Error('invalid drill cursor');uuid(parts[0],'entity')}
+ if(cursor===null)return prefix;
+ if(!exact(cursor,['version','zone','date','listId','kind','after'])||cursor.version!==version||
+    cursor.zone!==zone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind||
+    typeof cursor.after!=='string'||!cursor.after.startsWith(prefix))throw Error('invalid or stale drill cursor');
+ const parts=cursor.after.slice(prefix.length).split(':');
+ if(kind==='task'){
+  if(parts.length!==3||!validRank(parts[1])||listId!==null&&parts[0]!==listId)throw Error('invalid drill cursor');
+  uuid(parts[0],'entity');uuid(parts[2],'entity');
+ }else{
+  if(parts.length!==1)throw Error('invalid drill cursor');
+  uuid(parts[0],'entity');
  }
+ return prefix;
+}
+export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind,limit:number,cursor:DrillCursor|null,validate:(row:unknown,k:string)=>EntityRow,signal?:AbortSignal){
+ const prefix=validateDrillCursor(cursor,version,zone,date,listId,kind);
  const page=await t.scan(prefix,limit+1,cursor?.after),rows=[];
- const day=dayProjector(zone),owners=new Map<EntityId,EntityRow|undefined>();
+ const day=sharedDayProjector(zone),owners=new Map<EntityId,EntityRow|undefined>();
  let bytes=0;
  const charge=(key:string,raw:string|undefined)=>{bytes+=(key.length+(raw?.length??0))*4;if(bytes>24*1024*1024)throw Error('日期明细超过安全读取预算')};
  const entity=async(id:EntityId)=>{
@@ -158,7 +169,7 @@ export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:stri
   signal?.throwIfAborted();const id=uuid(JSON.parse(raw),'entity'),row=await entity(id);
   if(kind==='task'){
    if(!eligible(row)||!taskKeys(row,zone).includes(k))throw Error('invalid P3 drill task');
-   rows.push({id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:null,completedAt:row.completedAt,date:day(row.start)??'',duration:row.durationMinutes,points:row.points});
+   rows.push(statisticsTaskDetail(row,day(row.start)));
   }else{
    if(row?.kind!=='focus')throw Error('invalid P3 drill focus');
    const f=statisticsFocus(row);if(!f||fKey(f,zone,listId)!==k)throw Error('invalid P3 drill focus');
@@ -176,22 +187,58 @@ export class EvidenceBudget{
  private count=0;private bytes=0;
  take(k:string,raw:string|undefined){if(++this.count>100000||(this.bytes+=(k.length+(raw?.length??0))*4)>24*1024*1024)throw new EvidenceBudgetExceeded('预测证据超过安全读取预算')}
 }
+// The store supports a prefix and an exclusive lower bound. Use a month
+// prefix up to each complete month end. Split the final partial month into
+// complete groups of days (01–09, 10–19, 20–29) and single days. This never
+// reads records from the future, even for a historical report.
+function* sampleRanges(scope:string,since:string,today:string){
+ const end=shiftDay(today,1);
+ for(let date=since;date<end;){
+  const month=date.slice(0,8),nextMonth=shiftDay(month+'01',31).slice(0,8)+'01';
+  if(nextMonth<=end){
+   yield {prefix:scope+month,after:scope+date};
+   date=nextMonth;
+   continue;
+  }
+  const group=date.slice(0,9);
+  if(group+'9'<=today){
+   yield {prefix:scope+group,after:scope+date};
+   date=shiftDay(group+'9',1);
+   continue;
+  }
+  yield {prefix:scope+date+':',after:undefined};
+  date=shiftDay(date,1);
+ }
+}
+
 export async function readDurationEvidence(t:RecordTransaction,today:string,zone:string,listId:EntityId|null,budget:EvidenceBudget,signal?:AbortSignal){
  const samples:DurationEvidence[]=[];
- for(let i=179;i>=0;i--){
-  signal?.throwIfAborted();const day=shiftDay(today,-i),prefix=samplePrefix(listId,day);let after:string|undefined;
+ const scope=sampleScope(listId),since=shiftDay(today,-179);
+ let previous='',inDay=0;
+ for(const range of sampleRanges(scope,since,today)){
+  let after=range.after;
   for(;;){
-   const page=await t.scan(prefix,201,after);
+   signal?.throwIfAborted();
+   const page=await t.scan(range.prefix,200,after);
+   signal?.throwIfAborted();
    for(const [k,raw] of page){
+    const day=k.slice(scope.length,scope.length+10);
+    if(day!==previous){previous=day;inDay=0}
+    // Preserve the existing logical budget, including the one-row
+    // lookahead at each per-day page boundary (rows 201, 401, ...).
+    if(inDay>0&&inDay%200===0)budget.take(k,raw);
     budget.take(k,raw);
-   }
-   for(const [k,raw] of page.slice(0,200)){
-    signal?.throwIfAborted();const v=JSON.parse(raw) as DurationEvidence;
+    inDay++;
+    const v=JSON.parse(raw) as DurationEvidence;
     uuid(v.id,'entity');
-    if(v.date!==day||!Number.isSafeInteger(v.completedAt)||!Number.isSafeInteger(v.firstFocus)||v.firstFocus>=v.completedAt||!Number.isInteger(v.estimate)||v.estimate<1||v.estimate>10080||!Number.isFinite(v.actual)||v.actual<=0||!instant(new Date(v.completedAt).toISOString())||aggregateDateOf(zone,new Date(v.completedAt).toISOString())!==day||k!==prefix+new Date(v.completedAt).toISOString()+':'+v.id)throw Error('invalid P3 duration evidence');
+    if(day<since||day>today||v.date!==day||!Number.isSafeInteger(v.completedAt)||!Number.isSafeInteger(v.firstFocus)||v.firstFocus>=v.completedAt||
+       !Number.isInteger(v.estimate)||v.estimate<1||v.estimate>10080||!Number.isFinite(v.actual)||v.actual<=0)throw Error('invalid P3 duration evidence');
+    const at=new Date(v.completedAt).toISOString();
+    if(!instant(at)||aggregateDateOf(zone,at)!==day||k!==samplePrefix(listId,day)+at+':'+v.id)throw Error('invalid P3 duration evidence');
     samples.push(v);
    }
-   if(page.length<=200)break;after=page[199][0];
+   if(page.length<200)break;
+   after=page[page.length-1][0];
   }
  }
  // Preserve exact old ordering, including UTC ties and unusual zone history.

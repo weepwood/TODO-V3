@@ -9,10 +9,12 @@ import type {V3Application} from '../../../src/services/v3/web-session.ts';
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from '../../../src/services/v3/web-session.ts';
 import {accountUiPreferences,accountAppearancePreferences} from '../../../src/platform/v3/ui-preferences.ts';
-import {V3TaskWorkspace} from '../../../src/features/tasks/v3/TaskWorkspace.tsx';
+import {browserWorkspaceUI} from '../../../src/platform/v3/workspace-ui.ts';
+import {WorkspaceEntry} from '../../../src/platform/v3/WorkspaceEntry.tsx';
 import {counter,uuid} from '../../../src/core/v3/contracts.ts';
 import type {EntityRow,TaskRow,ListRow} from '../../../src/core/v3/contracts.ts';
-import '../ui-entry.tsx';
+import 'react-day-picker/style.css';
+import '../../../src/app-styles.js';
 
 // Public Pages is an explicit compile-time target, not a runtime bypass.
 declare const __TODO_V3_PAGES_DEMO__: boolean;
@@ -45,6 +47,19 @@ const habit={kind:'habit' as const,id:id(300),workspaceId:w,revision,name:'每�
 const checks=Array.from({length:7},(_,i)=>({kind:'checkin' as const,id:id(310+i),workspaceId:w,revision,habitId:habit.id,day:localDay(-i),amount:i%3?30:15}));
 const focus=Array.from({length:8},(_,i)=>({kind:'focus' as const,id:id(400+i),workspaceId:w,revision,taskId:tasks[i%tasks.length].id,ownerDeviceId:d,startedAt:new Date(now.getTime()-86400000*(i+1)).toISOString(),endedAt:new Date(now.getTime()-86400000*(i+1)+1500000).toISOString(),status:'finished' as const,targetMinutes:25}));
 const recoveryFixture:EntityRow[]=[];
+// Only pre-confirmed rows can participate in a multi-entity advance.
+// Exercise the real write path without connecting this fixture to a server.
+if(loopback&&!hosted&&new URLSearchParams(location.search).has('phone-repeat')){
+ for(const [n,title,archived,endsOn] of [
+  [0,'复习本周笔记',false,null],[1,'整理月底账单',false,localDay(1)],[2,'结束阅读计划',true,null]
+ ] as const){
+  const seriesId=id(2600+n),day=localDay();
+  recoveryFixture.push({kind:'series',id:seriesId,workspaceId:w,revision,listId:lists[0].id,
+   title,notes:'',priority:2,frequency:'completion',interval:3,startsOn:day,endsOn,archived});
+  recoveryFixture.push({...tasks[0],id:id(2610+n),title,tagIds:[],sortKey:'600000000000000'+n,
+   occurrence:{seriesId,mode:'completion',day,ruleRevision:revision,previousId:null,completedOn:null}});
+ }
+}
 // P3 browser-only fixture: one civil day, enough real task and focus facts for two pages.
 if(loopback&&!hosted&&new URLSearchParams(location.search).has('r58-p3')){
  const completed=new Date(now.getTime()-86400000*2);completed.setHours(18,0,0,0);
@@ -97,17 +112,18 @@ const offline=async()=>{throw Error('本地隔离演示，不连接远程服务'
 function SettingsFixture({app}:{app:V3Application}){
  const preferences=useMemo(()=>accountUiPreferences(owner,window.localStorage),[]);
  const appearancePort=useMemo(()=>accountAppearancePreferences(owner,window.localStorage),[]);
- const appearance=useAppearance(appearancePort,'studio'),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings"));
+ const appearance=useAppearance(appearancePort,'studio'),[theme,setTheme]=useState(()=>localStorage.getItem('todo-v3-demo-theme:'+owner)||'light'),[shortcuts,setShortcuts]=useState(defaults),[open,setOpen]=useState(()=>!hosted&&loopback&&new URLSearchParams(location.search).has("settings")&&browserWorkspaceUI()==='desktop');
  const compact=useCompactLayout(),runtime=useGlisseRuntime(appearance.value.material,compact,appearance.value.density);
  const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches);
  useEffect(()=>{const media=matchMedia('(prefers-color-scheme: dark)'),change=()=>setSystemDark(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);
  const effectiveTheme=theme==='system'?(systemDark?'dark':'light'):theme==='dark'?'dark':'light';
  useEffect(()=>{document.documentElement.dataset.theme=effectiveTheme},[effectiveTheme]);
  const changeTheme=(value:string)=>{localStorage.setItem('todo-v3-demo-theme:'+owner,value);setTheme(value)};
- return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}<V3TaskWorkspace app={app} preferences={preferences} activityScope={owner} onSettings={()=>setOpen(true)} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>本地演示，仅保存在当前浏览器，无真实账号或云同步。</p>} platform={<p>演示不连接真实设备或通知服务。</p>} preferences={preferences}/></GlisseContext.Provider>
+ return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}<WorkspaceEntry app={app} phoneTheme={{theme,onTheme:changeTheme}} preferences={preferences} activityScope={owner} onSettings={()=>setOpen(true)} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>本地演示，仅保存在当前浏览器，无真实账号或云同步。</p>} platform={<p>演示不连接真实设备或通知服务。</p>} preferences={preferences}/></GlisseContext.Provider>
 }
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...recoveryFixture,...events,...checklist]}),push:offline,pull:offline,ack:offline});
+ const empty=loopback&&!hosted&&new URLSearchParams(location.search).has('empty-phone');
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:empty?[]:[...lists,...tags,...tasks,habit,...checks,...focus,...recoveryFixture,...events,...checklist]}),push:offline,pull:offline,ack:offline});
  Object.assign(window,{fixture:{app:session.app,close:session.close}});
  createRoot(document.getElementById('root')!).render(<SettingsFixture app={session.app}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

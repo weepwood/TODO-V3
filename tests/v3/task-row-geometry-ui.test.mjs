@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 task title geometry and independent completion targets',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'navigation-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
@@ -109,3 +110,60 @@ async function verifyKeyboardCompletion(browser,url) {
   console.log('V3_KEYBOARD_COMPLETION_OK',browser.browserType().name());
  }finally{await page.close()}
 }
+
+test('task bodies and completion buttons retain their own hit targets throughout a swap',()=>localWorkspace(async(page,engine)=>{
+ const names=['整理今天的任务','制定本周计划'];
+ const rows=page.locator('.task-row[data-row-id]').filter({hasText:/整理今天的任务|制定本周计划/});
+ const check=rows.filter({hasText:names[0]}).locator('.task-check');
+ await check.waitFor();
+ await page.evaluate(()=>{
+  // Freeze only row translations so even a slow browser samples the crossing.
+  const animate=Element.prototype.animate;
+  window.fixture.rowEntries=[];
+  Element.prototype.animate=function(frames,options){
+   const animation=animate.call(this,frames,options);
+   if(this.matches('.task-row[data-row-id]')&&frames?.[0]?.translate){
+    if(frames[0].opacity<1)window.fixture.rowEntries.push(this.querySelector('.task-title-text')?.textContent);
+    animation.pause();animation.currentTime=0;
+   }
+   return animation;
+  };
+ });
+ const sample=()=>rows.evaluateAll(rows=>{
+  const moves=rows.flatMap(row=>row.getAnimations().filter(a=>a.effect.getKeyframes()[0]?.translate));
+  const misses=[];
+  for(const ms of [0,20,40,60,80,100,120,140,160,180,200,220,240,260,300,340]){
+   for(const a of moves)a.currentTime=Math.min(ms,a.effect.getTiming().duration);
+   for(const row of rows){
+    for(const selector of ['.task-body','.task-check']){
+     const target=row.querySelector(selector),r=target.getBoundingClientRect();
+     for(const x of selector==='.task-body'?[r.left+r.width/2,r.right-4]:[r.left+r.width/2]){
+      const hit=document.elementFromPoint(x,r.top+r.height/2);
+      if(!target.contains(hit))misses.push({ms,selector,expected:row.dataset.rowId,actual:hit?.closest('.task-row')?.dataset.rowId});
+     }
+    }
+   }
+  }
+  for(const a of moves)a.finish();
+  return {order:rows.map(r=>r.querySelector('.task-title-text').textContent),misses};
+ });
+ const initial=await sample();
+ assert.deepEqual(initial,{order:names,misses:[]});
+ for(const completed of [true,false]){
+  await check.evaluate(button=>button.click());
+  await check.and(page.locator('[aria-pressed="'+completed+'"]:not(:disabled)')).waitFor();
+  const {order,misses}=await sample();
+  assert.deepEqual(order,completed?[...names].reverse():names);
+  assert.deepEqual(misses,[],engine+' '+(completed?'complete':'reopen'));
+ }
+ // Ordinary inserts still enter, and switching to reduced motion cancels them.
+ const capture=page.getByRole('textbox',{name:'新任务名称',exact:true});
+ await capture.fill('验证新增');
+ await capture.press('Enter');
+ const added=page.locator('.task-row[data-row-id]').filter({hasText:'验证新增'});
+ await added.waitFor();
+ assert.ok(await page.evaluate(()=>window.fixture.rowEntries.includes('验证新增')));
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.waitForFunction(()=>[...document.querySelectorAll('.task-row[data-row-id]')]
+  .every(row=>!row.getAnimations().some(a=>a.effect.getKeyframes()[0]?.translate)));
+},{viewport:{width:390,height:844},reducedMotion:'no-preference'}));

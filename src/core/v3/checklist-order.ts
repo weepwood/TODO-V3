@@ -26,14 +26,18 @@ export function checklistAppendRank(tail:string|null):string|null{
 
 const limit=(1n<<64n)-1n;
 const member=(r:ChecklistRow):ChecklistOrderMember=>({id:r.id,baseRevision:r.revision,sortKey:r.sortKey});
-export function checklistWindowPlan(task:TaskRow,rows:readonly ChecklistRow[],from:EntityId|null,to:EntityId|null):ChecklistWindowCommand|null{
+type WindowEntry=Pick<ChecklistRow,'id'|'sortKey'>;
+type RankWindow<T extends WindowEntry>={left:T|null;right:T|null;members:{row:T;sortKey:string}[]};
+
+// Select the entire crossed interval using only the ordered ranks. Read the
+// revisions of affected rows and both neighbours when binding the command.
+export function checklistRankWindow<T extends WindowEntry>(task:TaskRow,rows:readonly T[],from:EntityId|null,to:EntityId|null):RankWindow<T>|null{
  if(!rows.length)return null;
- if(rows.length>10000||task.status==='deleted'||rows.some((r,i)=>r.taskId!==task.id||i>0&&(rows[i-1].sortKey>r.sortKey||rows[i-1].sortKey===r.sortKey&&rows[i-1].id>=r.id)))throw Error('invalid checklist ordering input');
+ if(rows.length>10000||task.status==='deleted'||rows.some((r,i)=>i>0&&(rows[i-1].sortKey>r.sortKey||rows[i-1].sortKey===r.sortKey&&rows[i-1].id>=r.id)))throw Error('invalid checklist ordering input');
  const tail=from===null&&to===null;
  const a=tail?rows.length-1:rows.findIndex(r=>r.id===from),b=tail?a:rows.findIndex(r=>r.id===to);
  if(a<0||b<0)throw Error('检查项已变化');if(!tail&&a===b)return null;
- const first=Math.min(a,b),last=Math.max(a,b),ordered=[...rows];
- if(!tail){const moved=ordered.splice(a,1)[0];ordered.splice(b,0,moved)}
+ const first=Math.min(a,b),last=Math.max(a,b);
  // Expand only when necessary. The window contains the complete crossed
  // range; no unrelated row changes order, including ties outside the window.
  if(last-first+1>50)throw Error('单次移动跨越超过50项，请分段移动');
@@ -44,10 +48,32 @@ export function checklistWindowPlan(task:TaskRow,rows:readonly ChecklistRow[],fr
    const low=left?BigInt('0x'+left.sortKey):0n,high=right?BigInt('0x'+right.sortKey):limit;
    const step=(high-low)/BigInt(count+1);
    if(step<(tail?2n:1n))continue;
-   const desired=ordered.slice(start,end).map((r,i)=>({...member(r),sortKey:(low+step*BigInt(i+1)).toString(16).padStart(16,'0')}));
-   if(desired.every((r,i)=>r.id===rows[start+i].id&&r.sortKey===rows[start+i].sortKey))return null;
-   const c:ChecklistWindowCommand={type:'checklist.reorderWindow',id:task.id,baseRevision:task.revision,left:left?member(left):null,right:right?member(right):null,members:desired};validateCommand(c);return c;
+   const ordered=rows.slice(start,end);
+   if(!tail){
+    const moved=ordered.splice(a-start,1)[0];
+    ordered.splice(b-start,0,moved);
+   }
+   const members=ordered.map((row,i)=>({row,sortKey:(low+step*BigInt(i+1)).toString(16).padStart(16,'0')}));
+   if(members.every(({row,sortKey},i)=>row.id===rows[start+i].id&&sortKey===rows[start+i].sortKey))return null;
+   return {left,right,members};
   }
  }
  throw Error('局部排序空间不足，超过50项安全重排预算');
+}
+
+export function checklistWindowCommand(task:TaskRow,{left,right,members}:RankWindow<ChecklistRow>):ChecklistWindowCommand{
+ if(task.status==='deleted'||left&&left.taskId!==task.id||right&&right.taskId!==task.id||members.some(m=>m.row.taskId!==task.id))throw Error('invalid checklist ordering input');
+ const command:ChecklistWindowCommand={
+  type:'checklist.reorderWindow',id:task.id,baseRevision:task.revision,
+  left:left?member(left):null,right:right?member(right):null,
+  members:members.map(({row,sortKey})=>({...member(row),sortKey})),
+ };
+ validateCommand(command);
+ return command;
+}
+
+export function checklistWindowPlan(task:TaskRow,rows:readonly ChecklistRow[],from:EntityId|null,to:EntityId|null):ChecklistWindowCommand|null{
+ if(rows.some(r=>r.taskId!==task.id))throw Error('invalid checklist ordering input');
+ const window=checklistRankWindow(task,rows,from,to);
+ return window?checklistWindowCommand(task,window):null;
 }

@@ -1,0 +1,16 @@
+.phone-task-tags,.phone-tags-summary{
+ display:flex;align-items:center;gap:10px;color:var(--phone-sub);font-size:15px;
+}
+.phone-task-tags{
+ width:100%;min-height:48px;text-align:start;padding-block:6px;
+ border-bottom:1px solid var(--phone-rule);
+}
+.phone-task-tags svg{flex:none}
+.phone-task-tags span{
+ flex:1;min-width:0;overflow:hidden;text-align:end;white-space:nowrap;text-overflow:ellipsis;
+}
+.phone-task-tags:is(button) span,.phone-tags-summary button{color:var(--accent-text)}
+.phone-tags-summary{justify-content:space-between;margin-top:8px}
+.phone-tags-summary button{border-radius:9px;padding-inline:10px}
+.phone-tags-summary button[aria-pressed=true]{background:var(--phone-soft);font-weight:600}
+.phone-tags .phone-picker-lists{margin-top:10px}

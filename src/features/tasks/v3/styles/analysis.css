@@ -33,6 +33,7 @@
 @container work-area (min-width:920px){
  .v3-shell .v3-statistics-workspace .stats>.v3-forecast-disclosure{grid-column:1/-1;margin:0}
  .v3-shell .v3-statistics-workspace .stats>.v3-analysis-tabs{margin:0}
+ .v3-shell .v3-statistics-workspace .stats>[data-p2-status]{grid-column:1/-1;margin:0}
 }
 @media(max-width:860px){
  .v3-shell .v3-statistics-workspace .stats-toolbar{display:flex;flex-wrap:wrap}
