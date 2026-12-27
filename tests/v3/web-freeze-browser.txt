@@ -7,6 +7,7 @@ tests/v3/inspector-targets-ui.test.mjs
 tests/v3/entry-loading-ui.test.mjs
 tests/v3/focus-habit-binding-ui.test.mjs
 tests/v3/index-lifecycle-browser.test.mjs
+tests/v3/mobile-workspace-ui.test.mjs
 tests/v3/multitab-ui.test.mjs
 tests/v3/navigation-continuity-ui.test.mjs
 tests/v3/phone-commands-ui.test.mjs

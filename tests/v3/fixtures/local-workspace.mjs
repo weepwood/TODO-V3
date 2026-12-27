@@ -4,11 +4,11 @@ import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
-const shell='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>';
+const shell='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>';
 
 // No cloud configuration, disk profile or network access. Each scenario starts
 // with its own browser context, synthetic account and IndexedDB database.
-export async function localWorkspace(run,{engines=[chromium,webkit],viewport={width:1440,height:1000},timezoneId='Asia/Tokyo',reducedMotion='reduce',search=''}={}){
+export async function localWorkspace(run,{engines=[chromium,webkit],viewport={width:1440,height:1000},timezoneId='Asia/Tokyo',reducedMotion='reduce',search='',userAgent,phone=false}={}){
  const {outputFiles}=await build({
   absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,
   write:false,outdir:'workspace-fixture',format:'iife',platform:'browser',target:'es2022',
@@ -25,7 +25,7 @@ export async function localWorkspace(run,{engines=[chromium,webkit],viewport={wi
   for(const engine of engines){
    const browser=await engine.launch({headless:true});
    try{
-    const page=await browser.newPage({viewport,timezoneId,reducedMotion});
+    const page=await browser.newPage({viewport,timezoneId,reducedMotion,userAgent,hasTouch:phone,isMobile:phone});
     page.setDefaultTimeout(15000);
     const errors=[];
     page.on('pageerror',error=>errors.push(error));
@@ -33,7 +33,7 @@ export async function localWorkspace(run,{engines=[chromium,webkit],viewport={wi
     await page.waitForFunction(()=>window.fixture||window.fixtureError);
     const init=await page.evaluate(()=>window.fixtureError);
     if(init)throw Error(init);
-    await page.locator('.task-body').first().waitFor();
+    await page.locator(phone?'[data-mobile-ready]':'.task-body').first().waitFor();
     await run(page,engine.name());
     if(errors.length)throw new AggregateError(errors,'Workspace page errors · '+engine.name()+' '+viewport.width+'×'+viewport.height);
     await page.evaluate(()=>window.fixture.close());

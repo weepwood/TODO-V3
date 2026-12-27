@@ -24,7 +24,7 @@ import {Modal} from '../../ui.jsx';
 import {accountUiPreferences,accountAppearancePreferences} from './ui-preferences.ts';
 import {openBackupWriter} from '../../services/v3/backup-capture.ts';
 import type {BackupWriter} from '../../services/v3/backup-capture.ts';
-import {V3TaskWorkspace} from '../../features/tasks/v3/TaskWorkspace.tsx';
+import {WorkspaceEntry} from './WorkspaceEntry.tsx';
 
 // Explicit build opt-in only. No automatic fallback to V2 or conversion of
 // V2 data, even if auth, storage or the V3 server is unavailable.
@@ -105,7 +105,7 @@ function AuthenticatedWorkspace({owner,writer}:{owner:string;writer:BackupWriter
  };
  return <GlisseContext.Provider value={runtime}><div className="v3-account-host">{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}
   {error&&<section className="account-gate"><p role="alert">{error}</p><button className="primary" disabled={closing} onClick={()=>setAttempt(n=>n+1)}>重新打开</button></section>}
-  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<V3TaskWorkspace key={owner} app={session.app} activityScope={owner} activityPort={desktopNative?{connect:()=>invoke('native_activitywatch_status'),load:args=>{if(args.consent!==true||args.includeWeb!==false)throw Error('活动读取未授权或范围不允许');return invoke('native_activitywatch_report',{...args,includeWeb:false})}}:undefined} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
+  {closing?<div className="account-gate">正在结束工作空间会话…</div>:session?<WorkspaceEntry native={native} key={owner} app={session.app} activityScope={owner} activityPort={desktopNative?{connect:()=>invoke('native_activitywatch_status'),load:args=>{if(args.consent!==true||args.includeWeb!==false)throw Error('活动读取未授权或范围不允许');return invoke('native_activitywatch_report',{...args,includeWeb:false})}}:undefined} preferences={uiPreferences} attachments={session.attachments} shortcuts={shortcuts}
    onRailTool={tool=>tool==='capture'?setCaptureSignal(n=>n+1):tool==='notifications'?setNotificationsSignal(n=>n+1):openSettings()}
    headerActions={<><span className="v3-sync-label" role="status" title={sync.message??undefined}>{({idle:'已检查',syncing:'同步中',offline:'离线',error:'同步暂不可用',blocked:'同步需处理'})[sync.phase]}</span><Menu trigger={<button className="v3-account-entry" aria-label="账号与同步" title="账号与同步"><UserRound size={18}/><span>账号</span></button>} items={[{label:'重试同步',run:()=>retryRef.current?.(),disabled:closing},{label:'设备管理',run:()=>setDevices(true),disabled:closing},{label:'外观',run:()=>openSettings('appearance'),disabled:closing},{label:'快捷录入',run:()=>setCaptureSignal(n=>n+1),disabled:closing},{label:'通知与 CLI',run:()=>setNotificationsSignal(n=>n+1),disabled:closing},{label:'退出登录',danger:true,run:()=>void logout(),disabled:closing}]} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined}/></>}
    hostTools={<div className="v3-host-tools">{preview&&<a className="text-link" href="../">返回原版界面（V2）</a>}<QuickCapture hideTrigger host={session} openSignal={captureSignal} preferences={uiPreferences}/><PlatformTools hideTrigger host={session} openSignal={notificationsSignal}/><Modal open={devices} onClose={()=>setDevices(false)} title="设备管理" description={undefined} onCloseAutoFocus={undefined} onExited={undefined} onPresented={undefined}>{devices&&<DeviceManager host={session} onClose={()=>setDevices(false)} onRebind={rebind}/>}</Modal></div>}/>:!error?<div className="account-gate" role="status">正在打开 V3 工作空间…</div>:null}

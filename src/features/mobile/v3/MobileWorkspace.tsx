@@ -1,0 +1,151 @@
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,TimerReset} from 'lucide-react';
+import type {EntityId,TaskRow} from '../../../core/v3/contracts.ts';
+import {validText} from '../../../core/v3/contracts.ts';
+import {civilWeekday} from '../../../core/civil-date.ts';
+import type {V3Application} from '../../../services/v3/web-session.ts';
+import {browseQuery} from '../../tasks/v3/browse-query.ts';
+import {memoryPreferences,type UiPreferences} from '../../tasks/v3/ui-preferences.ts';
+import {useFocusCycle} from '../../tasks/v3/useFocusCycle.ts';
+import {useCivilClock,useMobileTasks,type TaskSlice} from './useMobileTasks.ts';
+import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
+import {PhoneRows} from './PhoneRows.tsx';
+import PhoneCapture from './PhoneCapture.tsx';
+import PhoneDetail from './PhoneDetail.tsx';
+import './phone.css';
+
+type Props={app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onSettings?:()=>void};
+const titles={today:'今天',lists:'清单',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
+const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['upcoming','近期',CalendarRange],['more','更多',Ellipsis]] as const;
+const inbox=(list:{name:string})=>['inbox','收集箱'].includes(list.name.trim().toLowerCase());
+function desktopURL(){
+ const url=new URL(location.href);url.searchParams.set('ui','desktop');return url.href;
+}
+function catalogItems(data:TaskSlice,visit:(screen:Screen)=>void){
+ return data.lists.map(list=><button type="button" key={list.id}
+  onClick={()=>visit({name:'collection',view:'all',list,title:list.name})}>
+  {inbox(list)?<Inbox/>:<List/>}<span>{list.name}</span><ChevronRight/>
+ </button>);
+}
+
+export default function MobileWorkspace({app,preferences:storage,headerActions,hostTools,onSettings}:Props){
+ const preferences=useMemo(()=>storage??memoryPreferences(),[storage]);
+ useFocusCycle(app);
+ const {today,zone}=useCivilClock();
+ const {route:{screen,layer},guard,back,visit,tab,open}=usePhoneNavigation();
+ const [search,setSearch]=useState(''),[term,setTerm]=useState('');
+ const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
+ const [busy,setBusy]=useState(false),[notice,say]=useState(''),[issue,setIssue]=useState('');
+ const writing=useRef(false),scroller=useRef<HTMLDivElement>(null);
+ const [capture,prepare]=useState<TaskSlice>();
+ const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
+ const nested=name==='search'||name==='collection'||name==='completed';
+ const selected=screen.name==='collection'?screen.list:undefined;
+ const listId=selected?.id??null;
+ const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:name==='search'?'all':'today';
+ const text=name==='search'?term:'';
+ const searching=name==='search'&&search!==term;
+ useEffect(()=>{
+  if(!searching||!validText(search,200))return;
+  const timer=window.setTimeout(()=>setTerm(search),180);
+  return ()=>clearTimeout(timer);
+ },[search,searching]);
+ const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
+ const tasks=useMobileTasks(app,query,name==='lists'?catalog.at(-1):undefined);
+ const {data,loading,failure}=tasks;
+ const blocked=busy||loading||!!failure;
+ const captureLists=capture?.lists??[];
+ const captureList=captureLists.find(l=>l.id===listId)??selected??captureLists.find(inbox)??captureLists[0];
+ const add=()=>{
+  if(!data||blocked)return;
+  if(!selected&&!data.lists.length){setIssue('请先在桌面工作区创建清单。');return}
+  prepare(data);open({kind:'capture'});
+ };
+ const complete=async(task:TaskRow)=>{
+  if(!data||writing.current||blocked)return;
+  if(task.occurrence?.mode==='completion'){setIssue('这个任务按完成时间重复，请在桌面工作区推进周期。');return}
+  const done=task.status==='completed';
+  writing.current=true;setBusy(true);setIssue('');
+  try{
+   await app.executeFromView({type:done?'task.reopen':'task.complete',id:task.id,baseRevision:task.revision},data.viewVersion);
+   say(done?'已重新打开任务':'已完成任务');
+  }catch{
+   setIssue('任务状态没有更新。请核对最新内容后重试。');tasks.refresh();
+  }finally{writing.current=false;setBusy(false)}
+ };
+ useEffect(()=>{
+  scroller.current?.scrollTo({top:0});
+  setIssue('');say('');
+  if(name!=='search'){setSearch('');setTerm('')}
+ },[screen,catalog]);
+ useEffect(()=>{
+  if(!notice)return;
+  const id=setTimeout(()=>say(''),2600);
+  return ()=>clearTimeout(id);
+ },[notice]);
+ const showTasks=name!=='lists'&&name!=='more';
+ return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
+  <div className="phone-window" inert={!!layer}>
+   <div ref={scroller} className="phone-scroll">
+    <header className="phone-header">
+     {nested&&<button className="phone-icon" aria-label="返回" onClick={()=>back()}><ChevronLeft size={26}/></button>}
+     <h1>{title}</h1>
+     {name==='today'&&<time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time>}
+     <div className="phone-tools">
+      {name!=='search'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
+      {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
+      {nested&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
+     </div>
+    </header>
+    {name==='search'&&<form className="phone-search" onSubmit={e=>{e.preventDefault();if(validText(search,200))setTerm(search)}}>
+     <input autoFocus type="search" placeholder="待办标题或备注" aria-label="搜索待办" maxLength={400} enterKeyHint="search"
+      value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value)setTerm('')}}/>
+     <button type="submit">搜索</button>
+    </form>}
+    {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
+    {issue&&<div role="alert">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
+    <main aria-label={title} aria-busy={loading}>
+     {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
+     {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
+      open={id=>open({kind:'detail',id})} complete={task=>void complete(task)}/>}
+     {name==='lists'&&<>
+      <section className="phone-menu">
+       <button onClick={()=>visit({name:'collection',title:'全部待办',view:'all'})}><ListTodo/><span>全部待办</span><ChevronRight/></button>
+       <button onClick={()=>visit({name:'collection',title:'未安排',view:'someday'})}><CalendarDays/><span>未安排</span><ChevronRight/></button>
+       <button onClick={()=>visit({name:'collection',title:'此前未完成',view:'overdue'})}><TimerReset/><span>此前未完成</span><ChevronRight/></button>
+       <button onClick={()=>visit({name:'completed'})}><CheckCheck/><span>已完成</span><ChevronRight/></button>
+      </section>
+      <section className="phone-menu"><h2>我的清单</h2>
+       {data&&catalogItems(data,visit)}
+       <div className="phone-pages">
+        {catalog.length>1&&<button onClick={()=>setCatalog(catalog.slice(0,-1))}>上一页清单</button>}
+        {data?.nextList&&<button disabled={blocked} onClick={()=>setCatalog([...catalog,data.nextList??undefined])}>下一页清单</button>}
+       </div>
+      </section>
+     </>}
+     {name==='more'&&<section className="phone-menu">
+      {headerActions&&<div className="phone-account">{headerActions}</div>}
+      {onSettings&&<button onClick={onSettings}><Settings2/><span>设置</span><ChevronRight/></button>}
+      <a href={desktopURL()}><Monitor/><span>切换到桌面工作区</span><ChevronRight/></a>
+      {data&&<p className="phone-meta">{data.pendingCount?'本机有 '+data.pendingCount+' 项操作待确认':'本机没有待确认的操作'}</p>}
+     </section>}
+     {loading&&<p className="phone-wait" role="status">正在读取…</p>}
+     {failure?<div role="alert">{failure}<button onClick={tasks.retry}>重试</button></div>:
+      showTasks&&!searching&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
+    </main>
+   </div>
+   {notice&&!layer&&<div role="status" className="phone-toast">{notice}</div>}
+   {!nested&&<nav aria-label="手机导航" className="phone-dock">
+    {tabs.map(([key,label,Icon])=><button key={key} aria-current={key===name?'page':undefined}
+     onClick={()=>{if(name===key)scroller.current?.scrollTo({top:0});else tab(key)}}><Icon size={22}/>{label}</button>)}
+    <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
+   </nav>}
+  </div>
+  {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.viewVersion}
+   lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'} guard={guard} back={()=>back()}
+   saved={id=>open({kind:'detail',id},true)}/>}
+  {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
+   saved={()=>{back(true);say('已保存到本机')}}/>}
+  {hostTools}
+ </div>;
+}

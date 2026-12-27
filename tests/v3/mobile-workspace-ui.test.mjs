@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
+
+const phone={phone:true,viewport:{width:390,height:844},search:'?ui=mobile',timezoneId:'Asia/Shanghai'};
+const button=(p,name)=>p.getByRole('button',{name,exact:true});
+const field=(p,name)=>p.getByLabel(name,{exact:true});
+const opened=(p,title)=>button(p,'查看「'+title+'」');
+const settled=p=>p.locator('.phone-app main[aria-busy="false"]').waitFor();
+const hideDialog=p=>p.locator('dialog[open]').waitFor({state:'hidden'});
+
+test('独立手机工作区在横竖屏和宽窗口保持同一个入口，触控目标与文档宽度正确',()=>localWorkspace(async(p,engine)=>{
+ const root=await p.locator('.phone-app').elementHandle();
+ await opened(p,'整理今天的任务').waitFor();
+ assert.equal(await p.locator('.v3-workspace,.task-body,.details,.sidebar').count(),0);
+ assert.equal(await p.locator('.phone-task').count(),6);
+ await p.getByText('6 项待办',{exact:true}).waitFor();
+ await p.getByText('预计 3 小时 50 分钟',{exact:true}).waitFor();
+ for(const [width,height] of [[320,568],[390,844],[844,390],[768,960],[1024,768],[1440,1000]]){
+  await p.setViewportSize({width,height});
+  const metrics=await root.evaluate(async node=>{
+   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   const bad=[...node.querySelectorAll('button')].filter(el=>{
+    const box=el.getBoundingClientRect();
+    return box.width<44||box.height<44||box.left<0||box.right>innerWidth+1;
+   }).map(el=>el.ariaLabel||el.textContent);
+   const dock=node.querySelector('nav').getBoundingClientRect(),main=node.querySelector('.phone-scroll');
+   return {bad,connected:node.isConnected,overflow:Math.max(document.documentElement.scrollWidth-innerWidth,main.scrollWidth-main.clientWidth),
+    bottom:Math.round(innerHeight-dock.bottom),covered:main.getBoundingClientRect().bottom>dock.top+.5};
+  });
+  assert.deepEqual(metrics,{bad:[],connected:true,overflow:0,bottom:0,covered:false},engine+' '+width+' '+JSON.stringify(metrics));
+ }
+ await button(p,'清单').tap();await button(p,'工作项目').tap();
+ await opened(p,'检查 V3 索引性能').waitFor();
+ await button(p,'返回').tap();
+ await button(p,'未安排').tap();
+ await opened(p,'整理阅读资料').waitFor();
+ await button(p,'返回').tap();
+ await button(p,'近期').tap();
+ await opened(p,'准备项目发布清单').waitFor();
+ await button(p,'更多').tap();
+ assert.equal(new URL(await p.getByRole('link',{name:'切换到桌面工作区'}).getAttribute('href')).searchParams.get('ui'),'desktop');
+},phone));
+
+test('手机添加、编辑、完成、重开与桌面工作区共用同一份 IndexedDB 记录',()=>localWorkspace(async(p,engine)=>{
+ const title='手机和桌面核对任务';
+ await button(p,'添加任务').tap();
+ const input=field(p,'任务名称');
+ await input.fill('明天下午三点开会 !3');
+ await p.getByText(/开会 · .*15:00 · 高优先级/).waitFor();
+ await button(p,'保留原文').tap();
+ assert.equal(await field(p,'计划日期').inputValue(),'today');
+ await button(p,'恢复识别').tap();
+ assert.equal(await field(p,'计划日期').inputValue(),'parsed');
+ await input.fill(title);
+ await input.evaluate(el=>{
+  el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  el.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',isComposing:true,cancelable:true}));
+ });
+ assert.equal(await input.isVisible(),true);
+ await input.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+ await button(p,'确认添加').tap();
+ const notes=field(p,'任务备注');
+ await notes.fill('编辑内容在两端一致');
+ await field(p,'优先级').selectOption('3');
+ await button(p,'保存').tap();await hideDialog(p);
+ await opened(p,title).waitFor();
+ await button(p,'完成「'+title+'」').tap();await opened(p,title).waitFor({state:'hidden'});
+ await button(p,'查看已完成').tap();
+ await button(p,'重新打开「'+title+'」').tap();await opened(p,title).waitFor({state:'hidden'});
+ await button(p,'返回').tap();await opened(p,title).waitFor();
+ await p.evaluate(()=>window.fixture.close());
+ await p.goto(new URL('?ui=desktop',p.url()).href);
+ await p.locator('.task-body').filter({hasText:title}).click();
+ assert.equal(await p.locator('.phone-app').count(),0,engine);
+ await field(p,'任务标题').waitFor();
+ const value=await p.evaluate(async title=>{
+  const app=window.fixture.app;
+  const page=await app.taskWorkspace(null,50);
+  return page.page.rows.filter(t=>t.title===title).map(t=>[t.notes,t.priority,t.status,t.start?.kind]);
+ },title);
+ assert.deepEqual(value,[['编辑内容在两端一致',3,'pending','date']]);
+},phone));
+
+test('手机浏览器默认走独立界面，返回可取消，保存冲突保留草稿，版本不被覆盖',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await opened(p,title).tap();
+ const notes=field(p,'任务备注');
+ await notes.fill('保留这份手机草稿');
+ const question=p.waitForEvent('dialog');
+ await p.evaluate(()=>{history.back()});
+ const prompt=await question;assert.match(prompt.message(),/放弃/);await prompt.dismiss();
+ assert.equal(await notes.inputValue(),'保留这份手机草稿');
+ await p.evaluate(async target=>{
+  const app=window.fixture.app;
+  const ws=await app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null});
+  const task=ws.page.rows.find(t=>t.title===target);
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{notes:'另一处已保存的版本'}},ws.viewVersion);
+ },title);
+ await button(p,'保存').tap();
+ await p.getByText(/这项任务已在其他地方修改/).waitFor();
+ assert.equal(await notes.inputValue(),'保留这份手机草稿');
+ p.once('dialog',d=>d.accept());await button(p,'读取新版').tap();
+ await p.waitForFunction(()=>document.querySelector('[aria-label="任务备注"]')?.value==='另一处已保存的版本');
+ await p.evaluate(()=>history.back());await hideDialog(p);
+ await opened(p,title).waitFor();
+ assert.equal(await p.evaluate(()=>document.body.innerText.includes('手机草稿')),false);
+},{...phone,search:'',userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'}));
+
+test('手机快速添加在本地保存后丢失回执时保留请求，重试只创建一次',()=>localWorkspace(async p=>{
+ await p.evaluate(()=>{
+  const {app}=window.fixture,capture=app.capture;
+  window.mobileWrites=[];
+  app.capture=async(...args)=>{
+   window.mobileWrites.push(args[1]);
+   const outcome=await capture(...args);
+   if(window.mobileWrites.length===1)throw Error('simulated lost acknowledgement');
+   return outcome;
+  };
+ });
+ await button(p,'添加任务').tap();
+ await field(p,'任务名称').fill('明天下午三点半核对数据 !3');
+ await button(p,'确认添加').tap();
+ await p.getByText(/还没有确认添加结果/).waitFor();
+ assert.equal(await field(p,'任务名称').isDisabled(),true);
+ await button(p,'重试添加').tap();
+ await field(p,'任务标题').waitFor();
+ assert.equal(await field(p,'任务标题').inputValue(),'核对数据');
+ const check=await p.evaluate(async()=>{
+  const result=await window.fixture.app.taskWorkspace(null);
+  const rows=result.page.rows.filter(row=>row.title==='核对数据');
+  return {writes:window.mobileWrites.length,unique:new Set(window.mobileWrites).size,tasks:rows.length,time:rows[0]?.start.dateTime.slice(11),priority:rows[0]?.priority};
+ });
+ assert.deepEqual(check,{writes:2,unique:1,tasks:1,time:'15:30',priority:3});
+ await button(p,'返回').tap();await hideDialog(p);
+ await button(p,'近期').tap();await opened(p,'核对数据').waitFor();
+},phone));
+
+test('手机查询取消过期读取，翻页失败保留已加载内容并按原游标重试',()=>localWorkspace(async p=>{
+ await button(p,'清单').tap();await button(p,'分页测试清单').tap();await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),50);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskWorkspace;
+  let failed=false;
+  app.taskWorkspace=async(...args)=>{
+   if(args[2]&&!failed){failed=true;throw Error('temporary failure')}
+   if(args[0].text==='等待旧请求'){
+    window.oldRead=args[6];
+    await new Promise(resolve=>{window.releaseOldRead=resolve});
+    throw Error('late failure');
+   }
+   return read(...args);
+  };
+ });
+ await button(p,'加载更多任务').tap();await p.getByText(/下一页读取失败/).waitFor();
+ assert.equal(await p.locator('.phone-task').count(),50);
+ await button(p,'重试').tap();await opened(p,'分页任务 100').waitFor();
+ assert.equal(await p.locator('.phone-task').count(),100);
+ await button(p,'加载更多任务').tap();await opened(p,'分页任务 125').waitFor();
+ const names=await p.locator('.phone-title').allTextContents();
+ assert.equal(names.length,125);assert.equal(new Set(names).size,125);
+ await button(p,'搜索待办').tap();
+ const input=p.getByRole('searchbox',{name:'搜索待办'});
+ await input.fill('等待旧请求');await input.press('Enter');
+ await p.waitForFunction(()=>!!window.oldRead);
+ await input.fill('网络编程');await input.press('Enter');
+ await opened(p,'阅读网络编程笔记').waitFor();
+ assert.equal(await p.evaluate(()=>window.oldRead.aborted),true);
+ await p.evaluate(()=>window.releaseOldRead());await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),1);
+ assert.equal(await p.locator('.phone-app [role=alert]').count(),0);
+},{...phone,search:'?ui=mobile&multipage'}));
