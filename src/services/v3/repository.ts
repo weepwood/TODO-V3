@@ -2,6 +2,7 @@ import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConfli
 import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
 import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
+import {createScheduleReader} from './schedule-reader.ts';
 import {createReviewReader} from './review-reader.ts';
 import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
 import {createStatisticsReader} from './statistics-reader.ts';
@@ -13,9 +14,6 @@ import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,inva
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
 import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts';
-import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
-import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
-import {durationSamples,frozenDurationSamples,durationForecast} from '../../core/duration-forecast.js';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
@@ -41,7 +39,7 @@ import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelectio
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
 import {readAtVersion} from './workspace-read.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
-import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
+import {reflowCommand,smartCommand} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
 import {validateStatusConfig} from '../../core/v3/contracts.ts';
@@ -595,15 +593,16 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  };
  const maintainReviewReport=async(batch=100)=>{
   checkedIndexBatch(batch);
-  return write(async t=>maintainReviewPartitions(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
+  return write(async t=>maintainReviewPartitions(t,(await meta(t)).viewVersion,batch,checkViewRow));
  };
  const maintainEvidence=async(batch=100)=>{
   checkedIndexBatch(batch);
-  return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
+  return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,checkViewRow));
  };
- const validateEvidenceRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P3 row');return r};
- const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,validateEvidenceRow,reportRows);
- const {reviewReportSummary,reviewReportPage,reviewModel}=createReviewReader({read,meta,checkEntity:validateEvidenceRow,reportRows,statisticsRows});
+ const checkViewRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid view row identity');return r};
+ const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,checkViewRow,reportRows);
+ const {weeklyPlanning,smartPlanning,projectForecast}=createScheduleReader({read,meta,checkEntity:checkViewRow,reportRows,statisticsWorkspace});
+ const {reviewReportSummary,reviewReportPage,reviewModel}=createReviewReader({read,meta,checkEntity:checkViewRow,reportRows,statisticsRows});
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsPartitions(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 backfill row');return r}));
@@ -799,7 +798,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  };
  // Each read page is independently bounded, with the same view fence.
  // A mid-query write invalidates all accumulated results.
- async function* reportRows(prefix:string,expectedVersion:Cursor,signal?:AbortSignal){
+ async function* reportRows(prefix:string,expectedVersion:Cursor,signal?:AbortSignal,zone?:string){
   const load=readAtVersion(read,meta,expectedVersion,signal);
   let after:string|undefined;
   for(;;){
@@ -815,6 +814,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     }
     return {rows,next:keys.length>200?keys[199][0]:undefined};
    });
+   if(zone!==undefined&&localZone()!==zone)throw Error('view-changed');
    for(const row of page.rows){signal?.throwIfAborted();yield row}
    if(!page.next)break;after=page.next;
   }
@@ -857,41 +857,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const header={format:1 as const,id,listId,name:initial.name,zone,capturedAt:at,cursor:initial.cursor,viewVersion:version};
   const value:ProjectArchive=kind==='baseline'?aggregate.baseline(header):aggregate.review(header,notes);
   return write(async t=>{const m=await meta(t);if(m.viewVersion!==version||m.cursor!==initial.cursor)throw Error('view-changed');if(m.pendingCount)throw Error('请先同步待确认操作，再保存项目归档');if(await t.get(projectArchiveKey(id))!==undefined)throw Error('项目归档不可覆盖');await put(t,projectArchiveKey(id),value);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value});
- }
- async function projectForecast(query:ProjectForecastQuery,version:Cursor,now:number,signal?:AbortSignal){
-  const q=structuredClone(query);validateProjectForecast(q);counter(version,'cursor');
-  const name=await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',q.listId));validateRow(r,space);if(r.kind!=='list')throw Error('目标清单不可用');return r.name});
-  const aggregate=projectForecastAccumulator(q,now);
-  for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const r of reportRows(prefix,version)){
-   signal?.throwIfAborted();if(r.kind==='task')aggregate.task(r);else if(r.kind==='calendar')aggregate.calendar(r);else if(r.kind==='focus')aggregate.focus(r);else throw Error('invalid forecast fact');
-  }
-  // Only frozen pre-work estimate evidence is used for optional calibration.
-  let calibration={count:0,factor:null as number|null};
-  if(q.historical){const stats=await statisticsWorkspace(q.date,q.zone,version,signal),samples=frozenDurationSamples(stats.data,durationSamples(stats.data,q.date)).filter((s:{completedAt:number})=>s.completedAt<=now),f=durationForecast(samples,10000);calibration={count:Math.min(500,samples.length),factor:f&&f.median>0?f.median/10000:null}}
-  const pendingCount=await read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');return m.pendingCount});
-  signal?.throwIfAborted();const result=aggregate.result(version,pendingCount,calibration);
-  const labels:Record<string,string>={[q.listId]:name};
-  for(const p of result.projects){signal?.throwIfAborted();if(Object.hasOwn(labels,p.listId))continue;labels[p.listId]=await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<EntityRow>(t,key('view:',p.listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid forecast list');return r.name})}
-  await checkReportVersion(version);signal?.throwIfAborted();return {...result,labels};
- }
- async function weeklyPlanning(query:WeeklyQuery,expectedVersion:Cursor,now:number,signal?:AbortSignal){
-  counter(expectedVersion,'cursor');const aggregate=weeklyAccumulator(structuredClone(query),now);
-  for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const row of reportRows(prefix,expectedVersion)){
-   signal?.throwIfAborted();
-   if(row.kind==='task')aggregate.task(row);else if(row.kind==='calendar')aggregate.calendar(row);else if(row.kind==='focus')aggregate.focus(row);else throw Error('invalid weekly fact');
-  }
-  const pending=await read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');return m.pendingCount});
-  signal?.throwIfAborted();return aggregate.result(expectedVersion,pending);
- }
- async function smartPlanning(input:SmartQuery,expectedVersion:Cursor,now:number,signal?:AbortSignal){
-  const q=structuredClone(input);validateSmartQuery(q);counter(expectedVersion,'cursor');
-  const aggregate=weeklyAccumulator({date:q.date,days:q.days,zone:q.zone,week:q.week},now,q);
-  for(const prefix of ['view-active:','view-kind:calendar:','view-kind:focus:'])for await(const row of reportRows(prefix,expectedVersion)){
-   signal?.throwIfAborted();
-   if(row.kind==='task')aggregate.task(row);else if(row.kind==='calendar')aggregate.calendar(row);else if(row.kind==='focus')aggregate.focus(row);else throw Error('invalid smart planning fact');
-  }
-  const pending=await read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');return m.pendingCount});
-  signal?.throwIfAborted();return aggregate.smartResult(expectedVersion,pending);
  }
  async function executeSmartPlanning(query:SmartQuery,expected:Placement[],selected:EntityId[],version:Cursor,operationId:OperationId,at:string){
   const proposal=structuredClone(expected),ids=structuredClone(selected),model=await smartPlanning(query,version,Date.parse(at)),command=smartCommand(model,proposal,ids);

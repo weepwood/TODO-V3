@@ -2,7 +2,7 @@ import type {Cursor,EntityRow} from '../../core/v3/contracts.ts';
 import type {RecordTransaction} from './record-store.ts';
 
 export type WorkspaceRead=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>Promise<T>;
-export type ReportRows=(prefix:string,version:Cursor,signal?:AbortSignal)=>AsyncIterable<EntityRow>;
+export type ReportRows=(prefix:string,version:Cursor,signal?:AbortSignal,zone?:string)=>AsyncIterable<EntityRow>;
 export type ReportMeta={viewVersion:Cursor;pendingCount:number};
 export type ViewMeta=(t:RecordTransaction)=>Promise<{viewVersion:Cursor}>;
 
