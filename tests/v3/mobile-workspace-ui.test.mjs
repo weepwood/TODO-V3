@@ -225,3 +225,103 @@ test('独立手机详情与录入面板触控高度、字号、深色和键盘�
   await check();await input.fill('');await button(p,'取消').tap();await hideDialog(p);
  }
 },{...phone,viewport:{width:320,height:568}}));
+
+test('手机检查清单独立保存、中文输入、备注保留和列表进度更新',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能',note='进行到第二项，稍后继续';
+ await opened(p,title).tap();
+ const notes=field(p,'任务备注');await notes.fill(note);
+ const panel=p.getByRole('region',{name:'检查清单'});
+ const check=panel.getByRole('checkbox',{name:'验证索引一致性'});
+ await check.tap();
+ await panel.getByText('2 / 3',{exact:true}).waitFor();
+ assert.ok(await check.isChecked());
+ assert.equal(await notes.inputValue(),note);
+ const input=panel.getByLabel('新检查项');
+ await input.fill('核对计时');
+ await input.dispatchEvent('compositionstart');await input.press('Enter');await input.dispatchEvent('compositionend');
+ assert.equal(await panel.getByRole('checkbox').count(),3);
+ assert.equal(await button(p,'保存').isDisabled(),true);
+ await input.press('Enter');
+ await panel.getByRole('checkbox',{name:'核对计时'}).waitFor();
+ assert.equal(await input.inputValue(),'');
+ await panel.getByText('2 / 4',{exact:true}).waitFor();
+ await button(p,'保存').tap();await hideDialog(p);
+ await opened(p,title).getByText('2/4',{exact:true}).waitFor();
+ await opened(p,title).tap();await notes.waitFor();
+ assert.equal(await notes.inputValue(),note);
+ assert.equal(await panel.getByRole('checkbox').count(),4);
+ assert.equal(await check.isChecked(),true);
+},phone));
+
+test('手机检查项保存后读取失败不能重复追加，重读保留输入，冲突不会覆盖新版',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await opened(p,title).tap();
+ const panel=p.getByRole('region',{name:'检查清单'}),input=panel.getByLabel('新检查项');
+ await input.fill('不重复追加');
+ await p.evaluate(()=>{
+  const {app}=window.fixture,detail=app.taskDetail;
+  let fail=true;app.taskDetail=async(...args)=>{if(fail){fail=false;throw Error('readback failed')}return detail(...args)};
+ });
+ await button(panel,'添加检查项').tap();
+ await panel.getByText(/检查项已保存/).waitFor();
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await button(panel,'添加检查项').isDisabled(),true);
+ await button(panel,'重新读取').tap();
+ await panel.getByRole('checkbox',{name:'不重复追加'}).waitFor();
+ assert.equal(await panel.getByRole('checkbox').count(),4);
+ await input.fill('冲突时不清空');
+ await p.evaluate(async()=>{
+  const {app}=window.fixture;
+  const view=await app.taskWorkspace(null);
+  const task=view.page.rows[0];
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{notes:'在其他页面更新版本'}},view.viewVersion);
+ });
+ await button(panel,'添加检查项').tap();
+ await panel.getByText(/检查清单可能已变化/).waitFor();
+ await button(panel,'重新读取').tap();
+ assert.equal(await input.inputValue(),'冲突时不清空');
+ await button(panel,'添加检查项').tap();
+ await panel.getByRole('checkbox',{name:'冲突时不清空'}).waitFor();
+ assert.equal(await panel.getByRole('checkbox').count(),5);
+ await button(p,'返回').tap();await hideDialog(p);
+},{...phone,viewport:{width:320,height:568}}));
+
+test('手机长检查清单按游标前后翻页，第二页更新仍保留焦点位置',()=>localWorkspace(async p=>{
+ await p.evaluate(async()=>{
+  const {app}=window.fixture;
+  const ws=await app.taskWorkspace(null),task=ws.page.rows.find(t=>t.title==='整理今天的任务');
+  for(let offset=0;offset<103;offset+=40){
+   const rows=Array.from({length:Math.min(40,103-offset)},(_,i)=>({
+    type:'checklist.create',id:crypto.randomUUID(),taskId:task.id,text:'步骤 '+(offset+i+1),
+    sortKey:(0x1000000000000000n+BigInt(offset+i)*100n).toString(16)
+   }));
+   await app.executeTransaction(rows,await app.catalogVersion());
+  }
+  // Keep the final row outside the unconfirmed batch. Its own revision
+  // allows a normal edit, while a neighboring row must remain locked.
+  await app.execute({type:'checklist.create',id:crypto.randomUUID(),taskId:task.id,text:'步骤 104',sortKey:'2000000000000000'});
+ });
+ await settled(p);
+ await opened(p,'整理今天的任务').tap();
+ const panel=p.getByRole('region',{name:'检查清单'}),check=n=>panel.getByRole('checkbox',{name:'步骤 '+n,exact:true});
+ await panel.getByText('0 / 104').waitFor();
+ assert.equal(await panel.getByRole('checkbox').count(),100);
+ await button(panel,'下一页检查项').tap();
+ await check(104).waitFor();
+ assert.equal(await panel.getByRole('checkbox').count(),4);
+ await check(104).tap();
+ await panel.getByText('1 / 104').waitFor();
+ assert.equal(await check(104).isChecked(),true);
+ await button(panel,'上一页检查项').tap();
+ await check(1).waitFor();
+ await p.waitForFunction(()=>document.activeElement?.classList.contains('phone-section-title'));
+ const rect=await check(1).boundingBox();
+ assert.ok(rect.y>=0&&rect.y+rect.height<=568,JSON.stringify(rect));
+ await button(panel,'下一页检查项').tap();
+ await check(104).waitFor();assert.equal(await check(104).isChecked(),true);
+ await check(103).tap();
+ await panel.getByText(/尚未同步确认的批量操作/).waitFor();
+ assert.equal(await check(103).isChecked(),false);
+ await button(panel,'重新读取').tap();
+ await check(1).waitFor();await panel.getByText('1 / 104').waitFor();
+},{...phone,viewport:{width:320,height:568}}));

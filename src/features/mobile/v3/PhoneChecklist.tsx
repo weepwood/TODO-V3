@@ -1,0 +1,103 @@
+import {useRef,useState} from 'react';
+import {ArrowUp,Check,ChevronDown,Plus} from 'lucide-react';
+import {validText,type ChecklistRow,type Command,type EntityId} from '../../../core/v3/contracts.ts';
+import type {V3Application} from '../../../services/v3/web-session.ts';
+import {newEntityId} from '../../tasks/v3/task-intents.ts';
+
+type Page=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
+type Props={app:V3Application;initial:Page;pending:boolean;onPending:(value:boolean)=>void;text:string;onText:(value:string)=>void};
+
+// Checklist commands have their own revisions. Refreshing them never replaces
+// an unsaved title, note or date in the surrounding task editor.
+export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props){
+ const [page,setPage]=useState(initial);
+ const [anchors,setAnchors]=useState<(EntityId|undefined)[]>([undefined]);
+ const [expanded,expand]=useState(initial.checklist.length>0);
+ const [message,announce]=useState(''),[problem,warn]=useState('');
+ const lock=useRef(false),composing=useRef(false),focus=useRef<HTMLInputElement>(null);
+ const top=useRef<HTMLButtonElement>(null);
+ const task=initial.task.id,summary=page.checklistSummary;
+ const disabled=pending||!!problem,valid=validText(text.trim(),1000,true);
+ const fail=(text:string)=>{
+  warn(text);
+  requestAnimationFrame(()=>top.current?.scrollIntoView({block:'start'}));
+ };
+ const run=async(work:()=>Promise<void>)=>{
+  if(lock.current||pending)return;
+  lock.current=true;onPending(true);warn('');announce('');
+  try{await work()}finally{lock.current=false;onPending(false)}
+ };
+ const read=async(next:(EntityId|undefined)[],afterWrite=false)=>{
+  try{
+   const updated=await app.taskDetail(task,next.at(-1));
+   if(!updated||updated.task.status==='deleted')throw Error('missing task');
+   if(!afterWrite&&next.length>1&&updated.viewVersion!==page.viewVersion){
+    fail('检查清单已变化，请重新读取。');return;
+   }
+   setPage(updated);setAnchors(next);
+   if(!afterWrite)requestAnimationFrame(()=>{
+    top.current?.scrollIntoView({block:'start'});
+    top.current?.focus({preventScroll:true});
+   });
+  }catch{
+   fail(afterWrite?'检查项已保存，重新读取后可查看最新内容。':'读取检查清单失败，请重试。');
+  }
+ };
+ const write=(build:()=>Command|Promise<Command>,append=false)=>run(async()=>{
+  try{
+   const command=await build();
+   await app.executeFromView(command,page.viewVersion);
+  }catch(error){
+   const reason=error instanceof Error?error.message:'';
+   if(reason==='batch participant locked')fail('该检查项属于尚未同步确认的批量操作。请在确认后重新读取。');
+   else if(reason==='检查清单超出10000项安全读取预算'||reason.startsWith('检查项排序空间已耗尽'))fail(reason);
+   else fail('检查清单可能已变化。请重新读取后核对，输入仍保留。');
+   return;
+  }
+  if(append)onText('');
+  await read(anchors,true);
+  if(append){
+   announce('已添加到清单末尾');
+   requestAnimationFrame(()=>{if(document.activeElement===document.body||document.activeElement===focus.current)focus.current?.focus({preventScroll:true})});
+  }
+ });
+ const toggle=(row:ChecklistRow)=>write(()=>({
+  type:'checklist.edit',id:row.id,baseRevision:row.revision,text:row.text,sortKey:row.sortKey,done:!row.done
+ }));
+ const add=()=>{
+  if(!valid||disabled||composing.current)return;
+  void write(()=>app.prepareChecklistAppend(task,newEntityId(),text.trim(),page.viewVersion),true);
+ };
+ const next=page.nextChecklist;
+ return <section className="phone-checklist" aria-label="检查清单" aria-busy={pending}>
+  <button type="button" ref={top} className="phone-section-title" aria-expanded={expanded} onClick={()=>expand(!expanded)} disabled={pending}>
+   <strong>检查清单</strong>
+   <span>{summary?summary.done+' / '+summary.total:'第 '+anchors.length+' 页'}</span>
+   {!expanded&&text&&<span>尚未添加</span>}
+   {expanded?<ChevronDown size={18}/>:<Plus size={18}/>}
+  </button>
+  {expanded&&<>
+   {problem&&<div role="alert">{problem}<button type="button" disabled={pending}
+    onClick={()=>void run(()=>read([undefined]))}>重新读取</button></div>}
+   <ul>
+    {page.checklist.map(row=><li key={row.id}><button type="button" role="checkbox" aria-checked={row.done}
+     disabled={disabled} onClick={()=>void toggle(row)}>
+     <span>{row.done&&<Check size={15} strokeWidth={3}/>}</span><span>{row.text}</span>
+    </button></li>)}
+   </ul>
+   {(next||anchors.length>1)&&<div className="phone-pages">
+    {anchors.length>1&&<button type="button" disabled={disabled} onClick={()=>void run(()=>read(anchors.slice(0,-1)))}>上一页检查项</button>}
+    {next&&<button type="button" disabled={disabled} onClick={()=>void run(()=>read([...anchors,next]))}>下一页检查项</button>}
+   </div>}
+   <form onSubmit={event=>{event.preventDefault();add()}}>
+    <input ref={focus} aria-label="新检查项" placeholder="添加检查项" value={text} maxLength={2000} readOnly={pending}
+     enterKeyHint="done" autoComplete="off" onChange={e=>{onText(e.target.value);announce('')}}
+     onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}}
+     onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||composing.current||e.keyCode===229))e.preventDefault()}}/>
+    <button type="submit" aria-label="添加检查项" disabled={disabled||!valid}><ArrowUp size={20}/></button>
+   </form>
+   {text.trim()&&!valid&&<p role="alert">检查项最多 1000 个字符，请检查内容。</p>}
+   {message&&<p className="phone-meta" role="status">{message}</p>}
+  </>}
+ </section>;
+}

@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import {useRef,useState} from 'react';
 import {ArrowUp,CalendarDays,Flag,List} from 'lucide-react';
 import type {EntityId,ListRow,Priority} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
@@ -8,6 +8,7 @@ import type {UiPreferences} from '../../tasks/v3/ui-preferences.ts';
 import {captureIntent,captureDefaultFields,makeCaptureRequest} from '../../tasks/v3/task-defaults.ts';
 import {priorityFromInput} from '../../tasks/v3/task-intents.ts';
 import type {LeaveGuard} from './usePhoneNavigation.ts';
+import {useGrowingInput} from './useGrowingInput.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 import {priorityNames} from './PhoneRows.tsx';
 
@@ -22,13 +23,7 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,ve
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [retry,setRetry]=useState<ReturnType<typeof makeCaptureRequest>>();
  const composing=useRef(false),[composingText,setComposingText]=useState(false);
- const input=useRef<HTMLTextAreaElement>(null);
- useLayoutEffect(()=>{
-  const el=input.current!;
-  const resize=()=>{el.style.height='auto';el.style.height=el.scrollHeight+'px'};
-  resize();window.addEventListener('resize',resize);
-  return ()=>window.removeEventListener('resize',resize);
- },[title]);
+ const input=useGrowingInput(title);
  const locked=!!retry||busy;
  const valid=validText(title.trim(),1000,true);
  const readIntent=()=>captureIntent(preferences,list,dayKey(),title,literal,Date.now(),{today:plan,priority});

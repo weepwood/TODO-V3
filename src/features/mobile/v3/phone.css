@@ -123,7 +123,7 @@
 .phone-editor{flex:1;padding:20px var(--phone-gutter) calc(32px + env(safe-area-inset-bottom))}
 .phone-editor fieldset{min-width:0;margin:0;padding:0;border:0}
 .phone-location{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--phone-sub);overflow-wrap:anywhere}
-.phone-editor .phone-edit-title{display:block;width:100%;min-height:72px;field-sizing:content;max-height:12em;font-size:24px;font-weight:600;line-height:1.35;padding:6px 0;margin:6px 0 16px;resize:none}
+.phone-editor .phone-edit-title{display:block;width:100%;min-height:48px;max-height:8em;font-size:24px;font-weight:600;line-height:1.35;padding:6px 0;margin:6px 0 10px;resize:none}
 .phone-properties>*{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;border-bottom:1px solid var(--phone-rule)}
 .phone-properties span:first-child{display:flex;align-items:center;gap:9px;font-size:15px;flex-shrink:0}
 .phone-properties span:first-child svg,.phone-choices svg{color:var(--phone-sub)}
@@ -156,3 +156,18 @@
  @keyframes phone-lift{from{transform:translateY(32px);opacity:.7}to{transform:translateY(0);opacity:1}}
 }
 @media (prefers-reduced-motion:reduce){.phone-app :is(button,a){transition:none}}
+.phone-checklist{padding-top:18px}
+.phone-checklist ul{padding:0;margin:0;list-style:none}
+.phone-section-title,.phone-checklist [role=checkbox]{
+ width:100%;display:flex;gap:10px;align-items:center;text-align:left;min-height:46px;padding:4px 0;
+}
+.phone-section-title>span{color:var(--phone-sub);font-size:14px}
+.phone-section-title>svg{margin-left:auto;color:var(--phone-sub)}
+.phone-checklist [role=checkbox]>span:first-child{display:grid;place-items:center;flex:none;width:20px;height:20px;border:1.5px solid var(--muted);border-radius:6px}
+.phone-checklist [role=checkbox]>span:last-child{overflow-wrap:anywhere;min-width:0}
+.phone-checklist [aria-checked=true]>span:first-child{border-color:var(--accent);background:var(--accent);color:var(--accent-contrast)}
+.phone-checklist [aria-checked=true]>span:last-child{text-decoration:line-through;color:var(--phone-sub)}
+.phone-checklist form{display:flex;align-items:center;margin-top:6px;background:var(--panel);border-radius:10px;padding:1px 1px 1px 12px}
+.phone-checklist form input{flex:1;min-height:44px}
+.phone-checklist form button{display:grid;place-items:center;color:var(--accent-text);border-radius:9px}
+.phone-checklist p{margin-top:6px}

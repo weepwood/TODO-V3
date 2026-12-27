@@ -7,6 +7,8 @@ import {draftFromTask,draftStatus,persistDraft,type TaskDraft} from '../../tasks
 import {canScheduleRow} from '../../tasks/v3/row-presentation.ts';
 import {priorityFromInput,temporalLabel} from '../../tasks/v3/task-intents.ts';
 import type {LeaveGuard} from './usePhoneNavigation.ts';
+import {PhoneChecklist} from './PhoneChecklist.tsx';
+import {useGrowingInput} from './useGrowingInput.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 import {priorityNames} from './PhoneRows.tsx';
 
@@ -16,6 +18,8 @@ type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;saved:(
 export default function PhoneDetail({app,id,guard,back,saved}:Props){
  const [detail,setDetail]=useState<Detail>(),[draft,setDraft]=useState<TaskDraft>();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[attempt,retry]=useState(0);
+ const [item,onItem]=useState(''),[checking,setChecking]=useState(false);
+ const checkPending=(value:boolean)=>{guard.current.busy=value;setChecking(value)};
  const [conflict,setConflict]=useState(false);
  useEffect(()=>{
   let live=true;
@@ -26,14 +30,15 @@ export default function PhoneDetail({app,id,guard,back,saved}:Props){
   }).catch(()=>{if(live)setError('任务详情读取失败。')});
   return ()=>{live=false};
  },[app,id,attempt]);
+ const titleInput=useGrowingInput(draft?.fields.title);
  const status=draft&&draftStatus(draft);
- guard.current.dirty=!!status?.dirty;
+ guard.current.dirty=!!status?.dirty||!!item.trim();
  const reload=()=>{
   if(guard.current.dirty&&!window.confirm('放弃当前编辑并读取最新内容？'))return;
-  setError('');setConflict(false);setDraft(undefined);setDetail(undefined);retry(n=>n+1);
+  setError('');setConflict(false);onItem('');setDraft(undefined);setDetail(undefined);retry(n=>n+1);
  };
  const save=async()=>{
-  if(!draft||!detail||!status?.valid||!status.dirty||guard.current.busy)return;
+  if(!draft||!detail||!status?.valid||!status.dirty||guard.current.busy||item.trim())return;
   guard.current.busy=true;setBusy(true);setError('');
   try{
    await persistDraft(app,draft,detail.viewVersion);
@@ -49,17 +54,17 @@ export default function PhoneDetail({app,id,guard,back,saved}:Props){
  return <PhoneDialog title="任务详情" back={back}>
   <section className="phone-detail">
    <header className="phone-bar">
-    <button type="button" onClick={back} disabled={busy} aria-label="返回"><ChevronLeft size={24}/>返回</button>
+    <button type="button" onClick={back} disabled={busy||checking} aria-label="返回"><ChevronLeft size={24}/>返回</button>
     <h2 data-initial-focus tabIndex={-1}>任务详情</h2>
-    <button type="button" disabled={busy||!status?.valid||!status.dirty||conflict} onClick={()=>void save()}>{busy?'保存中':'保存'}</button>
+    <button type="button" disabled={busy||checking||!!item.trim()||!status?.valid||!status.dirty||conflict} onClick={()=>void save()}>{busy?'保存中':'保存'}</button>
    </header>
    <div className="phone-editor">
-    {error&&<div role="alert">{error}{(!draft||conflict)&&<button type="button" onClick={reload}>{conflict?'读取新版':'重试'}</button>}</div>}
+    {error&&<div role="alert">{error}{(!draft||conflict)&&<button type="button" disabled={checking} onClick={reload}>{conflict?'读取新版':'重试'}</button>}</div>}
     {!draft&&!error&&<p role="status">正在读取任务…</p>}
     {draft&&detail&&timing&&<>
      <fieldset disabled={busy}>
       <div className="phone-location"><List size={16}/>{detail.list.name}{detail.task.status==='completed'?' · 已完成':''}</div>
-      <textarea className="phone-edit-title" rows={2} aria-label="任务标题" value={draft.fields.title} maxLength={2000}
+      <textarea className="phone-edit-title" rows={1} ref={titleInput} aria-label="任务标题" value={draft.fields.title} maxLength={2000}
        onChange={e=>setDraft({...draft,fields:{...draft.fields,title:e.target.value}})}/>
       {!status?.valid&&<p role="alert">{!status?.validNotes?'请检查备注内容。':'请输入有效的任务标题。'}</p>}
       <div className="phone-properties">
@@ -77,6 +82,11 @@ export default function PhoneDetail({app,id,guard,back,saved}:Props){
        </label>
        <div><span><Clock3 size={18}/>预计时长</span><span>{timing.durationMinutes} 分钟</span></div>
       </div>
+     </fieldset>
+     <PhoneChecklist key={detail.task.id} app={app} initial={detail} pending={busy||checking}
+      onPending={checkPending} text={item} onText={onItem}/>
+     {status?.dirty&&!!item.trim()&&<p className="phone-meta">先添加或清空新检查项，再保存任务。</p>}
+     <fieldset disabled={busy}>
       <label className="phone-note">备注
        <textarea rows={5} placeholder="补充任务细节…" aria-label="任务备注" maxLength={TASK_NOTES_LIMIT*2} value={draft.fields.notes}
         onChange={e=>setDraft({...draft,fields:{...draft.fields,notes:e.target.value}})}/>
