@@ -26,7 +26,8 @@ import {observeTaskChange,readObservedActivity} from './observed-task-activity.t
 import {key,get,put} from './record-json.ts';
 import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
 import {applyConfirmedCommit} from './confirmed-commit.ts';
-import {checkImmutable,checkOccurrenceChain} from './entity-continuity.ts';
+import {createTaskReferenceGraph} from '../../core/v3/reference-graph.ts';
+import {checkImmutable} from './entity-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
@@ -63,7 +64,7 @@ import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
-import {relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
+import {directRelationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
 import type {SnapshotProgress} from './snapshot-stage.ts';
@@ -146,10 +147,14 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   await bestEffortCollect();
  }
  async function validateBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
-   const chainDone=new Set<EntityId>();
-   for(const row of rows.values())checkOccurrenceChain(row,id=>rows.get(id),chainDone);
-   const unique=new Set<string>();for(const r of rows.values()){const k=businessKey(r);if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}}
-   const visited=new Set<EntityId>();for(const r of rows.values()){const issue=relationshipError(r,id=>rows.get(id),visited);if(issue)throw Error(issue)}
+   const graph=createTaskReferenceGraph(),unique=new Set<string>();
+   for(const row of rows.values()){
+    const k=businessKey(row);
+    if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}
+    const issue=directRelationshipError(row,id=>rows.get(id));if(issue)throw Error(issue);
+    graph.add(row);
+   }
+   graph.check();
    return validatePriorImage(t,cursor,rows.size,async id=>rows.get(id));
  }
  async function validatePriorImage(t:RecordTransaction,cursor:Cursor,size:number,lookup:(id:EntityId)=>Promise<EntityRow|undefined>){

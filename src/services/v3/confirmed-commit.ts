@@ -1,9 +1,9 @@
 import {canonical,nextCounter,nextFocusCycle,retiredKind,validateCommit} from '../../core/v3/contracts.ts';
 import type {Commit,Cursor,EntityId,EntityRow,ListRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
-import {entityReferences,relationshipError} from '../../core/v3/task-domain.ts';
-import {checkImmutable,checkOccurrenceChain} from './entity-continuity.ts';
-import {checkEntityRecord,lookupEntity} from './entity-record.ts';
+import {confirmedReferenceReader,validateChangedReferences} from './confirmed-references.ts';
+import {checkImmutable} from './entity-continuity.ts';
+import {checkEntityRecord} from './entity-record.ts';
 import {observeTaskChange} from './observed-task-activity.ts';
 import {key,put} from './record-json.ts';
 import type {RecordTransaction} from './record-store.ts';
@@ -94,24 +94,16 @@ async function checkExistingRows(t:RecordTransaction,space:WorkspaceId,rows:Chan
 export async function applyConfirmedCommit(t:RecordTransaction,space:WorkspaceId,cursor:Cursor,commit:Commit){
  validateCommit(commit,space,cursor);
  const rows=new Map(commit.changes.map(r=>[r.id,r]));
- const changedConfigs=new Map<EntityId,ListRow>(),retired=new Set<EntityId>(),chainDone=new Set<EntityId>();
- const prior:Prior=id=>lookupEntity(t,id,space,'confirmed:');
+ const changedConfigs=new Map<EntityId,ListRow>(),retired=new Set<EntityId>();
+ const prior=confirmedReferenceReader(t,space);
  for(const row of commit.changes){
   const old=await prior(row.id);
   await checkRevision(row,old,rows,prior);
   await checkFocusAndHabit(row,old,rows,prior,commit);
   if(row.kind==='list'&&old?.kind==='list'&&canonical(old.statusConfig??null)!==canonical(row.statusConfig??null))changedConfigs.set(row.id,row);
   if(row.kind==='task-tombstone'||row.kind==='section-tombstone')retired.add(row.id);
-  const context=new Map(rows);
-  const queue=entityReferences(row),seen=new Set<EntityId>([row.id]);
-  for(let i=0;i<queue.length;i++){
-   const id=queue[i];if(seen.has(id))continue;seen.add(id);
-   const target=context.get(id)??await prior(id);
-   if(target){context.set(id,target);queue.push(...entityReferences(target))}
-  }
-  checkOccurrenceChain(row,id=>context.get(id),chainDone);
-  const issue=relationshipError(row,id=>context.get(id));if(issue)throw Error(issue);
  }
+ await validateChangedReferences(rows,prior);
  await checkExistingRows(t,space,rows,changedConfigs,retired);
  for(const row of commit.changes){
   const old=await prior(row.id);

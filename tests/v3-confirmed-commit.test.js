@@ -109,3 +109,54 @@ test('存量扫描拒绝错位的记录和重复页，未写入游标或配置',
   assert.deepEqual(await snapshot(),before);
  }
 });
+
+test('整次提交共用传递依赖图，同一条长链不随修改任务数量重复读取',async t=>{
+ const chain=Array.from({length:300},(_,i)=>({...task(1000+i),dependsOn:i?[id(999+i)]:[]}));
+ const last=chain.at(-1);
+ const leaves=Array.from({length:40},(_,i)=>({...task(2000+i),dependsOn:[last.id]}));
+ const {repo,via}=await setup(t,[list,...chain,...leaves]);
+ const reads=new Map();
+ const receiver=via(tx=>({...tx,async get(k){
+  if(k.startsWith('confirmed:'))reads.set(k,(reads.get(k)??0)+1);
+  return tx.get(k);
+ }}));
+ const updated=leaves.map(row=>({...row,title:row.title+' 更新',revision:'2'}));
+ await receiver.receiveCommit(commit(...updated));
+ for(const row of chain)assert.equal(reads.get('confirmed:'+row.id),1,row.title);
+ assert.ok(reads.get('confirmed:'+list.id)<=2);
+ for(const row of updated)assert.deepEqual(await repo.findConfirmed(row.id),row);
+});
+
+test('增量关系检查兼顾已存记录、当前帧和每个直接引用，失败后仍能在原游标重试',async t=>{
+ const old={...a,parentId:b.id},last={...task(70),dependsOn:[old.id]};
+ const {repo,snapshot}=await setup(t,[list,old,b,last]);
+ const before=await snapshot();
+ const replace={...b,revision:'2'};
+ for(const [frame,reason] of [
+  [commit({...replace,dependsOn:[last.id]}),/relationship-cycle/],
+  [commit({...replace,parentId:id(72)}, {...task(72),dependsOn:[old.id]}),/relationship-cycle/],
+  [commit({...replace,dependsOn:[id(404)]}),/task-link-not-found/],
+  [commit({...replace,parentId:list.id}),/task-link-not-found/],
+  [commit({...replace,dependsOn:[id(72)]},{...task(72),tagIds:[list.id]}),/tag-not-found/],
+  [commit({...replace,parentId:id(72)},{...task(72),listId:id(404)}),/list-not-found/]
+ ]){
+  await assert.rejects(repo.receiveCommit(frame),reason);
+  assert.deepEqual(await snapshot(),before);
+ }
+ const moved={...old,revision:'2',parentId:null};
+ await repo.receiveCommit(commit({...replace,dependsOn:[last.id]},moved));
+ assert.equal((await repo.status()).cursor,'1');
+ assert.deepEqual(await repo.findConfirmed(old.id),moved);
+});
+
+test('依赖图深层的实体错位不能被共享引用或之前成功的检查掩盖',async t=>{
+ const chain=Array.from({length:40},(_,i)=>({...task(900+i),dependsOn:i?[id(899+i)]:[]}));
+ const {repo,via,snapshot}=await setup(t,[list,a,b,...chain]);
+ const prior=await snapshot();
+ const changes=[a,b].map(row=>({...row,revision:'2',dependsOn:[chain.at(-1).id]}));
+ const wrong=via(tx=>({...tx,get:k=>k==='confirmed:'+chain[1].id?JSON.stringify(chain[2]):tx.get(k)}));
+ await assert.rejects(wrong.receiveCommit(commit(...changes)),/confirmed row identity/);
+ assert.deepEqual(await snapshot(),prior);
+ await repo.receiveCommit(commit(...changes));
+ assert.deepEqual(await repo.findConfirmed(b.id),changes[1]);
+});
