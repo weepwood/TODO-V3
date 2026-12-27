@@ -12,7 +12,7 @@ import {checkedIndexBatch} from './index-batch.ts';
 import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,invalidateDerived,cleanDerived} from './index-lifecycle.ts';
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
-import type {ProjectArchive,ProjectBaseline,ProjectMark} from '../../core/v3/project-archive.ts';
+import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts';
 import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
 import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
 import {durationSamples,frozenDurationSamples,durationForecast,durationDiagnostics} from '../../core/duration-forecast.js';
@@ -31,7 +31,7 @@ import {listIndex,childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeI
 import {checkImmutable} from './entity-continuity.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
-import {planningPrefix,planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
+import {planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
 import {SearchAdaptive} from './search-adaptive.ts';
 import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument,readSearchDocument,querySignature,searchSignature,combineSignature,signatureIncludes} from './search-prefilter.ts';
@@ -69,11 +69,10 @@ import type {PlanningQuery} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
-export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
-import type {Bootstrap,Command,Commit,Cursor,DeviceId,EntityId,EntityRow,Operation,OperationId,Receipt,WorkspaceId,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,HabitRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
-import {businessKey,requestedBusinessKey,focusNextStage} from '../../core/v3/life-domain.ts';
-import {decide,relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
+import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow,CalendarRow} from '../../core/v3/contracts.ts';
+import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
+import {relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
 import type {SnapshotProgress} from './snapshot-stage.ts';
@@ -84,15 +83,15 @@ import {advanceFragment,checkFragmentManifest,checkFragmentProgress,fragmentMeta
 import type {FragmentManifest,FragmentProgress} from './fragment-stage.ts';
 import type {CommitFragment} from './transport.ts';
 import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
+import type {Scope as Identity} from './transport.ts';
+import {affectedStatusTasks,checklistTail,sectionMembers,planCommand} from './command-planning.ts';
+import {checkReceipt,validateBeforeEdit,checkPending,checkedPending,firstPending,predictionKey,readPrediction,rebuild,applyReceipt} from './outbox-replay.ts';
+import type {Pending,History,Tail} from './outbox-replay.ts';
+export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
 export type PlanningToken={viewVersion:Cursor;query:PlanningQuery;taskAfter:EntityId|null;eventAfter:EntityId|null;tasksDone:boolean;eventsDone:boolean};
 export type TaskPageToken={viewVersion:Cursor;anchor:EntityId;query:TaskPageQuery};
-type Prediction=Pick<EntityRow,'id'|'kind'|'revision'>;
-type Pending={operation:Operation;at:string;receipt:Receipt|null;blocked:string|null;predicted:Prediction[];beforeEdit:Partial<TaskFields>|null};
 type IdentityRecord={operation:Operation;sequence:Cursor;source:'capture'};
-type History={operation:Operation;at:string;receipt:Receipt|null;outcome:'confirmed'|'conflict';reason:string|null;beforeEdit:Partial<TaskFields>|null};
-type Tail={operationId:OperationId;entityRevision:EntityRow['revision']};
-type Identity={workspaceId:WorkspaceId;deviceId:DeviceId;generation:string};
 function validateMeta(m:unknown,format:3|4|5):asserts m is Omit<Meta,'format'>&{format:3|4|5}{
  if(!exact(m,['format','cursor','sequence','viewVersion','pendingCount'])||m.format!==format)throw Error('unsupported V3 local format; preserve existing records');
  counter(m.cursor,'cursor');counter(m.sequence,'cursor');counter(m.viewVersion,'cursor');
@@ -102,251 +101,9 @@ const meta=async(t:RecordTransaction):Promise<Meta>=>{
  const m=await get<Meta>(t,'meta');if(!m)throw Error('bootstrap required');validateMeta(m,5);return m;
 };
 const entries=async<T>(t:RecordTransaction,prefix:string)=> (await t.scan(prefix)).map(([k,v])=>[k,JSON.parse(v) as T] as const);
-function checkReceipt(r:unknown,op:Operation):asserts r is Receipt{
- if(!exact(r,['workspaceId','deviceId','generation','operationId','status','cursor','reason','entityRevision'])||r.workspaceId!==op.workspaceId||r.deviceId!==op.deviceId||r.generation!==op.generation||r.operationId!==op.operationId||typeof r.status!=='string'||!['accepted','conflict','rejected'].includes(r.status)||(r.status==='accepted'?r.reason!==null:typeof r.reason!=='string'||!r.reason))throw Error('invalid receipt');
- counter(r.cursor,'cursor');
- if(r.status==='accepted')counter(r.entityRevision,'revision');else if(r.entityRevision!==null)throw Error('invalid rejection revision');
-}
 async function requireEmpty(t:RecordTransaction){
  for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
- }
-}
-function validateBeforeEdit(operation:Operation,value:unknown):asserts value is Partial<TaskFields>|null{
- if(value===null)return;
- const c=operation.command;if(c.type!=='task.edit')throw Error('invalid edit history');
- validateCommand({type:'task.edit',id:c.id,baseRevision:c.baseRevision,patch:value});
- if(!exact(value,Object.keys(value as Record<string,unknown>))||Object.keys(value as Record<string,unknown>).some(k=>!Object.hasOwn(c.patch,k)||(value as Record<string,unknown>)[k]===c.patch[k as keyof TaskFields]))throw Error('invalid edit history');
-}
-function checkPending(k:string,p:Pending,identity:Identity){
-  if(!/^outbox:[0-9]{19}$/.test(k)||!exact(p,['operation','at','receipt','blocked','predicted','beforeEdit'])||!instant(p.at)||!Array.isArray(p.predicted)||p.blocked!==null&&typeof p.blocked!=='string')throw Error('invalid outbox record');
-  validateOperation(p.operation);validateBeforeEdit(p.operation,p.beforeEdit);
-  if(p.operation.workspaceId!==identity.workspaceId||p.operation.deviceId!==identity.deviceId||p.operation.generation!==identity.generation)throw Error('outbox scope mismatch');
-  if(p.receipt)checkReceipt(p.receipt,p.operation);
-  const targets=new Set(commandTargets(p.operation.command)),seen=new Set<EntityId>();
-  if(p.predicted.length>1000)throw Error('invalid prediction count');
-  for(const row of p.predicted){
-   if(!exact(row,['id','kind','revision'])||typeof row.kind!=='string')throw Error('invalid prediction identity');
-   uuid(row.id,'entity');counter(row.revision,'revision');
-   if(!targets.has(row.id)||seen.has(row.id))throw Error('invalid prediction target');seen.add(row.id);
-  }
-}
-async function checkedPending(t:RecordTransaction,identity:Identity,m:Meta){
- const pending=await entries<Pending>(t,'outbox:');
- if(pending.length!==m.pendingCount)throw Error('outbox count mismatch');
- for(const [k,p] of pending)checkPending(k,p,identity);
- return pending;
-}
-async function firstPending(t:RecordTransaction,identity:Identity,m:Meta){
- const pair=(await t.scan('outbox:',1))[0];
- if(!pair){if(m.pendingCount!==0)throw Error('outbox count mismatch');return null}
- if(m.pendingCount===0)throw Error('outbox count mismatch');
- const [k,raw]=pair,p=JSON.parse(raw) as Pending;checkPending(k,p,identity);return p;
-}
-const predictionKey=(operationId:OperationId,id:EntityId)=>'prediction:'+operationId+':'+id;
-async function readPrediction(t:RecordTransaction,p:Pending,r:Prediction):Promise<EntityRow>{
- const row=await get<EntityRow>(t,predictionKey(p.operation.operationId,r.id));
- validateRow(row,p.operation.workspaceId);
- if(row.id!==r.id||row.kind!==r.kind||row.revision!==r.revision)throw Error('prediction evidence mismatch');
- return row;
-}
- async function affectedStatusTasks(t:RecordTransaction,space:WorkspaceId,listId:EntityId,config:StatusConfig){
-  const prefix='view-list:'+listId+':',affected:TaskRow[]=[];let after:string|undefined,examined=0;
-  for(;;){
-   const keys=await t.scan(prefix,201,after);
-   for(const [k,raw] of keys.slice(0,200)){
-    if(++examined>10000)return null;
-    const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(raw),'entity')));validateRow(row,space);
-    if(row.kind!=='task'||listIndex(row)!==k)throw Error('invalid status list index');
-    if(invalidStatusBinding(row,config)){affected.push(row);if(affected.length>100)return null}
-   }
-   if(keys.length<=200)return affected;after=keys[199][0];
-  }
- }
-async function checklistTail(t:RecordTransaction,id:EntityId,space:WorkspaceId):Promise<string|null|undefined>{
- const prefix='view-child:'+id+':checklist:';let after:string|undefined,examined=0,last:readonly [string,string]|undefined;
- for(;;){
-  const page=await t.scan(prefix,201,after);
-  for(const pair of page.slice(0,200)){if(++examined>10000)return undefined;last=pair}
-  if(page.length<=200)break;after=page[199][0];
- }
- if(!last)return null;
- const row=await get<EntityRow>(t,key('view:',uuid(JSON.parse(last[1]),'entity')));validateRow(row,space);
- if(row.kind!=='checklist'||row.taskId!==id||childIndex(row)!==last[0])throw Error('invalid checklist tail');
- return row.sortKey;
-}
-// Includes completed and deleted rows; never infer membership from a page.
-async function sectionMembers(t:RecordTransaction,space:WorkspaceId,listId:EntityId,sectionId:EntityId,limit:number){
- const prefix='view-list:'+listId+':',members:TaskRow[]=[];
- let after:string|undefined,examined=0;
- for(;;){
-  const page=await t.scan(prefix,201,after);
-  for(const [k,raw] of page.slice(0,200)){
-   if(++examined>10000)return undefined;
-   const id=uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
-   if(r.kind!=='task'||listIndex(r)!==k)throw Error('invalid list index');
-   if(r.sectionId===sectionId){members.push(r);if(members.length>=limit)return members}
-  }
-  if(page.length<=200)return members;
-  after=page[199][0];
- }
-}
-async function commandContext(t:RecordTransaction,c:Command,space:WorkspaceId){
- const found=new Map<EntityId,EntityRow>();
- const load=async(id:EntityId)=>{if(found.has(id))return found.get(id);const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);found.set(id,r)}return r};
- for(const id of commandTargets(c))await load(id);
- if(c.type==='template.create'||c.type==='template.edit'||c.type==='field.create')await load(c.listId);
- if(c.type==='template.create'||c.type==='template.edit'){const row=found.get(c.id),content=c.content===undefined&&row?.kind==='template'?row.content:c.content;for(const id of content?.tagIds??[])await load(id)}
- if(c.type==='template.instantiate'){const r=await load(c.templateId);if(r?.kind==='template'){await load(c.instance?.listId??r.listId);for(const id of r.content?.tagIds??[])await load(id)}}
- if(c.type==='field-value.create'){await load(c.fieldId);await load(c.taskId)}
- if(c.type==='field-value.edit'){const r=found.get(c.id);if(r?.kind==='field-value'){await load(r.fieldId);await load(r.taskId)}}
- if(c.type==='smart-list.create'||c.type==='smart-list.edit'){if(c.filter.listId)await load(c.filter.listId);if(c.filter.tagId)await load(c.filter.tagId)}
- if(c.type==='attachment.create')await load(c.taskId);
- if(c.type==='attachment.archive'){const r=found.get(c.id);if(r?.kind==='attachment')await load(r.taskId)}
- if(c.type==='task.create'||c.type==='section.create'||c.type==='series.create'||c.type==='series.edit')await load(c.listId);
- if(c.type==='task.create'&&c.parent)await load(c.parent.id);
- if(c.type==='task.create'&&c.initial?.sectionId)await load(c.initial.sectionId);
- if(c.type==='task.create')for(const id of [...(c.initial?.tagIds??[]),...(c.initial?.dependsOn??[])])await load(id);
- if(c.type==='habit.checkin')await load(c.habitId);
- if(c.type==='habit.correct'||c.type==='habit.increment'||c.type==='habit.logAdjust'){const r=found.get(c.id);if(r?.kind==='checkin')await load(r.habitId)}
- const loadFocusTask=async(id:EntityId)=>{const row=await load(id);if(row?.kind==='task')for(const dep of row.dependsOn)await load(dep)};
- if(c.type==='focus.start'){if(c.habitBinding)await load(c.habitBinding.habitId);if(c.taskId)await loadFocusTask(c.taskId);for(const m of c.queuePlan?.members??[])await loadFocusTask(m.taskId)}
- if(c.type==='focus.advance'){const row=found.get(c.id);if(row?.kind==='focus'&&row.taskId)await loadFocusTask(row.taskId);if(row?.kind==='focus'&&row.queuePlan&&row.cycle&&row.cycle.round<row.cycle.rounds)await loadFocusTask(row.queuePlan.members[row.cycle.round].taskId)}
-
- if(c.type==='series.materialize'){const r=await load(c.seriesId);if(r?.kind==='series')await load(r.listId)}
- if(c.type==='series.advance'){const task=found.get(c.id);if(task?.kind==='task'&&task.occurrence){const r=await load(task.occurrence.seriesId);if(r?.kind==='series')await load(r.listId);for(const id of task.dependsOn)await load(id)}}
- if(c.type==='reward.redeem')await load(c.rewardId);
- if(c.type==='list.organize'&&c.folderId)await load(c.folderId);
- if(c.type==='checklist.append'||c.type==='checklist.delete'||c.type==='checklist.create'||c.type==='reminder.create')await load(c.taskId);
- if(c.type==='checklist.edit'||c.type==='reminder.edit'){const r=found.get(c.id);if(r?.kind==='checklist'||r?.kind==='reminder')await load(r.taskId)}
- if(c.type==='task.complete'||c.type==='task.completeBatch')for(const id of commandTargets(c)){
-  const r=found.get(id);if(r?.kind==='task')for(const d of r.dependsOn)await load(d);
- }
- if(c.type==='task.stage'){const r=found.get(c.id);if(r?.kind==='task')await load(r.listId)}
- if(c.type==='task.organize'){
-  for(const id of [c.listId,...(c.sectionId?[c.sectionId]:[]),...c.tagIds])await load(id);
-  const queue=[...(c.parentId?[c.parentId]:[]),...c.dependsOn],seen=new Set<EntityId>([c.id]);
-  for(let i=0;i<queue.length;i++){const id=queue[i];if(seen.has(id))continue;seen.add(id);const r=await load(id);if(r?.kind==='task')queue.push(...(r.parentId?[r.parentId]:[]),...r.dependsOn)}
- }
- const business=new Map<string,EntityRow>(),k=c.type==='focus.advance'&&c.credit?'checkin:'+c.credit.habitId+':'+c.credit.day:c.type==='focus.finishHabit'?'checkin:'+c.habitId+':'+c.day:requestedBusinessKey(c,id=>found.get(id));
- if(k){const id=await get<EntityId>(t,'view-business:'+k);if(id){const r=await load(id);if(!r||businessKey(r)!==k)throw Error('invalid business index');business.set(k,r)}}
- let listMembers:EntityId[]|undefined;
- if(c.type==='section.delete'||c.type==='section.migrateDelete'){
-  const section=found.get(c.id);
-  if(section?.kind==='section')listMembers=(await sectionMembers(t,space,section.listId,section.id,c.type==='section.delete'?1:101))?.map(r=>r.id);
- }
- if(c.type==='list.statusConfig'){listMembers=(await affectedStatusTasks(t,space,c.id,c.config))?.map(r=>r.id)}
- if(c.type==='checklist.reorderWindow'){
-  const prefix='view-child:'+c.id+':checklist:',left=c.left?found.get(c.left.id):null;
-  const after=left?childIndex(left):undefined;
-  if(!c.left||after?.startsWith(prefix)){
-   const scanned=await t.scan(prefix,51,after??undefined);
-   const right=c.right?found.get(c.right.id):null;
-   const rightKey=right?childIndex(right):null;
-   const boundary=scanned.findIndex(([k])=>k===rightKey);
-   if(c.right?boundary>=0:scanned.length<=50){
-    listMembers=[];
-    for(const [k,raw] of c.right?scanned.slice(0,boundary):scanned){
-     const id=uuid(JSON.parse(raw),'entity'),r=await load(id);if(!r||childIndex(r)!==k)throw Error('invalid checklist window index');listMembers.push(id);
-    }
-   }
-  }
- }
- if(c.type==='list.reorder'){
-  const prefix='view-active:'+c.id+':';
-  listMembers=[];
-  for(const [k,raw] of await t.scan(prefix,101)){
-   const id=uuid(JSON.parse(raw),'entity'),r=await load(id);
-   if(!r||lifecycleIndex(r)!==k)throw Error('invalid active index');listMembers.push(id);
-  }
- }
- return {found,business,listMembers,tailRank:c.type==='checklist.append'?await checklistTail(t,c.taskId,space):undefined,balance:c.type==='reward.redeem'?await wallet(t):0};
-}
-// Plan against a transaction-local overlay. Nothing is written to the
-// durable projection until every member has succeeded, including on replay.
-async function planCommand(t:RecordTransaction,c:Command,space:WorkspaceId,at:string,device:DeviceId){
- const leaf=async(tx:RecordTransaction,command:Command)=>{
-  const {found,business,balance,listMembers,tailRank}=await commandContext(tx,command,space);
-  return {decision:decide(command,space,id=>found.get(id),at,device,k=>business.get(k),balance,listMembers,tailRank),original:found.get(command.id)};
- };
- if(c.type!=='transaction.apply')return leaf(t,c);
- const writes=new Map<string,string|undefined>(),rows:EntityRow[]=[];
- const overlay:RecordTransaction={
-  async get(k){return writes.has(k)?writes.get(k):t.get(k)},
-  async put(k,v){writes.set(k,v)},
-  async remove(k){writes.set(k,undefined)},
-  async scan(){throw Error('unbounded transaction member')}
- };
- const original=await get<EntityRow>(t,key('view:',c.id));
- for(const member of c.commands){
-  const {decision}=await leaf(overlay,member);
-  if(decision.status!=='accepted')return {decision,original};
-  for(const row of decision.rows){
-   if(row.id!==member.id)throw Error('unexpected transaction target');
-   await writeView(overlay,row);rows.push(row);
-  }
- }
- return {decision:{status:'accepted' as const,rows},original};
-}
-async function rebuild(t:RecordTransaction,identity:Identity,m:Meta,changed:EntityId[]=[],incremental=false){
- return replayChecked(t,identity,m,await checkedPending(t,identity,m),changed,incremental);
-}
-async function hasFocusRepairRisk(t:RecordTransaction,ids:Set<EntityId>){
- // Empty marker families cost one bounded probe, not one read per edit.
- for(const prefix of [listAggregatePrefix+'seen:',evidencePrefix+'seen:',evidencePrefix+'sample-owner:']){
-  if(ids.size>1&&!(await t.scan(prefix,1)).length)continue;
-  for(const id of ids)if(await t.get(prefix+id)!==undefined)return true;
- }
- return false;
-}
-// Only reuse a validated queue inside the transaction that read it.
-async function replayChecked(t:RecordTransaction,identity:Identity,m:Meta,all:Awaited<ReturnType<typeof checkedPending>>,changed:EntityId[],incremental:boolean,receiptTarget?:EntityId){
- // Deliberately narrow proof: task.edit only reads its own row, modifies
- // title/notes/priority, and does not mutate any shared business invariant.
- // If even one other command is present, use the full replay oracle.
- // Include settled receipts even if their target was absent from this frame.
- const affectedIds=new Set(changed);
- if(receiptTarget!==undefined)affectedIds.add(receiptTarget);
- let isolated=incremental&&all.every(([,p])=>p.operation.command.type==='task.edit');
- if(isolated)for(const [,p] of all)if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(m.cursor))affectedIds.add(p.operation.command.id);
- // Full replay briefly removes predicted owners. P1/P3 can queue repairs
- // even during fill, before the task itself reaches the fill cursor.
- if(isolated){
-  const omitted=new Set<EntityId>();
-  for(const [,p] of all)if(!affectedIds.has(p.operation.command.id))for(const row of p.predicted)omitted.add(row.id);
-  if(omitted.size)isolated=!await hasFocusRepairRisk(t,omitted);
- }
- const pending=isolated?all.filter(([,p])=>affectedIds.has(p.operation.command.id)):all;
-
- // Only the affected entities are reconstructed, not the entire workspace.
- const affected=new Set<EntityId>(changed);
- for(const [,p] of pending)for(const row of p.predicted)affected.add(row.id);
- for(const id of affected)await removeView(t,id);
- for(const id of affected){const confirmed=await get<EntityRow>(t,key('confirmed:',id));if(confirmed)await writeView(t,confirmed)}
- const blocked=new Set<EntityId>(),unavailable=new Set<EntityId>();
- for(const [k,p] of pending){
-  const o=p.operation,c=o.command;
-  if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(m.cursor)){
-   const row=await get<EntityRow>(t,key('confirmed:',c.id));
-   if(!row||p.receipt.entityRevision===null||BigInt(row.revision)<BigInt(p.receipt.entityRevision))throw Error('receipt not represented in confirmed state');
-   if(multiEntityCommand(c)){
-    for(const r of p.predicted){const actual=await get<EntityRow>(t,key('confirmed:',r.id));if(!actual||(actual.kind!==r.kind&&retiredKind(actual.kind)!==r.kind)||BigInt(actual.revision)<BigInt(r.revision))throw Error('incomplete batch confirmation')}
-    for(const id of commandTargets(c))await t.remove(key('batch-lock:',id));
-   }
-   for(const r of p.predicted){await readPrediction(t,p,r);await t.remove(predictionKey(o.operationId,r.id))}
-   const tail=await get<Tail>(t,key('tail:',c.id));if(tail?.operationId===o.operationId)await t.remove(key('tail:',c.id));
-   await t.remove(k);m.pendingCount--;await put(t,key('finished:',o.operationId),p.receipt);await put(t,'history:'+k.slice(7),{operation:o,at:p.at,receipt:p.receipt,outcome:'confirmed',reason:null,beforeEdit:p.beforeEdit} satisfies History);continue;
-  }
-  if(p.receipt&&p.receipt.status!=='accepted'||p.blocked!==null||commandTargets(c).some(id=>blocked.has(id))||c.type==='task.create'&&blocked.has(c.listId)){
-   p.blocked=p.blocked??p.receipt?.reason??'predecessor-conflict';for(const id of commandTargets(c))blocked.add(id);await put(t,k,p);continue;
-  }
-  if(commandTargets(c).some(id=>unavailable.has(id))||c.type==='task.create'&&unavailable.has(c.listId)){for(const id of commandTargets(c))unavailable.add(id);continue}
-  // Already committed but not yet confirmed: keep the original optimistic intent.
-  const {decision:d}=await planCommand(t,c,identity.workspaceId,p.at,identity.deviceId);
-  // Do not block a sent request merely because its corresponding frame arrived
-  // before its receipt. Keep immutable operation available for idempotent retry.
-  if(d.status!=='accepted'){for(const id of commandTargets(c))unavailable.add(id);continue}
-  for(const r of d.rows)await writeView(t,r);
  }
 }
 export function createV3Repository(store:RecordStore,identity:Identity,policy:{projection?:'full'|'incremental'}={}){
@@ -538,7 +295,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if(existing.operation.workspaceId!==space||existing.operation.deviceId!==device||existing.operation.generation!==generation||existing.operation.operationId!==operationId||canonical(existing.operation.command)!==canonical(command))throw Error('operation identity already used');
     const p=await get<Pending>(t,key('outbox:',existing.sequence.padStart(19,'0'))),conflict=await get<Pending>(t,key('conflict:',operationId)),finished=await get<Receipt>(t,key('finished:',operationId));
     if(p&&canonical(p.operation)!==canonical(existing.operation)||conflict&&canonical(conflict.operation)!==canonical(existing.operation)||!p&&!conflict&&!finished)throw Error('operation evidence missing or mismatched');
-    if(finished)checkReceipt(finished,existing.operation);
+    if(finished!==undefined)checkReceipt(finished,existing.operation);
     return existing.operation;
    }
    if(expectedView!==undefined&&source==='capture'&&counter(expectedView,'cursor')!==m.viewVersion)throw Error('view-changed');
@@ -580,25 +337,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   });
  }
  async function receiveReceipt(receipt:Receipt){
+  const snapshot=structuredClone(receipt);
   return write(async t=>{
-   const m=await meta(t),pending=await checkedPending(t,identity,m);
-   const pair=pending.find(([,p])=>p.operation.operationId===receipt.operationId);
-   if(!pair){const old=await get<Receipt>(t,key('finished:',receipt.operationId));if(old&&canonical(old)===canonical(receipt))return;throw Error('unknown receipt')}
-   const [k,p]=pair;
-   if(k!==pending[0][0])throw Error('out-of-order receipt');
-   checkReceipt(receipt,p.operation);
-   if(p.receipt&&canonical(p.receipt)!==canonical(receipt))throw Error('receipt changed');
-   p.receipt=receipt;
-   if(receipt.status!=='accepted')p.blocked=receipt.reason;
-   await put(t,k,p);
-   // Only this key changed. Re-read its serialized value to detach the caller's
-   // receipt and revalidate the write without fetching the unchanged tail.
-   const head=await get<Pending>(t,k);
-   if(!head)throw Error('outbox count mismatch');
-   checkPending(k,head,identity);
-   pending[0]=[k,head];
-   // Select the receipt chain without inventing a changed row for a no-op.
-   await replayChecked(t,identity,m,pending,[],incremental,head.operation.command.id);
+   const m=await meta(t);
+   if(!await applyReceipt(t,identity,m,snapshot,incremental))return;
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
@@ -1914,7 +1656,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(archived){
    checkPending(pendingKey,archived,identity);
    if(canonical(archived.operation)!==canonical(operation)||receipt&&receipt.status==='accepted')throw Error('invalid workflow conflict evidence');
-   if(receipt)checkReceipt(receipt,operation);
+   if(receipt!==undefined)checkReceipt(receipt,operation);
    return 'conflict';
   }
   if(!receipt)throw Error('workflow receipt missing');checkReceipt(receipt,operation);
@@ -2575,7 +2317,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const h=JSON.parse(raw) as History;
   if(!exact(h,['operation','at','receipt','outcome','reason','beforeEdit'])||!instant(h.at)||!['confirmed','conflict'].includes(h.outcome))throw Error('invalid history');
   validateOperation(h.operation);validateBeforeEdit(h.operation,h.beforeEdit);if(h.operation.workspaceId!==space||h.operation.deviceId!==device||h.operation.generation!==generation)throw Error('history scope mismatch');
-  if(h.receipt)checkReceipt(h.receipt,h.operation);
+  if(h.receipt!==null)checkReceipt(h.receipt,h.operation);
   if(h.outcome==='confirmed'&&(h.receipt?.status!=='accepted'||h.reason!==null)||h.outcome==='conflict'&&(h.receipt?.status==='accepted'||typeof h.reason!=='string'))throw Error('invalid history outcome');
   return h;
  }
@@ -2749,11 +2491,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const p=await get<Pending>(t,key('outbox:',entry.sequence.padStart(19,'0')));
   if(p){
    if(canonical(p.operation)!==canonical(entry.operation))throw Error('outbox identity mismatch');
-   if(p.receipt)checkReceipt(p.receipt,p.operation);
+   if(p.receipt!==null)checkReceipt(p.receipt,p.operation);
    return {phase:p.receipt?.status==='accepted'?'awaiting-confirmation':p.receipt||p.blocked?'conflict':'queued',receipt:p.receipt};
   }
   const conflict=await get<Pending>(t,key('conflict:',operationId));
-  if(conflict){if(canonical(conflict.operation)!==canonical(entry.operation))throw Error('conflict identity mismatch');if(conflict.receipt)checkReceipt(conflict.receipt,entry.operation);return {phase:'conflict',receipt:conflict.receipt}}
+  if(conflict){if(canonical(conflict.operation)!==canonical(entry.operation))throw Error('conflict identity mismatch');if(conflict.receipt!==null)checkReceipt(conflict.receipt,entry.operation);return {phase:'conflict',receipt:conflict.receipt}}
   const finished=await get<Receipt>(t,key('finished:',operationId));
   if(!finished)throw Error('operation evidence missing');checkReceipt(finished,entry.operation);
   return {phase:finished.status==='accepted'?'confirmed':'conflict',receipt:finished};

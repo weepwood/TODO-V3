@@ -5891,11 +5891,17 @@ test('receipt replay scans once, observes persisted head and rolls back without 
   await assert.rejects(repo.receiveReceipt(ack(second,'2','3')),/out-of-order/);
   onHead=(t,k,v)=>t.put(k,JSON.stringify({...JSON.parse(v),blocked:42}));
   await assert.rejects(repo.receiveReceipt(accepted),/invalid outbox/);
+  onHead=(t,k,v)=>t.put(k,canonical({...JSON.parse(v),receipt:{...accepted,cursor:'2'}}));
+  await assert.rejects(repo.receiveReceipt(accepted),/outbox write mismatch/);
   db.failNext();await assert.rejects(repo.receiveReceipt(accepted),/injected/);
   assert.deepEqual(await repo.status(),before);
   const input={...accepted};
   onHead=()=>{input.cursor='0'};
-  scans=0;await repo.receiveReceipt(input);const acceptedScans=scans;
+  scans=0;
+  const applying=repo.receiveReceipt(input);
+  input.cursor='3';
+  await applying;
+  const acceptedScans=scans;
   assert.deepEqual((await repo.status()).pending[0].receipt,accepted);
   await repo.receiveReceipt(accepted);
   await assert.rejects(repo.receiveReceipt({...accepted,cursor:'2'}),/receipt changed/);
@@ -5910,7 +5916,7 @@ test('receipt replay scans once, observes persisted head and rolls back without 
  }finally{db.destroy()}
 });
 
-for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure edit warm replay matches full: '+phase,async()=>{
+for(const withSchedule of [false,true])for(const phase of ['ready','fill','new-focus','noop','frame-first'])test((withSchedule?'mixed schedule':'pure edit')+' warm replay matches full: '+phase,async()=>{
  const stores=[sqliteFixture(),sqliteFixture()];
  const repos=stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
  const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
@@ -5936,22 +5942,26 @@ for(const phase of ['ready','fill','new-focus','noop','frame-first'])test('pure 
   }
   const reads=async r=>[await p1Query(r,list.id),await p3Forecast(r,p3Today,list.id)];
   const edit=(n,baseRevision,title)=>both(r=>r.execute(op(n),{type:'task.edit',id:owner.id,baseRevision,patch:{title}},at));
-  const first=await edit(24301,'1',phase==='noop'?owner.title:'A');
+  const start=phase==='noop'?owner.start:{kind:'date',date:'2026-12-06'};
+  const acceptedOwner=withSchedule?{...owner,start}:{...owner,title:'A'};
+  const first=withSchedule
+   ?await both(r=>r.execute(op(24301),{type:'task.schedule',id:owner.id,baseRevision:'1',start,deadline:owner.deadline,durationMinutes:owner.durationMinutes},at))
+   :await edit(24301,'1',phase==='noop'?owner.title:'A');
   if(phase==='noop'){await both(r=>r.receiveReceipt(ack(first,'0','1')));return}
   const second=await edit(24302,'2','B');
   const frame=(n,row)=>both(r=>r.receiveCommit({workspaceId:w,from:String(n-1),to:String(n),changes:[row]}));
   if(phase==='frame-first'){
-   await frame(1,{...owner,revision:'2',title:'A'});
+   await frame(1,{...acceptedOwner,revision:'2'});
    await both(r=>r.receiveReceipt(ack(first,'1','2')));
-   await frame(2,{...owner,revision:'3',title:'B'});
+   await frame(2,{...acceptedOwner,revision:'3',title:'B'});
    await both(r=>r.receiveReceipt(ack(second,'2','3')));
   }else{
    await frame(1,phase==='new-focus'?focus:{...other,revision:'2',title:'Remote'});
    assert.deepEqual(await both(reads),[null,null]);
    await both(r=>r.receiveReceipt(ack(first,'2','2')));
-   await frame(2,{...owner,revision:'2',title:'A'});
+   await frame(2,{...acceptedOwner,revision:'2'});
    await both(r=>r.receiveReceipt(ack(second,'3','3')));
-   await frame(3,{...owner,revision:'3',title:'B'});
+   await frame(3,{...acceptedOwner,revision:'3',title:'B'});
   }
   await both(async r=>{await p1Finish(r);await p3Finish(r)});
   for(const result of await both(reads))assert.notEqual(result,null);
@@ -5972,4 +5982,109 @@ test('confirmed activity rejects unknown fields, mismatched keys and future curs
  await assert.rejects(read({...row,notes:'not metadata'}),/invalid observed task activity/);
  await assert.rejects(read(row,'1'),/invalid observed task cursor/);
  await assert.rejects(read(row,'2','1'),/invalid observed task cursor/);
+});
+
+test('mixed schedule and edits replay only related owners while preserving the full durable image',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const writes=[];
+ const instrument={transact:(s,m,fn)=>stores[0].transact(s,m,t=>fn({...t,
+  put(k,v){writes.push(k);return t.put(k,v)},
+  remove(k){writes.push(k);return t.remove(k)}
+ }))};
+ const repos=[createV3Repository(instrument,scope),createV3Repository(stores[1],scope,{projection:'full'})];
+ const image=db=>db.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const both=async action=>{
+  writes.length=0;
+  const [a,b]=await Promise.all(repos.map(action));
+  assert.deepEqual(a,b);
+  assert.deepEqual(await image(stores[0]),await image(stores[1]));
+  return a;
+ };
+ const planned={...task,id:id(25201)},edited={...task,id:id(25202)},other={...task,id:id(25203)};
+ const schedule={type:'task.schedule',id:planned.id,baseRevision:'1',start:{kind:'floating',dateTime:'2026-12-06T10:30'},deadline:{kind:'date',date:'2026-12-08'},durationMinutes:45};
+ const projected={...planned,revision:'2',start:schedule.start,deadline:schedule.deadline,durationMinutes:45};
+ const frame=(n,...changes)=>({workspaceId:w,from:String(n-1),to:String(n),changes});
+ const changed=frame(1,{...other,title:'Independent',revision:'2'});
+ try{
+  await both(r=>r.bootstrap({...initial,rows:[list,planned,edited,other]}));
+  await both(r=>p4Ready(r));
+  const first=await both(r=>r.execute(op(25201),schedule,at));
+  const second=await both(r=>r.execute(op(25202),{type:'task.edit',id:edited.id,baseRevision:'1',patch:{title:'Local'}},at));
+  const third=await both(r=>r.execute(op(25203),{type:'task.edit',id:planned.id,baseRevision:'2',patch:{notes:'After schedule'}},at));
+  const prior=await image(stores[0]);
+  stores[0].failNext();
+  await assert.rejects(repos[0].receiveCommit(changed),/injected/);
+  assert.deepEqual(await image(stores[0]),prior);
+  await both(r=>r.receiveCommit(changed));
+  assert.ok(!writes.some(k=>k==='view:'+planned.id||k==='view:'+edited.id),'unrelated predictions should not be rewritten');
+  await both(r=>p4Summary(r));
+  await both(r=>r.receiveReceipt(ack(first,'2','2')));
+  assert.ok(!writes.includes('view:'+edited.id));
+  await both(r=>r.receiveCommit(frame(2,projected)));
+  assert.equal((await both(r=>r.find(planned.id))).notes,'After schedule');
+  // Frame before receipt, then conflict at the head with another queued edit.
+  await both(r=>r.receiveCommit(frame(3,{...edited,revision:'2',title:'Local'})));
+  await both(r=>r.receiveReceipt(ack(second,'3','2')));
+  await both(r=>r.execute(op(25204),{...schedule,baseRevision:'3',start:null},at));
+  await both(r=>r.receiveReceipt({...ack(third,'3',null),status:'conflict',reason:'revision-conflict'}));
+  assert.equal((await both(r=>r.status())).pending[1].blocked,'predecessor-conflict');
+  await both(r=>r.discardRejected());
+  await both(r=>p4Ready(r));
+  await both(r=>p4Summary(r));
+ }finally{for(const s of stores)s.destroy()}
+});
+
+test('outbox validation rejects a false receipt in the tail before accepting any head',()=>use(async(repo,store)=>{
+ const a=await repo.execute(op(25301),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'First'}},at);
+ await repo.execute(op(25302),{type:'task.schedule',id:task.id,baseRevision:'2',start:null,deadline:null,durationMinutes:45},at);
+ const ns=canonical([w,d,'1']);
+ await store.transact(ns,'readwrite',async tx=>{
+  const [, [key,value]]=await tx.scan('outbox:');
+  await tx.put(key,JSON.stringify({...JSON.parse(value),receipt:false}));
+ });
+ const image=()=>store.transact(ns,'readonly',t=>t.scan(''));
+ const before=await image();
+ await assert.rejects(repo.receiveReceipt(ack(a,'1','2')),/invalid receipt/);
+ assert.deepEqual(await image(),before);
+}));
+
+test('mixed schedule chains stay byte-identical through interleaved confirmations, reconnects and retries',async()=>{
+ const stores=[sqliteFixture(),sqliteFixture()];
+ const open=()=>stores.map((s,i)=>createV3Repository(s,scope,{projection:i?'full':'incremental'}));
+ let repos=open();
+ const image=s=>s.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+ const both=async action=>{
+  const [a,b]=await Promise.all(repos.map(action));
+  assert.deepEqual(a,b);
+  assert.deepEqual(await image(stores[0]),await image(stores[1]));
+  return a;
+ };
+ const rows=Array.from({length:10},(_,i)=>({...task,id:id(25400+i),title:'Task '+i}));
+ const queue=[];
+ try{
+  await both(r=>r.bootstrap({...initial,rows:[list,...rows]}));
+  for(let round=0;round<3;round++)for(let j=0;j<rows.length;j++){
+   const index=(j*7+round*3)%rows.length;
+   const row=rows[index],base={id:row.id,baseRevision:row.revision};
+   const change=(round+index)%2
+    ?{start:{kind:'date',date:'2026-12-'+(10+index+round)},durationMinutes:25+round,deadline:null}
+    :{title:'Round '+round+' edit '+index};
+   const command='start' in change?{type:'task.schedule',...base,...change}:{type:'task.edit',...base,patch:change};
+   const operation=await both(r=>r.execute(op(25400+queue.length),command,at));
+   const confirmed={...row,...change,revision:nextCounter(row.revision,'revision')};
+   rows[index]=confirmed;
+   queue.push({operation,confirmed});
+  }
+  for(const [i,{operation,confirmed}] of queue.entries()){
+   if(i%5===0)repos=open();
+   assert.deepEqual(await both(r=>r.nextPush()),operation);
+   const receipt=ack(operation,String(i+1),confirmed.revision);
+   const frame={workspaceId:w,from:String(i),to:String(i+1),changes:[confirmed]};
+   if(i%2)await both(r=>r.receiveReceipt(receipt));
+   await both(r=>r.receiveCommit(frame));
+   await both(r=>r.receiveReceipt(receipt));
+   assert.equal((await both(r=>r.syncState())).pendingCount,queue.length-i-1);
+  }
+  for(const row of rows)assert.deepEqual(await both(r=>r.find(row.id)),row);
+ }finally{for(const s of stores)s.destroy()}
 });
