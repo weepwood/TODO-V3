@@ -5035,7 +5035,7 @@ async function overviewOracle(repo,store,today,zone=overviewZone()){
  for(const s of full.data.sessions){
   const d=byDay.get(dayKey(new Date(s.startedAt)));assert.ok(d);d.focusCount++;d.focusMs+=Math.round(s.seconds*1000);
  }
- const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(t=>t.status==='pending').length,balance:full.balance,days};
+ const expected={viewVersion:version,today,zone,scopeListId:null,active:full.data.tasks.length,pending:full.data.tasks.filter(t=>t.status==='pending').length,balance:full.balance,days};
  const actual=await repo.statisticsOverview(today,zone,version);
  assert.deepEqual(actual,expected);return actual;
 }
@@ -5165,7 +5165,7 @@ async function p1Oracle(repo,store,listId,today='2026-12-06'){
  const days=Array.from({length:364},(_,i)=>({date:shiftDay(today,i-363),completed:0,focusCount:0,focusMs:0})),byDay=new Map(days.map(d=>[d.date,d]));
  for(const r of full.data.tasks)if(r.status==='completed'){const day=byDay.get(dayKey(new Date(r.completedAt)));if(day)day.completed++}
  for(const r of full.data.sessions){const day=byDay.get(dayKey(new Date(r.startedAt)));assert.ok(day);day.focusCount++;day.focusMs+=Math.round(r.seconds*1000)}
- const expected={viewVersion:version,today,zone,active:full.data.tasks.length,pending:full.data.tasks.filter(r=>r.status==='pending').length,balance:full.balance,days};
+ const expected={viewVersion:version,today,zone,scopeListId:listId,active:full.data.tasks.length,pending:full.data.tasks.filter(r=>r.status==='pending').length,balance:full.balance,days};
  const actual=await p1Query(repo,listId,today);assert.deepEqual(actual,expected);return actual;
 }
 async function p1Finish(repo,batch=32){

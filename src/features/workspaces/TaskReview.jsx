@@ -8,7 +8,8 @@ import {readSnapshots,saveSnapshot,deleteSnapshot} from '../../core/archive-revi
 import {CheckInput} from '../../design-system/Controls.jsx';
 import {closeoutEligible,closeoutPreview} from '../../core/task-lifecycle.ts';
 import React,{useMemo,useState,useRef,useCallback} from 'react';
-import {useReviewIndexes,useBoundedReview,useReviewPage} from './useBoundedReview.js';
+import {useReportIndexes} from '../tasks/v3/useReportIndexes.ts';
+import {useBoundedReview,useReviewPage} from './useBoundedReview.js';
 import {CalendarDays,CheckCircle2,Clock,Flame,AlertCircle,Download,ChevronLeft,ChevronRight,Printer} from 'lucide-react';
 import {WorkspaceSurface} from './WorkspaceSurface.jsx';
 import {createPortal} from 'react-dom';
@@ -92,7 +93,7 @@ function ReviewPageSection({reader,version,label,total,select,blocked,onApplyCom
  </section>;
 }
 function BoundedReview({source,version,period,previous,today,storage,select,blocked,onApplyCommands,onEditingChange,progressSource,onFullReport,comparisonLabel}){
- const indexes=useReviewIndexes(source.app,version,!blocked);
+ const indexes=useReportIndexes(source.app,version,!blocked);
  const query={source,version,period,previous,today,indexes};
  const {result,retry}=useBoundedReview(query),model=result?.model;
  const closing=period.since===today&&period.until===today;

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as nextTurn} from 'node:timers/promises';
-import {watchReviewIndexes} from '../src/features/workspaces/review-index.ts';
+import {watchReportIndexes} from '../src/features/tasks/v3/report-indexes.ts';
 
 function fixture(){
  const pending=[],published=[];
  let notify=null;
- const close=watchReviewIndexes({
+ const close=watchReportIndexes({
   subscribe(listener){notify=listener;return ()=>{notify=null}},
   indexMaintenanceStatus(){return new Promise((resolve,reject)=>pending.push({resolve,reject}))}
  },index=>published.push(index));
@@ -60,5 +60,25 @@ test('首次状态读取失败允许重试，后续短暂失败保留已确认�
  assert.equal(f.published.at(-1),ready);
  f.notify();await nextTurn();f.finish(11);await nextTurn();
  assert.notEqual(f.published.at(-1).evidence,ready.evidence);
+ f.close();
+});
+
+test('清单汇总变化只更新相应标志，分区和证据状态保持独立',async()=>{
+ const f=fixture();
+ await nextTurn();f.finish(8,10);await nextTurn();
+ const first=f.published.at(-1);
+ assert.deepEqual([first.listOverview,first.overview,first.partitions,first.evidence,first.plans],[false,true,false,true,false]);
+ const settle=first.begin();
+ settle();await nextTurn();f.finish(7,8,10);await nextTurn();
+ const lists=f.published.at(-1);
+ assert.notEqual(lists,first);
+ assert.equal(lists.listOverview,true);
+ assert.equal(lists.summary,first.summary);
+ assert.equal(lists.begin,first.begin);
+ f.notify();await nextTurn();f.finish(7,8,9,10);await nextTurn();
+ const partition=f.published.at(-1);
+ assert.equal(partition.partitions,true);
+ assert.notEqual(partition.summary,lists.summary);
+ assert.equal(partition.evidence,lists.evidence);
  f.close();
 });

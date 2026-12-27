@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('R5.8 P3 evidence drill cursor invalidation and forecast degradation/recovery',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'p3-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
@@ -63,3 +64,107 @@ test('R5.8 P3 evidence drill cursor invalidation and forecast degradation/recove
  }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('统计工作区合并索引通知并拒绝过期或跨清单的数据',()=>localWorkspace(async(p,engine)=>{
+ await p.evaluate(async()=>{
+  const app=window.fixture.app;
+  for(const method of ['maintainStatisticsAggregate','maintainListStatisticsAggregate','maintainPartitions','maintainEvidence']){
+   let ready=false;
+   for(let i=0;i<300;i++)if(await app[method](32)){ready=true;break}
+   if(!ready)throw Error(method);
+  }
+  const probe=window.fixture.activityProbe={checks:0,pages:0,mode:'normal',faults:[],inflight:0};
+  const status=app.indexMaintenanceStatus,read=app.activityDrillPage;
+  const overview=app.statisticsOverview,full=app.statisticsWorkspace,partitions=app.statisticsPartitions;
+  app.statisticsPartitions=async(...args)=>{
+   const result=await partitions(...args);
+   if(args[5]&&probe.mode==='delay-partitions')await new Promise(resolve=>{probe.release=resolve});
+   return result;
+  };
+  app.indexMaintenanceStatus=async()=>{
+   probe.checks++;probe.inflight++;
+   try{return await status()}finally{probe.inflight--}
+  };
+  app.activityDrillPage=(...a)=>{probe.pages++;return read(...a)};
+  app.statisticsOverview=async(...args)=>{
+   const model=await overview(...args);
+   if(model&&args[4]){
+    if(['old','scope','zone'].includes(probe.mode))probe.faults.push(probe.mode);
+    if(probe.mode==='zone')return {...model,zone:'UTC'};
+    if(probe.mode==='old')return {...model,viewVersion:'0',active:333333,pending:333333};
+    if(probe.mode==='scope')return {...model,scopeListId:null,active:333333,pending:333333};
+   }
+   return model;
+  };
+  app.statisticsWorkspace=async(...args)=>{
+   const model=await full(...args);
+   if(['bad-day','bad-version'].includes(probe.mode))probe.faults.push(probe.mode);
+   if(probe.mode==='bad-version')return {...model,viewVersion:'0'};
+   return probe.mode==='bad-day'?{...model,today:'2000-01-01'}:model;
+  };
+ });
+ const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await side.getByRole('button',{name:'统计',exact:true}).click();
+ const stats=p.getByRole('region',{name:'统计',exact:true}),tabs=stats.getByRole('group',{name:'统计视图',exact:true});
+ await tabs.getByRole('button',{name:'活动分析',exact:true}).click();
+ const day=await p.evaluate(()=>{
+  const d=new Date();d.setDate(d.getDate()-2);
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ });
+ await stats.locator('.heatmap button[data-day="'+day+'"]').click();
+ const drill=stats.locator('[data-p3-drill]:visible');
+ await drill.getByRole('region',{name:'完成记录',exact:true}).getByText('第 1 页 · 共 65 项',{exact:true}).waitFor();
+ await drill.getByRole('region',{name:'专注记录',exact:true}).getByRole('button',{name:'下一页',exact:true}).waitFor();
+ await p.waitForFunction(()=>!window.fixture.activityProbe.inflight);
+ await p.evaluate(()=>{
+  const {app,activityProbe}=window.fixture;activityProbe.checks=0;activityProbe.pages=0;
+  for(let i=0;i<12;i++)app.refreshFromIndexes();
+ });
+ await p.waitForFunction(()=>window.fixture.activityProbe.checks>0&&!window.fixture.activityProbe.inflight);
+ const calls=await p.evaluate(async()=>{
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  return window.fixture.activityProbe;
+ });
+ assert.ok(calls.checks<=2,engine+' '+calls.checks);
+ assert.equal(calls.pages,0);
+
+ const mode=value=>p.evaluate(v=>{window.fixture.activityProbe.mode=v},value);
+ const aggregate=stats.locator('[data-aggregate-overview]');
+ const retry=stats.getByRole('button',{name:'重新读取',exact:true});
+ const alert=stats.getByRole('alert').filter({hasText:/统计.*不一致/});
+ const failed=async kind=>{
+  await p.waitForFunction(k=>window.fixture.activityProbe.faults.at(-1)===k,kind);
+  await alert.waitFor();
+  assert.equal(await aggregate.count(),0);
+  assert.equal(await stats.locator('.stats').evaluate(e=>e.parentElement.inert),true);
+  assert.equal(await stats.getByText('333333',{exact:true}).count(),0);
+ };
+ await mode('old');
+ await stats.getByRole('combobox',{name:'统计清单',exact:true}).click();
+ await p.getByRole('option',{name:'收集箱',exact:true}).click();
+ await failed('old');
+ for(const kind of ['scope','zone']){
+  await mode(kind);await retry.click();await failed(kind);
+ }
+ // Resolve the independent partition query between pointer down and up.
+ // Its status line must not move the aggregate toolbar out of the hit area.
+ await mode('delay-partitions');await retry.click();
+ await aggregate.getByRole('heading',{name:'收集箱 · 清单统计概览',exact:true}).waitFor();
+ await p.waitForFunction(()=>!!window.fixture.activityProbe.release);
+ const open=aggregate.getByRole('button',{name:'读取完整统计',exact:true});
+ await open.scrollIntoViewIfNeeded();
+ const before=await open.boundingBox();
+ await p.mouse.move(before.x+before.width/2,before.y+before.height/2);
+ await mode('bad-day');await p.mouse.down();
+ await p.evaluate(()=>window.fixture.activityProbe.release());
+ await aggregate.locator('.efficiency-overview .insight-metrics').waitFor();
+ const after=await open.boundingBox();
+ await p.mouse.up();
+ assert.ok(Math.abs(before.y-after.y)<1,engine+' '+JSON.stringify({before,after}));
+ await failed('bad-day');
+ await mode('bad-version');await retry.click();await failed('bad-version');
+ await mode('normal');await retry.click();
+ await p.waitForFunction(()=>document.querySelector('.stats')&&!document.querySelector('.stats').parentElement.inert&&!document.querySelector('[data-aggregate-overview]'));
+ assert.equal(await alert.count(),0);
+},{search:'?r58-p3=1'}));

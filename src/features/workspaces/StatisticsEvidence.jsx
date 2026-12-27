@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
 import {DateControl} from '../../components/DatePicker.jsx';
 import {NumberField} from '../../ui.jsx';
 import {shiftDay} from '../../core/domain.js';
@@ -6,34 +6,29 @@ import {DurationForecast} from './DurationForecast.jsx';
 import {WorkspaceMetrics} from './WorkspaceMetrics.jsx';
 
 const PAGE_SIZE=50;
-// Only publish a result belonging to the current request. Readiness changes
-// at the same view version must also invalidate the previously published page.
+// Every page belongs to one version, scope, cursor and attempt. Only the
+// drill pages depend on the selected scope's aggregate as well as evidence.
 function useEvidenceRead(source,kind,date,estimate,cursor,enabled){
- const {app,version,today,zone,scope}=source;
+ const {app,version,today,zone,scope,indexes}=source;
  const [attempt,retry]=useState(0),[result,setResult]=useState(null);
+ const begin=enabled?indexes?.begin:undefined,ready=indexes?.evidence;
+ const overview=kind==='forecast'?undefined:scope===null?indexes?.overview:indexes?.listOverview;
+ const request=useMemo(()=>({app,version,today,zone,scope,kind,date,estimate,cursor,attempt,begin,ready,overview}),
+  [app,version,today,zone,scope,kind,date,estimate,cursor,attempt,begin,ready,overview]);
  useEffect(()=>{
-  if(!enabled)return;
-  let active=true,serial=0,previous;
-  const controller=new AbortController(),request={app,version,today,zone,scope,kind,date,estimate,cursor,attempt};
-  const stamp=flags=>kind==='forecast'?String(flags[10]):String(flags[10])+':'+String(flags[scope===null?8:7]);
-  const wake=()=>{const n=++serial;void app.indexMaintenanceStatus().then(flags=>{
-   if(!active||n!==serial)return;
-   const next=stamp(flags);
-   if(previous!==undefined&&next!==previous){previous=next;retry(v=>v+1)}
-  },()=>{})};
-  const off=app.subscribe(wake);
+  if(!request.begin)return;
+  const {app,version,today,zone,scope,kind,date,estimate,cursor}=request;
+  const controller=new AbortController(),{signal}=controller,finish=request.begin();
   const load=async()=>{
-   previous=stamp(await app.indexMaintenanceStatus());if(!active)return;
-   const model=kind==='forecast'?await app.durationEvidence(today,zone,version,estimate,controller.signal,scope):await app.activityDrillPage(today,date,zone,version,kind,PAGE_SIZE,cursor,controller.signal,scope);
-   if(!active)return;
+   const model=kind==='forecast'?await app.durationEvidence(today,zone,version,estimate,signal,scope):await app.activityDrillPage(today,date,zone,version,kind,PAGE_SIZE,cursor,signal,scope);
+   if(signal.aborted)return;
    if(model&&(model.viewVersion!==version||model.zone!==zone||model.scopeListId!==scope||(kind==='forecast'?model.today!==today||!model.unavailable&&model.estimate!==estimate:model.date!==date||model.kind!==kind)))throw Error('统计证据范围不一致');
    setResult({request,model});
   };
-  load().catch(e=>{if(active)setResult({request,model:null,error:String(e)})}).finally(()=>{if(active)wake()});
-  return()=>{active=false;controller.abort();off()};
- },[app,version,today,zone,scope,kind,date,estimate,cursor,attempt,enabled]);
- const r=result?.request,match=enabled&&r?.app===app&&r.version===version&&r.today===today&&r.zone===zone&&r.scope===scope&&r.kind===kind&&r.date===date&&r.estimate===estimate&&r.cursor===cursor&&r.attempt===attempt;
- return {result:match?result:null,reload:()=>retry(v=>v+1)};
+  load().catch(e=>{if(!signal.aborted)setResult({request,model:null,error:String(e)||'统计证据读取失败'})}).finally(finish);
+  return()=>{controller.abort();finish()};
+ },[request]);
+ return {result:begin&&result?.request===request?result:null,reload:()=>retry(v=>v+1)};
 }
 function usePage(source,date,kind,enabled){
  const [cursor,setCursor]=useState(null),[page,setPage]=useState(1);

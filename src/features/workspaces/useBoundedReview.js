@@ -1,15 +1,4 @@
 import {useEffect,useMemo,useState} from 'react';
-import {watchReviewIndexes} from './review-index.ts';
-
-export function useReviewIndexes(app,version,enabled){
- const session=useMemo(()=>({app,version,enabled}),[app,version,enabled]);
- const [snapshot,setSnapshot]=useState(null);
- useEffect(()=>{
-  if(!app||!version||!enabled)return;
-  return watchReviewIndexes(app,indexes=>setSnapshot({session,indexes}));
- },[session]);
- return snapshot?.session===session?snapshot.indexes:null;
-}
 
 // Each section owns its cursor, retries and cancellation. A shared status
 // change invalidates only sections which depend on the changed index.

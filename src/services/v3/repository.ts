@@ -717,7 +717,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(listId!==null){if(!await listAggregateReady(t,version))return null}
    else if((await currentAggregateState(t,version,timeZone))?.phase!=='ready')return null;
    const balance=await wallet(t),result=listId===null?await readStatisticsOverview(t,version,today,timeZone,balance):await readListStatisticsOverview(t,version,today,timeZone,balance,listId);
-   signal?.throwIfAborted();return result;
+   signal?.throwIfAborted();return {...result,scopeListId:listId};
   });
  }
  // Independent readiness permits existing images to continue using the full
