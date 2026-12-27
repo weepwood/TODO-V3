@@ -1,7 +1,7 @@
 import {planningDays,dayProjector} from '../../../core/v3/planning.ts';
-import {canonical} from '../../../core/v3/contracts.ts';
+import {useCalendarRead} from './useCalendarRead.ts';
 import {useAgendaPlacement} from './useAgendaPlacement.ts';
-import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {CalendarYear} from '../../../components/CalendarYear.jsx';
 import {CalendarPage} from '../../workspaces/CalendarSurface.jsx';
 import {PlanningAgenda} from './PlanningAgenda.tsx';
@@ -22,8 +22,6 @@ type Change={event:GridEvent;oldEvent:GridEvent;jsEvent?:{type:string};revert:()
 type CalendarApi={getDate:()=>Date;gotoDate:(date:string)=>void};
 const OriginalCalendar=CalendarPage as unknown as ComponentType<{source:Record<string,unknown>}>;
 const OriginalYear=CalendarYear as unknown as ComponentType<Record<string,unknown>>;
-type Supplement=Extract<Awaited<ReturnType<V3Application['calendarSupplement']>>,{status:'ok'}>;
-type YearModel=Extract<Awaited<ReturnType<V3Application['calendarYear']>>,{status:'ok'}>;
 const OriginalGrid=CalendarGrid as unknown as ComponentType<Record<string,unknown>>;
 const Settings=CalendarDisplaySettings as unknown as ComponentType<Record<string,unknown>>;
 const LayerOptions=CalendarLayerOptions as unknown as ComponentType<Record<string,unknown>>;
@@ -40,22 +38,12 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
  const available:[CalendarLayer,string][]=[['task','任务安排'],['period','任务周期'],['deadline','截止日期'],['external','日历事件'],['completed','完成记录'],['habit','习惯达标'],['focus','专注记录'],['forecast','重复预测']];
  const enabled=available.filter(([k])=>layers[k]).map(([k])=>k);
  const extra=enabled.filter((k):k is ExtraCalendarLayer=>extraCalendarLayers.includes(k as ExtraCalendarLayer));
- const today=dayProjector(zone)({kind:'instant',timestamp:new Date().toISOString()})!;
- const days=planningDays({mode,day:anchor,timeZone:zone,listId});
+ const projectDay=useMemo(()=>dayProjector(zone),[zone]);
+ const today=projectDay({kind:'instant',timestamp:new Date().toISOString()})!;
+ const days=useMemo(()=>planningDays({mode,day:anchor,timeZone:zone,listId}),[mode,anchor,zone,listId]);
  const supplementQuery={from:days[0],to:days.at(-1)!,today,zone,listId,layers:extra};
  const yearQuery={year,today,zone,listId,layers:enabled};
- const [retry,setRetry]=useState(0),[supplement,setSupplement]=useState<{app:V3Application;key:string;data:Supplement}|null>(null),[annual,setAnnual]=useState<{app:V3Application;key:string;data:YearModel}|null>(null),[readError,setReadError]=useState<{app:V3Application;key:string;text:string}|null>(null);
- const key=canonical([version,yearView,yearView?yearQuery:supplementQuery,retry]);
- useEffect(()=>{
-  if(busy||!yearView&&!extra.length)return;
-  const controller=new AbortController();setReadError(null);
-  if(yearView)app.calendarYear(yearQuery,version,controller.signal).then(data=>{if(controller.signal.aborted)return;if(data.status==='ok')setAnnual({app,key,data});else setReadError({app,key,text:'日历数据版本已变化，请重新读取'})}).catch(e=>{if(!controller.signal.aborted)setReadError({app,key,text:String(e)})});
-  else app.calendarSupplement(supplementQuery,version,controller.signal).then(data=>{if(controller.signal.aborted)return;if(data.status==='ok')setSupplement({app,key,data});else setReadError({app,key,text:'日历数据版本已变化，请重新读取'})}).catch(e=>{if(!controller.signal.aborted)setReadError({app,key,text:String(e)})});
-  return()=>controller.abort();
- },[app,key,busy]);
- const currentExtra=!yearView&&extra.length&&supplement?.app===app&&supplement.key===key?supplement.data:null;
- const currentYear=yearView&&annual?.app===app&&annual.key===key?annual.data:null;
- const error=readError?.app===app&&readError.key===key?readError.text:null;
+ const {currentExtra,currentYear,error,retry}=useCalendarRead(app,version,yearView?yearQuery:supplementQuery,busy);
  const incomplete=yearView?currentYear?.incomplete:currentExtra?.incomplete;
 
  const changeLayer=(key:string,value:boolean)=>{const next=saveCalendarLayers(preferences,layers,key,value);if(next){setLayers(next);setLayerError('')}else setLayerError('图层设置保存失败，原配置未改变')};
@@ -94,7 +82,7 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
   {layerError&&<p role="alert" className="task-warning">{layerError}</p>}
   {display.legend&&<Legend items={calendarLegendItems(available,layers,{},display).map((item:{key:string;label:string;color:string;followsList:boolean})=>({...item,followsList:false}))}/>}
   {!yearView&&partial&&<p role="status" className="muted">当前批次 · 日期网格可能还有未加载的任务或事件。</p>}
-  {error?<p role="alert" className="task-warning">{error} <button type="button" className="text-link" onClick={()=>setRetry(n=>n+1)}>重新读取</button></p>:!busy&&(yearView?!currentYear:extra.length>0&&!currentExtra)&&<p role="status" className="muted">正在读取{yearView?'年度统计':'补充图层'}…</p>}
+  {error?<p role="alert" className="task-warning">{error} <button type="button" className="text-link" onClick={retry}>重新读取</button></p>:!busy&&(yearView?!currentYear:extra.length>0&&!currentExtra)&&<p role="status" className="muted">正在读取{yearView?'年度统计':'补充图层'}…</p>}
   {!!currentYear?.unknownMonths.length&&<p role="status" className="muted">{currentYear.unknownMonths.length} 个月统计未完整，斜纹日期不表示无日程；可返回月历查看具体记录。</p>}
   {!!incomplete?.length&&<p role="status" className="muted">读取预算或索引尚未满足：{available.filter(([k])=>incomplete.includes(k as ExtraCalendarLayer)).map(([,label])=>label).join('、')}。统计不完整。</p>}
   {layers.forecast&&<p className="muted small">重复预测仅依据当前规则与本机可见实例，不代表已生成任务，不可拖动；完成后重复不预测。永久删除后已丢失实例关联的日期可能再次成为预测。</p>}

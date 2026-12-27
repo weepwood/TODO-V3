@@ -886,3 +886,121 @@ test('a daily page switch cancels the obsolete read and ignores late failures',(
  assert.equal(await page.locator('.v3-day').getAttribute('aria-label'),state.date);
  console.log('V3_DAY_READ_CANCEL_OK',engine);
 }));
+
+test('日历拒绝错版图层，复用同一版本的完整统计并取消旧年度读取',()=>localWorkspace(async(page,engine)=>{
+ await page.evaluate(()=>{
+  const app=window.fixture.app,read=app.calendarSupplement,readYear=app.calendarYear;
+  const state=window.fixture.calendarRead={months:0,years:0};
+  app.calendarSupplement=async(...args)=>{
+   const result=await read(...args);
+   return ++state.months===1?{...result,viewVersion:'999999'}:result;
+  };
+  app.calendarYear=async(...args)=>{
+   const n=++state.years;
+   const result=await readYear(...args);
+   if(n===1)return {...result,viewVersion:'999999'};
+   if(n===3){
+    state.signal=args[2];
+    await new Promise(resolve=>state.release=resolve);
+    throw Error('stale annual response');
+   }
+   return result;
+  };
+ });
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ const calendar=page.getByRole('region',{name:'月历',exact:true});
+ await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
+ await calendar.getByRole('checkbox',{name:'完成记录',exact:true}).check();
+ const retry=calendar.getByRole('button',{name:'重新读取',exact:true});
+ const stale=calendar.getByRole('alert').filter({hasText:'日历数据版本已变化'});
+ await stale.waitFor();
+ await retry.click();
+ await page.waitForFunction(()=>window.fixture.calendarRead.months===2);
+ await calendar.getByText('正在读取补充图层…',{exact:true}).waitFor({state:'hidden'});
+ await stale.waitFor({state:'hidden'});
+ const showYear=calendar.getByRole('button',{name:'年度日历',exact:true});
+ await showYear.click();
+ const annual=calendar.getByRole('region',{name:'年度日历',exact:true});
+ const dates=annual.locator('button[data-density]:not([data-density=unknown])');
+ await stale.waitFor();
+ assert.equal(await dates.count(),0);
+ await retry.click();
+ await dates.first().waitFor();
+ const monthButton=calendar.getByRole('button',{name:'返回月历',exact:true});
+ await monthButton.click();
+ await showYear.click();
+ await dates.first().waitFor();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.deepEqual(await page.evaluate(()=>{const {months,years}=window.fixture.calendarRead;return {months,years}}),{months:2,years:2});
+ const start=await annual.getByRole('heading',{level:3}).textContent();
+ await annual.getByRole('button',{name:'下一年',exact:true}).click();
+ await page.waitForFunction(()=>!!window.fixture.calendarRead.release);
+ await annual.getByRole('button',{name:'上一年',exact:true}).click();
+ await annual.getByRole('heading',{name:start,exact:true}).waitFor();
+ await dates.first().waitFor();
+ await page.waitForFunction(()=>window.fixture.calendarRead.signal.aborted);
+ await page.evaluate(()=>window.fixture.calendarRead.release());
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.equal(await page.getByText(/stale annual response/).count(),0);
+ assert.equal(await page.evaluate(()=>window.fixture.calendarRead.years),3);
+ console.log('V3_CALENDAR_VERSION_OK',engine);
+}));
+
+test('窄屏月历更新密集历史图层时保持网格、焦点和更多日程入口',()=>localWorkspace(async(page,engine)=>{
+ await page.evaluate(()=>{
+  localStorage.setItem('todo-v3-ui:30000000-0000-4000-8000-000000063070:todo-calendar-display-v1',
+   JSON.stringify({density:'comfortable',titleMode:'wrap',dayMaxEvents:4}));
+  const app=window.fixture.app,read=app.calendarSupplement,state=window.fixture.dense={};
+  app.calendarSupplement=async(...args)=>{
+   const result=await read(...args);
+   await new Promise(resolve=>state.release=resolve);
+   const facts=Array.from({length:14},(_,n)=>({
+    id:'history:completed:'+n,title:'完成 · 第 '+n+' 项 '+'长标题计划'.repeat(9),start:state.date,allDay:true,
+    editable:false,startEditable:false,durationEditable:false,extendedProps:{task:false,historyKind:'completed'}
+   }));
+   return {...result,facts};
+  };
+ });
+ await page.getByRole('button',{name:'打开导航',exact:true}).click();
+ await expandSidebarSection(page,'规划视图');
+ await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ const calendar=page.getByRole('region',{name:'月历',exact:true});
+ await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
+ const surface=calendar.locator('.v3-calendar-surface');
+ await surface.locator('.workspace-event').first().waitFor();
+ const done=calendar.getByRole('checkbox',{name:'完成记录',exact:true});
+ await done.check();
+ await page.waitForFunction(()=>!!window.fixture.dense.release);
+ await done.focus();
+ const selected=await surface.evaluate(el=>{
+  const state=window.fixture.dense,rows=Array.from(el.querySelectorAll('[role=row]'));
+  const week=rows.find(r=>r.querySelector('.v3-calendar-day[data-date]')&&!r.querySelector('.workspace-event,.v3-calendar-more'));
+  state.date=week.querySelectorAll('.v3-calendar-day[data-date]')[2].dataset.date;
+  state.table=el.querySelector('[role=table]');
+  state.scroll=document.querySelector('.task-content').scrollTop;
+  return {height:week.getBoundingClientRect().height,date:state.date};
+ });
+ await page.evaluate(()=>window.fixture.dense.release());
+ const cell=surface.locator('.v3-calendar-day[data-date="'+selected.date+'"]');
+ const more=cell.locator('.v3-calendar-more');
+ await more.waitFor();
+ await page.waitForFunction(({height,date})=>{
+  const day=document.querySelector('.v3-calendar-day[data-date="'+date+'"]');
+  return day.getBoundingClientRect().height>height&&day.querySelector('.v3-calendar-more')?.getBoundingClientRect().bottom<=day.getBoundingClientRect().bottom+1;
+ },selected);
+ assert.ok(await done.evaluate(el=>document.activeElement===el));
+ assert.ok(await surface.evaluate(el=>{
+  const state=window.fixture.dense;
+  return el.querySelector('[role=table]')===state.table&&Math.abs(document.querySelector('.task-content').scrollTop-state.scroll)<1&&document.documentElement.scrollWidth<=innerWidth+1;
+ }));
+ await more.click();
+ const popup=page.locator('.v3-calendar-popover');
+ await popup.getByText(/长标题计划/).first().waitFor();
+ await page.keyboard.press('Escape');
+ await popup.waitFor({state:'hidden'});
+ await done.uncheck();
+ await more.waitFor({state:'detached'});
+ await page.waitForFunction(({date,height})=>Math.abs(document.querySelector('.v3-calendar-day[data-date="'+date+'"]').closest('[role=row]').getBoundingClientRect().height-height)<1,selected);
+ console.log('V3_DENSE_CALENDAR_LAYER_OK',engine);
+},{viewport:{width:390,height:844}}));

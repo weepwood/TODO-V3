@@ -6489,3 +6489,126 @@ test('跨午夜的浮动时间在提交读取前切换本机时区时拒绝发�
   db.destroy();
  }
 });
+
+async function calendarFixture(db){
+ const habit={kind:'habit',id:id(29400),workspaceId:w,revision:'1',name:'Walk',mode:'quantity',target:5,unit:'minutes',archived:false};
+ const checkin={kind:'checkin',id:id(29401),workspaceId:w,revision:'1',habitId:habit.id,day:'2026-12-06',amount:5};
+ const done={...task,status:'completed',completedAt:'2026-12-06T03:00:00.000Z',updatedAt:'2026-12-06T03:00:00.000Z'};
+ const focus={kind:'focus',id:id(29402),workspaceId:w,revision:'1',taskId:done.id,ownerDeviceId:d,startedAt:'2026-12-06T01:30:00.000Z',endedAt:'2026-12-06T01:32:30.000Z',status:'finished'};
+ const another={...focus,id:id(29403),startedAt:'2026-12-06T02:30:00.000Z',endedAt:'2026-12-06T02:32:30.000Z'};
+ const planned={...task,id:id(29404),start:{kind:'date',date:checkin.day}};
+ const series={kind:'series',id:id(29405),workspaceId:w,revision:'1',listId:list.id,title:'Daily',notes:'',priority:0,frequency:'daily',interval:1,startsOn:checkin.day,endsOn:'2026-12-07',archived:false};
+ const base=createV3Repository(db,scope);
+ await base.bootstrap({...initial,rows:[list,done,habit,checkin,focus,another,planned,series]});
+ const version=await base.catalogVersion();
+ const query={from:checkin.day,to:'2026-12-07',today:checkin.day,zone:'UTC',listId:null,layers:['completed','habit','focus','forecast']};
+ return {base,version,query,habit,done,series};
+}
+test('日历补充图层和年度汇总固定调用时的日期、清单和图层顺序',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {base,version,query}=await calendarFixture(db);
+  const repo=createV3Repository({transact:(s,m,fn)=>Promise.resolve().then(()=>db.transact(s,m,fn))},scope);
+  const annual={year:2026,today:query.today,zone:query.zone,listId:null,layers:['task','completed']};
+  const original=await base.calendarSupplement(query,version);
+  const pending=repo.calendarSupplement(query,version);
+  query.layers.splice(0,4,'forecast');query.from=query.to;query.listId=list.id;
+  assert.deepEqual(await pending,original);
+  assert.deepEqual(original.facts.map(f=>f.extendedProps.historyKind??'forecast'),['completed','habit','focus','focus','forecast','forecast']);
+  const year=repo.calendarYear(annual,version);
+  annual.layers.splice(0,2,'forecast');annual.year=2027;
+  assert.deepEqual((await year).counts,{'2026-12-06':2});
+  await assert.rejects(repo.calendarSupplement({...query,layers:['focus','focus']},version),/invalid calendar/);
+  await assert.rejects(repo.calendarYear({...annual,layers:['unknown']},version),/invalid year/);
+  assert.equal((await base.syncState()).pendingCount,0);
+ }finally{db.destroy()}
+});
+
+test('日历历史校验关联记录身份，按同一任务复用标题且不替缺失任务推断清单',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query,habit,done}=await calendarFixture(db);
+  let reads=0,mode='valid';
+  const repo=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,async get(k){
+   if(k==='view:'+done.id){
+    reads++;
+    if(mode==='missing')return;
+    if(mode==='wrong-task')return JSON.stringify({...done,id:id(29409),title:'Wrong task'});
+   }
+   if(k==='view:'+habit.id&&mode==='wrong-habit')return JSON.stringify({...habit,id:id(29410),name:'Wrong habit'});
+   return t.get(k);
+  }}))},scope);
+  const read=(layer,listId=null)=>repo.calendarSupplement({...query,listId,layers:[layer]},version);
+  assert.equal((await read('focus')).facts.length,2);
+  assert.equal(reads,1);
+  mode='missing';
+  const fallback=await read('focus');
+  assert.equal(fallback.facts.length,2);
+  assert.ok(fallback.facts.every(f=>f.title.endsWith('未绑定或不可读取任务')));
+  assert.deepEqual((await read('focus',list.id)).facts,[]);
+  mode='wrong-habit';await assert.rejects(read('habit'),/invalid habit history owner/);
+  mode='wrong-task';await assert.rejects(read('focus'),/invalid focus history owner/);
+ }finally{db.destroy()}
+});
+
+test('日历在索引扫描、检查实例及事务返回时取消，不发起后续读取也不发布旧计数',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query}=await calendarFixture(db);
+  for(const action of ['supplement','annual'])for(const stage of ['before','scan','instance','commit']){
+   const control=new AbortController();
+   let after=0,transactions=0,checked=0;
+   const repo=createV3Repository({transact:async(s,m,fn)=>{
+    transactions++;
+    const result=await db.transact(s,m,t=>fn({...t,
+     async get(k){
+      if(control.signal.aborted)after++;
+      const v=await t.get(k);
+      if(k.startsWith('view-business:series:')&&stage==='instance'){checked++;control.abort()}
+      return v;
+     },
+     async scan(...args){
+      if(control.signal.aborted)after++;
+      const rows=await t.scan(...args);
+      if(args[0]==='view-kind:series:'&&stage==='scan')control.abort();
+      return rows;
+     }
+    }));
+    if(stage==='commit')control.abort();
+    return result;
+   }},scope);
+   if(stage==='before')control.abort();
+   const layers=['forecast'];
+   const result=action==='supplement'?repo.calendarSupplement({...query,layers},version,control.signal)
+    :repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers},version,control.signal);
+   await assert.rejects(result,{name:'AbortError'});
+   assert.equal(after,0,action+' '+stage);
+   assert.equal(transactions,stage==='before'?0:1);
+   assert.equal(checked,stage==='instance'?1:0);
+  }
+ }finally{db.destroy()}
+});
+
+test('日历在禁用历史图层时不查统计索引，索引未就绪时明确标注不完整',async()=>{
+ const db=sqliteFixture();
+ try{
+  const {version,query}=await calendarFixture(db);
+  let readyChecks=0,scans=0;
+  const repo=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+   async get(k){if(k==='view-stat-ready'){readyChecks++;return}return t.get(k)},
+   async scan(...args){if(args[0].startsWith('view-stat:'))scans++;return t.scan(...args)}
+  }))},scope);
+  assert.deepEqual((await repo.calendarSupplement({...query,layers:[]},version)).facts,[]);
+  assert.deepEqual((await repo.calendarSupplement({...query,layers:['habit'],listId:list.id},version)).incomplete,[]);
+  assert.equal((await repo.calendarSupplement({...query,layers:['forecast']},version)).facts.length,2);
+  assert.equal(readyChecks,0);
+  const limited=await repo.calendarSupplement(query,version);
+  assert.deepEqual(limited.incomplete,['completed','habit','focus']);
+  assert.equal(limited.facts.length,2);
+  const year=await repo.calendarYear({year:2026,today:query.today,zone:query.zone,listId:null,layers:query.layers},version);
+  assert.deepEqual(year.incomplete,limited.incomplete);
+  assert.deepEqual(year.unknownMonths,[1,2,3,4,5,6,7,8,9,10,11,12]);
+  assert.deepEqual({readyChecks,scans},{readyChecks:2,scans:0});
+  assert.equal((await repo.calendarSupplement({...query,layers:[]},'999')).status,'restart');
+ }finally{db.destroy()}
+});
