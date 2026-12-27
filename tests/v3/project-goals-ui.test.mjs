@@ -1,3 +1,4 @@
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -122,3 +123,108 @@ test('R4 project goal create, association, version fence and reopen in real Inde
   }}finally{await browser.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('项目目标按原词重试任务搜索，输入变化与关闭草稿均中止旧请求',()=>localWorkspace(async(p,engine)=>{
+ const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
+ async function open(p){
+  const side=p.locator('.sidebar'),section=button(side,'工作台工具');
+  if(await section.getAttribute('aria-expanded')==='false')await section.click();
+  await button(side,'目标管理').click();
+  const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'项目关联目标'})});
+  await panel.locator('summary').click();
+  await button(panel,'新建项目目标').click();
+  await panel.getByRole('textbox',{name:'项目目标名称',exact:true}).fill('本月开发目标');
+  await panel.getByRole('textbox',{name:'搜索关联任务',exact:true}).fill('检查 V3 索引性能');
+  return panel;
+ }
+ const panel=await open(p),input=panel.getByRole('textbox',{name:'搜索关联任务',exact:true});
+ const search=button(panel,'搜索任务'),link=button(panel,'关联任务'),next=button(panel,'下一页任务');
+ const task='检查 V3 索引性能',result=title=>panel.locator('.review-rows').getByText(title,{exact:true});
+ await p.evaluate(()=>{
+  const {app}=window.fixture,prior=app.taskPage;
+  const state=window.searchState={attempts:[],submitted:0,retryNext:false};
+  document.querySelector('[aria-label="搜索关联任务"]').form.addEventListener('submit',e=>{state.submitted++;e.preventDefault()});
+  app.taskPage=async(query,limit,token,signal)=>{
+   state.attempts.push({text:query.text,next:!!token});
+   if(state.attempts.length===1)throw Error('模拟任务搜索读取失败');
+   if(token&&!state.retryNext){state.retryNext=true;throw Error('模拟翻页失败')}
+   const page=await prior(query,query.text==='整理'?1:limit,token,signal);
+   if(state.wrongVersion)return {...page,viewVersion:'999999999'};
+   if(state.delay){
+    state.delay=false;state.signal=signal;
+    await new Promise(resolve=>state.release=resolve);
+    state.release=null;
+    throw Error('过期的搜索失败');
+   }
+   return page;
+  };
+ });
+ await search.click();
+ await panel.getByText(/模拟任务搜索读取失败/).waitFor();
+ await search.click();
+ await result(task).waitFor();
+ assert.equal(await link.count(),1);
+ assert.deepEqual(await p.evaluate(()=>window.searchState.attempts.map(a=>a.text)),[task,task]);
+
+ const name=panel.getByRole('textbox',{name:'项目目标名称',exact:true});
+ const long='🧠'.repeat(100);
+ await name.fill(long+'超');
+ assert.equal(await name.inputValue(),long+'超');
+ await panel.getByText(/目标名称最多 100/).waitFor();
+ await name.fill(long);
+ assert.equal(await name.inputValue(),long);
+ assert.equal(await panel.getByText(/目标名称最多 100/).count(),0);
+
+ await input.fill(long+long+'超');
+ assert.equal(await input.inputValue(),long+long+'超');
+ assert.equal(await search.isDisabled(),true);
+ await input.press('Enter');
+ assert.equal(await p.evaluate(()=>window.searchState.attempts.length),2);
+ await input.fill(long+long);
+ assert.equal(await input.inputValue(),long+long);
+ assert.equal(await search.isEnabled(),true);
+ await input.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+ assert.equal(await p.evaluate(()=>window.searchState.attempts.length),2);
+ await input.fill('整理');
+ assert.equal(await link.count(),0);
+ await input.press('Enter');
+ await next.waitFor();
+ assert.equal(await p.evaluate(()=>window.searchState.submitted),0);
+ const first=await panel.locator('.review-rows .record-row span').first().innerText();
+ await next.click();
+ await panel.getByText(/模拟翻页失败/).waitFor();
+ await result(first).waitFor();
+ await next.click();
+ await result(first).waitFor({state:'detached'});
+ await link.first().waitFor();
+ assert.equal(await panel.getByText(/模拟翻页失败/).count(),0);
+
+ await p.evaluate(()=>{window.searchState.wrongVersion=true});
+ await search.click();
+ await panel.getByText(/任务搜索版本已变化/).waitFor();
+ assert.equal(await link.count(),0);
+ await p.evaluate(()=>{window.searchState.wrongVersion=false;window.searchState.delay=true});
+ await search.click();
+ await p.waitForFunction(()=>typeof window.searchState.release==='function');
+ await input.fill(task);
+ assert(await p.evaluate(()=>window.searchState.signal?.aborted));
+ await search.click();
+ await result(task).waitFor();
+ await p.evaluate(()=>window.searchState.release());
+ await p.waitForFunction(()=>!window.searchState.release);
+ await link.click();
+ await panel.getByText('已关联 1/30 项',{exact:true}).waitFor();
+ assert.equal(await panel.getByText(/过期的搜索失败/).count(),0);
+
+ await p.evaluate(()=>{window.searchState.delay=true});
+ await search.click();
+ await p.waitForFunction(()=>typeof window.searchState.release==='function');
+ await button(panel,'取消').click();
+ assert(await p.evaluate(()=>window.searchState.signal?.aborted));
+ await p.evaluate(()=>window.searchState.release());
+ await button(panel,'新建项目目标').click();
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await link.count(),0);
+ assert.equal(await panel.getByText(/过期的搜索失败/).count(),0);
+ console.log('V3_PROJECT_SEARCH_RETRY_OK',engine);
+}));

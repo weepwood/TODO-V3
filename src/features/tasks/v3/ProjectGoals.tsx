@@ -1,36 +1,38 @@
 import {useEffect,useLayoutEffect,useMemo,useState,useRef} from 'react';
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
-import type {Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
+import type {Cursor,EntityId,ListRow} from '../../../core/v3/contracts.ts';
 import {PROJECT_GOAL_LINK_LIMIT,validateProjectGoal} from '../../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../../core/v3/project-goals.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
+import {textFeedback} from '../../../core/v3/form-validation.ts';
+import {useProjectTaskSearch} from './useProjectTaskSearch.ts';
 import {newEntityId} from './task-intents.ts';
 type Model=Awaited<ReturnType<V3Application['projectGoalModel']>>;
-type TaskPage=Extract<Awaited<ReturnType<V3Application['taskPage']>>,{status:'ok'}>;
 type Draft={app:V3Application;goal:ProjectGoal;version:Cursor;labels:Record<string,string|null>};
 type Props={app:V3Application;version:Cursor|undefined;cutoff:string;zone:string;lists:ListRow[];onDirty:(dirty:boolean)=>void;select:(id:EntityId)=>void};
 export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Props){
  const [kind,setKind]=useState<'month'|'year'>('month'),period=cutoff.slice(0,kind==='month'?7:4);
  const [expanded,setExpanded]=useState(false),[result,setResult]=useState<{app:V3Application;data:Model}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[attempt,retry]=useState(0);
  const [draft,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
- const [listId,setListId]=useState(''),[text,setText]=useState(''),[query,setQuery]=useState(''),[searchPage,setSearchPage]=useState<TaskPage|null>(null),[searchError,setSearchError]=useState(''),[searchBusy,setSearchBusy]=useState(false);
+ const [listId,setListId]=useState('');
  const [catalog,setCatalog]=useState<ListRow[]>([]),[catalogMore,setCatalogMore]=useState(false),[catalogError,setCatalogError]=useState('');
  const [catalogBusy,setCatalogBusy]=useState(false);
- const current=useRef({app,version,id:draft?.goal.id,query});current.current={app,version,id:draft?.goal.id,query};
- const sameRequest=(r:typeof current.current,matchQuery=true)=>r.app===current.current.app&&r.version===current.current.version&&r.id===current.current.id&&(!matchQuery||r.query===current.current.query);
+ const current=useRef({app,version,id:draft?.goal.id});current.current={app,version,id:draft?.goal.id};
+ const sameRequest=(r:typeof current.current)=>r.app===current.current.app&&r.version===current.current.version&&r.id===current.current.id;
  useLayoutEffect(()=>{onDirty(!!draft||saving);return()=>onDirty(false)},[draft!==null,saving,onDirty]);
  useEffect(()=>{if(!expanded||version===undefined)return;const abort=new AbortController();setLoading(true);setError('');
   app.projectGoalModel(period,cutoff,zone,version,abort.signal).then(data=>{if(!abort.signal.aborted)setResult({app,data})},e=>{if(!abort.signal.aborted)setError(String(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)});
   return()=>abort.abort();
  },[app,version,period,cutoff,zone,attempt,expanded]);
- useEffect(()=>{setDraft(null);setResult(null);setSaveError('');setSearchPage(null);setCatalog([])},[app]);
+ useEffect(()=>{setDraft(null);setResult(null);setSaveError('');setCatalog([])},[app]);
  const data=result?.app===app&&result.data.period===period&&result.data.cutoff===cutoff&&result.data.zone===zone?result.data:null,ready=!!data&&data.viewVersion===version&&!loading&&!error;
  const locked=!draft||saving||!ready||draft.version!==version||draft.app!==app;
+ const tasks=useProjectTaskSearch(app,draft?.goal.id,draft?.version,locked);
  const update=(patch:Partial<ProjectGoal>)=>setDraft(d=>d?{...d,goal:{...d.goal,...patch}}:d);
  const start=(goal?:ProjectGoal)=>{
   if(!ready||version===undefined)return;
   setDraft({app,goal:goal?structuredClone(goal):{id:newEntityId(),period,title:'',listIds:[],taskIds:[],completed:0,focusMinutes:0},version,labels:{...data.labels}});
-  setSaveError('');setListId('');setText('');setQuery('');setSearchPage(null);setSearchError('');setCatalog([]);setCatalogMore(false);setCatalogError('');setCatalogBusy(false);setSearchBusy(false);
+  setSaveError('');setListId('');setCatalog([]);setCatalogMore(false);setCatalogError('');setCatalogBusy(false);
  };
  const allLists=useMemo(()=>[...new Map([...lists,...catalog].map(l=>[l.id,l])).values()],[lists,catalog]);
  useEffect(()=>{if(!draft||draft.version!==version||draft.app!==app)return;let active=true;setCatalogBusy(true);
@@ -38,15 +40,10 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
   return()=>{active=false};
  },[app,draft?.goal.id,draft?.version,version]);
  const moreLists=async()=>{if(locked||catalogBusy||!catalog.length)return;const request=current.current;setCatalogBusy(true);setCatalogError('');
-  try{const rows=await app.listCatalog('list',101,catalog.at(-1)!.id);if(await app.catalogVersion()!==version)throw Error('清单版本已变化');if(sameRequest(request,false)){setCatalog(old=>[...old,...rows.slice(0,100).filter((r):r is ListRow=>r.kind==='list')]);setCatalogMore(rows.length>100)}}catch(e){if(sameRequest(request,false))setCatalogError(String(e))}finally{if(sameRequest(request,false))setCatalogBusy(false)}};
- useEffect(()=>{if(!draft||!query||locked)return;let active=true;setSearchBusy(true);setSearchError('');setSearchPage(null);
-  app.taskPage({kind:'search',text:query},25).then(p=>{if(p.status!=='ok'||p.viewVersion!==version)throw Error('任务搜索版本已变化');if(active)setSearchPage(p)}).catch(e=>{if(active)setSearchError(String(e))}).finally(()=>{if(active)setSearchBusy(false)});
-  return()=>{active=false};
- },[app,version,draft?.goal.id,query,locked]);
- const nextTasks=async()=>{if(locked||searchBusy||!searchPage?.next)return;const request=current.current;setSearchBusy(true);setSearchError('');
-  try{const p=await app.taskPage({kind:'search',text:query},25,searchPage.next);if(p.status!=='ok'||p.viewVersion!==version)throw Error('任务搜索版本已变化');if(sameRequest(request))setSearchPage(p)}catch(e){if(sameRequest(request))setSearchError(String(e))}finally{if(sameRequest(request))setSearchBusy(false)}};
+  try{const rows=await app.listCatalog('list',101,catalog.at(-1)!.id);if(await app.catalogVersion()!==version)throw Error('清单版本已变化');if(sameRequest(request)){setCatalog(old=>[...old,...rows.slice(0,100).filter((r):r is ListRow=>r.kind==='list')]);setCatalogMore(rows.length>100)}}catch(e){if(sameRequest(request))setCatalogError(String(e))}finally{if(sameRequest(request))setCatalogBusy(false)}};
  const add=(type:'listIds'|'taskIds',id:EntityId,label:string)=>setDraft(d=>{if(!d||locked||d.goal[type].includes(id)||d.goal.listIds.length+d.goal.taskIds.length>=PROJECT_GOAL_LINK_LIMIT)return d;return {...d,goal:{...d.goal,[type]:[...d.goal[type],id]},labels:{...d.labels,[id]:label}}});
  const remove=(type:'listIds'|'taskIds',id:EntityId)=>{if(!locked&&draft)update({[type]:draft.goal[type].filter(x=>x!==id)})};
+ const titleError=draft&&textFeedback('目标名称',draft.goal.title,100);
  const valid=useMemo(()=>{try{validateProjectGoal(draft?.goal);return true}catch{return false}},[draft?.goal]);
  const save=async(goal:ProjectGoal|null,id:EntityId)=>{
   if(!ready||version===undefined||saving||draft&&(!valid||locked))return;
@@ -78,14 +75,32 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
    {draft&&<form className="v3-form" onSubmit={e=>{e.preventDefault();if(valid&&!locked)void save(draft.goal,draft.goal.id)}}>
     <h4>{data?.rows.some(r=>r.goal.id===draft.goal.id)?'编辑':'新建'}项目目标</h4>
     {(draft.version!==version||draft.app!==app)&&<p role="alert">数据版本已变化，请取消后重新编辑。草稿未写入。</p>}
-    <label>目标名称<input aria-label="项目目标名称" maxLength={100} disabled={locked} value={draft.goal.title} onChange={e=>update({title:e.target.value})}/></label>
+    <label>目标名称<input aria-label="项目目标名称" disabled={locked} value={draft.goal.title} onChange={e=>update({title:e.target.value})}/></label>
+    {titleError&&<small role="alert">{titleError}</small>}
     <label>完成任务目标<input aria-label="项目完成任务目标" type="number" min={0} max={kind==='month'?100000:1000000} disabled={locked} value={draft.goal.completed} onChange={e=>update({completed:Number(e.target.value)})}/></label>
     <label>专注分钟目标<input aria-label="项目专注分钟目标" type="number" min={0} max={kind==='month'?44640:527040} disabled={locked} value={draft.goal.focusMinutes} onChange={e=>update({focusMinutes:Number(e.target.value)})}/></label>
     <div className="workspace-actions"><V3Select aria-label="关联项目清单" value={listId} disabled={locked} onValueChange={setListId}><V3Option value="">选择清单</V3Option>{allLists.filter(l=>!draft.goal.listIds.includes(l.id)).map(l=><V3Option key={l.id} value={l.id}>{l.name}</V3Option>)}</V3Select><button type="button" className="secondary compact" disabled={locked||!listId||draft.goal.listIds.length+draft.goal.taskIds.length>=PROJECT_GOAL_LINK_LIMIT} onClick={()=>{const l=allLists.find(l=>l.id===listId);if(l){add('listIds',l.id,l.name);setListId('')}}}>关联清单</button>{catalogMore&&<button type="button" className="secondary compact" disabled={locked||catalogBusy} onClick={()=>void moreLists()}>更多清单</button>}</div>
     {catalogError&&<p role="alert">{catalogError}</p>}
-    <div className="workspace-actions"><input aria-label="搜索关联任务" maxLength={200} value={text} disabled={locked} onChange={e=>setText(e.target.value)}/><button type="button" className="secondary compact" disabled={locked||!text.trim()||searchBusy} onClick={()=>setQuery(text.trim())}>搜索任务</button></div>
-    {searchError&&<p role="alert">{searchError}</p>}{searchBusy&&<small role="status">正在搜索…</small>}
-    {searchPage&&<div className="review-rows">{searchPage.rows.map((r:TaskRow)=><div className="record-row" key={r.id}><span>{r.title}</span><button type="button" className="secondary compact" disabled={locked||draft.goal.taskIds.includes(r.id)||draft.goal.listIds.length+draft.goal.taskIds.length>=PROJECT_GOAL_LINK_LIMIT} onClick={()=>add('taskIds',r.id,r.title)}>关联任务</button></div>)}{!searchPage.rows.length&&<small>本页无匹配任务。</small>}{searchPage.next&&<button type="button" className="secondary compact" disabled={locked||searchBusy} onClick={()=>void nextTasks()}>下一页任务</button>}</div>}
+    <div className="workspace-actions">
+     <input aria-label="搜索关联任务" value={tasks.text} disabled={locked}
+      onChange={e=>tasks.changeText(e.target.value)}
+      onKeyDown={e=>{
+       if(e.key==='Enter'&&!e.nativeEvent.isComposing){
+        e.preventDefault();void tasks.search();
+       }
+      }}/>
+     <button type="button" className="secondary compact" disabled={tasks.disabled} onClick={()=>void tasks.search()}>搜索任务</button>
+    </div>
+    {tasks.error&&<p role="alert">{tasks.error}</p>}
+    {tasks.busy&&<small role="status">正在搜索…</small>}
+    {tasks.page&&<div className="review-rows">
+     {tasks.page.rows.map(r=><div className="record-row" key={r.id}>
+      <span>{r.title}</span>
+      <button type="button" className="secondary compact" disabled={locked||tasks.busy||draft.goal.taskIds.includes(r.id)||draft.goal.listIds.length+draft.goal.taskIds.length>=PROJECT_GOAL_LINK_LIMIT} onClick={()=>add('taskIds',r.id,r.title)}>关联任务</button>
+     </div>)}
+     {!tasks.page.rows.length&&<small>本页无匹配任务。</small>}
+     {tasks.page.next&&<button type="button" className="secondary compact" disabled={locked||tasks.busy} onClick={tasks.nextPage}>下一页任务</button>}
+    </div>}
     <small>已关联 {draft.goal.listIds.length+draft.goal.taskIds.length}/{PROJECT_GOAL_LINK_LIMIT} 项</small>
     {(['listIds','taskIds'] as const).flatMap(type=>draft.goal[type].map(id=><div className="record-row" key={type+id}><span>{type==='listIds'?'清单':'任务'} · {draft.labels[id]??'不可用关联'}</span><button type="button" className="secondary compact" disabled={locked} onClick={()=>remove(type,id)}>移除</button></div>))}
     <div className="workspace-actions"><button type="button" className="secondary" disabled={saving} onClick={()=>setDraft(null)}>取消</button><button type="submit" className="primary" disabled={locked||!valid}>保存项目目标</button></div>
