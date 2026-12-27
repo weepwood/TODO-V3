@@ -17,7 +17,8 @@ import {TimeControl} from '../../../components/TimeControl.jsx';
 import {useFocusCycle} from './useFocusCycle.ts';
 import {OrganizationDialog} from './OrganizationDialog.tsx';
 import {BatchCapture} from '../../../components/ProfessionalCapture.jsx';
-import {BulkPropertiesDialog,readMoveCatalog,readListSections} from './BulkPropertiesDialog.tsx';
+import {BulkPropertiesDialog} from './BulkPropertiesDialog.tsx';
+import {readMoveCatalog,readListSections} from './move-catalog.ts';
 import type {BulkSelection} from './BulkPropertiesDialog.tsx';
 import {CapturePreview} from './CapturePreview.tsx';
 import {captureIntent,makeCaptureRequest,parsedCapturePreview,parsedCaptureCommand} from './task-defaults.ts';
@@ -127,13 +128,15 @@ function RowActionDialog({dialog,app,busy,stale,run,onClose,onSaved,open,onExite
  const [date,setDate]=useState(task.start?.kind==='date'?task.start.date:task.start?.kind==='floating'?task.start.dateTime.slice(0,10):''),[time,setTime]=useState(task.start?.kind==='floating'?task.start.dateTime.slice(11):'');
  const [listId,setListId]=useState(task.listId),[sectionId,setSectionId]=useState<EntityId|null>(task.sectionId);
  const [lists,setLists]=useState<ListRow[]>([]),[sections,setSections]=useState<CatalogRow[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(kind==='move');
- useEffect(()=>{if(kind!=='move')return;let live=true;
-  async function readCatalog(){
-   const {lists,sections}=await readMoveCatalog(app,version);
-   if(live){setLists(lists);setSections(sections);setLoading(false)}
-  }
-  void readCatalog().catch(e=>{if(live){setError(message(e));setLoading(false)}});return()=>{live=false};
- },[app,kind,version]);
+ useEffect(()=>{
+  if(kind!=='move'||!open)return;
+  const controller=new AbortController(),{signal}=controller;
+  setLoading(true);setError('');
+  void readMoveCatalog(app,version,signal).then(result=>{
+   if(!signal.aborted){setLists(result.lists);setSections(result.sections);setLoading(false)}
+  }).catch(e=>{if(!signal.aborted){setError(message(e));setLoading(false)}});
+  return ()=>controller.abort();
+ },[app,kind,version,open]);
  const locked=busy||stale||loading||!!error;
  const submit=()=>{if(locked)return;void run(async()=>{
   let command:Command|null=null;

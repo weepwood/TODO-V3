@@ -1,7 +1,7 @@
 import {uuid} from '../../core/v3/contracts.ts';
 import type {EntityId,EntityRow,TaskRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import type {RecordTransaction} from './record-store.ts';
-import type {WorkspaceRead} from './workspace-read.ts';
+import {withReadSignal,type WorkspaceRead} from './workspace-read.ts';
 import {checkEntityRecord,lookupEntity} from './entity-record.ts';
 import type {EntitySource} from './entity-record.ts';
 import {get,key} from './record-json.ts';
@@ -59,7 +59,7 @@ export function createEntityReader(space:WorkspaceId,read:WorkspaceRead){
   return readLifecyclePage(t,'view-active:'+listId+':',limit,afterId);
  });
  const listTrash=(limit=100,afterId?:EntityId)=>read(t=>readLifecyclePage(t,'view-trash:',limit,afterId));
- const listCatalog=(kind:CatalogKind,limit=100,afterId?:EntityId)=>read(t=>{
+ const listCatalog=(kind:CatalogKind,limit=100,afterId?:EntityId,signal?:AbortSignal)=>withReadSignal(read,signal)(t=>{
   if(!isCatalogKind(kind))throw Error('invalid catalog kind');
   return queryIndex(t,'view-kind:'+kind+':',limit,afterId);
  });

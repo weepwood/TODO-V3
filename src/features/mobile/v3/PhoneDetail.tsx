@@ -11,9 +11,9 @@ import {useGrowingInput} from './useGrowingInput.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 
 type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
-type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFocus:()=>void;saved:()=>void};
+type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFocus:()=>void;openMove:()=>void;saved:()=>void};
 
-export default function PhoneDetail({app,id,guard,back,saved,openFocus}:Props){
+export default function PhoneDetail({app,id,guard,back,saved,openFocus,openMove}:Props){
  const [detail,setDetail]=useState<Detail>(),[draft,setDraft]=useState<TaskDraft>();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[attempt,retry]=useState(0);
  const [item,onItem]=useState(''),[checking,setChecking]=useState(false);
@@ -32,6 +32,7 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus}:Props){
  const titleInput=useGrowingInput(draft?.fields.title);
  const status=draft&&draftStatus(draft);
  guard.current.dirty=!!status?.dirty||invalid||!!item.trim();
+ const location=detail&&[detail.list.name,detail.section?.name].filter(Boolean).join(' / ');
  const reload=()=>{
   if(guard.current.dirty&&!window.confirm('放弃当前编辑并读取最新内容？'))return;
   setError('');setConflict(false);onItem('');onInvalid(false);setDraft(undefined);setDetail(undefined);retry(n=>n+1);
@@ -60,7 +61,10 @@ export default function PhoneDetail({app,id,guard,back,saved,openFocus}:Props){
     {!draft&&!error&&<p role="status">正在读取任务…</p>}
     {draft&&detail&&<>
      <fieldset disabled={busy}>
-      <div className="phone-location"><List size={16}/>{detail.list.name}{detail.task.status==='completed'?' · 已完成':''}</div>
+      {detail.task.status==='pending'?<button type="button" className="phone-location" aria-label="移动任务"
+       aria-description={location} disabled={busy||checking||conflict||guard.current.dirty} onClick={openMove}>
+       <List size={16}/><span>{location}</span><span className="phone-move-label">移动</span><ChevronRight size={16}/>
+      </button>:<div className="phone-location"><List size={16}/>{location} · 已完成</div>}
       <textarea className="phone-edit-title" rows={1} ref={titleInput} aria-label="任务标题" value={draft.fields.title} maxLength={2000}
        onChange={e=>setDraft({...draft,fields:{...draft.fields,title:e.target.value}})}/>
       {!status?.valid&&<p role="alert">{!status?.validNotes?'请检查备注内容。':'请输入有效的任务标题。'}</p>}

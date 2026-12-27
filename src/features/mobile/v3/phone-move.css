@@ -1,0 +1,32 @@
+.phone-editor button.phone-location{
+ width:100%;text-align:start;color:var(--accent-text);margin-top:-8px;gap:8px;
+}
+.phone-location>svg{flex:none}
+.phone-location span:first-of-type{flex:1;min-width:0}
+.phone-location .phone-move-label{flex:none;font-size:14px}
+.phone-move .phone-bar button:first-child{margin-left:0}
+.phone-move-title{font-size:20px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.phone-move-preview{
+ display:flex;gap:6px;align-items:center;margin-block:10px;
+ font-size:14px;color:var(--phone-sub);overflow-wrap:anywhere;
+}
+.phone-move-preview svg{flex:none}
+.phone-move-preview strong{font-weight:600;color:var(--accent-text)}
+.phone-move-section{
+ display:flex;justify-content:space-between;align-items:center;gap:10px;
+ padding-block:6px;font-size:15px;border-bottom:1px solid var(--phone-rule);
+}
+.phone-move-section select{
+ min-width:0;max-width:65%;text-align:end;border:0;color:var(--accent-text);background:transparent;
+}
+.phone-picker-lists{margin-top:20px}
+.phone-picker-lists input{
+ display:block;width:100%;height:46px;border-radius:10px;background:var(--panel);padding:0 12px;
+}
+.phone-picker-lists .phone-menu{margin-top:6px}
+.phone-picker-lists button[aria-pressed=true],
+.phone-picker-lists button[aria-pressed=true]>svg:last-child{color:var(--accent-text);font-weight:600}
+.phone-move .phone-write-error[role=alert]{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;
+ margin:8px var(--phone-gutter);max-height:35%;overflow:auto;
+}

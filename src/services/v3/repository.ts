@@ -973,6 +973,8 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const task=await lookup(t,id);if(task===undefined||task.kind==='task-tombstone')return null;
   if(task.kind!=='task')throw Error('invalid task detail');
   const list=await readView(t,task.listId);if(list.kind!=='list')throw Error('invalid task list');
+  const section=task.sectionId?await readView(t,task.sectionId):null;
+  if(section&&(section.kind!=='section'||section.listId!==list.id))throw Error('invalid task section');
   // Assigned tags are point reads in the same fenced detail transaction.
   // Never load the full tag catalog just to render the note header.
   const assignedTags:CatalogRow[]=[];
@@ -980,7 +982,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const blockers:EntityId[]=[];
   for(const id of task.dependsOn){const r=await readView(t,id);if(r.kind!=='task')throw Error('invalid dependency');if(r.status!=='completed')blockers.push(id)}
   const page=await checklistReader.detail(t,task,checklistAfter);
-  return {viewVersion:m.viewVersion,task,list,assignedTags,...page,blockers};
+  return {viewVersion:m.viewVersion,task,list,section,assignedTags,...page,blockers};
  });
  const taskChildrenPage=(id:EntityId,expected:Cursor,after?:EntityId)=>read(async t=>{
   uuid(id,'entity');counter(expected,'cursor');const m=await meta(t);

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readMoveCatalog,readListSections} from '../src/features/tasks/v3/move-catalog.ts';
+
+function catalog(total=101){
+ const calls=[];
+ const app={
+  async listCatalog(kind,limit,after,signal){
+   calls.push({kind,limit,after,signal});
+   const start=Number(after??0);
+   return Array.from({length:Math.max(0,Math.min(total-start,limit))},(_,i)=>{
+    const id=String(start+i+1);
+    return kind==='list'?{kind,id}:{kind,id,listId:i%2?'else':'target'};
+   });
+  },
+  async catalogVersion(){return '7'}
+ };
+ return {app,calls};
+}
+
+test('移动目录每页探测一行并排除锚点，恰好一万行可读，多一行不发布部分结果',async()=>{
+ for(const n of [0,1,99,100,101,200,10000]){
+  const {app,calls}=catalog(n);
+  const result=await readMoveCatalog(app,'7');
+  for(const rows of [result.lists,result.sections]){
+   assert.equal(rows.length,n);assert.ok(rows.every((r,i)=>r.id===String(i+1)));
+  }
+  assert.equal(calls.length,2*Math.max(1,Math.ceil(n/100)));
+  assert.ok(calls.every(c=>c.limit===101));
+ }
+ await assert.rejects(readMoveCatalog(catalog(10001).app,'7'),/超过读取预算/);
+});
+
+test('单清单分组不扫描清单目录，跨版本和目录类型错位拒绝发布',async()=>{
+ const {app,calls}=catalog();
+ const sections=await readListSections(app,'target','7');
+ assert.ok(calls.every(c=>c.kind==='section'));
+ assert.equal(sections.length,51);assert.equal(sections.at(-1).id,'101');
+ await assert.rejects(readMoveCatalog(app,'6'),/view-changed/);
+ await assert.rejects(readListSections(app,'target','6'),/view-changed/);
+ await assert.rejects(readMoveCatalog({...app,listCatalog:async()=>[{kind:'section'}]},'7'),/目录类型/);
+});
+
+test('目录读取把取消信号传给存储层，分页或最后一次版本校验后取消不会继续',async()=>{
+ for(const stage of ['before','page','version']){
+  const {app,calls}=catalog();
+  const ctrl=new AbortController(),reason=Error('closed');
+  if(stage==='before')ctrl.abort(reason);
+  const src={
+   async listCatalog(...args){
+    const rows=await app.listCatalog(...args);
+    if(stage==='page')ctrl.abort(reason);
+    return rows;
+   },
+   async catalogVersion(){ctrl.abort(reason);return '7'}
+  };
+  await assert.rejects(readMoveCatalog(src,'7',ctrl.signal),e=>e===reason);
+  assert.equal(calls.length,stage==='before'?0:stage==='page'?1:4);
+  assert.ok(calls.every(c=>c.signal===ctrl.signal));
+ }
+});

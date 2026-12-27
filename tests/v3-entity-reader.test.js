@@ -272,3 +272,21 @@ test('并列排序值需要扩展窗口时保留被跨过的项和边界，拒�
   await assert.rejects(move(locked),/待确认/);
  }
 });
+
+test('移动目录分页读取索引时取消，不再逐条回表读取清单',async t=>{
+ const {via}=await setup(t),ctrl=new AbortController(),reason=Error('close catalog');
+ let bodies=0,scans=0;
+ const repo=via(tx=>({...tx,
+  async get(k){if(k.startsWith('view:'))bodies++;return tx.get(k)},
+  async scan(prefix,limit,after){
+   const rows=await tx.scan(prefix,limit,after);
+   if(prefix==='view-kind:list:'){scans++;ctrl.abort(reason)}
+   return rows;
+  }
+ }));
+ await assert.rejects(repo.listCatalog('list',101,undefined,ctrl.signal),e=>e===reason);
+ assert.equal(scans,1);assert.equal(bodies,0);
+ await assert.rejects(repo.listCatalog('list',101,undefined,ctrl.signal),e=>e===reason);
+ assert.equal(scans,1);
+ assert.equal((await repo.listCatalog('list')).length,2);
+});

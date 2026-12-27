@@ -2,37 +2,13 @@ import type {DialogPresentation} from './useRetainedDialog.ts';
 import {useEffect,useState} from 'react';
 import {BulkProperties} from '../../../components/ProfessionalCapture.jsx';
 import {canonical} from '../../../core/v3/contracts.ts';
-import type {CatalogRow,Cursor,EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
+import type {Cursor,TaskRow} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
+import {readMoveCatalog} from './move-catalog.ts';
 import {bulkPropertyPlan} from './task-intents.ts';
 import type {BulkPropertyFields} from './task-intents.ts';
 
 export type BulkSelection={tasks:TaskRow[];version:Cursor};
-export async function readMoveCatalog(app:Pick<V3Application,'listCatalog'|'catalogVersion'>,version:Cursor,signal?:AbortSignal){
- const lists:ListRow[]=[],sections:CatalogRow[]=[];
- for(const kind of ['list','section'] as const){
-  let after:EntityId|undefined;
-  for(let n=0;n<100;n++){
-   signal?.throwIfAborted();
-   const rows=await app.listCatalog(kind,100,after);signal?.throwIfAborted();
-   for(const r of rows){if(r.kind==='list')lists.push(r);else if(r.kind==='section')sections.push(r);else throw Error('目录类型不一致')}
-   if(rows.length<100)break;if(n===99)throw Error('目录超过读取预算');after=rows.at(-1)!.id;
-  }
- }
- signal?.throwIfAborted();if(await app.catalogVersion()!==version)throw Error('view-changed');signal?.throwIfAborted();
- return {lists,sections};
-}
-export async function readListSections(app:Pick<V3Application,'listCatalog'|'catalogVersion'>,listId:EntityId,version:Cursor,signal?:AbortSignal){
- const sections:CatalogRow[]=[];let after:EntityId|undefined;
- for(let n=0;n<100;n++){
-  if(signal?.aborted)throw Error('section read cancelled');
-  const rows=await app.listCatalog('section',100,after);
-  for(const r of rows){if(r.kind!=='section')throw Error('目录类型不一致');if(r.listId===listId)sections.push(r)}
-  if(rows.length<100)break;if(n===99)throw Error('分组目录超过读取预算');after=rows.at(-1)!.id;
- }
- if(signal?.aborted||await app.catalogVersion()!==version)throw Error('view-changed');
- return sections;
-}
 type Props=DialogPresentation&{app:V3Application;selection:BulkSelection;blocked:boolean;onClose:()=>void;run:(work:()=>Promise<unknown>,success?:()=>void)=>Promise<boolean>;onSaved:()=>void};
 export function BulkPropertiesDialog({app,selection,blocked,onClose,run,onSaved,open,onExited,onPresented}:Props){
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof readMoveCatalog>>|null>(null),[error,setError]=useState('');
