@@ -117,3 +117,74 @@ test('saving the title cannot dismiss an unfinished child task when close is pre
  await detail.waitFor({state:'detached'});
  console.log('V3_RETAIN_CHILD_ON_SAVE_OK',engine);
 }));
+
+async function editNote(page){
+ const {detail}=await open(page);
+ await detail.getByRole('button',{name:'展开编辑',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'备注编辑工作台',exact:true});
+ const area=dialog.locator('.w-md-editor-text-input');
+ await area.waitFor();
+ const button=name=>dialog.getByRole('button',{name,exact:true});
+ return {dialog,area,keep:button('本机保留草稿'),restore:button('恢复本机草稿'),clear:button('清除本机草稿'),reload:button('重新读取草稿')};
+}
+const storedNote=page=>page.evaluate(()=>{
+ const key=Object.keys(localStorage).find(k=>k.includes(':todo-note-draft-v1:'));
+ return key?JSON.parse(localStorage.getItem(key)).text:null;
+});
+async function respond(page,button,expected,accept){
+ const answer=page.waitForEvent('dialog').then(async dialog=>{
+  const message=dialog.message();
+  if(accept)await dialog.accept();else await dialog.dismiss();
+  assert.match(message,expected);
+ });
+ await Promise.all([answer,button.click()]);
+}
+
+test('备注草稿跨页冲突保留编辑内容，重新读取后才能确认替换、恢复或清除',()=>localWorkspace(async(a,engine)=>{
+ const opened=a.waitForEvent('popup');
+ await a.evaluate(()=>{window.open(location.href)});
+ const b=await opened;
+ const errors=[];
+ b.on('pageerror',e=>errors.push(e.message));
+ b.setDefaultTimeout(10000);
+ try{
+  await b.locator('.task-body').first().waitFor();
+  const x=await editNote(a),y=await editNote(b);
+  await x.area.fill('甲的本机草稿');
+  await y.area.fill('乙的独立编辑');
+  await x.keep.click();
+  await x.clear.waitFor();
+  await y.reload.waitFor();
+  assert.equal(await y.keep.isDisabled(),true);
+  assert.equal(await storedNote(b),'甲的本机草稿');
+  await y.reload.click();
+  assert.equal(await y.area.inputValue(),'乙的独立编辑');
+  await y.dialog.getByText('查看已保留的草稿',{exact:true}).click();
+  assert.equal(await y.dialog.getByLabel('已保留的备注草稿',{exact:true}).inputValue(),'甲的本机草稿');
+  await respond(b,y.restore,/替换当前未应用/,false);
+  assert.equal(await y.area.inputValue(),'乙的独立编辑');
+  await respond(b,y.keep,/替换/,false);
+  assert.equal(await storedNote(a),'甲的本机草稿');
+  await respond(b,y.keep,/替换/,true);
+  await x.reload.waitFor();
+  assert.equal(await x.clear.isDisabled(),true);
+  assert.equal(await x.restore.isDisabled(),true);
+  assert.equal(await storedNote(a),'乙的独立编辑');
+  await x.reload.click();
+  assert.equal(await x.area.inputValue(),'甲的本机草稿');
+  await respond(a,x.restore,/替换当前未应用/,true);
+  assert.equal(await x.area.inputValue(),'乙的独立编辑');
+  await respond(a,x.clear,/清除已保留/,true);
+  await y.reload.waitFor();
+  assert.equal(await storedNote(b),null);
+  assert.equal(await y.area.inputValue(),'乙的独立编辑');
+  await y.reload.click();
+  assert.equal(await y.clear.count(),0);
+  assert.equal(await y.keep.isEnabled(),true);
+  assert.deepEqual(errors,[]);
+  console.log('V3_NOTE_DRAFT_CROSS_TAB_OK',engine);
+ }finally{
+  await b.evaluate(()=>window.fixture.close());
+  await b.close();
+ }
+}));

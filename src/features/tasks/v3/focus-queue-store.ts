@@ -1,3 +1,4 @@
+import {replacePreference} from '../../../core/v3/local-preference.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import {FOCUS_QUEUE_KEY as key,parseQueue,type Queue} from './focus-queue.ts';
 
@@ -46,12 +47,7 @@ export function createFocusQueueStore(storage:UiPreferences,today:string){
    const raw=JSON.stringify(queue);
    parseQueue(raw,today);
    publish({...snapshot,saving:true});
-   let saved:boolean;
-   if(storage.compareAndSet)saved=await storage.compareAndSet(key,snapshot.raw,raw);
-   else{
-    saved=storage.getItem(key)===snapshot.raw;
-    if(saved)storage.setItem(key,raw);
-   }
+   const saved=await replacePreference(storage,key,snapshot.raw,raw);
    const latest=read();
    publish(saved||latest.error?latest:{...latest,error:conflict});
   }catch{

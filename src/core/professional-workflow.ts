@@ -54,16 +54,4 @@ export function workspaceDiff(current:Partial<WorkspaceBase>,incoming:Partial<Wo
  return fields.map(key=>{const a=new Map((current[key]||[]).map(x=>[x.id,x])),b=new Map((incoming[key]||[]).map(x=>[x.id,x]));let added=0,removed=0,changed=0;for(const [id,row] of b){if(!a.has(id))added++;else if(!sameRecord(a.get(id),row))changed++}for(const id of a.keys())if(!b.has(id))removed++;return {key,added,removed,changed,unchanged:b.size-added-changed}});
 }
 
-
-// Explicitly retained local draft; a stale draft can be copied but never applied.
-export interface NoteDraft {base:string;text:string;at:string}
-export const noteDraftKey=(id:string)=>'todo-note-draft-v1:'+encodeURIComponent(id);
-export function readNoteDraft(storage:Pick<Storage,'getItem'>,id:string):NoteDraft|null{
- const raw=storage.getItem(noteDraftKey(id));if(raw===null)return null;
- const value:unknown=JSON.parse(raw);if(!value||typeof value!=='object')throw Error('草稿记录无效，原记录保留');const r=value as Record<string,unknown>;if(typeof r.base!=='string'||typeof r.text!=='string'||r.base.length>50000||r.text.length>50000||typeof r.at!=='string'||!Number.isFinite(Date.parse(r.at)))throw Error('草稿记录无效，原记录保留');
- return {...r,base:r.base,text:r.text,at:r.at};
-}
-export function saveNoteDraft(storage:Pick<Storage,'setItem'>,id:string,base:string,text:string,at:string):NoteDraft{
- if(typeof base!=='string'||typeof text!=='string'||base.length>50000||text.length>50000||typeof at!=='string'||!Number.isFinite(Date.parse(at)))throw Error('草稿超出保存范围');
- const row={base,text,at};storage.setItem(noteDraftKey(id),JSON.stringify(row));return row;
-}
+export {noteDraftKey,readNoteDraft,saveNoteDraft,type NoteDraft} from './note-draft.ts';
