@@ -1,4 +1,4 @@
-import {useEffect,useId,useRef,useState} from 'react';
+import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import type {ComponentType,ReactNode} from 'react';
 import {ActivityTimeline} from '../../../components/ActivityTimeline.jsx';
 import {ChildTasks} from '../../../components/ChildTasks.jsx';
@@ -15,6 +15,7 @@ import type {ChecklistRow as CheckRow,TaskRow,EntityId,Cursor} from '../../../co
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import type {Run} from './TaskOrganization.tsx';
 import {newEntityId} from './task-intents.ts';
+import {checklistCapture} from './checklist-capture.ts';
 const Children=ChildTasks as unknown as ComponentType<Record<string,unknown>>,Timeline=ActivityTimeline as unknown as ComponentType<Record<string,unknown>>,Row=ChecklistRow as unknown as ComponentType<Record<string,unknown>>,Text=EditableText as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
 type ChildPage=Extract<Awaited<ReturnType<V3Application['taskChildrenPage']>>,{status:'ok'}>;
 type ActivityPage=Extract<Awaited<ReturnType<V3Application['taskActivityPage']>>,{status:'ok'}>;
@@ -160,6 +161,7 @@ function StepHandleRow({row,disabled,sortable,up,down,remove,children}:{
 }
 export function ChecklistSection({contextual=false,app,task,rows,version,complete,orderReady,previous,following,disabled,run,item,onItem,onCreated}:{contextual?:boolean;app:V3Application;task:TaskRow;rows:CheckRow[];version:Cursor;complete:boolean;orderReady:boolean;previous:EntityId|null;following:EntityId|null;disabled:boolean;run:Run;item:string;onItem:(v:string)=>void;onCreated:()=>void}){
  const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:sortableKeyboardCoordinates}));
+ const capture=useMemo(()=>checklistCapture(app,task.id),[app,task.id]);
  const fence=useRef<{version:Cursor;rows:CheckRow[]}|null>(null);
  const remove=(r:CheckRow)=>{if(!disabled&&window.confirm('永久删除此检查项？此操作暂不支持撤销。'))void run(()=>app.executeFromView({type:'checklist.delete',id:r.id,taskId:task.id,baseRevision:r.revision},version))};
  const hasNeighbor=rows.length>=2||!!previous||!!following;
@@ -177,10 +179,7 @@ export function ChecklistSection({contextual=false,app,task,rows,version,complet
  })}</SortableContext></DndContext>
  {!orderReady&&(rows.length>0||!complete)?<p className="muted small">检查项尚有待确认修改，或超过排序预算。</p>:!complete?<p className="muted small">支持跨页上下移动；单次重排最多50项，移动后回到首批。</p>:null}
  <StepCapture label="新检查项" placeholder="添加检查项" maxLength={1000} item={item} onItem={onItem} disabled={disabled}
-  create={text=>run(async()=>{
-   const command=await app.prepareChecklistAppend(task.id,newEntityId(),text,version);
-   await app.executeFromView(command,version);
-  },onCreated)}/>
+  create={text=>run(()=>capture.append(text,version),onCreated)}/>
  {rows.length>0&&<details className="muted small">
   <summary>排序工具</summary>
   <button type="button" className="secondary compact" disabled={disabled||!orderReady} onClick={()=>void run(async()=>{const c=await app.prepareChecklistOrder(task.id,null,null,version);if(c)await app.executeFromView(c,version)})}>整理末尾排序空间</button>

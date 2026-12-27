@@ -1,8 +1,8 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ArrowUp,Check,ChevronDown,Plus} from 'lucide-react';
 import {validText,type ChecklistRow,type Command,type EntityId} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
-import {newEntityId} from '../../tasks/v3/task-intents.ts';
+import {checklistCapture} from '../../tasks/v3/checklist-capture.ts';
 
 type Page=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
 type Props={app:V3Application;initial:Page;pending:boolean;onPending:(value:boolean)=>void;text:string;onText:(value:string)=>void};
@@ -31,6 +31,7 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
   if(next==='page')top.current?.focus({preventScroll:true});
  },[pending,page,problem,message]);
  const task=initial.task.id,summary=page.checklistSummary;
+ const capture=useMemo(()=>checklistCapture(app,task),[app,task]);
  const disabled=pending||!!problem,valid=validText(text.trim(),1000,true);
  const fail=(text:string)=>{
   destination.current='error';
@@ -54,10 +55,17 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
    fail(afterWrite?'检查项已保存，重新读取后可查看最新内容。':'读取检查清单失败，请重试。');
   }
  };
- const write=(build:()=>Command|Promise<Command>,append=false)=>run(async()=>{
+ const reread=()=>run(async()=>{
   try{
-   const command=await build();
-   await app.executeFromView(command,page.viewVersion);
+   const applied=await capture.reconcile();
+   if(applied&&applied===text.trim())onText('');
+  }catch{fail('无法核对上次添加的检查项，请重新读取。');return}
+  await read([undefined]);
+ });
+ const write=(command?:Command)=>run(async()=>{
+  try{
+   if(command)await app.executeFromView(command,page.viewVersion);
+   else await capture.append(text.trim(),page.viewVersion);
   }catch(error){
    const reason=error instanceof Error?error.message:'';
    if(reason==='batch participant locked')fail('该检查项属于尚未同步确认的批量操作。请在确认后重新读取。');
@@ -65,19 +73,19 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
    else fail('检查清单可能已变化。请重新读取后核对，输入仍保留。');
    return;
   }
-  if(append)onText('');
+  if(!command)onText('');
   await read(anchors,true);
-  if(append&&destination.current!=='error'){
+  if(!command&&destination.current!=='error'){
    destination.current='append';
    announce('已添加到清单末尾');
   }
  });
- const toggle=(row:ChecklistRow)=>write(()=>({
+ const toggle=(row:ChecklistRow)=>write({
   type:'checklist.edit',id:row.id,baseRevision:row.revision,text:row.text,sortKey:row.sortKey,done:!row.done
- }));
+ });
  const add=()=>{
   if(!valid||disabled||composing.current)return;
-  void write(()=>app.prepareChecklistAppend(task,newEntityId(),text.trim(),page.viewVersion),true);
+  void write();
  };
  const next=page.nextChecklist;
  return <section className="phone-checklist" aria-label="检查清单" aria-busy={pending}>
@@ -89,7 +97,7 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
   </button>
   {expanded&&<>
    {problem&&<div role="alert">{problem}<button type="button" disabled={pending}
-    onClick={()=>void run(()=>read([undefined]))}>重新读取</button></div>}
+    onClick={()=>void reread()}>重新读取</button></div>}
    <ul>
     {page.checklist.map(row=><li key={row.id}><button type="button" role="checkbox" aria-checked={row.done}
      disabled={disabled} onClick={()=>void toggle(row)}>
