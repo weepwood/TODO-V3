@@ -386,3 +386,73 @@ test('手机编辑绝对时刻的任务时保留原时间信息，不转换成�
  const task=await p.evaluate(async id=>(await window.fixture.app.taskDetail(id)).task,id);
  assert.deepEqual(task.start,absolute);assert.deepEqual(task.deadline,absolute);assert.equal(task.durationMinutes,60);
 },phone));
+
+const paged={...phone,search:'?ui=mobile&multipage'};
+async function loadLongList(p){
+ await button(p,'清单').tap();await button(p,'分页测试清单').tap();await settled(p);
+ for(const n of ['100','125']){
+  await button(p,'加载更多任务').tap();await opened(p,'分页任务 '+n).waitFor();
+ }
+ const row=opened(p,'分页任务 107');
+ await row.evaluate(button=>button.scrollIntoView({block:'center'}));
+ await p.waitForFunction(()=>document.querySelector('.phone-scroll').scrollTop>6500);
+ return row;
+}
+
+test('长清单完成、撤销及详情保存后，仍在原来的段落，翻页失败不会混合版本',()=>localWorkspace(async p=>{
+ const row=await loadLongList(p);
+ const scroll=p.locator('.phone-scroll');
+ const top=()=>scroll.evaluate(el=>el.scrollTop);
+ const start=await top();
+ await button(p,'完成「分页任务 107」').tap();
+ await row.waitFor({state:'hidden'});await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),124);
+ assert.ok(Math.abs(await top()-start)<100);
+ await button(p,'撤销完成').tap();await row.waitFor();await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),125);
+ assert.ok(Math.abs(await top()-start)<100);
+ await row.tap();
+ await field(p,'任务标题').fill('分页标题已改');
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskWorkspace;
+  let failed=false;
+  app.taskWorkspace=async(...args)=>{
+   if(args[2]&&!failed){failed=true;throw Error('second page failed')}
+   return read(...args);
+  };
+ });
+ await button(p,'保存').tap();await hideDialog(p);
+ await p.getByText(/刷新未完成/).waitFor();
+ assert.equal(await row.count(),1);assert.equal(await opened(p,'分页标题已改').count(),0);
+ assert.equal(await button(p,'完成「分页任务 107」').isDisabled(),true);
+ await button(p,'重试').tap();
+ await opened(p,'分页标题已改').waitFor();await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),125);
+ assert.equal(await row.count(),0);
+ const names=await p.locator('.phone-title').allTextContents();
+ assert.equal(new Set(names).size,names.length);
+ assert.ok(Math.abs(await top()-start)<100);
+},paged));
+
+test('手机长清单可直接使用顶栏，搜索返回后恢复页数和滚动位置',()=>localWorkspace(async p=>{
+ const row=await loadLongList(p);
+ const buttonVisible=await button(p,'搜索待办').evaluate(node=>{
+  const b=node.getBoundingClientRect();
+  return b.top>=0&&b.bottom<=100&&node.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+ });
+ assert.equal(buttonVisible,true);
+ const y=await row.evaluate(e=>e.getBoundingClientRect().top);
+ await button(p,'搜索待办').tap();
+ const input=p.getByRole('searchbox',{name:'搜索待办'});
+ await input.fill('网络编程');await input.press('Enter');
+ await opened(p,'阅读网络编程笔记').waitFor();
+ assert.equal(await p.locator('.phone-task').count(),1);
+ await button(p,'返回').tap();await row.waitFor();await settled(p);
+ assert.equal(await p.locator('.phone-task').count(),125);
+ assert.ok(Math.abs(await row.evaluate(e=>e.getBoundingClientRect().top)-y)<2);
+ await button(p,'返回').tap();
+ await button(p,'工作项目').tap();await opened(p,'检查 V3 索引性能').waitFor();
+ assert.equal(await row.count(),0);
+ assert.equal(await p.locator('.phone-scroll').evaluate(el=>el.scrollTop),0);
+ assert.equal(await p.evaluate(()=>JSON.stringify(history.state).includes('分页任务')),false);
+},paged));

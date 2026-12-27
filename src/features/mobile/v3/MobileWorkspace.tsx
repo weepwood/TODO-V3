@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,TimerReset} from 'lucide-react';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
@@ -38,7 +38,6 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
- const scroller=useRef<HTMLDivElement>(null);
  const [capture,prepare]=useState<TaskSlice>();
  const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
  const nested=name==='upcoming'||name==='search'||name==='collection'||name==='completed';
@@ -53,8 +52,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   return ()=>clearTimeout(timer);
  },[search,searching]);
  const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
- const tasks=useMobileTasks(app,query,name==='lists'?catalog.at(-1):undefined);
- const {data,loading,failure}=tasks;
+ const tasks=useMobileTasks(app,screen,query,name==='lists'?catalog.at(-1):undefined);
+ const {data,loading,failure,scroller}=tasks;
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
  const captureLists=capture?.lists??[];
@@ -65,28 +64,27 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   prepare(data);open({kind:'capture'});
  };
  useEffect(()=>{
-  scroller.current?.scrollTo({top:0});
   clear();
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
  const showTasks=name!=='lists'&&name!=='more'&&name!=='calendar';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
-   <div ref={scroller} className="phone-scroll">
-    <header className="phone-header">
-     {nested&&<button className="phone-icon" aria-label="返回" onClick={()=>back()}><ChevronLeft size={26}/></button>}
-     <h1>{title}</h1>
-     {name==='today'&&<button className="phone-current-day" aria-label="打开今日日历" onClick={()=>{setCalendarDay(undefined);tab('calendar')}}><time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time></button>}
-     <div className="phone-tools">
-      {name==='calendar'&&<>
-       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
-       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
-      </>}
-      {name!=='search'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
-      {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
-      {nested&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
-     </div>
-    </header>
+   <header className="phone-header">
+    {nested&&<button className="phone-icon" aria-label="返回" onClick={()=>back()}><ChevronLeft size={26}/></button>}
+    <h1>{title}</h1>
+    {name==='today'&&<button className="phone-current-day" aria-label="打开今日日历" onClick={()=>{setCalendarDay(undefined);tab('calendar')}}><time dateTime={today}>{Number(today.slice(5,7))}月{Number(today.slice(-2))}日　周{'日一二三四五六'[civilWeekday(today)]}</time></button>}
+    <div className="phone-tools">
+     {name==='calendar'&&<>
+      <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
+      <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
+     </>}
+     {name!=='search'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
+     {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
+     {nested&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
+    </div>
+   </header>
+   <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
     {name==='search'&&<form className="phone-search" onSubmit={e=>{e.preventDefault();if(validText(search,200))setTerm(search)}}>
      <input autoFocus type="search" placeholder="待办标题或备注" aria-label="搜索待办" maxLength={400} enterKeyHint="search"
       value={search} onChange={e=>{setSearch(e.target.value);if(!e.target.value)setTerm('')}}/>
@@ -123,12 +121,12 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       {data&&<p className="phone-meta">{data.pendingCount?'本机有 '+data.pendingCount+' 项操作待确认':'本机没有待确认的操作'}</p>}
      </section>}
      {loading&&<p className="phone-wait" role="status">正在读取…</p>}
-     {failure?<div role="alert">{failure}<button onClick={tasks.retry}>重试</button></div>:
-      showTasks&&!searching&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
+     {showTasks&&!searching&&tasks.more&&<button className="phone-more" disabled={loading} onClick={tasks.more}>加载更多任务</button>}
     </main>
    </div>
-   {issue&&!layer&&<div role="alert" className="phone-write-error">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
-   {notice&&!layer&&!issue&&<div className="phone-toast" onFocus={()=>pause(true)} onBlur={()=>pause(false)}>
+   {failure&&!layer&&<div role="alert" className="phone-write-error">{failure}<button onClick={tasks.retry}>重试</button></div>}
+   {issue&&!layer&&!failure&&<div role="alert" className="phone-write-error">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
+   {notice&&!layer&&!issue&&!failure&&<div className="phone-toast" onFocus={()=>pause(true)} onBlur={()=>pause(false)}>
     <span role="status">{notice.message}</span>
     {notice.receipt&&<button type="button" aria-label="撤销完成" disabled={busy||loading} onClick={()=>void undo()}>撤销</button>}
    </div>}

@@ -27,14 +27,21 @@
  min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;
  overscroll-behavior-y:contain;scroll-padding-block:16px;
 }
-.phone-scroll{flex:1;padding:calc(20px + env(safe-area-inset-top)) var(--phone-gutter) calc(28px + env(safe-area-inset-bottom))}
-.phone-header{display:flex;align-items:center;gap:10px;min-height:48px;margin:0 -8px 0 0}
+.phone-scroll{flex:1;padding:0 var(--phone-gutter) calc(28px + env(safe-area-inset-bottom))}
+.phone-header{
+ display:flex;align-items:center;gap:10px;flex:none;min-height:calc(68px + env(safe-area-inset-top));
+ padding:calc(20px + env(safe-area-inset-top)) calc(var(--phone-gutter) - 8px) 0 var(--phone-gutter);
+}
 .phone-header h1{font-size:30px;font-weight:700;letter-spacing:-.035em;line-height:1.25;min-width:0;overflow-wrap:anywhere}
 .phone-current-day{display:flex;align-items:center;padding:0;border-radius:8px}
 .phone-range{color:var(--accent-text);border-radius:8px;padding-inline:8px}
 .phone-header time{color:var(--phone-sub);font-size:14px;align-self:center;line-height:22px;padding-top:6px;white-space:nowrap}
 .phone-header>.phone-icon{margin-left:-12px;margin-right:-8px}
-.phone-header>.phone-icon+h1{font-size:24px}
+.phone-header>.phone-icon+h1{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phone-window[data-nested=true] .phone-header{
+ min-height:calc(60px + env(safe-area-inset-top));
+ padding-block:calc(8px + env(safe-area-inset-top)) 8px;border-bottom:1px solid var(--phone-rule);
+}
 .phone-tools{display:flex;align-items:center;margin-left:auto}
 .phone-icon{display:grid;place-items:center;width:44px;height:44px;padding:0;color:var(--text);border-radius:50%}
 .phone-summary{display:flex;flex-wrap:wrap;align-items:center;gap:16px;color:var(--phone-sub);font-size:14px;margin-top:5px}
@@ -97,6 +104,7 @@
 .phone-toast:has(button){padding-right:8px}
 .phone-window[data-nested=true] .phone-toast{bottom:calc(16px + env(safe-area-inset-bottom))}
 .phone-window>.phone-write-error[role=alert]{margin:8px 16px;display:flex;align-items:center;gap:12px;justify-content:space-between}
+.phone-window[data-nested=true]>.phone-write-error[role=alert]{margin-bottom:calc(8px + env(safe-area-inset-bottom))}
 .phone-write-error button{flex:none}
 .phone-dock{
  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;justify-items:stretch;
