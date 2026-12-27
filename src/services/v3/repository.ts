@@ -1,4 +1,4 @@
-import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConflictResolution,hasUnresolvedConflicts} from './conflict-resolution.ts';
+import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConflictResolution} from './conflict-resolution.ts';
 import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
 import {reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
@@ -38,8 +38,9 @@ import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-sessio
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
 import {focusActiveMs,habitPlanned,habitStatus,habitCanRecord} from '../../core/v3/contracts.ts';
 import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
-import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
-import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
+import {createArchiveWriter} from './archive-writer.ts';
+import {ARCHIVE_LIMIT,ARCHIVE_ROWS} from '../../core/v3/content-archive.ts';
+import type {ContentImage} from '../../core/v3/content-archive.ts';
 import {readAtVersion} from './workspace-read.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {reflowCommand,smartCommand} from '../../core/v3/weekly-planning.ts';
@@ -635,37 +636,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value;
   });
  }
- const archiveRestoreStatus=()=>read(async t=>{const m=await meta(t);return {viewVersion:m.viewVersion,pendingCount:m.pendingCount,hasConflicts:await hasUnresolvedConflicts(t,device)}});
- async function importArchiveTasks(incoming:ContentImage,selection:EntityId[],target:EntityId,expected:Cursor,operationId:OperationId,at:string){
-  const ids=structuredClone(selection);validateImportSelection(ids);uuid(target,'entity');
-  // WebCrypto must run outside the IndexedDB write transaction.
-  const mappings=await archiveImportMappings(space,incoming,ids);
-  return write(async t=>{
-   const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
-   if(m.pendingCount!==0||await hasUnresolvedConflicts(t,device))throw Error('请先同步并处理冲突，再导入归档任务');
-   const rows=new Map<EntityId,EntityRow>();
-   for(const id of new Set([target,...mappings.flatMap(m=>[m.sourceId,m.targetId])])){
-    const row=await get<EntityRow>(t,key('view:',id));if(row){validateRow(row,space);rows.set(id,row)}
-   }
-   const command=archiveImportCommand(space,rows,incoming,target,mappings);
-   return stage(t,operationId,command,at,'application',expected);
-  });
- }
- async function restoreArchiveFields(incoming:ContentImage,selection:RestoreSelection[],expected:Cursor,operationId:OperationId,at:string){
-  validateRestoreSelection(selection);
-  return write(async t=>{
-   const m=await meta(t);if(m.viewVersion!==counter(expected,'cursor'))throw Error('view-changed');
-   if(m.pendingCount!==0||await hasUnresolvedConflicts(t,device))throw Error('请先同步并处理冲突，再恢复归档属性');
-   const rows=new Map<EntityId,EntityRow>();
-   for(const item of selection){
-    const row=await get<EntityRow>(t,key('view:',item.id));
-    if(row){validateRow(row,space);rows.set(item.id,row)}
-    if(await t.get(key('tail:',item.id))!==undefined||await t.get(key('batch-lock:',item.id))!==undefined)throw Error('任务尚有待确认修改');
-   }
-   const command=archiveRestoreCommand(space,rows,incoming,selection);
-   return stage(t,operationId,command,at,'application',expected);
-  });
- }
+ const {archiveRestoreStatus,importArchiveTasks,restoreArchiveFields}=createArchiveWriter(space,device,{read,write,meta,stage});
  async function contentImage(signal?:AbortSignal):Promise<ContentImage>{
   signal?.throwIfAborted();const initial=await read(meta),rows:EntityRow[]=[];let after:string|undefined,bytes=0;
   for(;;){
