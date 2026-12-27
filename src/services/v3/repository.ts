@@ -35,7 +35,7 @@ import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
 import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,validFocusHabitBinding,HABIT_JOURNAL_LIMIT} from '../../core/v3/contracts.ts';
-import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
+import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
 import {readAtVersion} from './workspace-read.ts';
@@ -61,7 +61,7 @@ import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
-import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,ChecklistRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
+import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
 import {relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
@@ -1489,17 +1489,10 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return {type:'list.statusConfig' as const,id:listId,baseRevision:list.revision,config:structuredClone(config),members:tasks.map(r=>({id:r.id,baseRevision:r.revision}))};
  });
  const prepareChecklistOrder=(id:EntityId,from:EntityId|null,to:EntityId|null,expected:Cursor)=>read(async t=>{
-  uuid(id,'entity');if(from)uuid(from,'entity');if(to)uuid(to,'entity');counter(expected,'cursor');
+  uuid(id,'entity');if(from!==null)uuid(from,'entity');if(to!==null)uuid(to,'entity');counter(expected,'cursor');
   if((await meta(t)).viewVersion!==expected)throw Error('view-changed');
-  const task=await get<EntityRow>(t,key('view:',id));validateRow(task,space);if(task.kind!=='task')throw Error('invalid checklist parent');
-  const prefix='view-child:'+id+':checklist:',rows:ChecklistRow[]=[];let after:EntityId|undefined;
-  for(;;){const page=await queryIndex(t,prefix,201,after);
-   for(const row of page.slice(0,200)){if(row.kind!=='checklist')throw Error('invalid checklist');rows.push(row);if(rows.length>10000)throw Error('检查清单超过10000项排序预算')}
-   if(page.length<=200)break;after=page[199].id;
-  }
-  const command=checklistWindowPlan(task,rows,from,to);
-  if(command)for(const target of commandTargets(command))if(await t.get(key('tail:',target))!==undefined||await t.get(key('batch-lock:',target))!==undefined)throw Error('检查项或边界尚有待确认修改，请先同步');
-  return command;
+  const task=await readView(t,id);if(task.kind!=='task')throw Error('invalid checklist parent');
+  return checklistReader.order(t,task,from,to);
  });
  const prepareChecklistAppend=(taskId:EntityId,id:EntityId,text:string,expected:Cursor)=>read(async t=>{
   uuid(taskId,'entity');uuid(id,'entity');counter(expected,'cursor');

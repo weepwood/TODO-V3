@@ -192,3 +192,83 @@ test('清单进度核对非当前页的任务、排序和索引值，拒绝无�
   await assert.rejects(r.taskDetail(target.id),/invalid/);
  }
 });
+
+test('跨页移动只读取实际重排范围及两侧边界，保留版本和原有排序结果',async t=>{
+ const {initialRanks}=await import('../src/core/data/record-order.ts');
+ const {checklistWindowPlan}=await import('../src/core/v3/checklist-order.ts');
+ const ranks=initialRanks(600);
+ const rows=checklistRows(ranks.length).map((r,i)=>({...r,sortKey:ranks[i]}));
+ const {repo,via}=await setup(t,rows);
+ const version=await repo.catalogVersion();
+ for(const [a,b] of [[99,100],[400,399],[0,49],[599,550],[205,205],[null,null]]){
+  const from=a===null?null:rows[a].id,to=b===null?null:rows[b].id;
+  const seen=[],reader=via(tx=>({...tx,get(k){
+   if(k.startsWith('view:')&&k.slice(5)>=id(10000))seen.push(k.slice(5));
+   return tx.get(k);
+  }}));
+  const command=await reader.prepareChecklistOrder(target.id,from,to,version);
+  assert.deepEqual(command,checklistWindowPlan(target,rows,from,to));
+  const expected=command?[command.left,...command.members,command.right].filter(Boolean).map(m=>m.id):[];
+  assert.deepEqual(seen.sort(),expected.sort());
+  assert.ok(seen.length<=52);
+ }
+ const {repo:limited,counts}=countChecklist(via);
+ await assert.rejects(limited.prepareChecklistOrder(target.id,rows[0].id,rows[50].id,version),/超过50/);
+ assert.equal(counts.bodies,0);
+});
+
+test('局部排序复核参与项及相邻边界，拒绝错误实体、缺失记录、锁定和错位的索引',async t=>{
+ const {initialRanks}=await import('../src/core/data/record-order.ts');
+ const ranks=initialRanks(206);
+ const rows=checklistRows(ranks.length).map((r,i)=>({...r,sortKey:ranks[i]}));
+ const {repo,via}=await setup(t,rows);
+ const version=await repo.catalogVersion(),from=rows[99].id,to=rows[100].id;
+ for(const i of [98,99,100,101])for(const mode of ['identity','missing','rank','tail','batch-lock']){
+  const row=rows[i];
+  const observed=via(tx=>({...tx,async get(k){
+   if(k==='view:'+row.id){
+    if(mode==='identity')return JSON.stringify({...row,id:id(888)});
+    if(mode==='missing')return undefined;
+    if(mode==='rank')return JSON.stringify({...row,sortKey:ranks[1]});
+   }
+   if(k===mode+':'+row.id)return 'true';
+   return tx.get(k);
+  }}));
+  await assert.rejects(observed.prepareChecklistOrder(target.id,from,to,version),/invalid|row scope mismatch|待确认/);
+ }
+ const bad=via(tx=>({...tx,async scan(...args){
+  const page=await tx.scan(...args);
+  const r=rows[160];
+  return page.map(([k,v])=>k===viewIndex(r)?[viewIndex({...r,id:rows[1].id}),JSON.stringify(rows[1].id)]:[k,v]);
+ }}));
+ await assert.rejects(bad.prepareChecklistOrder(target.id,from,to,version),/invalid/);
+ assert.equal(await repo.catalogVersion(),version);
+});
+
+test('超过一万项的排序准备只检查目录容量，不读取检查项正文',async t=>{
+ const rows=checklistRows(10001),{repo,via}=await setup(t,rows);
+ const {repo:observed,counts}=countChecklist(via);
+ await assert.rejects(observed.prepareChecklistOrder(target.id,rows[1].id,rows[2].id,await repo.catalogVersion()),/10000/);
+ assert.equal(counts.bodies,0);assert.ok(counts.largest<=201);
+});
+
+test('并列排序值需要扩展窗口时保留被跨过的项和边界，拒绝不匹配的父任务',async t=>{
+ const rows=checklistRows(121);
+ const {repo,via,replace}=await setup(t,rows);
+ const version=await repo.catalogVersion();
+ const {repo:observed,counts}=countChecklist(via);
+ const move=(r,expected=version)=>r.prepareChecklistOrder(target.id,rows[3].id,rows[4].id,expected);
+ const command=await move(observed);
+ assert.deepEqual(command.members.map(m=>m.id),[0,1,2,4,3].map(i=>rows[i].id));
+ assert.equal(command.left,null);
+ assert.equal(command.right.id,rows[5].id);
+ assert.equal(counts.bodies,6);
+ await assert.rejects(observed.prepareChecklistOrder(target.id,rows[59].id,rows[60].id,version),/空间不足/);
+ await assert.rejects(move(observed,String(BigInt(version)+1n)),/view-changed/);
+ await assert.rejects(move(replace(target,third)),/row identity/);
+ assert.equal(counts.bodies,6);
+ for(const k of ['tail:','batch-lock:']){
+  const locked=via(tx=>({...tx,get:q=>q===k+target.id?'true':tx.get(q)}));
+  await assert.rejects(move(locked),/待确认/);
+ }
+});

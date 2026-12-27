@@ -1,5 +1,7 @@
 import {uuid,validRank} from '../../core/v3/contracts.ts';
 import type {ChecklistRow,EntityId,TaskRow} from '../../core/v3/contracts.ts';
+import {checklistRankWindow,checklistWindowCommand} from '../../core/v3/checklist-order.ts';
+import {commandTargets} from '../../core/v3/task-domain.ts';
 import type {createEntityReader} from './entity-reader.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {key} from './record-json.ts';
@@ -12,7 +14,7 @@ const itemLimit=10000,pageSize=100;
 // Determine whether an exact summary is possible before reading item bodies.
 // Retain only the UUID and rank for each entry. One more key proves overflow.
 async function directory(t:RecordTransaction,taskId:EntityId){
- const prefix=prefixFor(taskId),entries:Entry[]=[];
+ const prefix=prefixFor(taskId),entries:Entry[]=[],seen=new Set([taskId]);
  let after:string|undefined;
  for(;;){
   const limit=Math.min(201,itemLimit+1-entries.length);
@@ -20,8 +22,9 @@ async function directory(t:RecordTransaction,taskId:EntityId){
   if(page.length>limit)throw Error('invalid checklist index page');
   for(const [k,raw] of page){
    const id=uuid(JSON.parse(raw),'entity'),sortKey=k.slice(prefix.length,prefix.length+16);
-   if(!validRank(sortKey)||k!==prefix+sortKey+':'+id||k<=(after??prefix))throw Error('invalid checklist index');
+   if(seen.has(id)||!validRank(sortKey)||k!==prefix+sortKey+':'+id||k<=(after??prefix))throw Error('invalid checklist index');
    if(entries.length===itemLimit)return null;
+   seen.add(id);
    entries.push({id,sortKey});
    after=k;
   }
@@ -70,5 +73,19 @@ export function createChecklistReader({readView,queryIndex}:Entities){
   return {checklist,checklistSummary:summary,checklistOrderReady:ready,previousChecklist:after??null,
    followingChecklist:following,nextChecklist:following?checklist.at(-1)!.id:null};
  }
- return {detail};
+
+ async function order(t:RecordTransaction,task:TaskRow,from:EntityId|null,to:EntityId|null){
+  const entries=await directory(t,task.id);
+  if(!entries)throw Error('检查清单超过10000项排序预算');
+  const window=checklistRankWindow(task,entries,from,to);
+  if(!window)return null;
+  const left=window.left?await item(t,task.id,window.left):null;
+  const right=window.right?await item(t,task.id,window.right):null;
+  const members=[];
+  for(const {row,sortKey} of window.members)members.push({row:await item(t,task.id,row),sortKey});
+  const command=checklistWindowCommand(task,{left,right,members});
+  for(const target of commandTargets(command))if(!await unlocked(t,target))throw Error('检查项或边界尚有待确认修改，请先同步');
+  return command;
+ }
+ return {detail,order};
 }
