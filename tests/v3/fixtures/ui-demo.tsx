@@ -108,7 +108,8 @@ function SettingsFixture({app}:{app:V3Application}){
  return <GlisseContext.Provider value={runtime}>{appearance.value.material==='glisse'&&<GlisseBackdrop theme={effectiveTheme}/>}<WorkspaceEntry app={app} preferences={preferences} activityScope={owner} onSettings={()=>setOpen(true)} headerActions={hosted?<span className="v3-sync-label" role="status" title="仅合成示例与本机浏览器数据；无账号及云同步">在线演示 · 本机数据</span>:undefined}/><V3WorkspaceSettings open={open} initialSection="appearance" onClose={()=>setOpen(false)} app={app} appearance={appearance} theme={theme} onTheme={changeTheme} shortcuts={shortcuts} onShortcuts={v=>{setShortcuts(v);return true}} account={<p>本地演示，仅保存在当前浏览器，无真实账号或云同步。</p>} platform={<p>演示不连接真实设备或通知服务。</p>} preferences={preferences}/></GlisseContext.Provider>
 }
 (async()=>{
- const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:[...lists,...tags,...tasks,habit,...checks,...focus,...recoveryFixture,...events,...checklist]}),push:offline,pull:offline,ack:offline});
+ const empty=loopback&&!hosted&&new URLSearchParams(location.search).has('empty-phone');
+ const session=await openV3WebSession(owner,scope,{bootstrap:async()=>({workspaceId:w,cursor:counter('0','cursor'),rows:empty?[]:[...lists,...tags,...tasks,habit,...checks,...focus,...recoveryFixture,...events,...checklist]}),push:offline,pull:offline,ack:offline});
  Object.assign(window,{fixture:{app:session.app,close:session.close}});
  createRoot(document.getElementById('root')!).render(<SettingsFixture app={session.app}/>);
 })().catch(e=>{Object.assign(window,{fixtureError:String(e)});document.getElementById('root')!.textContent=String(e)});

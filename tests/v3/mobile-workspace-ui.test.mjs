@@ -459,3 +459,75 @@ test('手机长清单可直接使用顶栏，搜索返回后恢复页数和滚�
  assert.equal(await p.locator('.phone-scroll').evaluate(el=>el.scrollTop),0);
  assert.equal(await p.evaluate(()=>JSON.stringify(history.state).includes('分页任务')),false);
 },paged));
+
+test('手机从空工作区新建清单，改名后添加的任务保留清单归属',()=>localWorkspace(async p=>{
+ await button(p,'添加任务').tap();
+ const dialog=p.getByRole('dialog',{name:'新建清单'}),name=field(dialog,'清单名称');
+ await name.waitFor();
+ await name.fill('    ');assert.equal(await button(dialog,'创建').isDisabled(),true);
+ await name.fill('测'.repeat(201));assert.equal(await button(dialog,'创建').isDisabled(),true);
+ await name.fill('新书计划');await button(dialog,'创建').tap();await hideDialog(p);
+ await p.getByRole('heading',{name:'新书计划',exact:true}).waitFor();
+ await button(p,'重命名清单').tap();await field(p,'清单名称').fill('阅读计划');
+ await button(p,'保存').tap();await hideDialog(p);
+ await p.getByRole('heading',{name:'阅读计划',exact:true}).waitFor();
+ await button(p,'添加任务').tap();assert.equal(await field(p,'所在清单').locator('option:checked').textContent(),'阅读计划');
+ await field(p,'任务名称').fill('二月读书单');await button(p,'确认添加').tap();
+ await field(p,'任务标题').waitFor();
+ assert.equal(await p.locator('.phone-window').evaluate(n=>n.inert),true);
+ await button(p.getByRole('dialog',{name:'任务详情'}),'返回').tap();await hideDialog(p);
+ await opened(p,'二月读书单').waitFor();
+ const saved=await p.evaluate(async()=>{
+  const ws=await window.fixture.app.taskWorkspace(null);
+  return [ws.lists.map(list=>list.name),ws.page.rows.map(r=>r.title),ws.lists[0].id===ws.page.rows[0].listId];
+ });
+ assert.deepEqual(saved,[['阅读计划'],['二月读书单'],true]);
+ await button(p,'返回').tap();await button(p,'清单').tap();
+ await button(p,'阅读计划').waitFor();
+},{...phone,search:'?ui=mobile&empty-phone',viewport:{width:320,height:568}}));
+
+test('手机清单及首条任务一起写入，丢失回执或核对失败时不重复创建',()=>localWorkspace(async p=>{
+ await button(p,'清单').tap();assert.equal(await button(p,'新建清单').count(),1);
+ await button(p,'新建清单').tap();await field(p,'清单名称').fill('资料准备');await field(p,'第一条任务').fill('列出证据来源');
+ await p.evaluate(()=>{
+  const {app}=window.fixture,execute=app.executeTransaction,read=app.find;
+  window.listWrites=0;
+  let fail=true;
+  app.executeTransaction=async(...args)=>{
+   window.listWrites++;await execute(...args);throw Error('lost acknowledgement');
+  };
+  app.find=async(...args)=>{
+   if(fail){fail=false;throw Error('unavailable read')}
+   return read(...args);
+  };
+ });
+ await button(p,'创建').tap();
+ await p.getByText(/重新核对不会再写入/).waitFor();
+ assert.equal(await field(p,'清单名称').isDisabled(),true);
+ await button(p,'重新核对').tap();await hideDialog(p);
+ await opened(p,'列出证据来源').waitFor();
+ assert.equal(await p.locator('.phone-task').count(),1);
+ assert.equal(await p.evaluate(()=>window.listWrites),1);
+ await button(p,'重命名清单').tap();await field(p,'清单名称').fill('准备阶段');await button(p,'保存').tap();
+ await p.getByText(/尚未同步确认的批量操作/).waitFor();
+ p.once('dialog',d=>d.accept());await button(p,'取消').tap();await hideDialog(p);
+ await button(p,'返回').tap();await button(p,'资料准备').waitFor();
+ assert.equal(await button(p,'资料准备').count(),1);
+},phone));
+
+test('手机清单改名遇到其他页面修改，保留输入并要求核对',()=>localWorkspace(async p=>{
+ await button(p,'清单').tap();await button(p,'工作项目').tap();
+ await button(p,'重命名清单').tap();await field(p,'清单名称').fill('本机修改');
+ await p.evaluate(async()=>{
+  const {app}=window.fixture,workspace=await app.taskWorkspace(null);
+  const row=workspace.lists.find(r=>r.name==='工作项目');
+  await app.execute({type:'catalog.rename',id:row.id,baseRevision:row.revision,name:'其他页面的名称'});
+ });
+ await button(p,'保存').tap();await p.getByText(/当前名称已变为「其他页面的名称」/).waitFor();
+ assert.equal(await field(p,'清单名称').inputValue(),'本机修改');
+ assert.equal(await p.evaluate(async()=>(await window.fixture.app.taskWorkspace(null)).lists.some(l=>l.name==='其他页面的名称')),true);
+ await button(p,'保存').tap();await hideDialog(p);
+ await p.getByRole('heading',{name:'本机修改',exact:true}).waitFor();
+ await button(p,'返回').tap();await button(p,'本机修改').waitFor();
+ assert.equal(await button(p,'工作项目').count(),0);
+},phone));

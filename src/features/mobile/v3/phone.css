@@ -189,3 +189,11 @@
 .phone-checklist form input{flex:1;min-height:44px}
 .phone-checklist form button{display:grid;place-items:center;color:var(--accent-text);border-radius:9px}
 .phone-checklist p{margin-top:6px}
+
+.phone-catalog-tools,.phone-catalog-tools button{display:flex;align-items:center;gap:6px}
+.phone-catalog-tools{justify-content:space-between;margin-bottom:4px}
+.phone-catalog-tools h2{margin:0}
+.phone-catalog-tools button{color:var(--accent-text);font-size:15px;font-weight:550;border-radius:9px;padding-inline:6px}
+.phone-list-editor>label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--phone-sub);margin:8px 0 10px}
+.phone-list-editor input{width:100%;height:48px;padding:0 12px;border-radius:10px;background:var(--panel);color:var(--text)}
+.phone-list-editor>.phone-meta{padding-block:6px}

@@ -4,7 +4,7 @@ import type {TaskView} from '../../../core/v3/task-query.ts';
 
 type Root='today'|'lists'|'calendar'|'more';
 export type Screen={name:Root|'upcoming'|'search'|'completed'}|{name:'focus';taskId?:EntityId}|{name:'collection';title:string;view:TaskView;list?:ListRow};
-export type Layer={kind:'focus-picker'}|{kind:'capture'}|{kind:'detail';id:EntityId};
+export type Layer={kind:'list-editor';row?:ListRow}|{kind:'focus-picker'}|{kind:'capture'}|{kind:'detail';id:EntityId};
 type Route={screen:Screen;layer?:Layer};
 type Entry={route:Route;opener?:HTMLElement};
 
@@ -56,7 +56,7 @@ export function usePhoneNavigation(){
   guard.current={dirty:false,busy:false};leaving.current=true;history.back();
  };
  return {route,guard,back,tab:(name:Root)=>navigate({screen:{name}},false),
-  visit:(screen:Screen)=>navigate({screen},true),
+  visit:(screen:Screen)=>navigate({screen},true),replace:(screen:Screen)=>navigate({screen},false),
   open:(layer:Layer,replace=false)=>navigate({screen:route.screen,layer},!replace)};
 }
 export type LeaveGuard=ReturnType<typeof usePhoneNavigation>['guard'];

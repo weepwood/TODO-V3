@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
-import type {EntityId} from '../../../core/v3/contracts.ts';
+import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Pencil,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
+import type {EntityId,ListRow} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -13,6 +13,7 @@ import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
 import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
 import {usePhoneFocus} from './usePhoneFocus.ts';
+import PhoneListEditor from './PhoneListEditor.tsx';
 import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
@@ -38,12 +39,13 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const preferences=useMemo(()=>storage??memoryPreferences(),[storage]);
  useFocusCycle(app);
  const {today,zone}=useCivilClock();
- const {route:{screen,layer},guard,back,visit,tab,open}=usePhoneNavigation();
+ const {route:{screen,layer},guard,back,visit,replace,tab,open}=usePhoneNavigation();
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const [capture,prepare]=useState<TaskSlice>();
- const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
+ const [edited,rememberList]=useState<ListRow>();
+ const name=screen.name;
  const nested=name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
  const listId=selected?.id??null;
@@ -56,18 +58,20 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   return ()=>clearTimeout(timer);
  },[search,searching]);
  const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
- const tasks=useMobileTasks(app,screen,query,name==='lists'?catalog.at(-1):undefined);
+ const tasks=useMobileTasks(app,screen,query,name==='lists'||selected?catalog.at(-1):undefined);
  const {data,loading,failure,scroller}=tasks;
+ const visibleList=selected&&(data?.rowLists.find(row=>row.id===listId)??(edited?.id===listId?edited:selected));
+ const title=screen.name==='collection'?visibleList?.name??screen.title:titles[screen.name];
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
  const [binding,bind]=useState<{screen:Screen;id:EntityId|null}>();
  const focusTask=screen.name==='focus'?(binding?.screen===screen?binding.id:screen.taskId??null):null;
  const focus=usePhoneFocus(app,name==='today'||name==='focus'?data?.viewVersion:undefined,focusTask);
  const captureLists=capture?.lists??[];
- const captureList=captureLists.find(l=>l.id===listId)??selected??captureLists.find(inbox)??captureLists[0];
+ const captureList=captureLists.find(l=>l.id===listId)??visibleList??captureLists.find(inbox)??captureLists[0];
  const add=()=>{
   if(!data||blocked)return;
-  if(!selected&&!data.lists.length){setIssue('请先在桌面工作区创建清单。');return}
+  if(!selected&&!data.lists.length){open({kind:'list-editor'});return}
   prepare(data);open({kind:'capture'});
  };
  useEffect(()=>{
@@ -86,6 +90,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
      </>}
+     {visibleList&&<button className="phone-icon" aria-label="重命名清单" disabled={blocked}
+      onClick={()=>open({kind:'list-editor',row:visibleList})}><Pencil size={19}/></button>}
      {name!=='search'&&name!=='focus'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
      {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
      {nested&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
@@ -117,7 +123,11 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
        <button onClick={()=>visit({name:'collection',title:'此前未完成',view:'overdue'})}><TimerReset/><span>此前未完成</span><ChevronRight/></button>
        <button onClick={()=>visit({name:'completed'})}><CheckCheck/><span>已完成</span><ChevronRight/></button>
       </section>
-      <section className="phone-menu"><h2>我的清单</h2>
+      <section className="phone-menu">
+       <div className="phone-catalog-tools"><h2>我的清单</h2>
+        <button onClick={()=>open({kind:'list-editor'})} disabled={blocked}><Plus size={19}/>新建清单</button>
+       </div>
+       {data&&!data.lists.length&&<p className="phone-meta">新建一份清单，就可以添加任务。</p>}
        {data&&catalogItems(data,visit)}
        <div className="phone-pages">
         {catalog.length>1&&<button onClick={()=>setCatalog(catalog.slice(0,-1))}>上一页清单</button>}
@@ -148,6 +158,12 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
    </nav>}
   </div>
+  {layer?.kind==='list-editor'&&<PhoneListEditor app={app} row={layer.row} guard={guard} back={()=>back()}
+   saved={list=>{
+    rememberList(list);
+    if(layer.row){back(true);say('清单名称已更新')}
+    else replace({name:'collection',title:list.name,list,view:'all'});
+   }}/>}
   {layer?.kind==='focus-picker'&&screen.name==='focus'&&data&&<PhoneFocusPicker app={app}
    version={data.viewVersion} id={focusTask} blocked={blocked} running={!!focus.status?.timer}
    choose={id=>{bind({screen,id});back()}} back={()=>back()} refresh={tasks.refresh}/>}
