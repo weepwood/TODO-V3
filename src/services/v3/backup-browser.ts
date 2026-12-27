@@ -37,26 +37,5 @@ export async function inspectBrowserBackup(owner:string,file:File,signal?:AbortS
  try{return await inspectFullBackup(backupFileChunks(file,signal),stage,signal)}
  finally{try{await stage.clear()}finally{store.close()}}
 }
-// OPFS file-backed sink. Only a sealed file is exposed for download. A
-// bounded Blob fallback is allowed for engines without OPFS writable files;
-// its limit is independent from the format's 2 GiB budget.
-const SMALL_DOWNLOAD_LIMIT=8*1024*1024;
-export async function createBackupDownloadSink(){
- let root:FileSystemDirectoryHandle|undefined,name:string|undefined,handle:FileSystemFileHandle|undefined,writer:FileSystemWritableFileStream|undefined;
- let mode:'opfs'|'bounded-blob'='bounded-blob',initialized=false;
- async function init(){if(initialized)return;initialized=true;
- try{root=await navigator.storage.getDirectory();name='todo-v3-export-'+crypto.randomUUID();handle=await root.getFileHandle(name,{create:true});
-  if(typeof handle.createWritable==='function')writer=await handle.createWritable();
- }catch{ /* unsupported or quota; use only the bounded fallback */ }
- if(!writer&&root&&name)await root.removeEntry(name).catch(()=>{});
- mode=writer?'opfs':'bounded-blob';}
- let chunks:Uint8Array<ArrayBuffer>[]=[];let size=0,closed=false,url:string|undefined;
- return {get mode(){return mode},async write(b:Uint8Array){if(closed)throw Error('backup sink closed');await init();size+=b.length;
-  if(writer)await writer.write(b.slice());else{if(size>SMALL_DOWNLOAD_LIMIT)throw Error('browser cannot deliver large streamed backup');chunks.push(b.slice())}
- },async seal(){if(closed)throw Error('backup sink closed');await init();closed=true;
-  if(writer)await writer.close();const file=writer?await handle!.getFile():new Blob(chunks,{type:'application/x-ndjson'});chunks=[];
-  if(file.size!==size)throw Error('backup sink size mismatch');url=URL.createObjectURL(file);return {url,size,mode}
- },async dispose(){if(url)URL.revokeObjectURL(url);chunks=[];if(writer&&!closed)await writer.abort().catch(()=>{});closed=true;
-  if(root&&name)await root.removeEntry(name).catch(()=>{})}
- };
-}
+
+export {createBackupDownloadSink} from './backup-download.ts';
