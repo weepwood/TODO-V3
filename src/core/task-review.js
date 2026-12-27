@@ -1,3 +1,4 @@
+import {insightsMarkdown} from './review-insights.js';
 import {dayKey,shiftDay,validDate,civilWeekday} from './domain.js';
 import {summarizePoints,signedPoints} from './points.ts';
 import {taskConflicts} from './advanced.ts';
@@ -23,9 +24,24 @@ export function buildReview(data,period,precomputedConflicts=/** @type {Set<stri
  return {since,until,completed,planned,outstanding,overdue,plannedMinutes:planned.reduce((n,t)=>n+t.duration,0),focusMinutes:Math.round(sessions.reduce((n,s)=>n+s.seconds,0)/60),habitCount:habits.reduce((n,h)=>n+h.count,0),habits,points:summarizePoints(tasks,{since,today:until}).period.net,conflictCount:outstanding.filter(t=>conflictIds.has(t.id)).length};
 }
 const md=value=>String(value??'').replace(/[\r\n]+/g,' ').replace(/[\\`*_{}\[\]<>#|!]/g,'\\$&');
-export function reviewMarkdown(r){
+// Use the report's own civil dates and rounded values, never regroup by host timezone.
+function dailyBreakdown({since,until},trend){
+ if(since===until||!trend?.length)return [];
+ if(trend.length>31||trend.at(-1).date!==until||!trend.every((row,i)=>
+  row.date===shiftDay(since,i)&&Number.isInteger(row.completed)&&row.completed>=0&&
+  Number.isFinite(row.focusMinutes)&&row.focusMinutes>=0&&Number.isFinite(row.points)
+ ))return ['## 每日明细','','每日数据不完整，暂不展示明细。',''];
+ return ['## 每日明细','','| 日期 | 完成（项） | 专注（分钟） | 净积分 |','| --- | ---: | ---: | ---: |',
+  ...trend.map(row=>'| '+row.date+' | '+row.completed+' | '+row.focusMinutes+' | '+signedPoints(row.points)+' |'),
+  '','> 每日专注时长分别取整，合计可能与区间总时长略有差异。',''];
+}
+export function reportMarkdown(r,visual,savedAt){
+ return reviewMarkdown(r,visual?.trend,savedAt)+insightsMarkdown(visual?.insights);
+}
+export function reviewMarkdown(r,trend,savedAt){
+ const origin=savedAt?'冻结于 '+savedAt+' 的数据重算结果；不是原计划的事件历史。':'基于导出时的当前数据；计划、积压和冲突并非历史快照。';
  const rows=(tasks)=>tasks.length?tasks.map(t=>'- '+md(t.title)+(t.date?'（'+t.date+'）':'')).join('\n'):'- 无';
- return ['# 任务回顾 '+r.since+(r.until===r.since?'':' 至 '+r.until),'','- 完成任务：'+r.completed.length+' 项','- 当前计划：'+r.plannedMinutes+' 分钟','- 实际专注：'+r.focusMinutes+' 分钟','- 习惯打卡：'+r.habitCount+' 次','- 净任务积分：'+signedPoints(r.points),'- 当前区间待办冲突：'+r.conflictCount+' 项',...(r.notes||[]).map(note=>'> '+md(note)),'','## 已完成',rows(r.completed),'','## 当前未完成的区间计划',rows(r.outstanding),'','## 当前早于区间的积压',rows(r.overdue),'','## 习惯记录',r.habits.length?r.habits.map(h=>'- '+md(h.name)+'：'+h.count+' 次').join('\n'):'- 无','','> 基于导出时的当前数据；计划、积压和冲突并非历史快照。专注按开始日期归属，积分不扣除兑换支出。',''].join('\n');
+ return ['# 任务回顾 '+r.since+(r.until===r.since?'':' 至 '+r.until),'','- 完成任务：'+r.completed.length+' 项','- 当前计划：'+r.plannedMinutes+' 分钟','- 实际专注：'+r.focusMinutes+' 分钟','- 习惯打卡：'+r.habitCount+' 次','- 净任务积分：'+signedPoints(r.points),'- 当前区间待办冲突：'+r.conflictCount+' 项',...(r.notes||[]).map(note=>'> '+md(note)),'',...dailyBreakdown(r,trend),'## 已完成',rows(r.completed),'','## 当前未完成的区间计划',rows(r.outstanding),'','## 当前早于区间的积压',rows(r.overdue),'','## 习惯记录',r.habits.length?r.habits.map(h=>'- '+md(h.name)+'：'+h.count+' 次').join('\n'):'- 无','','> '+origin+'专注按开始日期归属，积分不扣除兑换支出。',''].join('\n');
 }
 export function pinFirst(tasks,pins){
  const ids=new Set(pins);

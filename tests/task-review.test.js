@@ -24,3 +24,16 @@ test('置顶稳定排序仅影响待办；撤销单次完成不覆盖其他编�
  const recurring=[a,b,{...c,repeat:'daily'}];assert.equal(undoOrdinaryCompletion(recurring,receipt),recurring);
  const linked=[{...a,status:'completed',dependsOn:[c.id]},b,c];assert.equal(undoOrdinaryCompletion(linked,receipt),linked);
 });
+
+test('跨年回顾保留空白日、正负积分和每日独立取整的专注分钟',()=>{
+ const r=buildReview(initialState(),{since:'2026-12-31',until:'2027-01-02'});
+ const trend=['2026-12-31','2027-01-01','2027-01-02'].map((date,i)=>({date,completed:i,focusMinutes:i?1:0,points:[0,-2,5][i]}));
+ const report=reviewMarkdown(r,trend);
+ assert.match(report,/\| 2026-12-31 \| 0 \| 0 \| 0 \|\n\| 2027-01-01 \| 1 \| 1 \| -2 \|\n\| 2027-01-02 \| 2 \| 1 \| \+5 \|/);
+ assert.match(report,/分别取整/);
+ assert.doesNotMatch(reviewMarkdown({...r,until:r.since},trend.slice(0,1)),/每日明细/);
+ for(const partial of [[trend[0],trend[2]],[trend[0],trend[0],trend[2]],[trend[0],{...trend[1],focusMinutes:NaN},trend[2]]]){
+  assert.match(reviewMarkdown(r,partial),/每日数据不完整/);
+  assert.doesNotMatch(reviewMarkdown(r,partial),/\| 日期/);
+ }
+});

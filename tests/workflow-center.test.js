@@ -72,3 +72,17 @@ test('回顾仅在对应周期末运行，已删除任务专注归入未知',asy
  const d=initialState(),t={...newTask('已删除','work',today),deletedAt:today};d.tasks=[t];d.sessions=[{taskId:t.id,mode:'focus',seconds:600,startedAt:today+'T10:00:00'}];
  assert.equal(makeVisual(d,buildReview(d,{since:today,until:today})).lists.find(r=>r.id==='unknown').actual,10);
 });
+
+test('闰月回顾按日、月、清单独立累计，保留前月数据，排除未来记录与休息',()=>{
+ const data=initialState(),period={since:'2024-02-01',until:'2024-02-29'};
+ data.lists=[{id:'a',name:'工作'}];
+ data.tasks=[{...newTask('月底','a',period.until),id:'x',duration:25,points:-3,status:'completed',completedAt:'2024-02-29T10:00:00'}];
+ data.sessions=['2024-01-31','2024-02-28','2024-02-29','2024-03-01','2024-02-29'].map((date,i)=>({
+  taskId:i===2?'missing':'x',mode:i===4?'break':'focus',startedAt:date+'T09:00:00',seconds:31
+ }));
+ const report=buildReview(data,period),visual=makeVisual(data,report);
+ assert.equal(visual.trend.length,29);
+ assert.deepEqual(visual.trend.at(-1),{date:period.until,completed:1,focusMinutes:1,points:-3});
+ assert.deepEqual(visual.months.slice(-2).map(m=>[m.month,m.focusMinutes,m.completed,m.points]),[['2024-01',1,0,0],['2024-02',1,1,-3]]);
+ assert.deepEqual(visual.lists.map(l=>[l.id,l.planned,l.actual]),[['a',25,1],['unknown',0,1]]);
+});

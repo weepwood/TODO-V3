@@ -196,7 +196,21 @@ test('V3 statistics and review use compact surfaces and retain the previous stat
     await p.screenshot({path:'/tmp/todo-v3-analysis-'+engine.name()+'-review-'+viewport.width+'.png'});
     assert.equal(await review.locator('.closeout-section').evaluate(e=>e.open),false);
     await review.locator('.closeout-section summary').click();await review.getByRole('button',{name:'选择全部可安排任务',exact:true}).waitFor();await review.locator('.closeout-section summary').click();
+    const cycle=review.getByRole('group',{name:'回顾周期',exact:true});
+    await cycle.getByText('每周',{exact:true}).click();
+    await review.getByRole('button',{name:'上一周期',exact:true}).click();
+    await review.getByRole('group',{name:'报告展示模式',exact:true}).getByText('阅读模式',{exact:true}).click();
+    const daily=review.locator('.report-reading table').filter({hasText:'净积分'});
+    await daily.waitFor();
+    assert.equal(await daily.locator('tbody tr').count(),7);
+    const dates=await daily.locator('tbody tr td:first-child').allTextContents();
+    const download=p.waitForEvent('download');
+    await review.getByRole('button',{name:'导出 Markdown',exact:true}).click();
+    const file=await download;
+    const md=await (await import('node:fs/promises')).readFile(await file.path(),'utf8');
+    for(const date of dates)assert.ok(md.includes('| '+date+' |'));
     await review.getByRole('button',{name:'保存快照',exact:true}).click();await review.getByText('已保存本机快照',{exact:true}).waitFor();
+    await review.getByRole('heading',{name:'每日明细',exact:true}).waitFor();
     await p.evaluate(()=>window.fixture.close());
    }finally{await p.close()}
   }}finally{await browser.close()}
