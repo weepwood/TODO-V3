@@ -14,7 +14,7 @@
 }
 .phone-open-focus svg:last-child{margin-left:auto}
 .phone-focus{
- display:flex;flex-direction:column;align-items:center;gap:18px;
+ display:flex;flex-direction:column;align-items:center;gap:14px;
  max-width:382px;margin-inline:auto;padding-top:20px;
 }
 .phone-focus-mode,.phone-focus-actions,.phone-focus-presets,.phone-focus-presets label,.phone-primary,
@@ -51,3 +51,25 @@
 .phone-app .phone-primary{background:var(--accent);color:var(--accent-contrast);min-height:52px}
 .phone-app .phone-primary:is(:active,:hover):not(:disabled){background:var(--accent-text)}
 .phone-focus-cancel{color:var(--danger);border-radius:10px;padding-inline:14px}
+.phone-focus-binding{
+ display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:10px 12px;
+ border-radius:12px;text-align:left;color:var(--accent-text);background:var(--phone-soft);
+}
+.phone-focus-binding span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phone-focus-search{
+ display:flex;align-items:center;flex:none;gap:10px;margin:14px var(--phone-gutter) 0;
+ padding-inline:12px;border-radius:12px;background:var(--panel);color:var(--phone-sub);
+}
+.phone-focus-search input{flex:1;height:48px;min-width:0;background:transparent;color:var(--text)}
+.phone-picker{padding-top:10px}
+.phone-picker>button{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;
+ width:100%;min-height:54px;padding-block:12px;border-bottom:1px solid var(--phone-rule);
+}
+.phone-picker>button span{min-width:0;overflow-wrap:anywhere}
+.phone-picker>button svg{flex:none}
+.phone-picker>button[aria-pressed=true]{font-weight:600;color:var(--accent-text)}
+.phone-picker-pages{
+ padding:4px var(--phone-gutter) calc(4px + env(safe-area-inset-bottom));
+ border-top:1px solid var(--line);background:var(--bg);
+}

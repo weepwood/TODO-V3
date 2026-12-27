@@ -10,7 +10,7 @@ import './phone-focus.css';
 
 type Props={
  app:V3Application;version:Cursor;focus:ReturnType<typeof usePhoneFocus>;selected:EntityId|null;
- initialMinutes:number;blocked:boolean;refresh:()=>void;guard:LeaveGuard;
+ pick:()=>void;initialMinutes:number;blocked:boolean;refresh:()=>void;guard:LeaveGuard;
 };
 type Submit=(command:Command,message?:string)=>void;
 const presets=[15,25,45];
@@ -71,7 +71,7 @@ function Running({timer,own,blocked,submit}:{timer:FocusRow;own:boolean;blocked:
  </>;
 }
 
-export default function PhoneFocus({app,version,focus,selected,initialMinutes,blocked,guard,refresh}:Props){
+export default function PhoneFocus({app,version,focus,selected,pick,initialMinutes,blocked,guard,refresh}:Props){
  const [countdown,chooseMode]=useState(true),[text,setText]=useState(String(initialMinutes));
  const [custom,customize]=useState(!presets.includes(initialMinutes));
  const [submitted,mark]=useState<Cursor>(),[message,say]=useState(''),[error,warn]=useState('');
@@ -100,8 +100,7 @@ export default function PhoneFocus({app,version,focus,selected,initialMinutes,bl
   {error&&<div role="alert">{error}</div>}
   {!status&&!failed&&<p className="phone-wait" role="status">正在读取计时…</p>}
   {status&&<>
-   {status.task?<p className="phone-focus-task"><ListTodo size={18}/><span>{status.task.title}</span></p>:
-    !timer&&selected?<p role="alert">所选任务已完成或不可用，请返回后重新选择。</p>:null}
+   {timer&&status.task&&<p className="phone-focus-task"><ListTodo size={18}/><span>{status.task.title}</span></p>}
    {timer?<Running timer={timer} own={status.own} blocked={disabled} submit={submit}/>:<>
     <div className="phone-focus-mode" role="group" aria-label="计时方式">
      <button disabled={disabled} aria-pressed={countdown} onClick={()=>chooseMode(true)}>倒计时</button>
@@ -117,6 +116,10 @@ export default function PhoneFocus({app,version,focus,selected,initialMinutes,bl
      </div>
      {!minutes&&<p role="alert">请输入 1 到 1440 的整数分钟数。</p>}
     </>}
+    <button className="phone-focus-binding" type="button" aria-label="关联任务" disabled={disabled} onClick={pick}>
+     <ListTodo size={19}/><span>{status.task?.title??(selected?'重新选择任务':'关联任务')}</span><ChevronRight size={18}/>
+    </button>
+    {selected&&!status.task&&<p role="alert">所选任务已完成或不可用，请重新选择或取消关联。</p>}
     <button className="phone-primary" type="button" onClick={start} disabled={disabled||countdown&&!minutes||!!selected&&!status.task}>
      <Play size={18}/>{selected?'开始任务专注':'开始专注'}
     </button>

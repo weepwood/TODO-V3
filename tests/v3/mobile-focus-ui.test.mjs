@@ -107,3 +107,85 @@ test('手机读取专注失败可恢复，已提交但回执中断时按实际�
  assert.ok((await status(p)).timer.clock.pausedAt);
  assert.equal(await button(p,'开始专注').count(),0);
 },phone));
+
+const picker=p=>p.getByRole('dialog',{name:'关联任务'});
+const control=p=>button(p,'关联任务');
+
+test('手机专注选择器跨页搜索，切换关键词时取消旧读取并保留计时草稿',()=>localWorkspace(async p=>{
+ await go(p);
+ await button(p,'45 分钟').tap();
+ assert.equal(await control(p).count(),1);
+ await control(p).tap();
+ const panel=picker(p),input=panel.getByRole('searchbox',{name:'搜索关联任务'});
+ await button(panel,'下一批').tap();
+ await button(panel,'上一批').waitFor();
+ await panel.locator('.phone-picker[aria-busy=false]').waitFor();
+ const batch=await panel.locator('.phone-picker>button').allTextContents();
+ assert.ok(batch.some(t=>t.includes('分页任务')));
+ await button(panel,'上一批').tap();await button(panel,'整理今天的任务').waitFor();
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.focusTaskPicker;
+  app.focusTaskPicker=async(...args)=>{
+   if(args[0].text==='过时内容'){
+    window.delay=args[3];await new Promise(resolve=>{window.release=resolve});
+    throw Error('late failed read');
+   }
+   return read(...args);
+  };
+ });
+ await input.fill('查'.repeat(201));await panel.getByText(/最多 200/).waitFor();
+ assert.equal(await button(panel,'重试').count(),0);
+ await input.fill('过时内容');await p.waitForFunction(()=>!!window.delay);
+ await input.fill('分页任务 125');
+ const target=button(panel,'分页任务 125');await target.waitFor();
+ assert.equal(await p.evaluate(()=>{window.release();return window.delay.aborted}),true);
+ assert.equal(await panel.getByRole('alert').count(),0);
+ await target.tap();await panel.waitFor({state:'hidden'});
+ await control(p).getByText('分页任务 125').waitFor();
+ assert.equal(await p.getByRole('timer').textContent(),'45:00');
+ await control(p).tap();
+ await button(panel,'不关联任务').tap();await panel.waitFor({state:'hidden'});
+ await button(p,'开始专注').waitFor();
+ await control(p).tap();await input.fill('分页任务 125');await target.tap();
+ await button(p,'开始任务专注').tap();await button(p,'暂停专注').waitFor();
+ const {timer,task}=await status(p);
+ assert.equal(task.title,'分页任务 125');assert.equal(timer.taskId,task.id);assert.equal(timer.targetMinutes,45);
+},{...phone,search:'?ui=mobile&multipage'}));
+
+test('手机专注选择器按原页重试，任务被完成时阻止启动并支持重新选择',()=>localWorkspace(async p=>{
+ await go(p);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.focusTaskPicker;
+  window.tokens=[];
+  app.focusTaskPicker=async(...args)=>{
+   if(args[2]){
+    window.tokens.push(JSON.stringify(args[2]));
+    if(window.tokens.length===1)throw Error('page unavailable');
+   }
+   return read(...args);
+  };
+ });
+ await control(p).tap();const panel=picker(p);
+ await button(panel,'下一批').tap();
+ await button(panel,'重试').tap();
+ await panel.getByRole('button',{name:/分页任务/}).first().waitFor();
+ assert.deepEqual(await p.evaluate(()=>[window.tokens.length,new Set(window.tokens).size]),[2,1]);
+ const input=panel.getByRole('searchbox',{name:'搜索关联任务'});
+ await input.fill('检查 V3 索引性能');await button(panel,'检查 V3 索引性能').tap();
+ await button(p,'开始任务专注').waitFor();
+ await p.evaluate(async()=>{
+  const {app}=window.fixture;
+  const task=(await app.taskWorkspace({kind:'browse',view:'all',
+   day:new Date().toISOString().slice(0,10),timeZone:'Asia/Shanghai',listId:null,tagId:null,priority:null,text:'检查 V3 索引性能'})).page.rows[0];
+  await app.execute({type:'task.complete',id:task.id,baseRevision:task.revision});
+ });
+ await p.getByText(/所选任务已完成/).waitFor();
+ assert.equal(await button(p,'开始任务专注').isDisabled(),true);
+ await control(p).tap();
+ await input.fill('检查 V3 索引性能');await panel.getByText('没有匹配的待办。').waitFor();
+ await p.evaluate(()=>history.back());await panel.waitFor({state:'hidden'});
+ assert.equal(await button(p,'开始任务专注').isDisabled(),true);
+ await control(p).tap();await button(panel,'不关联任务').tap();
+ await button(p,'开始专注').tap();await button(p,'暂停专注').waitFor();
+ assert.equal((await status(p)).timer.taskId,null);
+},{...phone,search:'?ui=mobile&multipage'}));

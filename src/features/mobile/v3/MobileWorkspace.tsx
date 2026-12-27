@@ -13,6 +13,7 @@ import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
 import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
 import {usePhoneFocus} from './usePhoneFocus.ts';
+import PhoneFocusPicker from './PhoneFocusPicker.tsx';
 import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
@@ -59,7 +60,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const {data,loading,failure,scroller}=tasks;
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
- const focusTask=screen.name==='focus'?screen.taskId??null:null;
+ const [binding,bind]=useState<{screen:Screen;id:EntityId|null}>();
+ const focusTask=screen.name==='focus'?(binding?.screen===screen?binding.id:screen.taskId??null):null;
  const focus=usePhoneFocus(app,name==='today'||name==='focus'?data?.viewVersion:undefined,focusTask);
  const captureLists=capture?.lists??[];
  const captureList=captureLists.find(l=>l.id===listId)??selected??captureLists.find(inbox)??captureLists[0];
@@ -101,7 +103,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
      {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
       title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
      {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
-      initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
+      pick={()=>open({kind:'focus-picker'})} initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
      {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
       open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
      {name==='calendar'&&data&&<PhoneCalendar app={app} weekly={weekly} version={data.viewVersion} today={today}
@@ -146,6 +148,9 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     <button className="phone-add" disabled={blocked} aria-label="添加任务" onClick={add}><Plus size={28}/></button>
    </nav>}
   </div>
+  {layer?.kind==='focus-picker'&&screen.name==='focus'&&data&&<PhoneFocusPicker app={app}
+   version={data.viewVersion} id={focusTask} blocked={blocked} running={!!focus.status?.timer}
+   choose={id=>{bind({screen,id});back()}} back={()=>back()} refresh={tasks.refresh}/>}
   {layer?.kind==='capture'&&capture&&captureList&&<PhoneCapture app={app} preferences={preferences} version={data?.viewVersion??capture.viewVersion}
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
