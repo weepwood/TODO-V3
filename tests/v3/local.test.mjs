@@ -6102,3 +6102,35 @@ test('V3 full and partitioned reviews round once at 390000 ms across six valid f
  assert.equal(actual.deviation.value.bias,7-done.durationMinutes);
  assert.equal(expected.visual.lists.find(l=>l.id===list.id).actual,7);
 }));
+
+test('P4 half-year trends match full reports across New Year, leap day and international date boundaries',()=>p4Use(async(repo,store)=>{
+ const old=process.env.TZ;
+ try{
+  process.env.TZ='UTC';
+  const instants=['2023-08-31T23:59:59.999Z','2023-09-01T00:00:00.000Z','2023-12-31T23:59:59.999Z','2024-01-01T00:00:00.000Z','2024-02-29T10:30:00.000Z','2024-03-01T00:00:00.000Z'];
+  const done=instants.map((s,i)=>p2Task(25600+i,p4Instant(s),s,i%2?9:-4));
+  const focus=done.map((r,i)=>overviewFocus(25700+i,r.id,new Date(Date.parse(r.completedAt)-90000).toISOString(),'finished',75000));
+  await repo.bootstrap({...initial,rows:[list,...done,...focus]});
+  for(const zone of ['UTC','Asia/Shanghai','Pacific/Kiritimati','America/Los_Angeles']){
+   process.env.TZ=zone;
+   await p4Ready(repo);
+   for(const [p,prior] of [
+    [{since:'2024-01-01',until:'2024-01-02'},{since:'2023-12-30',until:'2023-12-31'}],
+    [{since:'2024-02-01',until:'2024-02-29'},{since:'2024-01-01',until:'2024-01-29'}],
+   ])await p4Oracle(repo,store,p,prior,p.until);
+  }
+ }finally{if(old===undefined)delete process.env.TZ;else process.env.TZ=old}
+}));
+
+test('P4 earliest legal review keeps six month labels without reading unsupported prior dates',()=>p4Use(async(repo,store)=>{
+ const period={since:'1900-01-02',until:'1900-01-02'},previous={since:'1900-01-01',until:'1900-01-01'};
+ await repo.bootstrap(initial);
+ await p4Ready(repo);
+ const version=await repo.catalogVersion();
+ const full=await p4Legacy(store).reviewModel(period,previous,period.until,overviewZone(),version);
+ const summary=await p4Summary(repo,period,previous,period.until);
+ const trend=p4Exact(summary.longTrend);
+ assert.equal(trend.months.length,6);
+ assert.deepEqual(trend.months,full.visual.months);
+ assert.deepEqual(p4Exact(summary.metrics).current,p4Metrics(full));
+}));

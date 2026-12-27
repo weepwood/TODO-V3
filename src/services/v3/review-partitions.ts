@@ -1,3 +1,4 @@
+import {monthStart,reviewMonthEnds} from '../../core/review-calendar.ts';
 import {v3ReviewTime,reviewDeviation} from '../../core/review-duration.ts';
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
 import {canonical,uuid} from '../../core/v3/contracts.ts';
@@ -7,8 +8,8 @@ import {conflictsOf,reviewAction,timedInstant} from '../../core/v3/review.ts';
 import type {BusyRange,ReviewRange} from '../../core/v3/review.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
-import {aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
-import {readTaskPartitions,readHabitPartition} from './statistics-partitions.ts';
+import {aggregatePrefix,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
+import {readMonthlyPoints,readTaskPeriod,readHabitPartition} from './statistics-partitions.ts';
 import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,ownerPrefix,parseOwned} from './statistics-evidence.ts';
 import type {DrillCursor} from './statistics-evidence.ts';
 
@@ -114,21 +115,42 @@ const sum=(rows:readonly number[])=>rows.reduce((a,b)=>a+b,0);
 const rangeDays=(p:ReviewRange)=>Math.round((Date.parse(p.until)-Date.parse(p.since))/86400000)+1;
 export async function readReviewMetrics(t:RecordTransaction,p:ReviewRange,signal?:AbortSignal){
  signal?.throwIfAborted();
- const [activity,part,extra]=await Promise.all([readActivityDays(t,p.since,p.until),readTaskPartitions(t,p.until,rangeDays(p),null,signal),extras(t,p)]);
+ const [activity,part,extra]=await Promise.all([
+  readActivityDays(t,p.since,p.until,aggregatePrefix,signal),
+  readTaskPeriod(t,p.until,rangeDays(p),null,signal),
+  extras(t,p),
+ ]);
+ signal?.throwIfAborted();
  return {...extra,completed:sum(activity.map(d=>d.completed)),focusMinutes:Math.round(sum(activity.map(d=>d.focusMs))/60000),points:part.points.period.net,efficiency:part.efficiency,trend:activity.map((d,i)=>({date:d.date,completed:d.completed,focusMinutes:Math.round(d.focusMs/60000),points:part.points.daily[i].net}))};
 }
 export async function readReviewLongTrend(t:RecordTransaction,until:string,signal?:AbortSignal){
- const yearStart=until.slice(0,4)+'-01-01',monthStart=until.slice(0,7)+'-01',activity=await readActivityDays(t,yearStart,until);
- const goalProgress={month:until.slice(0,7),yearlyCompleted:sum(activity.map(d=>d.completed)),yearlyFocus:Math.round(sum(activity.map(d=>d.focusMs))/60000),monthlyCompleted:sum(activity.filter(d=>d.date>=monthStart).map(d=>d.completed)),monthlyFocus:Math.round(sum(activity.filter(d=>d.date>=monthStart).map(d=>d.focusMs))/60000)};
- const months=[];let end=until;
- for(let i=0;i<6;i++){
-  signal?.throwIfAborted();const since=end.slice(0,7)+'-01';
-  if(!civilDay(since))throw Error('invalid review month');
-  const days=await readActivityDays(t,since,end),part=await readTaskPartitions(t,end,rangeDays({since,until:end}),null,signal);
-  months.unshift({month:since.slice(0,7),completed:sum(days.map(d=>d.completed)),focusMinutes:Math.round(sum(days.map(d=>d.focusMs))/60000),points:part.points.period.net});
-  end=shiftDay(since,-1);
+ signal?.throwIfAborted();
+ if(!civilDay(until))throw Error('invalid review month');
+ const ends=reviewMonthEnds(until),yearStart=until.slice(0,4)+'-01-01';
+ const first=monthStart(ends[0]),current=until.slice(0,7);
+ // Before the earliest supported year, render empty chart labels only.
+ const since=civilDay(first)&&first<yearStart?first:yearStart;
+ const activity=await readActivityDays(t,since,until,aggregatePrefix,signal);
+ const byMonth=new Map<string,{completed:number;focusMs:number}>();
+ let yearlyCompleted=0,yearlyMs=0;
+ for(const day of activity){
+  const key=day.date.slice(0,7);
+  const totals=byMonth.get(key)??{completed:0,focusMs:0};
+  totals.completed+=day.completed;
+  totals.focusMs+=day.focusMs;
+  byMonth.set(key,totals);
+  if(day.date>=yearStart){yearlyCompleted+=day.completed;yearlyMs+=day.focusMs}
  }
- return {goalProgress,months};
+ const months=[];
+ for(const end of ends){
+  signal?.throwIfAborted();
+  const month=end.slice(0,7),totals=byMonth.get(month);
+  const points=civilDay(end)?await readMonthlyPoints(t,end):0;
+  months.push({month,completed:totals?.completed??0,focusMinutes:Math.round((totals?.focusMs??0)/60000),points});
+ }
+ signal?.throwIfAborted();
+ const {completed:monthlyCompleted,focusMinutes:monthlyFocus}=months[months.length-1];
+ return {goalProgress:{month:current,yearlyCompleted,yearlyFocus:Math.round(yearlyMs/60000),monthlyCompleted,monthlyFocus},months};
 }
 export async function readReviewHabits(t:RecordTransaction,p:ReviewRange,previous:ReviewRange,validate:Validate,signal?:AbortSignal){
  const habits:{id:EntityId;name:string;count:number}[]= [];let prior=0,after:string|undefined;

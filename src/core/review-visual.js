@@ -1,10 +1,11 @@
+import {previousReviewMonth,reviewMonthEnds} from './review-calendar.ts';
 import {reviewTimeScale} from './review-duration.ts';
 import {reviewInsights,validInsights} from './review-insights.js';
 import {dayKey,shiftDay,validDate} from './domain.js';
 import {taskPoints} from './points.ts';
 export const reviewMetricValues=r=>({completed:r.completed.length,plannedMinutes:r.plannedMinutes,focusMinutes:r.focusMinutes,habitCount:r.habitCount,points:r.points,conflicts:r.conflictCount});
 export function previousComparablePeriod({since,until},weekly){
- if(weekly==='month'){const start=dayKey(new Date(Number(since.slice(0,4)),Number(since.slice(5,7))-2,1,12)),end=dayKey(new Date(Number(since.slice(0,4)),Number(since.slice(5,7))-1,0,12));return {since:start,until:[end,shiftDay(start,Number(until.slice(-2))-1)].sort()[0]}}
+ if(weekly==='month')return previousReviewMonth(since,until);
  const offset=weekly?-7:-1;return {since:shiftDay(since,offset),until:shiftDay(until,offset)};
 }
 export function validVisual(v){
@@ -28,8 +29,8 @@ function collectCharts({tasks,sessions,lists=[],reviewEvidence},{since,until}){
    days.set(date,{date,completed:0,elapsed:0,points:0});
   }
  }
- for(let i=0;i<6;i++){
-  const month=dayKey(new Date(Number(until.slice(0,4)),Number(until.slice(5,7))-6+i,1,12)).slice(0,7);
+ for(const end of reviewMonthEnds(until)){
+  const month=end.slice(0,7);
   months.set(month,{month,completed:0,elapsed:0,points:0});
  }
  for(const {id,name} of lists)byList.set(id,{id,name,planned:0,elapsed:0});
