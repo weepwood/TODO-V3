@@ -24,7 +24,7 @@ async function confirmed(app:V3Application,command:Advance,seriesId:EntityId,day
 }
 
 export default function PhoneAdvance({app,id,guard,back,saved}:Props){
- const [data,setData]=useState<Schedule&{defaultDate:string}>(),[attempt,retry]=useState(0);
+ const [data,setSchedule]=useState<Schedule&{defaultDate:string}>(),[attempt,retry]=useState(0);
  const [day,pick]=useState<string>(),[busy,lock]=useState(false),[issue,warn]=useState('');
  useEffect(()=>{
   let current=true;
@@ -35,14 +35,14 @@ export default function PhoneAdvance({app,id,guard,back,saved}:Props){
       series.id!==task.occurrence.seriesId||series.frequency!=='completion'){
     warn('这项任务已变化，不能继续完成。请返回列表核对。');return;
    }
-   setData({...page,defaultDate:completionDayFor(series)});
+   setSchedule({...page,defaultDate:completionDayFor(series)});
   }).catch(()=>{if(current)warn('读取重复任务失败，请重试。')});
   return ()=>{current=false};
  },[id,app,attempt]);
  const series=data?.series;
  const date=day??data?.defaultDate??'';
  const next=completionPreview(series,date);
- const reload=()=>{warn('');setData(undefined);retry(n=>n+1)};
+ const reload=()=>{warn('');setSchedule(undefined);retry(n=>n+1)};
  const submit=async()=>{
   if(!data||!series||!civilDay(date)||guard.current.busy||issue)return;
   if(day===undefined&&date!==completionDayFor(series)){warn('完成日期已变化，请重新核对。');return}
