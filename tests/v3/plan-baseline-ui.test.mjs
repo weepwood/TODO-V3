@@ -17,6 +17,19 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
   try{for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
    const p=await browser.newPage({viewport,timezoneId:'Asia/Tokyo',reducedMotion:'reduce'});p.setDefaultTimeout(12000);
    try{
+    // A Monday that is also the first of the month exercises two genuine
+    // one-day periods. Thursday separates the four-day week from the month.
+    const first=viewport.width===1440;
+    // Shift only civil time. Keep performance timers and native idle budgets
+    // so the real index maintainer can run before the review is opened.
+    await p.addInitScript(iso=>{
+     const Real=Date,offset=Real.parse(iso)-Real.now(),now=()=>Real.now()+offset;
+     window.Date=new Proxy(Real,{
+      construct:(Ctor,args,newTarget)=>Reflect.construct(Ctor,args.length?args:[now()],newTarget),
+      apply:()=>new Real(now()).toString(),
+      get:(Ctor,key)=>key==='now'?now:Reflect.get(Ctor,key)
+     });
+    },first?'2027-02-01T03:00:00Z':'2027-02-11T03:00:00Z');
     const url='http://127.0.0.1:'+server.address().port+'/';
     const review=p.getByRole('region',{name:'任务回顾',exact:true});
     // Both bounded and full reports render .review-metrics. Require the
@@ -86,7 +99,8 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
      await review.getByRole('button',{name:mode,exact:true}).click();
      await readFull();
      const period=review.locator('details').filter({has:p.locator('summary').filter({hasText:'历史计划基线汇总'})});
-     await period.locator('summary').filter({hasText:/1\/\d+ 天/}).waitFor();
+     const coverage='1/'+(first?1:mode==='每周'?4:11)+' 天';
+     await period.locator('summary').filter({hasText:coverage}).waitFor();
      if(!await period.evaluate(el=>el.open))await period.locator('summary').click();
      await period.getByText(/原计划/).first().waitFor();
      assert.ok((await period.locator('.record-row').count())>=6);
@@ -94,7 +108,10 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
      const layout=await p.evaluate(()=>{const c=document.querySelector('.task-content');return {width:innerWidth,doc:document.documentElement.scrollWidth,client:c.clientWidth,scroll:c.scrollWidth}});
      assert.ok(layout.doc<=layout.width+1&&layout.scroll<=layout.client+1,JSON.stringify(layout));
      const [md]=await Promise.all([p.waitForEvent('download'),review.getByRole('button',{name:'导出 Markdown',exact:true}).click()]);
-     const report=await readFile(await md.path(),'utf8');assert.match(report,/本机计划基线覆盖 1\/\d+ 天/);
+     const report=await readFile(await md.path(),'utf8');
+     assert.ok(report.includes('本机计划基线覆盖 '+coverage),mode+' '+coverage);
+     assert.equal(report.match(/本机计划基线覆盖/g)?.length,1);
+     if(first)assert.match(report,/计划基线冻结于/);
     }
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
     await p.locator('.sidebar').getByRole('button',{name:'统计',exact:true}).click();

@@ -165,15 +165,21 @@ export function createReviewReader({read,meta,checkEntity,reportRows,statisticsR
   // A concurrent write after the last directory page invalidates the whole report.
   await load(async()=>undefined);
   const result=aggregate.result(expectedVersion),{baseline,baselinePeriod}=periodComparison.report();
+  // A week or month ending today can contain a single date. Export
+  // coverage from the comparison itself, including a missing or foreign day.
+  const coverage='本机计划基线覆盖 '+baselinePeriod.frozen+'/'+baselinePeriod.dates.length+' 天';
   if(baseline){
    const {capturedAt,cursor}=baseline.baseline;
-   result.r.notes.push('计划基线冻结于 '+capturedAt+'（游标 '+cursor+'，仅本机）：原计划 '+baseline.planned+' 项 / '+baseline.plannedMinutes+' 分钟；当前本机状态显示当天完成 '+baseline.completed+' 项，计划属性已变更 '+baseline.changed+' 项，当前缺失 '+baseline.missing+' 项。');
+   result.r.notes.push(coverage+'。计划基线冻结于 '+capturedAt+'（游标 '+cursor+'，仅本机）：原计划 '+baseline.planned+' 项 / '+baseline.plannedMinutes+' 分钟；当前本机状态显示当天完成 '+baseline.completed+' 项，计划属性已变更 '+baseline.changed+' 项，当前缺失 '+baseline.missing+' 项。');
    if(base.pendingCount)result.r.notes.push('当前对照包含本机 '+base.pendingCount+' 项待同步操作，可能因冲突而变化；冻结基线不受影响。');
    result.r.notes.push('冻结后有绑定专注且当天完成的样本 '+baseline.matched+' 项；原估计 '+baseline.estimated+' 分钟，已记录专注 '+Math.round(baseline.recorded*10)/10+' 分钟。未记录或冻结前的投入不计入偏差，不代表全部工时。');
   }
+  if(period.since===period.until&&!baseline){
+   result.r.notes.push(coverage+'。'+(base.otherZoneDates.length?'已冻结的计划属于其他时区。':'当天没有本时区的冻结计划。'));
+  }
   if(period.since!==period.until){
    const b=baselinePeriod;
-   result.r.notes.push('本机计划基线覆盖 '+b.frozen+'/'+b.dates.length+' 天（其他时区及未冻结日期不计入）；原计划 '+b.planned+' 任务日 / '+b.plannedMinutes+' 分钟，当日完成 '+b.completed+' 任务日，计划属性变更 '+b.changed+'，当前缺失 '+b.missing+'。重复安排的任务按任务日计数。');
+   result.r.notes.push(coverage+'（其他时区及未冻结日期不计入）；原计划 '+b.planned+' 任务日 / '+b.plannedMinutes+' 分钟，当日完成 '+b.completed+' 任务日，计划属性变更 '+b.changed+'，当前缺失 '+b.missing+'。重复安排的任务按任务日计数。');
    result.r.notes.push('有效绑定专注样本 '+b.matched+' 项，原估计 '+b.estimated+' 分钟，冻结后记录投入 '+Math.round(b.recorded*10)/10+' 分钟；重叠会话、未知投入不计。');
    if(base.pendingCount)result.r.notes.push('当前对照包含 '+base.pendingCount+' 项待同步操作，可能变化；冻结记录不变。');
   }

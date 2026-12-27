@@ -4481,11 +4481,23 @@ test('R3 immutable daily baseline is version fenced, atomic and compares only ob
   assert.equal(b.rows.find(r=>r.original.id===unfinished.id).focusMinutes,null);
   assert.equal(b.rows.find(r=>r.original.id===planned.id).current.durationMinutes,120);
   assert.match(result.r.notes.join(' '),/计划基线冻结于/);
+  assert.equal(result.r.notes.filter(n=>n.includes('本机计划基线覆盖 1/1 天')).length,1);
   const past=await reopened.reviewModel(prior,{since:'2026-12-05',until:'2026-12-05'},date,zone,version);
   assert.equal(past.baseline,null);assert.match(past.baselineBlocked,/不能补录/);
+  assert.equal(past.r.notes.filter(n=>n.includes('本机计划基线覆盖 0/1 天')).length,1);
   assert.equal((await reopened.status()).pending.length,0);
  }finally{store.destroy()}
 });
+
+test('单日完整回顾保留异时区说明，使用本地覆盖数且不套用其他时区的冻结任务',()=>use(async(repo,store)=>{
+ const date='2027-02-01',zone=overviewZone(),other=zone==='UTC'?'Asia/Tokyo':'UTC',version=await repo.catalogVersion();
+ const foreign={format:1,date,zone:other,capturedAt:date+'T04:00:00.000Z',cursor:'0',viewVersion:version,tasks:[]};
+ await store.transact(canonical([w,d,'1']),'readwrite',t=>t.put('plan-baseline:'+date,JSON.stringify(foreign)));
+ const model=await repo.reviewModel({since:date,until:date},{since:'2027-01-31',until:'2027-01-31'},date,zone,version);
+ assert.equal(model.baseline,null);assert.equal(model.baselinePeriod.frozen,0);
+ assert.equal(model.r.notes.filter(n=>n.includes('本机计划基线覆盖 0/1 天')&&n.includes('其他时区')).length,1);
+ assert.match(model.baselineBlocked,/时区/);
+}));
 
 test('R3 plan baseline rejects optimistic state and does not overwrite concurrent freeze',()=>use(async(repo,store)=>{
  const date='2026-12-07',zone=Intl.DateTimeFormat().resolvedOptions().timeZone,at=new Date(date+'T09:00').toISOString();
