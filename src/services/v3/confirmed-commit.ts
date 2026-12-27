@@ -1,5 +1,6 @@
 import {canonical,nextCounter,nextFocusCycle,retiredKind,validateCommit} from '../../core/v3/contracts.ts';
 import type {Commit,Cursor,EntityId,EntityRow,ListRow,WorkspaceId} from '../../core/v3/contracts.ts';
+import {businessKey} from '../../core/v3/life-domain.ts';
 import {invalidStatusBinding} from '../../core/v3/task-status.ts';
 import {confirmedReferenceReader,validateChangedReferences} from './confirmed-references.ts';
 import {checkImmutable} from './entity-continuity.ts';
@@ -105,10 +106,15 @@ export async function applyConfirmedCommit(t:RecordTransaction,space:WorkspaceId
  }
  await validateChangedReferences(rows,prior);
  await checkExistingRows(t,space,rows,changedConfigs,retired);
+ // The frame is atomic. Existing rows retain or release their business key
+ // under checkImmutable. A new timer can precede the old timer's finish.
+ const claims:EntityRow[]=[];
  for(const row of commit.changes){
   const old=await prior(row.id);
   await observeTaskChange(t,old,row,commit.to);
-  await updateBusiness(t,'confirmed-business:',old,row);
+  if(old)await updateBusiness(t,'confirmed-business:',old,row);
+  else if(businessKey(row)!==null)claims.push(row);
   await put(t,key('confirmed:',row.id),row);
  }
+ for(const row of claims)await updateBusiness(t,'confirmed-business:',undefined,row);
 }

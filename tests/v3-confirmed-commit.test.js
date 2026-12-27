@@ -160,3 +160,65 @@ test('依赖图深层的实体错位不能被共享引用或之前成功的检�
  await repo.receiveCommit(commit(...changes));
  assert.deepEqual(await repo.findConfirmed(b.id),changes[1]);
 });
+const running={...base,kind:'focus',id:id(990),ownerDeviceId:deviceId,taskId:a.id,startedAt:at,status:'running',endedAt:null};
+const end=day+'T09:15:00.000Z';
+const finished={...running,revision:'2',status:'finished',endedAt:end};
+const restarted={...running,id:id(991),taskId:b.id,startedAt:end};
+
+test('切换专注时新计时先到和旧计时先到产生一致的投影、活动索引和游标',async t=>{
+ let reference;
+ for(const status of ['finished','cancelled']){
+  for(const reverse of [false,true]){
+   const {repo,snapshot}=await setup(t,[list,a,b,running]);
+   const old={...finished,status};
+   await repo.receiveCommit(commit(...(reverse?[restarted,old]:[old,restarted])));
+   assert.deepEqual(await repo.findConfirmed(running.id),old);
+   assert.deepEqual(await repo.find(restarted.id),restarted);
+   const image=await snapshot();
+   for(const prefix of ['view-business:','confirmed-business:']){
+    assert.equal(JSON.parse(new Map(image).get(prefix+'focus:running')),restarted.id);
+   }
+   assert.equal((await repo.status()).cursor,'1');
+   if(reverse)assert.deepEqual(image,reference);
+   else reference=image;
+  }
+ }
+});
+
+test('同一提交不能留下多个运行中的专注计时，失败不影响旧计时或妨碍重试',async t=>{
+ const {repo,snapshot}=await setup(t,[list,a,b,running]);
+ const before=await snapshot(),duplicate={...restarted,id:id(992)};
+ for(const changes of [[restarted],[finished,restarted,duplicate],[restarted,duplicate,finished],[restarted,finished,duplicate]]){
+  await assert.rejects(repo.receiveCommit(commit(...changes)),/duplicate business identity/);
+  assert.deepEqual(await snapshot(),before);
+ }
+ await repo.receiveCommit(commit(restarted,finished));
+ assert.equal((await repo.find(running.id)).status,'finished');
+});
+
+test('专注、休息和习惯入账以任意次序到达，回执先后均可完成同一次切换',async t=>{
+ const h={...base,id:id(555),kind:'habit',name:'阅读',mode:'quantity',target:30,unit:'分钟',archived:false};
+ const cycle={focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1};
+ const start={...running,taskId:null,targetMinutes:1,cycle,habitBinding:{habitId:h.id,day}};
+ const due=Date.parse(at)+60_000,when=new Date(due).toISOString();
+ for(const order of [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]])for(const receiptFirst of [false,true]){
+  const {repo}=await setup(t,[list,a,h,start]);
+  const {command}=await repo.focusCycleCandidate(due,id(992));
+  const request=await repo.execute(id(600),command,when);
+  const rows=await Promise.all([start.id,command.credit.checkinId,command.nextId].map(k=>repo.find(k)));
+  const receipt={...identity,operationId:request.operationId,status:'accepted',cursor:'1',reason:null,entityRevision:'2'};
+  if(receiptFirst)await repo.receiveReceipt(receipt);
+  await repo.receiveCommit(commit(...order.map(i=>rows[i])));
+  if(!receiptFirst)await repo.receiveReceipt(receipt);
+  assert.deepEqual(await repo.status(),{cursor:'1',pending:[]});
+  for(const r of rows){
+   assert.deepEqual(await repo.findConfirmed(r.id),r);
+   assert.deepEqual(await repo.find(r.id),r);
+  }
+  assert.equal(rows[1].amount,1);
+  assert.equal(rows[2].cycle.phase,'break');
+  assert.equal((await repo.focusClockState()).id,rows[2].id);
+  await repo.receiveReceipt(receipt);
+  assert.equal((await repo.find(rows[1].id)).amount,1);
+ }
+});
