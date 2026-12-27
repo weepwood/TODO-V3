@@ -1,9 +1,10 @@
 import {updateReviewPartitions} from './review-partitions.ts';
 import {updateStatisticsEvidence} from './statistics-evidence.ts';
 import {canonical} from '../../core/v3/contracts.ts';
-import type {EntityId,EntityRow} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow,WorkspaceId} from '../../core/v3/contracts.ts';
 import {businessKey,walletContribution} from '../../core/v3/life-domain.ts';
 import type {RecordTransaction} from './record-store.ts';
+import {lookupEntity} from './entity-record.ts';
 import {key,get,put} from './record-json.ts';
 import {searchKey,searchDocument} from './search-prefilter.ts';
 import {browseKey,browseDocument} from './browse-index.ts';
@@ -53,7 +54,12 @@ async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:Enti
  if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
 }
 export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false){
- const old=await get<EntityRow>(t,key('view:',row.id)),oldIndex=old?viewIndex(old):null,index=viewIndex(row);
+ const old=await lookupEntity(t,row.id,row.workspaceId);
+ await projectView(t,old,row,baseOnly);
+}
+
+async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,baseOnly=false){
+ const oldIndex=old?viewIndex(old):null,index=viewIndex(row);
  // Recovery builds only fresh base rows; the 12 deferred families must
  // subsequently pass normal maintenance readiness before publication.
  if(baseOnly&&old)throw Error('base-only projection requires a fresh row');
@@ -94,8 +100,8 @@ export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false
  await updateReviewPartitions(t,old,row);
  await put(t,key('view:',row.id),row);
 }
-export async function removeView(t:RecordTransaction,id:EntityId){
- const old=await get<EntityRow>(t,key('view:',id)),index=old?viewIndex(old):null;
+export async function removeView(t:RecordTransaction,id:EntityId,space:WorkspaceId){
+ const old=await lookupEntity(t,id,space),index=old?viewIndex(old):null;
  if(!old)return;
  await updateBusiness(t,'view-business:',old,undefined);await updateWallet(t,old,undefined);
  if(index)await t.remove(index);const focus=focusTimeIndex(old);if(focus)await t.remove(focus);const taskFocus=taskFocusIndex(old);if(taskFocus)await t.remove(taskFocus);
@@ -111,4 +117,17 @@ export async function removeView(t:RecordTransaction,id:EntityId){
  await updateStatisticsEvidence(t,old,undefined);
  await updateReviewPartitions(t,old,undefined);
  await t.remove(key('view:',id));
+}
+
+// Clear old owners before rebuilding any unique index. The transaction
+// guarantees each cleared slot is empty until this second pass writes it.
+export async function restoreConfirmedViews(
+ t:RecordTransaction,space:WorkspaceId,affected:ReadonlySet<EntityId>,
+ readConfirmed:(id:EntityId)=>Promise<EntityRow|undefined> = id=>lookupEntity(t,id,space,'confirmed:'),
+){
+ for(const id of affected)await removeView(t,id,space);
+ for(const id of affected){
+  const row=await readConfirmed(id);
+  if(row)await projectView(t,undefined,row);
+ }
 }

@@ -112,3 +112,69 @@ test('损坏的业务索引不能被当作空记录继续写入',async t=>{
  await repo.execute(op,command,at);
  assert.equal((await repo.find(command.id)).amount,1);
 });
+
+const acceptance={...identity,operationId:op,status:'accepted',cursor:'1',reason:null,entityRevision:'2'};
+const confirm=(...changes)=>({workspaceId,from:'0',to:'1',changes});
+
+test('本地编辑写入和确认后重建投影时，错位的旧行不能删除其他任务的索引',async t=>{
+ const {repo,via,replace,snapshot}=await setup(t);
+ const before=await snapshot();
+ let hits=0;
+ const broken=via(tx=>({...tx,get:k=>k==='view:'+task.id&&++hits===2?JSON.stringify(next):tx.get(k)}));
+ await assert.rejects(broken.execute(op,edit(task),at),/view row identity/);
+ assert.deepEqual(await snapshot(),before);
+ const update={...task,title:'确认修改',revision:'2'};
+ for(const wrong of [next,{...task,workspaceId:id(777)},null]){
+  await assert.rejects(replace('view:'+task.id,wrong).receiveCommit(confirm(update)),/view row identity|row scope mismatch/);
+  assert.deepEqual(await snapshot(),before);
+ }
+ await repo.receiveCommit(confirm(update));
+ assert.deepEqual(await repo.listTasks(list.id),[update,next]);
+});
+
+test('确认行键值错位时不结清待发送操作，原始操作和全部预测仍可再次确认',async t=>{
+ for(const policy of ['incremental','full']){
+  const {repo,replace,snapshot}=await setup(t,policy);
+  await repo.execute(op,edit(task),at);
+  const saved=await repo.find(task.id);
+  await repo.receiveCommit(confirm(saved));
+  const before=await snapshot();
+  for(const wrong of [{...next,revision:'2'},{...saved,workspaceId:id(777)},null,{...list,id:task.id,revision:'2'}]){
+   await assert.rejects(replace('confirmed:'+task.id,wrong).receiveReceipt(acceptance),/confirmed row identity|row scope mismatch|receipt entity kind mismatch/);
+   assert.deepEqual(await snapshot(),before);
+  }
+  await repo.receiveReceipt(acceptance);
+  assert.deepEqual(await repo.status(),{cursor:'1',pending:[]});
+  assert.deepEqual(await repo.find(task.id),saved);
+  assert.deepEqual(await repo.find(next.id),next);
+ }
+});
+
+test('驳回后恢复投影时保留证据，遇到错位确认行整次回滚',async t=>{
+ const {repo,replace,snapshot}=await setup(t);
+ await repo.execute(op,edit(task),at);
+ const receipt={...acceptance,status:'conflict',reason:'revision-conflict',entityRevision:null,cursor:'0'};
+ await repo.receiveReceipt(receipt);
+ const before=await snapshot();
+ await assert.rejects(replace('confirmed:'+task.id,next).discardRejected(),/confirmed row identity/);
+ assert.deepEqual(await snapshot(),before);
+ await repo.discardRejected();
+ assert.equal((await repo.conflicts()).length,1);
+ assert.deepEqual(await repo.listTasks(list.id),[task,next]);
+});
+
+test('批量确认在同一事务内复用已核验的确认行，每个旧投影只读取一次',async t=>{
+ const {repo,via}=await setup(t);
+ await repo.execute(op,transactionCommand([edit(task),edit(next)]),at);
+ const changes=await Promise.all([task.id,next.id].map(key=>repo.find(key)));
+ await repo.receiveCommit(confirm(...changes));
+ const counts=new Map();
+ const observed=via(tx=>({...tx,async get(k){
+  if(k.startsWith('confirmed:')||k.startsWith('view:'))counts.set(k,1+(counts.get(k)??0));
+  return tx.get(k);
+ }}));
+ await observed.receiveReceipt(acceptance);
+ for(const row of changes)for(const prefix of ['confirmed:','view:'])assert.equal(counts.get(prefix+row.id),1,prefix+row.id);
+ assert.equal((await repo.status()).pending.length,0);
+ assert.deepEqual(await repo.listTasks(list.id),changes);
+});

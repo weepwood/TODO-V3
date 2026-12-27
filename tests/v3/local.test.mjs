@@ -49,7 +49,7 @@ test('shared projection maintains identical flat and candidate images and rolls 
    assert.equal(await wallet(tx),7);assert.equal(await wallet(imageTransaction(tx,candidate)),7);
   });
   const [updated,updatedCandidate]=await inspect();assert.deepEqual(updatedCandidate,updated);
-  await writeBoth(tx=>removeView(tx,task.id));
+  await writeBoth(tx=>removeView(tx,task.id,w));
   const [removed,removedCandidate]=await inspect();assert.deepEqual(removedCandidate,removed);
   assert.deepEqual(removed.filter(([k])=>k!=='wallet:balance').map(([k])=>k),['view:'+list.id,'view-kind:list:'+list.id]);
   assert.deepEqual(removed.find(([k])=>k==='wallet:balance'),['wallet:balance','0']);
@@ -61,12 +61,12 @@ test('shared projection maintains identical flat and candidate images and rolls 
   store.failNext();await assert.rejects(writeBoth(tx=>writeView(tx,finished)),/injected/);assert.deepEqual(await inspect(),before);
   await writeBoth(tx=>writeView(tx,finished));
   const after=await inspect();assert.deepEqual(after[0],after[1]);assert.deepEqual(after[0].find(([k])=>k===focusKey),[focusKey,JSON.stringify(timer.id)]);
-  await writeBoth(tx=>removeView(tx,timer.id));assert.deepEqual(await inspect(),[removed,removed]);
+  await writeBoth(tx=>removeView(tx,timer.id,w));assert.deepEqual(await inspect(),[removed,removed]);
   const session={...timer,cycle:{focusMinutes:1,shortBreakMinutes:1,longBreakMinutes:2,longEvery:2,rounds:2,phase:'focus',round:1},targetMinutes:1,queuePlan:{sessionId:timer.id,members:[{taskId:task.id,revision:'1'},{taskId:id(97),revision:'1'}]}};
   await writeBoth(tx=>writeView(tx,session));
   const pair=await inspect();assert.deepEqual(pair[0],pair[1]);assert.equal(pair[0].filter(([k])=>k.startsWith('view-session-')).length,2);
-  store.failNext();await assert.rejects(writeBoth(tx=>removeView(tx,session.id)),/injected/);assert.deepEqual(await inspect(),pair);
-  await writeBoth(tx=>removeView(tx,session.id));assert.deepEqual(await inspect(),[removed,removed]);
+  store.failNext();await assert.rejects(writeBoth(tx=>removeView(tx,session.id,w)),/injected/);assert.deepEqual(await inspect(),pair);
+  await writeBoth(tx=>removeView(tx,session.id,w));assert.deepEqual(await inspect(),[removed,removed]);
 
 
  }finally{store.destroy()}

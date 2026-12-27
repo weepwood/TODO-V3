@@ -24,7 +24,7 @@ import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
 import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
-import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
+import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,restoreConfirmedViews} from './view-projection.ts';
 import {applyConfirmedCommit} from './confirmed-commit.ts';
 import {createTaskReferenceGraph} from '../../core/v3/reference-graph.ts';
 import {checkImmutable} from './entity-continuity.ts';
@@ -1834,8 +1834,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
     if(multiEntityCommand(p.operation.command))for(const id of commandTargets(p.operation.command))await t.remove(key('batch-lock:',id));
     if(p.receipt)await put(t,key('finished:',p.operation.operationId),p.receipt);
    }
-   for(const id of affected)await removeView(t,id);
-   for(const id of affected){const r=await get<EntityRow>(t,key('confirmed:',id));if(r)await writeView(t,r)}
+   await restoreConfirmedViews(t,space,affected);
    m.pendingCount=0;m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);replay.clear();
   });
  }

@@ -1,7 +1,8 @@
 import {evidencePrefix} from './statistics-evidence.ts';
 import {listAggregatePrefix} from './list-statistics-aggregate.ts';
 import {key,get,put} from './record-json.ts';
-import {writeView,removeView} from './view-projection.ts';
+import {confirmedReferenceReader} from './confirmed-references.ts';
+import {writeView,restoreConfirmedViews} from './view-projection.ts';
 import {canonical,counter,exact,uuid,validateCommand,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields} from '../../core/v3/contracts.ts';
 import {commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
@@ -153,13 +154,15 @@ async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,
  // Only the affected entities are reconstructed, not the entire workspace.
  const affected=new Set<EntityId>(changed);
  for(const [,p] of pending)for(const row of p.predicted)affected.add(row.id);
- for(const id of affected)await removeView(t,id);
- for(const id of affected){const confirmed=await get<EntityRow>(t,key('confirmed:',id));if(confirmed)await writeView(t,confirmed)}
+ // Confirmed rows are stable for the rest of this transaction. The bounded
+ // reader also serves the receipt checks after optimistic views are restored.
+ const confirmed=confirmedReferenceReader(t,identity.workspaceId);
+ await restoreConfirmedViews(t,identity.workspaceId,affected,confirmed);
  const blocked=new Set<EntityId>(),unavailable=new Set<EntityId>();
  for(const [k,p] of pending){
   const o=p.operation,c=o.command;
   if(p.receipt?.status==='accepted'&&BigInt(p.receipt.cursor)<=BigInt(m.cursor)){
-   await settle(t,m,k,p);
+   await settle(t,m,k,p,confirmed);
    continue;
   }
   if(p.receipt&&p.receipt.status!=='accepted'||p.blocked!==null||commandTargets(c).some(id=>blocked.has(id))||c.type==='task.create'&&blocked.has(c.listId)){
@@ -175,14 +178,16 @@ async function replayChecked(t:RecordTransaction,identity:Identity,m:ReplayMeta,
  }
 }
 
-async function settle(t:RecordTransaction,m:ReplayMeta,k:string,p:Pending){
+async function settle(t:RecordTransaction,m:ReplayMeta,k:string,p:Pending,confirmed:ReturnType<typeof confirmedReferenceReader>){
  const o=p.operation,c=o.command,receipt=p.receipt;
  if(receipt?.status!=='accepted')throw Error('invalid confirmation');
- const row=await get<EntityRow>(t,key('confirmed:',c.id));
+ const row=await confirmed(c.id);
  if(!row||receipt.entityRevision===null||BigInt(row.revision)<BigInt(receipt.entityRevision))throw Error('receipt not represented in confirmed state');
+ const anchor=p.predicted.find(r=>r.id===c.id);
+ if(anchor&&row.kind!==anchor.kind&&retiredKind(row.kind)!==anchor.kind)throw Error('receipt entity kind mismatch');
  if(multiEntityCommand(c)){
   for(const r of p.predicted){
-   const actual=await get<EntityRow>(t,key('confirmed:',r.id));
+   const actual=r.id===c.id?row:await confirmed(r.id);
    if(!actual||(actual.kind!==r.kind&&retiredKind(actual.kind)!==r.kind)||BigInt(actual.revision)<BigInt(r.revision))throw Error('incomplete batch confirmation');
   }
   for(const id of commandTargets(c))await t.remove(key('batch-lock:',id));
