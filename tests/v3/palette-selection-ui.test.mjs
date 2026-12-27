@@ -160,3 +160,32 @@ test('a cancelled or stale resolution never asks to discard the current editor d
  assert.equal(await title.inputValue(),'Protected draft');
  console.log('V3_SEARCH_DRAFT_GUARD_OK',engine);
 }));
+
+test('blank search retains a recent task beyond the first page and reports the full count',()=>localWorkspace(async(page,engine)=>{
+ const button=page.getByRole('button',{name:'全局搜索',exact:true});
+ const palette=page.getByRole('dialog',{name:'命令面板',exact:true});
+ const input=palette.getByRole('combobox',{name:'搜索命令与任务'});
+ const options=palette.getByRole('option'),last='分页任务 125';
+ await button.click();
+ await input.fill(last);
+ await options.filter({hasText:last}).click();
+ await palette.waitFor({state:'hidden'});
+ const title=page.locator('.details').getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ assert.equal(await title.inputValue(),last);
+ await button.click();
+ await palette.locator('.palette-scopes').getByText('任务',{exact:true}).click();
+ // 14 default tasks plus 125 in the opt-in list. Only 60 are rendered.
+ await palette.getByText(/139 项数据匹配/).waitFor();
+ assert.equal(await input.inputValue(),'');
+ assert.equal(await options.count(),60);
+ assert.match(await options.first().innerText(),/分页任务 125/);
+ assert.match(await options.first().innerText(),/分页测试清单/);
+ await input.fill('　 ');
+ await palette.getByText(/139 项数据匹配/).waitFor();
+ assert.match(await options.first().innerText(),/分页任务 125/);
+ await page.keyboard.press('Escape');
+ await palette.waitFor({state:'hidden'});
+ assert.equal(await title.inputValue(),last);
+ console.log('V3_BLANK_SEARCH_RECENT_OK',engine);
+},{search:'?multipage'}));

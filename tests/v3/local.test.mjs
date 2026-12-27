@@ -6147,3 +6147,110 @@ test('palette resolution verifies key identity and respects cancellation before 
  await store.transact(canonical([w,d,'1']),'readwrite',tx=>tx.put('view:'+task.id,canonical({...task,id:id(25800)})));
  await assert.rejects(repo.resolveSearchHit(task.id,version),/invalid search target/);
 }));
+
+test('blank palette reads compact facts, matches full ranking and never loads task bodies when ready',async()=>{
+ const db=sqliteFixture();
+ const second={...list,id:id(26000),name:'Projects'},tag={kind:'tag',id:id(26001),workspaceId:w,revision:'1',name:'蓝图'};
+ const rows=Array.from({length:237},(_,i)=>({
+  ...task,id:id(26100+i),listId:i%2?list.id:second.id,tagIds:i%7?[]:[tag.id],
+  title:'Work '+i,notes:i===210?'含有稀有备注 🦉':'x'.repeat(i===0?100000:2000),
+  start:i%3===0?{kind:'instant',timestamp:at}:i%3===1?{kind:'date',date:'2026-12-07'}:{kind:'floating',dateTime:'2026-12-08T08:30'},
+  ...(i%5?{}:{status:'completed',completedAt:at}),
+ }));
+ const deleted={...task,id:id(27000),status:'deleted',deletedAt:at};
+ const tasks=new Set([...rows,deleted].map(r=>'view:'+r.id)),readBodies=[],statsPages=[];
+ const other=createV3Repository(db,scope);
+ const measured=hide=>createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+  async get(k){
+   if(hide&&(k==='view-stat-ready'||k==='view-search-ready'))return;
+   if(!hide&&tasks.has(k))readBodies.push(k);
+   return t.get(k);
+  },
+  async scan(k,limit,after){
+   if(!hide&&k==='view-stat:task:')statsPages.push({limit,after});
+   return t.scan(k,limit,after);
+  }
+ }))},scope);
+ const fast=measured(false),full=measured(true);
+ try{
+  await other.bootstrap({...initial,rows:[list,second,tag,...rows,deleted]});
+  const recent=['task:'+rows.at(-1).id,'task:'+rows[210].id,'task:'+deleted.id,'tag:'+tag.id];
+  async function compare(text,filter='task'){
+   const v=await other.catalogVersion();
+   readBodies.length=0;statsPages.length=0;
+   const actual=await fast.searchCommands(text,filter,recent,v);
+   assert.deepEqual(actual,await full.searchCommands(text,filter,recent,v));
+   return actual;
+  }
+  for(const filter of ['task','all','command','list']){
+   const result=await compare('　 ',filter);
+   if(filter==='task'||filter==='all'){
+    assert.equal(result.hits[0].entityId,rows.at(-1).id);
+    assert.equal(result.matched,filter==='task'?237:240);
+    assert.equal(result.hits.length,60);
+    assert.equal(statsPages.length,3);
+    assert.ok(statsPages.every(p=>p.limit<=101));
+   }
+   assert.equal(readBodies.length,0);
+  }
+  for(const text of ['含有稀有备注','🦉','蓝图 work','work','不存在zzz'])await compare(text);
+  await other.execute(op(26001),{type:'task.edit',id:rows[236].id,baseRevision:'1',patch:{title:'Edited'}},at);
+  assert.equal((await compare('')).hits[0].name,'Edited');
+  assert.equal(readBodies.length,0);
+  // Missing optional facts must not hide a task, change its order, or lose
+  // the exact count. Keep using the authoritative active keys for paging.
+  const f=rows[210];
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.remove('view-stat:task:'+f.listId+':'+f.sortKey+':'+f.id));
+  assert.equal((await compare('')).matched,237);
+  assert.ok(readBodies.includes('view:'+f.id));
+  assert.ok(readBodies.length<=100);
+ }finally{db.destroy()}
+});
+
+test('blank palette rejects a mismatched active identity and a stale page after an unrelated write',async()=>{
+ const db=sqliteFixture();
+ const rows=Array.from({length:110},(_,i)=>({...task,id:id(27100+i)}));
+ const repo=createV3Repository(db,scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,...rows]});
+  const version=await repo.catalogVersion();
+  let reads=0;
+  const scan=createV3Repository({transact:async(s,m,fn)=>{
+   const result=await db.transact(s,m,fn);
+   if(++reads===1)await repo.execute(op(27000),{type:'task.edit',id:rows[102].id,baseRevision:'1',patch:{title:'Changed'}},at);
+   return result;
+  }},scope);
+  await assert.rejects(scan.searchCommands('','task',[],version),/view-changed/);
+  const r=rows[0];
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.put('view-active:'+r.listId+':'+r.sortKey+':'+r.id,canonical(rows[1].id)));
+  await assert.rejects(repo.searchCommands('','task',[],await repo.catalogVersion()),/invalid palette index/);
+ }finally{db.destroy()}
+});
+
+test('blank palette falls back for malformed facts, stops after cancellation, and verifies label identity',async()=>{
+ const db=sqliteFixture(),repo=createV3Repository(db,scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,task]});
+  const version=await repo.catalogVersion(),controller=new AbortController();
+  let corrupt=false,reads=0;
+  const wrapped=createV3Repository({transact:(s,m,fn)=>db.transact(s,m,t=>fn({...t,
+   async get(k){if(k.startsWith('view:'))reads++;return t.get(k)},
+   async scan(...args){
+    const rows=await t.scan(...args);
+    if(args[0]==='view-stat:task:'){
+     if(corrupt)return rows.map(([k])=>[k,'{']);
+     controller.abort();
+    }
+    return rows;
+   }
+  }))},scope);
+  await assert.rejects(wrapped.searchCommands('','task',[],version,controller.signal),{name:'AbortError'});
+  assert.equal(reads,0);
+  corrupt=true;
+  assert.deepEqual(await wrapped.searchCommands('','task',[],version),await repo.searchCommands('','task',[],version));
+  assert.equal(reads,2);
+  await db.transact(canonical([w,d,'1']),'readwrite',t=>t.put('view:'+list.id,canonical({...list,id:id(27700)})));
+  await assert.rejects(repo.searchCommands('','task',[],version),/invalid search label/);
+  await assert.rejects(wrapped.searchCommands('','task',[],version),/invalid search label/);
+ }finally{db.destroy()}
+});

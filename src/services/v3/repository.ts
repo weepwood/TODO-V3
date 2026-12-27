@@ -33,9 +33,8 @@ import {statisticsFocus} from '../../core/v3/statistics.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys,planningBuckets,planningCandidates} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
-import {SearchAdaptive} from './search-adaptive.ts';
-import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument,readSearchDocument,querySignature,searchSignature,combineSignature,signatureIncludes} from './search-prefilter.ts';
-import type {Signature} from './search-prefilter.ts';
+import {createWorkspaceSearch} from './workspace-search.ts';
+import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument} from './search-prefilter.ts';
 import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
@@ -54,8 +53,6 @@ import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumu
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
-import {validateSearchText,validateSearchScope,taskSearchHit,catalogSearchHit,searchRank,commandTokens,SEARCH_LIMIT} from '../../core/v3/command-search.ts';
-import type {SearchScope,SearchHit,SearchResult} from '../../core/v3/command-search.ts';
 import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
 import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator,validateReviewQuery} from '../../core/v3/review.ts';
@@ -111,18 +108,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const {workspaceId:space,deviceId:device,generation}=identity;
  uuid(space,'workspace');uuid(device,'device');counter(generation,'revision');
  const scope=canonical([space,device,generation]);
- // Small, disposable query hints. Keyed by view version and exact query.
- const searchHints=new Map<string,SearchAdaptive>();
- function searchHint(version:Cursor,text:string){
-  const k=canonical([version,text]);let h=searchHints.get(k);
-  if(h){searchHints.delete(k);searchHints.set(k,h);return h}
-  h=new SearchAdaptive();if(searchHints.size>=16)searchHints.delete(searchHints.keys().next().value!);searchHints.set(k,h);return h;
- }
-
  const readRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readonly',fn);
  const writeRaw=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>store.transact(scope,'readwrite',fn);
  const read=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>readRaw(async t=>fn(guardDerivedRead(imageTransaction(t,await activeImage(t)))));
  const write=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>writeRaw(async t=>fn(await guardDerivedWrite(imageTransaction(t,await activeImage(t)))));
+ const {searchPage,searchCommands,resolveSearchHit}=createWorkspaceSearch(space,read,meta);
  // At most one retired image. Reclaim it in bounded transactions, never
  // delete the current image or a candidate in use. Failure is resumable.
  async function collectRetired(maxBatches=Infinity){
@@ -868,46 +858,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  const listTrash=(limit=100,afterId?:EntityId)=>lifecyclePage('view-trash:',limit,afterId);
  // Resolve labels from the same read transaction. Cache only within a
  // bounded page; never retain notes or build a second workspace snapshot.
- function searchLabels(t:RecordTransaction){
-  const cache=new Map<string,string>();
-  return async(id:EntityId,kind:'list'|'tag')=>{
-   const labelKey=kind+':'+id;if(cache.has(labelKey))return cache.get(labelKey)!;
-   const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-   if(row.kind!==kind)throw Error('invalid search label');
-   if(cache.size<4096)cache.set(labelKey,row.name);
-   return row.name;
-  };
- }
- async function searchTask(t:RecordTransaction,row:TaskRow,tokens:readonly string[],labels=searchLabels(t)){
-  return taskSearchHit(row,await labels(row.listId,'list'),tokens.length?await Promise.all(row.tagIds.map(id=>labels(id,'tag'))):[],tokens);
- }
- // Preserve lifecycle ordering and the last-examined anchor. The signature
- // only skips impossible candidates; the original scorer remains authority.
- async function searchCandidates(t:RecordTransaction,after:string|undefined,limit:number,signature:Signature,bypass=false){
-  const indexed=!bypass&&signature.some(Boolean)&&await t.get(searchReady)==='1';
-  const prefix=indexed?searchPrefix:'view-active:';
-  const physicalAfter=after===undefined?undefined:indexed?searchPrefix+after.slice('view-active:'.length):after;
-  return {indexed,keys:await t.scan(prefix,limit,physicalAfter)};
- }
- function candidateFilter(labels:ReturnType<typeof searchLabels>,signature:Signature){
-  const cache=new Map<string,Signature>();
-  async function bits(id:EntityId,kind:'list'|'tag'){
-   const k=kind+':'+id,hit=cache.get(k);if(hit)return hit;
-   const value=searchSignature(await labels(id,kind));if(cache.size<4096)cache.set(k,value);return value;
-  }
-  return async(k:string,raw:string,indexed:boolean)=>{
-   if(!indexed)return {id:uuid(JSON.parse(raw),'entity'),lifecycle:k,possible:true};
-   const suffix=k.slice(searchPrefix.length),parts=suffix.split(':');
-   if(parts.length!==3||!(/^[0-9a-f]{16}$/).test(parts[1]))throw Error('invalid search key');
-   const listId=uuid(parts[0],'entity'),id=uuid(parts[2],'entity'),doc=readSearchDocument(raw);
-   let b=doc.bits;
-   if(!signatureIncludes(b,signature)){
-    b=combineSignature(b,await bits(listId,'list'));
-    for(const tag of doc.tagIds){if(signatureIncludes(b,signature))break;b=combineSignature(b,await bits(tag,'tag'))}
-   }
-   return {id,lifecycle:'view-active:'+suffix,possible:signatureIncludes(b,signature)};
-  };
- }
  // A page belongs to a particular local view, not merely the server cursor.
  // Any intervening optimistic edit, pull, discard or bootstrap invalidates it.
  const readTaskPage=async(t:RecordTransaction,query:TaskPageQuery,limit:number,token:TaskPageToken|null)=>{
@@ -916,21 +866,9 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(!Number.isSafeInteger(limit)||limit<1||limit>499)throw Error('invalid task page size');
   if(token!==null){if(!exact(token,['viewVersion','anchor','query'])||canonical(token.query)!==canonical(query))throw Error('invalid page token');counter(token.viewVersion,'cursor');uuid(token.anchor,'entity');if(token.viewVersion!==m.viewVersion)return {status:'restart' as const,viewVersion:m.viewVersion}}
   if(query.kind==='search'){
-   const prefix='view-active:',tokens=commandTokens(query.text),labels=searchLabels(t);
-   let after:string|undefined;
-   if(token){const row=await get<EntityRow>(t,key('view:',token.anchor));after=row?lifecycleIndex(row)??undefined:undefined;if(!after?.startsWith(prefix))throw Error('invalid search anchor')}
-   const hint=searchHint(m.viewVersion,query.text),signature=querySignature(tokens),{indexed,keys:candidates}=await searchCandidates(t,after,BROWSE_BUDGET+1,signature,hint.bypass),filter=candidateFilter(labels,signature),rows:TaskRow[]=[];
-   let examined=0,anchor:EntityId|null=null;
-   for(const [k,raw] of candidates.slice(0,BROWSE_BUDGET)){
-    const {id,lifecycle,possible}=await filter(k,raw,indexed);examined++;anchor=id;
-    if(!possible)continue;
-    const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);
-    if(row.kind!=='task'||lifecycleIndex(row)!==lifecycle)throw Error('invalid search index');
-    if(await searchTask(t,row,tokens,labels))rows.push(row);
-    if(rows.length>=limit)break;
-   }
-   hint.observe(indexed,examined,rows.length);
-   return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next:examined<candidates.length&&anchor?{viewVersion:m.viewVersion,anchor,query}:null};
+   const {rows,examined,nextAnchor}=await searchPage(t,query.text,m.viewVersion,limit,token?.anchor);
+   const next=nextAnchor?{viewVersion:m.viewVersion,anchor:nextAnchor,query}:null;
+   return {status:'ok' as const,viewVersion:m.viewVersion,cursor:m.cursor,rows,examined,next};
   }
   if(query.kind==='browse'||query.kind==='smart'){
    let resolved:import('../../core/v3/task-query.ts').BrowseQuery;
@@ -1595,55 +1533,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   }
   signal?.throwIfAborted();
   return read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();const result=aggregate.result(expectedVersion,await wallet(t));return {...result,scopeListId:listId,data:{...result.data,frozenEstimates,forecastPendingCount:m.pendingCount}}});
- }
- // Complete ranked palette search with bounded memory (top 60 only).
- // Cancellation is checked between reads and within each page. No partial
- // results are returned if the view changes or the request is cancelled.
- async function searchCommands(text:string,scope:SearchScope,recent:readonly string[],expectedVersion:Cursor,signal?:AbortSignal):Promise<SearchResult>{
-  validateSearchText(text);validateSearchScope(scope);counter(expectedVersion,'cursor');
-  if(!Array.isArray(recent)||recent.length>12||recent.some(id=>typeof id!=='string'||id.length>256)||new Set(recent).size!==recent.length)throw Error('invalid search recency');
-  const tokens=commandTokens(text),signature=querySignature(tokens),hint=new SearchAdaptive(),compare=searchRank([...recent]),hits:SearchHit[]=[];
-  let matched=0,examined=0;
-  const prefixes=scope==='command'?[]:scope==='task'?['view-active:']:scope==='list'?['view-kind:list:','view-kind:tag:','view-kind:smart-list:']:['view-kind:list:','view-kind:tag:','view-kind:smart-list:','view-active:'];
-  for(const prefix of prefixes){
-   let after:string|undefined;
-   for(;;){
-    signal?.throwIfAborted();
-    const page=await read(async t=>{
-     if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-     const {indexed,keys}=prefix==='view-active:'?await searchCandidates(t,after,101,signature,hint.bypass):{indexed:false,keys:await t.scan(prefix,101,after)},labels=searchLabels(t),filter=candidateFilter(labels,signature),found:SearchHit[]=[];
-     for(const [k,raw] of keys.slice(0,100)){
-      signal?.throwIfAborted();
-      const candidate=await filter(k,raw,indexed);if(!candidate.possible)continue;
-      const row=await get<EntityRow>(t,key('view:',candidate.id));validateRow(row,space);
-      if((prefix==='view-active:'?lifecycleIndex(row):viewIndex(row))!==candidate.lifecycle)throw Error('invalid palette index');
-      const hit=row.kind==='task'?await searchTask(t,row,tokens,labels):catalogSearchHit(row,tokens);
-      if(hit)found.push(hit);
-     }
-     if(prefix==='view-active:')hint.observe(indexed,Math.min(keys.length,100),found.length);
-     return {found,examined:Math.min(keys.length,100),next:keys.length>100?(indexed?'view-active:'+keys[99][0].slice(searchPrefix.length):keys[99][0]):undefined};
-    });
-    examined+=page.examined;matched+=page.found.length;
-    hits.push(...page.found);hits.sort(compare);hits.splice(SEARCH_LIMIT);
-    if(!page.next)break;after=page.next;
-   }
-  }
-  signal?.throwIfAborted();await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,hits,matched,examined};
- }
- async function resolveSearchHit(id:EntityId,expectedVersion:Cursor,signal?:AbortSignal){
-  uuid(id,'entity');counter(expectedVersion,'cursor');signal?.throwIfAborted();
-  return read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   signal?.throwIfAborted();
-   const row=await get<EntityRow>(t,key('view:',id));
-   signal?.throwIfAborted();
-   if(!row)return null;
-   validateRow(row,space);
-   if(row.id!==id)throw Error('invalid search target');
-   if(row.kind==='task'&&row.status!=='deleted'||row.kind==='list'||row.kind==='tag'||row.kind==='smart-list'&&!row.archived)return row;
-   return null;
-  });
  }
  // Rules and journals are device/workspace/generation-scoped local
  // metadata; the resulting task operations use the existing sync protocol.
