@@ -25,7 +25,8 @@ import {createCalendarReader} from './calendar-reader.ts';
 import {observeTaskChange,readObservedActivity} from './observed-task-activity.ts';
 import {key,get,put} from './record-json.ts';
 import {childIndex,lifecycleIndex,autoSeriesIndex,viewIndex,focusTimeIndex,taskFocusPrefix,taskFocusReady,taskFocusProgress,taskFocusIndex,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,sessionRootIndex,sessionPhaseIndex,sessionKeys,updateBusiness,wallet,writeView,removeView} from './view-projection.ts';
-import {checkImmutable} from './entity-continuity.ts';
+import {applyConfirmedCommit} from './confirmed-commit.ts';
+import {checkImmutable,checkOccurrenceChain} from './entity-continuity.ts';
 import {statisticsPrefix,statisticsReady,statisticsProgress,statisticsRecord,readStatisticsTask} from './statistics-index.ts';
 import {planningReady,planningProgress,planningKeys} from './planning-index.ts';
 import {browsePrefix,browseReady,browseProgress,browseKey,browseDocument,browseStatus,browseCandidate,browseIdentity} from './browse-index.ts';
@@ -34,7 +35,7 @@ import {searchPrefix,searchReady,searchProgress,searchKey,searchDocument} from '
 import {inspectStaging} from './staging-diagnostics.ts';
 import {focusSessionSummary,focusRecoveryFacts} from '../../core/v3/focus-session-history.ts';
 import {habitCycleStats,HABIT_HISTORY_DAYS} from '../../core/v3/habit-statistics.ts';
-import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,validFocusHabitBinding,HABIT_JOURNAL_LIMIT} from '../../core/v3/contracts.ts';
+import {focusActiveMs,habitPlanned,habitStatus,habitCanRecord,validFocusHabitBinding,HABIT_JOURNAL_LIMIT} from '../../core/v3/contracts.ts';
 import {checklistAppendRank} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
@@ -42,7 +43,6 @@ import {readAtVersion} from './workspace-read.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {reflowCommand,smartCommand} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
-import {invalidStatusBinding} from '../../core/v3/task-status.ts';
 import {validateStatusConfig} from '../../core/v3/contracts.ts';
 import type {StatusConfig} from '../../core/v3/contracts.ts';
 import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumulator,workflowCommand,validateWorkflowJournal,workflowCanUndo,workflowLogChanges,WORKFLOW_RUN_LIMIT} from '../../core/v3/workflow.ts';
@@ -63,7 +63,7 @@ import type {TaskPageQuery} from '../../core/v3/task-query.ts';
 import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
-import {relationshipError,entityReferences,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
+import {relationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
 import type {RecordStore,RecordTransaction} from './record-store.ts';
 import {advanceSnapshot,checkSnapshotManifest,checkSnapshotProgress,snapshotRows,snapshotMeta} from './snapshot-stage.ts';
 import type {SnapshotProgress} from './snapshot-stage.ts';
@@ -147,15 +147,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  }
  async function validateBootstrap(t:RecordTransaction,cursor:Cursor,rows:Map<EntityId,EntityRow>){
    const chainDone=new Set<EntityId>();
-   for(const r of rows.values()){
-    if(r.kind!=='task'||r.occurrence?.mode!=='completion')continue;
-    const path=new Set<EntityId>();let current:EntityRow|undefined=r;
-    while(current?.kind==='task'&&current.occurrence?.mode==='completion'&&!chainDone.has(current.id)){
-     if(path.has(current.id))throw Error('occurrence chain cycle');
-     path.add(current.id);current=current.occurrence.previousId?rows.get(current.occurrence.previousId):undefined;
-    }
-    for(const id of path)chainDone.add(id);
-   }
+   for(const row of rows.values())checkOccurrenceChain(row,id=>rows.get(id),chainDone);
    const unique=new Set<string>();for(const r of rows.values()){const k=businessKey(r);if(k){if(unique.has(k))throw Error('duplicate business identity');unique.add(k)}}
    const visited=new Set<EntityId>();for(const r of rows.values()){const issue=relationshipError(r,id=>rows.get(id),visited);if(issue)throw Error(issue)}
    return validatePriorImage(t,cursor,rows.size,async id=>rows.get(id));
@@ -379,79 +371,11 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   if(bytes!==p.bytes)throw Error('fragment stage mismatch');
   const frame={workspaceId:space,from:p.from,to:p.to,changes};validateCommit(frame,space,p.from);return frame;
  });
- async function receiveCommit(commit:Commit){
+ async function receiveCommit(input:Commit){
+  const commit=structuredClone(input);
   return write(async t=>{
-   const m=await meta(t);validateCommit(commit,space,m.cursor);
-   const rows=new Map(commit.changes.map(r=>[r.id,r]));
-   for(const row of commit.changes){
-    const old=await get<EntityRow>(t,key('confirmed:',row.id));
-    if(row.kind==='task-tombstone'){
-     if(old?.kind!=='task'||old.status!=='deleted'||old.occurrence!==null||row.revision!==nextCounter(old.revision,'revision'))throw Error('invalid task retirement');
-    }else if(retiredKind(row.kind)){
-     if(!old||retiredKind(row.kind)!==old.kind||row.revision!==nextCounter(old.revision,'revision'))throw Error('invalid child retirement');
-     if(old.kind==='attachment'&&!old.archived)throw Error('attachment retirement requires archive');
-     if(old.kind==='checklist'||old.kind==='reminder'||old.kind==='field-value'){
-      const parent=await get<EntityRow>(t,key('confirmed:',old.taskId));
-      if(!(old.kind==='checklist'&&parent?.kind==='task'&&parent.status!=='deleted')&&(parent?.kind!=='task'||parent.status!=='deleted'||rows.get(old.taskId)?.kind!=='task-tombstone'))throw Error('child retirement requires parent retirement');
-     }
-    }else if(old&&(old.kind!==row.kind||row.revision!==nextCounter(old.revision,'revision'))||!old&&row.revision!=='1')throw Error('invalid entity revision');
-    if(old)checkImmutable(old,row);
-    if(!old&&row.kind==='focus'&&row.cycle&&(row.cycle.round!==1||row.cycle.phase!=='focus')){
-     const previous=commit.changes.find(r=>r.kind==='focus'&&r.status==='finished'&&r.cycle&&r.habitBinding);
-     if(row.habitBinding||previous){
-      if(previous?.kind!=='focus'||!previous.cycle||canonical(nextFocusCycle(previous.cycle))!==canonical(row.cycle)||canonical(previous.habitBinding??null)!==canonical(row.habitBinding??null)||row.startedAt<previous.endedAt!||previous.cycle.phase==='focus'&&!previous.habitCredit||!row.queuePlan&&row.taskId!==previous.taskId)throw Error('invalid atomic bound focus stage');
-     }
-    }
-    if(!old&&row.kind==='focus'&&row.queuePlan&&row.id!==row.queuePlan.sessionId){
-     const previous=commit.changes.find(r=>r.kind==='focus'&&r.status==='finished'&&r.queuePlan?.sessionId===row.queuePlan!.sessionId);
-     if(previous?.kind!=='focus'||!previous.cycle||canonical(previous.queuePlan)!==canonical(row.queuePlan)||canonical(nextFocusCycle(previous.cycle))!==canonical(row.cycle)||row.startedAt<previous.endedAt!)throw Error('invalid atomic focus queue stage');
-    }
-    if(row.kind==='checkin'&&row.journal){
-     const latest=row.journal.entries.at(-1)!;
-     if(latest.kind==='focus'){
-      const source=rows.get(latest.source as EntityId);
-      if(source?.kind!=='focus'||source.habitCredit?.checkinId!==row.id)throw Error('invalid atomic habit journal source');
-     }
-    }
-    if(row.kind==='focus'&&row.habitCredit){
-     const credit=row.habitCredit,record=rows.get(credit.checkinId),prior=await get<EntityRow>(t,key('confirmed:',credit.checkinId));
-     if(old?.kind!=='focus'||old.status!=='running'||record?.kind!=='checkin'||record.amount!==(prior?.kind==='checkin'?prior.amount:0)+credit.minutes||record.journal&&(record.journal.entries.at(-1)?.kind!=='focus'||record.journal.entries.at(-1)?.source!==row.id))throw Error('invalid atomic focus credit');
-    }
-    const context=new Map<EntityId,EntityRow>(rows);
-
-    const queue=entityReferences(row),seen=new Set<EntityId>([row.id]);
-    for(let i=0;i<queue.length;i++){
-     const id=queue[i];if(seen.has(id))continue;seen.add(id);
-     const target=context.get(id)??await get<EntityRow>(t,key('confirmed:',id));
-     if(target){validateRow(target,space);context.set(id,target);queue.push(...entityReferences(target))}
-    }
-    const issue=relationshipError(row,id=>context.get(id));if(issue)throw Error(issue);
-   }
-   const changedConfigs=new Map<EntityId,ListRow>();
-   for(const row of commit.changes)if(row.kind==='list'){
-    const old=await get<EntityRow>(t,key('confirmed:',row.id));
-    if(old?.kind==='list'&&canonical(old.statusConfig??null)!==canonical(row.statusConfig??null))changedConfigs.set(row.id,row);
-   }
-   if(changedConfigs.size){
-    let after:string|undefined;
-    for(;;){
-     const page=await t.scan('confirmed:',201,after);
-     for(const [k,raw] of page.slice(0,200)){
-      const prior:EntityRow=JSON.parse(raw),row=rows.get(prior.id)??prior;
-      if(row.kind==='task'&&changedConfigs.has(row.listId)&&invalidStatusBinding(row,changedConfigs.get(row.listId)!.statusConfig))throw Error('status migration leaves invalid task binding');
-     }
-     if(page.length<=200)break;after=page[199][0];
-    }
-   }
-   const retired=new Set(commit.changes.filter(r=>r.kind==='task-tombstone'||r.kind==='section-tombstone').map(r=>r.id));
-   if(retired.size){
-    for(const [,prior] of await entries<EntityRow>(t,'confirmed:')){
-     const r=rows.get(prior.id)??prior;
-     const references=r.kind==='task'?[r.sectionId,r.parentId,...r.dependsOn,r.occurrence?.previousId]:r.kind==='checklist'||r.kind==='reminder'||r.kind==='field-value'||r.kind==='attachment'||r.kind==='focus'?[r.taskId]:[];
-     if(references.some(id=>id!=null&&retired.has(id)))throw Error('retirement leaves live reference');
-    }
-   }
-   for(const row of commit.changes){const old=await get<EntityRow>(t,key('confirmed:',row.id));await observeTaskChange(t,old,row,commit.to);await updateBusiness(t,'confirmed-business:',old,row);await put(t,key('confirmed:',row.id),row)}
+   const m=await meta(t);
+   await applyConfirmedCommit(t,space,m.cursor,commit);
    // A focus frame can create the first owner marker during reconstruction.
    const isolateEdits=!commit.changes.some(r=>r.kind==='focus');
    m.cursor=commit.to;await replay.rebuild(t,m,commit.changes.map(r=>r.id),isolateEdits);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);await clearFragment(t);

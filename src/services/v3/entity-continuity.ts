@@ -1,5 +1,6 @@
 import {canonical,retiredKind} from '../../core/v3/contracts.ts';
-import type {EntityRow} from '../../core/v3/contracts.ts';
+import type {EntityId,EntityRow} from '../../core/v3/contracts.ts';
+import type {Lookup} from '../../core/v3/task-domain.ts';
 import {businessKey} from '../../core/v3/life-domain.ts';
 
 // Validate immutable identity and history across confirmed images and commits.
@@ -46,4 +47,18 @@ export function checkImmutable(old:EntityRow,row:EntityRow,bootstrap=false){
  if(old.kind==='series'&&row.kind==='series'&&(old.frequency==='completion')!==(row.frequency==='completion'))throw Error('immutable series mode changed');
  if(old.kind==='focus'&&row.kind==='focus'&&(old.taskId!==row.taskId||old.startedAt!==row.startedAt||old.targetMinutes!==row.targetMinutes||canonical(old.cycle??null)!==canonical(row.cycle??null)||canonical(old.queuePlan??null)!==canonical(row.queuePlan??null)||canonical(old.habitBinding??null)!==canonical(row.habitBinding??null)||old.clock!==undefined&&(row.clock===undefined||row.clock.changedAt<old.clock.changedAt||row.clock.pausedMs<old.clock.pausedMs)||old.status!=='running'&&canonical(old)!==canonical(row)))throw Error('immutable session changed');
  if(old.kind==='redemption'&&row.kind==='redemption'&&(old.rewardId!==row.rewardId||old.name!==row.name||old.cost!==row.cost||old.createdAt!==row.createdAt||old.refundedAt!==null&&old.refundedAt!==row.refundedAt))throw Error('immutable redemption changed');
+}
+
+// Completion-based recurrences have a predecessor chain distinct from the
+// parent/dependency graph. Use the same rule for initial and incremental data.
+export function checkOccurrenceChain(row:EntityRow,lookup:Lookup,done:Set<EntityId>){
+ if(row.kind!=='task'||row.occurrence?.mode!=='completion'||done.has(row.id))return;
+ const path=new Set<EntityId>();
+ let current:EntityRow|undefined=row;
+ while(current?.kind==='task'&&current.occurrence?.mode==='completion'&&!done.has(current.id)){
+  if(path.has(current.id))throw Error('occurrence chain cycle');
+  path.add(current.id);
+  current=current.occurrence.previousId?lookup(current.occurrence.previousId):undefined;
+ }
+ for(const id of path)done.add(id);
 }
