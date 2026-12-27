@@ -98,3 +98,24 @@ test('预测先截取最近 500 项再检查有效比例，样本不足时不回
  assert.deepEqual(durationForecast([valid,...recent],20),{count:10,median:40,low:40,high:40});
  assert.equal(durationDiagnostics([valid,...recent,next,next]).evaluated,2);
 });
+
+test('估时逐条读取和完整统计使用相同的180天窗口，重复生成结果不重复累计',async()=>{
+ const {durationSampleAccumulator}=await import('../src/core/duration-samples.ts');
+ const stream=durationSampleAccumulator(today),tasks=[],forecastSessions=[];
+ for(const [i,n] of [179,180,0,-1,0].entries()){
+  const date=shiftDay(today,-n),id='sample-'+i,completedAt=date+'T12:00';
+  tasks.push({id,status:'completed',duration:30,completedAt});
+  stream.completed(id,Date.parse(completedAt),30);
+  const focus={taskId:id,mode:'focus',startedAt:date+'T08:00',endedAt:date+'T10:00',seconds:2400.499};
+  const running={taskId:id,mode:'stopwatch',startedAt:date+'T10:00',seconds:600.001};
+  forecastSessions.push(running,focus);stream.session(running);stream.session(focus);
+ }
+ const first=stream.result();
+ assert.deepEqual(first.map(r=>r.id),['sample-0','sample-2','sample-4']);
+ assert.ok(first.every(s=>Math.abs(s.actual-3000.5/60)<1e-9));
+ assert.deepEqual(first,durationSamples({tasks,forecastSessions,sessions:[]},today));
+ assert.deepEqual(stream.result(),first);
+ stream.session(forecastSessions[0]);
+ assert.deepEqual(stream.result().map(r=>r.id),['sample-2','sample-4']);
+ assert.equal(first.length,3);
+});

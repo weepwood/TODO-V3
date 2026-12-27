@@ -288,3 +288,99 @@ test('同一排程事务内写入、删除后立即失效已核对的任务与�
   assert.deepEqual(await checked.scan('view:'),[[view,'changed']]);
  });
 });
+
+async function calibratedProject(t){
+ const {baselineTask}=await import('../src/core/v3/plan-baseline.ts');
+ const {canonical}=await import('../src/core/v3/contracts.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ t.after(()=>store.destroy());
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,day='2027-01-03';
+ const stamp=(d,h)=>new Date(d+'T'+h).toISOString();
+ const now=Date.parse(stamp(date,'14:00'));
+ const week=Array.from({length:7},(_,day)=>({day,enabled:true,start:'09:00',end:'18:00'}));
+ const query={date,zone,days:14,week,reserve:0,historical:true,listId:list(0).id};
+ const done=[],sessions=[];
+ for(let i=1;i<=15;i++){
+  const d=i===15?date:day,completedAt=stamp(d,'16:00');
+  const r={...task(i),status:'completed',start:{kind:'date',date:d},durationMinutes:60,
+   listId:list(i%2).id,completedAt,updatedAt:completedAt};
+  done.push(r);
+  const start=stamp(d,i===14?'07:00':'09:00');
+  const f={kind:'focus',id:id(4000+i),workspaceId,revision:'1',taskId:r.id,ownerDeviceId:deviceId,startedAt:start,
+   endedAt:new Date(Date.parse(start)+900000).toISOString(),status:'finished'};
+  sessions.push(f);
+  if(i===13)sessions.push({...f,id:id(4500)});
+ }
+ await repo.bootstrap({workspaceId,cursor:'0',rows:[list(0),list(1),task(0),...done,...sessions]});
+ for(let i=0;i<10;i++)if(await repo.maintainStatisticsIndex(32))break;
+ const version=await repo.catalogVersion();
+ await store.transact(canonical([workspaceId,deviceId,'1']),'readwrite',async tx=>{
+  for(const d of [day,date]){
+   const tasks=done.filter(r=>r.start.date===d).map(r=>baselineTask({...r,durationMinutes:30}));
+   const baseline={format:1,date:d,zone,capturedAt:stamp(d,'08:00'),cursor:'0',viewVersion:version,tasks};
+   await tx.put('plan-baseline:'+d,JSON.stringify(baseline));
+  }
+ });
+ const observe=wrap=>createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn(wrap(tx)))},scope);
+ return {query,version,now,observe,repo};
+}
+
+test('交付预测直接使用本次读取的完成与专注记录，历史校准不再二次加载完整统计',async t=>{
+ const {query,now,version,observe}=await calibratedProject(t);
+ for(const indexed of [false,true]){
+  const scans=[],lookups=[];
+  const r=observe(tx=>({...tx,
+   async get(k){lookups.push(k);if(!indexed&&k==='view-stat-ready')return;return tx.get(k)},
+   async scan(...args){scans.push(args[0]);return tx.scan(...args)}
+  }));
+  const result=await r.projectForecast(query,version,now);
+  // One overlapping pair, one session before capture and one completion
+  // later today must not affect the 12 valid, mixed-list frozen estimates.
+  assert.deepEqual(result.calibration,{count:12,factor:0.5,applied:0.5});
+  assert.equal(result.shared.rows[0].minutes,15);
+  assert.deepEqual(scans,['view-active:','view-kind:calendar:','view-kind:focus:','plan-baseline:']);
+  assert.equal(lookups.filter(k=>k.startsWith('view:')).length,33);
+  scans.length=0;
+  const uncalibrated=await r.projectForecast({...query,historical:false},version,now);
+  assert.equal(uncalibrated.shared.rows[0].minutes,30);
+  assert.ok(!scans.includes('plan-baseline:'));
+ }
+});
+
+test('历史校准读到冻结基线时取消、切换时区或跨版本，不发布混合预测',async t=>{
+ const {query,now,version,observe}=await calibratedProject(t);
+ for(const stage of ['abort','zone','version']){
+  const ctl=new AbortController(),saved=process.env.TZ;
+  let hit=false,late=0;
+  const r=observe(tx=>({...tx,
+   async get(k){
+    if(ctl.signal.aborted)late++;
+    const raw=await tx.get(k);
+    return hit&&stage==='version'&&k==='meta'?JSON.stringify({...JSON.parse(raw),viewVersion:'999'}):raw;
+   },
+   async scan(...args){
+    if(ctl.signal.aborted)late++;
+    const page=await tx.scan(...args);
+    if(args[0]==='plan-baseline:'){
+     hit=true;
+     if(stage==='abort')ctl.abort();
+     if(stage==='zone')process.env.TZ=query.zone==='UTC'?'Asia/Tokyo':'UTC';
+    }
+    return page;
+   }
+  }));
+  try{
+   await assert.rejects(r.projectForecast(query,version,now,ctl.signal),e=>stage==='abort'?e.name==='AbortError':e.message==='view-changed');
+   assert.ok(hit);assert.equal(late,0);
+  }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved}
+ }
+});
+
+test('没有有效历史投入时直接沿用原估时，不读取冻结基线或统计目录',async t=>{
+ const {observe,version,now,queries}=await fixture(t);
+ const scans=[];
+ const r=observe(tx=>({...tx,scan(...args){scans.push(args[0]);return tx.scan(...args)}}));
+ const model=await r.projectForecast({...queries.projectForecast,historical:true},version,now);
+ assert.deepEqual(model.calibration,{count:0,factor:null,applied:1});
+ assert.deepEqual(scans,['view-active:','view-kind:calendar:','view-kind:focus:']);
+});

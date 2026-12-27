@@ -1,3 +1,8 @@
+import {durationSampleAccumulator} from '../duration-samples.ts';
+import type {DurationSample} from '../duration-samples.ts';
+import {durationForecast,frozenDurationSamples} from '../duration-forecast.js';
+import type {FrozenEstimate} from './plan-baseline.ts';
+import {statisticsFocus} from './statistics.ts';
 import {exact,uuid,focusActiveMs} from './contracts.ts';
 import type {TaskRow,CalendarRow,FocusRow,EntityId,Cursor} from './contracts.ts';
 import {civilDay} from './recurrence.ts';
@@ -10,6 +15,11 @@ import {executionHeld,executionHoldLabel} from './next-action.ts';
 const MINUTE=60000,MAX_PENDING=500,MAX_RANGES=10000,MAX_ROWS=100000;
 export type ProjectForecastQuery={listId:EntityId;date:string;days:14|30|90;zone:string;week:WorkWeek;reserve:number;historical:boolean};
 export type ForecastCalibration={count:number;factor:number|null};
+export function forecastCalibration(samples:DurationSample<EntityId>[],frozenEstimates:FrozenEstimate[]):ForecastCalibration{
+ const frozen=frozenDurationSamples({frozenEstimates},samples);
+ const f=durationForecast(frozen,10000);
+ return {count:Math.min(500,frozen.length),factor:f&&f.median>0?f.median/10000:null};
+}
 type Fact=Pick<TaskRow,'id'|'title'|'listId'|'durationMinutes'|'priority'|'createdAt'|'dependsOn'|'parentId'> & {release:number;due:number;reason:string|null};
 type Range={start:number;end:number;listId:EntityId|null;taskId:EntityId|null};
 type Candidate=Fact&{minutes:number|null};
@@ -49,6 +59,7 @@ export function projectForecastAccumulator(query:ProjectForecastQuery,now:number
  const dates=Array.from({length:query.days},(_,i)=>shiftDay(query.date,i)),boundaries=dates.map(date=>({date,lo:midnight(date),hi:midnight(shiftDay(date,1)),hours:query.week[civilWeekday(date)]}));
  if(boundaries.some(b=>b.lo===null||b.hi===null||b.hi<=b.lo!))throw Error('预测范围存在不明确的当地日期');
  const lo=boundaries[0].lo!,hi=boundaries.at(-1)!.hi!,ranges:Range[]=[],facts=new Map<EntityId,Fact>(),completed=new Map<EntityId,number>(),running=new Set<EntityId>(),focus=new Map<EntityId,{start:number;end:number;ms:number}[]>();
+ const history=query.historical?durationSampleAccumulator<EntityId>(query.date):null;
  let examined=0,bytes=0,unresolved=0,dateCalendars=0;
  const take=(cost=64)=>{if(++examined>MAX_ROWS||(bytes+=cost)>24*1024*1024)throw Error('交付预测读取超出安全预算，不展示部分结果')};
  const add=(a:number|null,z:number|null,listId:EntityId|null,taskId:EntityId|null=null)=>{
@@ -58,7 +69,14 @@ export function projectForecastAccumulator(query:ProjectForecastQuery,now:number
  return {
   task(t:TaskRow){
    take(128+t.title.length*4+40*t.dependsOn.length);
-   if(t.status==='completed'){if(t.completedAt&&Date.parse(t.completedAt)<=now)completed.set(t.id,Date.parse(t.completedAt));return}
+   if(t.status==='completed'){
+    const at=t.completedAt?Date.parse(t.completedAt):NaN;
+    if(at<=now){
+     completed.set(t.id,at);
+     history?.completed(t.id,at,t.durationMinutes);
+    }
+    return;
+   }
    if(t.status!=='pending')return;
    if(facts.size>=MAX_PENDING)throw Error('全工作区待办超过500项，无法生成完整的跨项目预测');
    const fixed=!!(t.start&&t.start.kind!=='date')||!!t.plan?.segments.length;
@@ -73,11 +91,17 @@ export function projectForecastAccumulator(query:ProjectForecastQuery,now:number
   focus(r:FocusRow){
    take();if(r.cycle?.phase==='break')return;
    if(r.status==='running'){if(r.taskId)running.add(r.taskId);if(!r.clock?.pausedAt)add(now,focusReservationEnd(r,now),null);return}
-   if(r.status!=='finished'||!r.endedAt||!r.taskId||!facts.has(r.taskId))return;
+   if(r.status!=='finished'||!r.endedAt||!r.taskId)return;
+   if(history?.hasTask(r.taskId)){
+    const fact=statisticsFocus(r);
+    if(fact)history.session(fact);
+   }
+   if(!facts.has(r.taskId))return;
    const start=Date.parse(r.startedAt),end=Date.parse(r.endedAt),ms=focusActiveMs(r);
    if(ms<=0)return;
    const rows=focus.get(r.taskId)??[];rows.push({start,end,ms});focus.set(r.taskId,rows);
   },
+  historicalSamples(){return history?.result()??[]},
   result(version:Cursor,pendingCount:number,calibration:ForecastCalibration){
    if(unresolved)throw Error('存在无法唯一解析的时间块，未生成部分预测');
    if(!Number.isInteger(calibration.count)||calibration.count<0||calibration.factor!==null&&(!Number.isFinite(calibration.factor)||calibration.factor<=0))throw Error('无效历史校准');

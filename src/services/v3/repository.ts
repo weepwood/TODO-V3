@@ -602,7 +602,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  };
  const checkViewRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid view row identity');return r};
  const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,checkViewRow,reportRows);
- const {weeklyPlanning,smartPlanning,projectForecast}=createScheduleReader({read,meta,checkEntity:checkViewRow,reportRows,statisticsWorkspace});
+ const {weeklyPlanning,smartPlanning,projectForecast}=createScheduleReader({read,meta,checkEntity:checkViewRow,reportRows});
  const {reviewReportSummary,reviewReportPage,reviewModel}=createReviewReader({read,meta,checkEntity:checkViewRow,reportRows,statisticsRows});
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);

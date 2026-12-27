@@ -1,34 +1,17 @@
-import {dayKey,shiftDay,validDate,civilWeekday} from './civil-date.ts';
+import {durationSampleAccumulator} from './duration-samples.ts';
+import {shiftDay,validDate,civilWeekday} from './civil-date.ts';
 import {deadlineEnd,validDeadline} from './deadline.ts';
 const q=(sorted,p)=>{const i=(sorted.length-1)*p,lo=Math.floor(i);return sorted[lo]+(sorted[Math.ceil(i)]-sorted[lo])*(i-lo)};
 const round=n=>Math.round(n*10)/10;
 export function durationSamples(data,today,list='all'){
  if(!validDate(today))return [];
- const since=shiftDay(today,-179),eligible=new Map();
+ const samples=durationSampleAccumulator(today);
  for(const t of data.tasks){
-  if(t.deletedAt||t.status!=='completed'||list!=='all'&&t.listId!==list||!Number.isFinite(t.duration)||t.duration<=0)continue;
-  const completedAt=Date.parse(t.completedAt);
-  if(!Number.isFinite(completedAt))continue;
-  const date=dayKey(new Date(t.completedAt));
-  if(date>=since&&date<=today)eligible.set(t.id,{id:t.id,date,completedAt,estimate:t.duration,actual:0,intervals:[]});
+  if(t.deletedAt||t.status!=='completed'||list!=='all'&&t.listId!==list)continue;
+  samples.completed(t.id,Date.parse(t.completedAt),t.duration);
  }
- // V3 provides the true wall-clock end and effective active seconds. Do not
- // infer pause placement or treat start + active seconds as the real end.
- for(const s of data.forecastSessions??data.sessions){
-  const t=eligible.get(s.taskId);
-  if(!t||!['focus','stopwatch'].includes(s.mode)||!Number.isFinite(s.seconds)||s.seconds<=0)continue;
-  const start=Date.parse(s.startedAt);
-  if(!Number.isFinite(start))continue;
-  const explicit=Object.hasOwn(s,'endedAt'),active=explicit?Math.round(s.seconds*1000):s.seconds*1000,end=explicit?Date.parse(s.endedAt):start+active;
-  if(!Number.isFinite(end)||end<=start||active<=0||active>end-start||end>t.completedAt)continue;
-  t.intervals.push([start,end,active]);
- }
- return [...eligible.values()].flatMap(({intervals,...t})=>{
-  intervals.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);let end=-Infinity;
-  // Overlapping session records cannot safely identify elapsed focus time.
-  for(const [a,b,active] of intervals){if(a<end)return [];end=b;t.actual+=active/60000}
-  return t.actual>0&&Number.isFinite(t.actual)?[{...t,firstFocus:intervals[0][0]}]:[];
- }).sort((a,b)=>a.completedAt-b.completedAt||a.id.localeCompare(b.id));
+ for(const s of data.forecastSessions??data.sessions)samples.session(s);
+ return samples.result();
 }
 export function frozenDurationSamples(data,samples){
  const byTaskDay=new Map((data.frozenEstimates??[]).map(b=>[b.id+':'+b.date,b]));
