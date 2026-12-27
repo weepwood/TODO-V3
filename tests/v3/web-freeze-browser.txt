@@ -14,6 +14,7 @@ tests/v3/mobile-habit-ui.test.mjs
 tests/v3/mobile-settings-ui.test.mjs
 tests/v3/mobile-move-ui.test.mjs
 tests/v3/mobile-capture-ui.test.mjs
+tests/v3/mobile-context-ui.test.mjs
 tests/v3/multitab-ui.test.mjs
 tests/v3/navigation-continuity-ui.test.mjs
 tests/v3/phone-commands-ui.test.mjs

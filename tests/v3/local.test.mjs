@@ -462,6 +462,65 @@ test('workspace summary reads only the queue head and preserves count atomically
  }finally{store.destroy()}
 });
 
+test('workspace context uses one fenced list window or only queue state, never reading tasks or their children',async()=>{
+ const store=sqliteFixture(),scans=[],gets=[];
+ try{
+  const instrument={transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,
+   get:k=>{gets.push(k);return tx.get(k)},
+   scan:(prefix,limit,after)=>{scans.push([prefix,limit]);return tx.scan(prefix,limit,after)}
+  }))};
+  const repo=createV3Repository(instrument,scope);
+  const lists=Array.from({length:101},(_,i)=>({...list,id:id(100+i),name:'清单 '+i}));
+  const checklist={kind:'checklist',id:id(210),workspaceId:w,revision:'1',taskId:task.id,text:'不应读取',done:false,sortKey:'1000000000000000'};
+  await repo.bootstrap({...initial,rows:[...initial.rows,...lists,checklist]});
+  const full=await repo.taskWorkspace(null,50);
+  const {viewVersion,cursor,pendingCount,rejection}=full;
+  const status={viewVersion,cursor,pendingCount,rejection};
+  const reset=()=>{scans.length=0;gets.length=0};
+  reset();
+  assert.deepEqual(await repo.workspaceContext('summary'),{...status,lists:[],nextList:null});
+  assert.deepEqual(scans,[['outbox:',1]]);assert.equal(gets.filter(k=>k.startsWith('view:')).length,0);
+  reset();
+  assert.deepEqual(await repo.workspaceContext('catalog'),{...status,lists:full.lists,nextList:full.nextList});
+  assert.deepEqual(scans,[['view-kind:list:',101],['outbox:',1]]);
+  assert.equal(gets.filter(k=>k.startsWith('view:')).length,101);
+  assert.ok(!gets.includes('view:'+task.id)&&!gets.includes('view:'+checklist.id));
+  const tail=await repo.workspaceContext('catalog',full.nextList);
+  assert.deepEqual(tail.lists,lists.slice(-2));assert.equal(tail.nextList,null);
+  await assert.rejects(repo.workspaceContext('catalog',task.id),/anchor/);
+  await assert.rejects(repo.workspaceContext('summary',full.nextList),/invalid workspace context/);
+  await assert.rejects(repo.workspaceContext('lists'),/invalid workspace context/);
+  await repo.execute(op(10),{type:'task.create',id:id(310),listId:list.id,title:'冲突',notes:'',priority:0},at);
+  const request=await repo.nextPush();
+  await repo.receiveReceipt({...ack(request,'0','1'),status:'conflict',entityRevision:null,reason:'revision-conflict'});
+  const current=await repo.workspaceContext('summary');
+  assert.notEqual(current.viewVersion,viewVersion);assert.equal(current.pendingCount,1);
+  assert.deepEqual(current.rejection,{operationId:op(10),reason:'revision-conflict'});
+  assert.deepEqual(current.rejection,(await repo.taskWorkspace(null)).rejection);
+ }finally{store.destroy()}
+});
+
+test('workspace context cancellation stops before body or queue lookup even when the list index already returned',async()=>{
+ const store=sqliteFixture(),controller=new AbortController(),reason=Error('closed workspace');
+ let bodies=0,queue=0;
+ try{
+  const repo=createV3Repository(store,scope);await repo.bootstrap(initial);
+  const observed=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,tx=>fn({...tx,
+   async get(k){if(k.startsWith('view:'))bodies++;return tx.get(k)},
+   async scan(prefix,...args){
+    const rows=await tx.scan(prefix,...args);
+    if(prefix==='view-kind:list:')controller.abort(reason);
+    if(prefix==='outbox:')queue++;
+    return rows;
+   }
+  }))},scope);
+  await assert.rejects(observed.workspaceContext('catalog',undefined,controller.signal),e=>e===reason);
+  await assert.rejects(observed.workspaceContext('summary',undefined,controller.signal),e=>e===reason);
+  assert.equal(bodies,0);assert.equal(queue,0);
+  assert.equal((await observed.workspaceContext('catalog')).lists[0].id,list.id);
+ }finally{store.destroy()}
+});
+
 test('browse views distinguish local dates, zoned instants and completion state',async()=>{
  const {browseMatcher,validateTaskQuery}=await import('../../src/core/v3/task-query.ts');
  const q={kind:'browse',view:'today',day:'2026-12-06',timeZone:'Asia/Tokyo',text:'',priority:null,listId:null,tagId:null};

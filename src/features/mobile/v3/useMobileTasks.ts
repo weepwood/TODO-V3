@@ -6,13 +6,22 @@ import type {TaskPageToken} from '../../../services/v3/repository.ts';
 import type {Screen} from './usePhoneNavigation.ts';
 import {dayKey} from '../../../core/civil-date.ts';
 
+export type WorkspaceContext=Awaited<ReturnType<V3Application['workspaceContext']>>;
 export type Workspace=Awaited<ReturnType<V3Application['taskWorkspace']>>;
 export type TaskSlice=Workspace&{page:Extract<NonNullable<Workspace['page']>,{status:'ok'}>};
 
 function validSlice(data:Workspace):data is TaskSlice{return data.page?.status==='ok'}
 
 type Place={key:string;depth:number;top:number};
-type Scope={query:BrowseQuery;catalogAfter?:EntityId};
+type Scope={query:BrowseQuery;catalogAfter?:EntityId;mode:'tasks'|'summary'|'catalog'};
+
+function screenData({name}:Screen):Scope['mode']{
+ switch(name){
+  case 'focus':case 'habits':case 'settings':return 'summary';
+  case 'calendar':case 'lists':case 'more':return 'catalog';
+  default:return 'tasks';
+ }
+}
 type Attempt={scope:Scope;epoch:number;token:TaskPageToken|null;retry:number};
 
 // Remember only how far this navigation entry was read. Task records and
@@ -35,9 +44,10 @@ function usePhonePosition(screen:Screen,scope:Scope){
 // new version is available. A failed continuation cannot discard page one.
 export function useMobileTasks(app:V3Application,screen:Screen,query:BrowseQuery,catalogAfter?:EntityId){
  const [epoch,invalidate]=useState(0),[retry,repeat]=useState(0);
- const scope=useMemo(()=>({query,catalogAfter}),[app,query,catalogAfter]);
+ const mode=screenData(screen);
+ const scope=useMemo(()=>({query,catalogAfter,mode}),[app,query,catalogAfter,mode]);
  const {scroller,restored,place,remember}=usePhonePosition(screen,scope);
- const [published,publish]=useState<{attempt:Attempt;pages:TaskSlice[]}>();
+ const [published,publish]=useState<{attempt:Attempt;pages:TaskSlice[];data:WorkspaceContext}>();
  const [request,setRequest]=useState<{scope:Scope;epoch:number;token:TaskPageToken}>();
  const [problem,fail]=useState<{attempt:Attempt;message:string}>();
  const active=useRef<AbortController|null>(null);
@@ -52,7 +62,7 @@ export function useMobileTasks(app:V3Application,screen:Screen,query:BrowseQuery
    restored.current=current?place:null;
    scroller.current?.scrollTo({top:current?place.top:0});
   }
-  if(current)place.depth=pages.length;
+  if(current)place.depth=Math.max(1,pages.length);
  },[current,place,scroller,restored,pages.length]);
 
  useEffect(()=>app.subscribe(kind=>{
@@ -66,6 +76,11 @@ export function useMobileTasks(app:V3Application,screen:Screen,query:BrowseQuery
   const reader=new AbortController();
   active.current=reader;
   const load=async()=>{
+   if(mode!=='tasks'){
+    const data=await app.workspaceContext(mode,catalogAfter,reader.signal);
+    if(!reader.signal.aborted)publish({attempt,pages:[],data});
+    return;
+   }
    const fresh:TaskSlice[]=[];
    let cursor=token;
    const count=token?1:place.depth;
@@ -82,19 +97,24 @@ export function useMobileTasks(app:V3Application,screen:Screen,query:BrowseQuery
    }
    const append=token&&published?.attempt.scope===scope&&published.attempt.epoch===epoch&&
     published.pages.at(-1)?.page.next===token;
-   publish({attempt,pages:append?[...published.pages,...fresh]:fresh});
+   const pages=append?[...published.pages,...fresh]:fresh;
+   publish({attempt,pages,data:pages[0]});
   };
   load().catch(()=>{
    if(reader.signal.aborted)return;
    const retained=published?.attempt.scope===scope;
+   if(mode!=='tasks'){
+    fail({attempt,message:retained?'刷新未完成，仍显示上次的内容。':'读取工作区失败，请重试。'});return;
+   }
    fail({attempt,message:token?'下一页读取失败，前面的任务已保留。':
     retained?'刷新未完成，仍显示上次的任务。':'任务读取失败，请重试。'});
   });
   return ()=>reader.abort();
- },[app,attempt,current,failure,query,catalogAfter,place,published,scope,epoch,token]);
+ },[app,attempt,current,failure,query,catalogAfter,place,published,scope,epoch,token,mode]);
 
  const next=pages.at(-1)?.page.next;
- return {scroller,remember,pages,data:pages[0] as TaskSlice|undefined,loading,
+ const data=published?.attempt.scope===scope?published.data:undefined;
+ return {scroller,remember,pages,data,loading,showTasks:mode==='tasks',
   failure,retry:()=>repeat(n=>n+1),more:next&&current?()=>setRequest({scope,epoch,token:next}):undefined,
   refresh:()=>invalidate(n=>n+1)};
 }

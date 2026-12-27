@@ -9,7 +9,7 @@ import type {V3Application} from '../../../services/v3/web-session.ts';
 import {browseQuery} from '../../tasks/v3/browse-query.ts';
 import {memoryPreferences,type UiPreferences} from '../../tasks/v3/ui-preferences.ts';
 import {useFocusCycle} from '../../tasks/v3/useFocusCycle.ts';
-import {useCivilClock,useMobileTasks,type TaskSlice} from './useMobileTasks.ts';
+import {useCivilClock,useMobileTasks,type WorkspaceContext} from './useMobileTasks.ts';
 import {usePhoneCompletion} from './usePhoneCompletion.ts';
 import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
@@ -37,7 +37,7 @@ function desktopURL(settings=false){
  if(settings)url.searchParams.set('panel','settings');
  return url.href;
 }
-function catalogItems(data:TaskSlice,visit:(screen:Screen)=>void){
+function catalogItems(data:WorkspaceContext,visit:(screen:Screen)=>void){
  return data.lists.map(list=><button type="button" key={list.id}
   onClick={()=>visit({name:'collection',view:'all',list,title:list.name})}>
   {isInbox(list)?<Inbox/>:<List/>}<span>{list.name}</span><ChevronRight/>
@@ -52,7 +52,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [search,setSearch]=useState(''),[term,setTerm]=useState('');
  const [calendarDay,setCalendarDay]=useState<string>(),[weekly,showWeek]=useState(false);
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
- const [capture,prepare]=useState<{page:TaskSlice;list:ListRow;searchable:boolean}>();
+ const [capture,prepare]=useState<{page:WorkspaceContext;list:ListRow;searchable:boolean}>();
  const [createdHabit,pinHabit]=useState<EntityId>();
  const [edited,rememberList]=useState<ListRow>();
  const name=screen.name;
@@ -69,8 +69,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  },[search,searching]);
  const query=useMemo(()=>({...browseQuery(view,text,listId),day:today,timeZone:zone}),[view,text,listId,today,zone]);
  const tasks=useMobileTasks(app,screen,query,name==='lists'||selected?catalog.at(-1):undefined);
- const {data,loading,failure,scroller}=tasks;
- const visibleList=selected&&(data?.rowLists.find(row=>row.id===listId)??(edited?.id===listId?edited:selected));
+ const {data,loading,failure,scroller,showTasks}=tasks;
+ const visibleList=selected&&(tasks.pages[0]?.rowLists.find(row=>row.id===listId)??(edited?.id===listId?edited:selected));
  const title=screen.name==='collection'?visibleList?.name??screen.title:titles[screen.name];
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
@@ -90,7 +90,6 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   if(name!=='habits')pinHabit(undefined);
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
- const showTasks=name!=='settings'&&name!=='habits'&&name!=='focus'&&name!=='lists'&&name!=='more'&&name!=='calendar';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
    <header className="phone-header">
