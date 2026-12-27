@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {ArrowUp,Check,ChevronDown,Plus} from 'lucide-react';
 import {validText,type ChecklistRow,type Command,type EntityId} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -16,11 +16,25 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
  const [message,announce]=useState(''),[problem,warn]=useState('');
  const lock=useRef(false),composing=useRef(false),focus=useRef<HTMLInputElement>(null);
  const top=useRef<HTMLButtonElement>(null);
+ // Wait for React to publish the new rows and re-enable the target.
+ // A frame callback can run earlier when the browser is under load.
+ const destination=useRef<'page'|'error'|'append'|null>(null);
+ useLayoutEffect(()=>{
+  if(pending||!destination.current)return;
+  const next=destination.current;
+  destination.current=null;
+  if(next==='append'){
+   if(document.activeElement===document.body||document.activeElement===focus.current)focus.current?.focus({preventScroll:true});
+   return;
+  }
+  top.current?.scrollIntoView({block:'start'});
+  if(next==='page')top.current?.focus({preventScroll:true});
+ },[pending,page,problem,message]);
  const task=initial.task.id,summary=page.checklistSummary;
  const disabled=pending||!!problem,valid=validText(text.trim(),1000,true);
  const fail=(text:string)=>{
+  destination.current='error';
   warn(text);
-  requestAnimationFrame(()=>top.current?.scrollIntoView({block:'start'}));
  };
  const run=async(work:()=>Promise<void>)=>{
   if(lock.current||pending)return;
@@ -34,11 +48,8 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
    if(!afterWrite&&next.length>1&&updated.viewVersion!==page.viewVersion){
     fail('检查清单已变化，请重新读取。');return;
    }
+   if(!afterWrite)destination.current='page';
    setPage(updated);setAnchors(next);
-   if(!afterWrite)requestAnimationFrame(()=>{
-    top.current?.scrollIntoView({block:'start'});
-    top.current?.focus({preventScroll:true});
-   });
   }catch{
    fail(afterWrite?'检查项已保存，重新读取后可查看最新内容。':'读取检查清单失败，请重试。');
   }
@@ -56,9 +67,9 @@ export function PhoneChecklist({app,initial,pending,onPending,text,onText}:Props
   }
   if(append)onText('');
   await read(anchors,true);
-  if(append){
+  if(append&&destination.current!=='error'){
+   destination.current='append';
    announce('已添加到清单末尾');
-   requestAnimationFrame(()=>{if(document.activeElement===document.body||document.activeElement===focus.current)focus.current?.focus({preventScroll:true})});
   }
  });
  const toggle=(row:ChecklistRow)=>write(()=>({

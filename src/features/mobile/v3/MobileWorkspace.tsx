@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
-import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,TimerReset} from 'lucide-react';
+import {CalendarDays,CalendarRange,CheckCheck,ChevronLeft,ChevronRight,CircleCheckBig,Ellipsis,Inbox,List,ListTodo,Monitor,Plus,Search,Settings2,Sun,Timer,TimerReset} from 'lucide-react';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import {validText} from '../../../core/v3/contracts.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
@@ -11,13 +11,16 @@ import {useCivilClock,useMobileTasks,type TaskSlice} from './useMobileTasks.ts';
 import {usePhoneCompletion} from './usePhoneCompletion.ts';
 import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
 import {PhoneRows} from './PhoneRows.tsx';
+import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
+import {usePhoneFocus} from './usePhoneFocus.ts';
+import PhoneFocus,{PhoneActiveFocus} from './PhoneFocus.tsx';
 import PhoneCalendar from './PhoneCalendar.tsx';
 import PhoneCapture from './PhoneCapture.tsx';
 import PhoneDetail from './PhoneDetail.tsx';
 import './phone.css';
 
 type Props={app:V3Application;preferences?:UiPreferences;headerActions?:ReactNode;hostTools?:ReactNode;onSettings?:()=>void};
-const titles={today:'今天',lists:'清单',calendar:'日历',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
+const titles={today:'今天',lists:'清单',calendar:'日历',focus:'专注',upcoming:'未来七天',more:'更多',search:'搜索',completed:'已完成'};
 const tabs=[['today','今天',Sun],['lists','清单',ListTodo],['calendar','日历',CalendarRange],['more','更多',Ellipsis]] as const;
 const inbox=(list:{name:string})=>['inbox','收集箱'].includes(list.name.trim().toLowerCase());
 function desktopURL(){
@@ -40,7 +43,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const [catalog,setCatalog]=useState<(EntityId|undefined)[]>([undefined]);
  const [capture,prepare]=useState<TaskSlice>();
  const name=screen.name,title=screen.name==='collection'?screen.title:titles[screen.name];
- const nested=name==='upcoming'||name==='search'||name==='collection'||name==='completed';
+ const nested=name==='focus'||name==='upcoming'||name==='search'||name==='collection'||name==='completed';
  const selected=screen.name==='collection'?screen.list:undefined;
  const listId=selected?.id??null;
  const view=screen.name==='collection'?screen.view:name==='upcoming'||name==='completed'?name:name==='search'?'all':'today';
@@ -56,6 +59,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
  const {data,loading,failure,scroller}=tasks;
  const {busy,notice,clear,say,issue,setIssue,toggle,undo,pause}=usePhoneCompletion(app,tasks.refresh);
  const blocked=busy||loading||!!failure;
+ const focusTask=screen.name==='focus'?screen.taskId??null:null;
+ const focus=usePhoneFocus(app,name==='today'||name==='focus'?data?.viewVersion:undefined,focusTask);
  const captureLists=capture?.lists??[];
  const captureList=captureLists.find(l=>l.id===listId)??selected??captureLists.find(inbox)??captureLists[0];
  const add=()=>{
@@ -67,7 +72,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
   clear();
   if(name!=='search'){setSearch('');setTerm('')}
  },[screen,catalog]);
- const showTasks=name!=='lists'&&name!=='more'&&name!=='calendar';
+ const showTasks=name!=='focus'&&name!=='lists'&&name!=='more'&&name!=='calendar';
  return <div className="phone-app" data-mobile-ready={data?'true':undefined}>
   <div className="phone-window" data-nested={nested} inert={!!layer}>
    <header className="phone-header">
@@ -79,9 +84,9 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       <button className="phone-range" onClick={()=>showWeek(!weekly)}>{weekly?'按月':'按周'}</button>
       <button className="phone-range" onClick={()=>visit({name:'upcoming'})}>近期</button>
      </>}
-     {name!=='search'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
+     {name!=='search'&&name!=='focus'&&<button className="phone-icon" aria-label="搜索待办" onClick={()=>visit({name:'search'})}><Search size={22}/></button>}
      {name==='today'&&<button className="phone-icon" aria-label="查看已完成" onClick={()=>visit({name:'completed'})}><CircleCheckBig size={22}/></button>}
-     {nested&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
+     {nested&&name!=='focus'&&<button className="phone-icon" aria-label="添加任务" onClick={add} disabled={blocked}><Plus size={24}/></button>}
     </div>
    </header>
    <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
@@ -93,6 +98,10 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
     {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
     <main aria-label={title} aria-busy={loading}>
      {searching&&!validText(search,200)&&<p role="alert">搜索内容最多 200 个字符。</p>}
+     {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
+      title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
+     {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
+      initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
      {showTasks&&data&&!searching&&<PhoneRows pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
       open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
      {name==='calendar'&&data&&<PhoneCalendar app={app} weekly={weekly} version={data.viewVersion} today={today}
@@ -115,6 +124,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       </section>
      </>}
      {name==='more'&&<section className="phone-menu">
+      <button onClick={()=>visit({name:'focus'})}><Timer/><span>专注</span><ChevronRight/></button>
       {headerActions&&<div className="phone-account">{headerActions}</div>}
       {onSettings&&<button onClick={onSettings}><Settings2/><span>设置</span><ChevronRight/></button>}
       <a href={desktopURL()}><Monitor/><span>切换到桌面工作区</span><ChevronRight/></a>
@@ -140,7 +150,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    lists={captureLists.includes(captureList)?captureLists:[captureList,...captureLists]} initialList={captureList} today={name==='today'}
    date={name==='calendar'?calendarDay??today:undefined} guard={guard} back={()=>back()}
    saved={id=>open({kind:'detail',id},true)}/>}
-  {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
+  {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app} openFocus={()=>visit({name:'focus',taskId:layer.id})} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已保存到本机')}}/>}
   {hostTools}
  </div>;

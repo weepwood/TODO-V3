@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {ChevronLeft,List} from 'lucide-react';
+import {ChevronLeft,ChevronRight,List,Timer} from 'lucide-react';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import {TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -11,9 +11,9 @@ import {useGrowingInput} from './useGrowingInput.ts';
 import {PhoneDialog} from './PhoneDialog.tsx';
 
 type Detail=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>;
-type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;saved:()=>void};
+type Props={app:V3Application;id:EntityId;guard:LeaveGuard;back:()=>void;openFocus:()=>void;saved:()=>void};
 
-export default function PhoneDetail({app,id,guard,back,saved}:Props){
+export default function PhoneDetail({app,id,guard,back,saved,openFocus}:Props){
  const [detail,setDetail]=useState<Detail>(),[draft,setDraft]=useState<TaskDraft>();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[attempt,retry]=useState(0);
  const [item,onItem]=useState(''),[checking,setChecking]=useState(false);
@@ -66,6 +66,10 @@ export default function PhoneDetail({app,id,guard,back,saved}:Props){
       {!status?.valid&&<p role="alert">{!status?.validNotes?'请检查备注内容。':'请输入有效的任务标题。'}</p>}
       <PhoneProperties draft={draft} update={setDraft} invalid={invalid} onInvalid={onInvalid}/>
      </fieldset>
+     {detail.task.status==='pending'&&<button type="button" className="phone-open-focus"
+      disabled={busy||checking||guard.current.dirty} onClick={openFocus}>
+      <Timer size={18}/>前往专注<ChevronRight size={18}/>
+     </button>}
      <PhoneChecklist key={detail.task.id} app={app} initial={detail} pending={busy||checking}
       onPending={checkPending} text={item} onText={onItem}/>
      {status?.dirty&&!!item.trim()&&<p className="phone-meta">先添加或清空新检查项，再保存任务。</p>}

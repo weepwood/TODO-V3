@@ -313,13 +313,16 @@ test('手机长检查清单按游标前后翻页，第二页更新仍保留焦�
  await check(104).tap();
  await panel.getByText('1 / 104').waitFor();
  assert.equal(await check(104).isChecked(),true);
- await button(panel,'上一页检查项').tap();
- await check(1).waitFor();
- await p.waitForFunction(()=>document.activeElement?.classList.contains('phone-section-title'));
- const rect=await check(1).boundingBox();
- assert.ok(rect.y>=0&&rect.y+rect.height<=568,JSON.stringify(rect));
- await button(panel,'下一页检查项').tap();
- await check(104).waitFor();assert.equal(await check(104).isChecked(),true);
+ for(let round=0;round<3;round++){
+  await button(panel,'上一页检查项').tap();
+  await check(1).waitFor();
+  await p.waitForFunction(()=>document.activeElement?.classList.contains('phone-section-title'));
+  const rect=await check(1).boundingBox();
+  assert.ok(rect.y>=0&&rect.y+rect.height<=568,JSON.stringify(rect));
+  await button(panel,'下一页检查项').tap();
+  await check(104).waitFor();assert.equal(await check(104).isChecked(),true);
+  await p.waitForFunction(()=>document.activeElement?.classList.contains('phone-section-title'));
+ }
  await check(103).tap();
  await panel.getByText(/尚未同步确认的批量操作/).waitFor();
  assert.equal(await check(103).isChecked(),false);

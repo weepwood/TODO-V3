@@ -468,3 +468,29 @@ test('恢复连续专注时核对索引中的场次归属，索引未就绪时�
   else assert.deepEqual(await query(reader),expected);
  }
 });
+
+test('专注摘要只点读计时及关联任务，校验版本、设备归属和中断',async t=>{
+ const running={...focus,taskId:id(2)};
+ const {repo,via}=await setup(t,[list,task(2),task(3),running]);
+ const version=await repo.catalogVersion();
+ const seen=[];
+ const limited=via(tx=>({...tx,scan(){throw Error('unexpected scan')},get(k){seen.push(k);return tx.get(k)}}));
+ const status=await limited.focusStatus(version,id(3));
+ assert.deepEqual(status,{viewVersion:version,timer:running,task:{id:id(2),title:'资料 2'},own:true});
+ assert.equal(seen.filter(k=>k.startsWith('view:')).length,2);
+ assert.ok(!seen.includes('view:'+id(3)));
+ await assert.rejects(limited.focusStatus('99',null),/view-changed/);
+ const controller=new AbortController();
+ let started=0;
+ const interrupted=via(tx=>({...tx,get(k){started++;controller.abort();return tx.get(k)}}));
+ await assert.rejects(interrupted.focusStatus(version,null,controller.signal),{name:'AbortError'});
+ assert.equal(started,1);
+ const peer=await setup(t,[{...focus,ownerDeviceId:'20000000-0000-4000-8000-000000000002'}]);
+ assert.equal((await peer.repo.focusStatus(await peer.repo.catalogVersion())).own,false);
+});
+test('没有运行中的计时，仅可为待办任务准备专注，省略任务正文',async t=>{
+ const {repo}=await setup(t,[list,task(2),{...task(3),status:'completed',completedAt:at}]);
+ const version=await repo.catalogVersion();
+ assert.deepEqual(await repo.focusStatus(version,id(2)),{viewVersion:version,timer:null,task:{id:id(2),title:'资料 2'},own:false});
+ for(const selection of [id(3),id(999),null])assert.equal((await repo.focusStatus(version,selection)).task,null);
+});

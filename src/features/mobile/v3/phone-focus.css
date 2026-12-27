@@ -1,0 +1,53 @@
+.phone-active-focus,.phone-focus-task{
+ display:flex;width:100%;align-items:center;gap:10px;overflow-wrap:anywhere;
+}
+.phone-active-focus{
+ padding:10px 12px;border-radius:12px;margin-top:12px;background:var(--phone-soft);
+ color:var(--accent-text);font-size:15px;text-align:left;
+}
+.phone-active-focus svg,.phone-focus-task svg{flex:none}
+.phone-active-focus span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phone-active-focus span+span{font-weight:600}
+.phone-open-focus{
+ display:flex;align-items:center;gap:9px;min-height:48px;width:100%;
+ margin-top:12px;color:var(--accent-text);text-align:left;border-radius:10px;
+}
+.phone-open-focus svg:last-child{margin-left:auto}
+.phone-focus{
+ display:flex;flex-direction:column;align-items:center;gap:18px;
+ max-width:382px;margin-inline:auto;padding-top:20px;
+}
+.phone-focus-mode,.phone-focus-actions,.phone-focus-presets,.phone-focus-presets label,.phone-primary,
+.phone-focus-actions button{display:flex;align-items:center;justify-content:center;gap:8px}
+.phone-focus-mode{
+ align-self:stretch;background:var(--panel);padding:4px;border-radius:14px;
+}
+.phone-focus-mode button,.phone-focus-presets button{
+ flex:1;border-radius:10px;font-weight:550;color:var(--phone-sub);
+}
+.phone-focus-mode [aria-pressed=true]{color:var(--text);background:var(--bg);box-shadow:0 1px 4px #1018281a}
+.phone-focus-presets{width:100%;gap:6px}
+.phone-focus-presets button{background:var(--panel);font-weight:600}
+.phone-focus-presets [aria-pressed=true]{color:var(--accent-text);background:var(--active);box-shadow:inset 0 0 0 1px var(--accent)}
+.phone-focus-presets label{flex:none;font-size:14px;color:var(--phone-sub);gap:6px}
+.phone-focus-presets input{width:65px;height:44px;border-radius:10px;text-align:center;color:var(--text);background:var(--panel)}
+.phone-focus-presets input:not(:placeholder-shown){box-shadow:inset 0 0 0 1px var(--accent)}
+.phone-focus-task{justify-content:center;min-height:32px;text-align:center;font-weight:550}
+.phone-focus-task svg{color:var(--phone-sub)}
+.phone-focus-task span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.phone-dial{
+ position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+ width:min(100%,clamp(202px,32dvh,276px));aspect-ratio:1;
+}
+.phone-dial svg{position:absolute;inset:0;width:100%;height:100%}
+.phone-dial strong{font-size:52px;letter-spacing:-.035em;font-weight:600;line-height:1.18}
+.phone-dial[data-long=true] strong{font-size:36px}
+.phone-dial span,.phone-focus-hint{font-size:15px;color:var(--phone-sub);text-align:center}
+.phone-focus-actions{width:100%}
+.phone-focus-actions button,.phone-primary{
+ border-radius:14px;min-height:52px;width:100%;font-weight:600;font-size:16px;
+}
+.phone-focus-actions button:not(.phone-primary){background:var(--panel);color:var(--accent-text)}
+.phone-app .phone-primary{background:var(--accent);color:var(--accent-contrast);min-height:52px}
+.phone-app .phone-primary:is(:active,:hover):not(:disabled){background:var(--accent-text)}
+.phone-focus-cancel{color:var(--danger);border-radius:10px;padding-inline:14px}

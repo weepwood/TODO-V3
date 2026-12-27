@@ -76,6 +76,21 @@ async function cycleCredit(t:RecordTransaction,row:CycleTimer):Promise<Advance['
 }
 
 export function createFocusReader(space:WorkspaceId,device:DeviceId,read:WorkspaceRead,meta:ViewMeta,reportRows:ReportRows){
+ // The timer banner and its controls need one fenced lookup, not an entire
+ // page of focus history, its task catalog and the points ledger.
+ const focusStatus=(expected:Cursor,selection:EntityId|null=null,signal?:AbortSignal)=>{
+  counter(expected,'cursor');
+  if(selection!==null)uuid(selection,'entity');
+  return readAtVersion(read,meta,expected,signal)(async t=>{
+   const timer=await runningFocus(t,space);
+   const taskId=timer?timer.taskId:selection;
+   const row=taskId?await lookupEntity(t,taskId,space):null;
+   const bindable=row?.kind==='task'&&(timer?row.status!=='deleted':row.status==='pending');
+   const task=bindable?{id:row.id,title:row.title}:null;
+   return {viewVersion:expected,timer,task,own:timer?.ownerDeviceId===device};
+  });
+ };
+
  const focusClockState=()=>read(async t=>{
   const row=await runningFocus(t,space);
   if(!ownedCycle(row,device))return null;
@@ -145,5 +160,5 @@ export function createFocusReader(space:WorkspaceId,device:DeviceId,read:Workspa
   await load(async()=>{});
   return {viewVersion:expected,day,fence,rows,matched};
  }
- return {focusClockState,focusCycleCandidate,focusHabitOptions};
+ return {focusStatus,focusClockState,focusCycleCandidate,focusHabitOptions};
 }
