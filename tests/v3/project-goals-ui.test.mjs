@@ -76,10 +76,39 @@ test('R4 project goal create, association, version fence and reopen in real Inde
     assert.ok(geometry.document<=geometry.width+1&&geometry.scroll<=geometry.client+1,JSON.stringify(geometry));
     await panel.getByRole('button',{name:'编辑项目目标',exact:true}).click();
     await panel.getByRole('textbox',{name:'项目目标名称',exact:true}).fill('未保存变更');
+    if(viewport.width<860)await p.evaluate(()=>{
+     const {app}=window.fixture,read=app.projectGoalModel;
+     const state=window.goalCancel={ready:false,read};
+     const gate=new Promise(resolve=>state.release=resolve);
+     app.projectGoalModel=async(...args)=>{
+      const model=await read(...args);
+      if(!args[4]?.aborted){state.ready=true;await gate}
+      return model;
+     };
+    });
     await p.evaluate(async()=>{const app=window.fixture.app,r=await app.find('40000000-0000-4000-8000-000000000100');await app.execute({type:'task.patch',id:r.id,baseRevision:r.revision,patch:{durationMinutes:90}})});
     await panel.getByText(/数据版本已变化，请取消后重新编辑/).waitFor();
     assert.equal(await panel.getByRole('button',{name:'保存项目目标',exact:true}).isEnabled(),false);
-    await panel.getByRole('button',{name:'取消',exact:true}).click();
+    const cancel=panel.getByRole('button',{name:'取消',exact:true});
+    if(viewport.width<860){
+     // Finish a refresh after pointer-down. A layout jump would direct
+     // pointer-up to a different control and silently leave the draft open.
+     await p.waitForFunction(()=>window.goalCancel.ready);
+     const updating=panel.getByText(/正在更新项目目标/);
+     await updating.waitFor();
+     await cancel.scrollIntoViewIfNeeded();
+     const rect=await cancel.boundingBox(),point={x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+     const hit=()=>cancel.evaluate((el,{x,y})=>el.contains(document.elementFromPoint(x,y)),point);
+     assert.equal(await hit(),true);
+     await p.mouse.move(point.x,point.y);
+     await p.mouse.down();
+     try{
+      await p.evaluate(()=>{window.fixture.app.projectGoalModel=window.goalCancel.read;window.goalCancel.release()});
+      await updating.waitFor({state:'detached'});
+      assert.equal(await hit(),true,'项目目标刷新后取消按钮离开指针');
+     }finally{await p.mouse.up()}
+    }else await cancel.click();
+    await cancel.waitFor({state:'detached'});
     await panel.getByRole('combobox',{name:'项目目标周期',exact:true}).click();await p.getByRole('option',{name:'年度',exact:true}).click();
     await panel.getByText('该周期没有项目关联目标。',{exact:true}).waitFor();
     await p.evaluate(()=>window.fixture.close());await p.reload();panel=await open();
