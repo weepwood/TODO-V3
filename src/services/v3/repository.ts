@@ -2,6 +2,7 @@ import {conflictResolutionKey,conflictAuditKey,conflictEvidenceDigest,readConfli
 import {validateConflictAudit,validateConflictResolution} from '../../core/v3/conflict-resolution.ts';
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
 import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions} from './review-partitions.ts';
+import {stageConfirmedSchedule} from './schedule-write.ts';
 import {createScheduleReader} from './schedule-reader.ts';
 import {createReviewReader} from './review-reader.ts';
 import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
@@ -858,27 +859,21 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const value:ProjectArchive=kind==='baseline'?aggregate.baseline(header):aggregate.review(header,notes);
   return write(async t=>{const m=await meta(t);if(m.viewVersion!==version||m.cursor!==initial.cursor)throw Error('view-changed');if(m.pendingCount)throw Error('请先同步待确认操作，再保存项目归档');if(await t.get(projectArchiveKey(id))!==undefined)throw Error('项目归档不可覆盖');await put(t,projectArchiveKey(id),value);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);return value});
  }
- async function executeSmartPlanning(query:SmartQuery,expected:Placement[],selected:EntityId[],version:Cursor,operationId:OperationId,at:string){
-  const proposal=structuredClone(expected),ids=structuredClone(selected),model=await smartPlanning(query,version,Date.parse(at)),command=smartCommand(model,proposal,ids);
+ async function commitSchedule(command:Command,version:Cursor,zone:string,operationId:OperationId,at:string){
   return write(async t=>{
-   const m=await meta(t);if(m.viewVersion!==version||m.pendingCount!==0)throw Error('view-changed');
-   for(const id of ids){
-    const confirmed=await get<EntityRow>(t,key('confirmed:',id)),row=await get<EntityRow>(t,key('view:',id));
-    if(!confirmed||!row||row.kind!=='task'||row.revision!==proposal.find(p=>p.id===id)?.revision||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)throw Error('任务未确认或已经变化');
-   }
-   return stage(t,operationId,command,at,'application',version);
+   const m=await meta(t);
+   if(m.viewVersion!==version||m.pendingCount!==0)throw Error('view-changed');
+   return stageConfirmedSchedule(t,command,zone,tx=>stage(tx,operationId,command,at,'application',version));
   });
  }
+ async function executeSmartPlanning(query:SmartQuery,expected:Placement[],selected:EntityId[],version:Cursor,operationId:OperationId,at:string){
+  const proposal=structuredClone(expected),ids=structuredClone(selected);
+  const model=await smartPlanning(query,version,Date.parse(at));
+  return commitSchedule(smartCommand(model,proposal,ids),version,model.query.zone,operationId,at);
+ }
  async function executeWeeklyReflow(query:WeeklyQuery,expected:Move[],version:Cursor,operationId:OperationId,at:string){
-  const proposal=structuredClone(expected),model=await weeklyPlanning(query,version,Date.parse(at)),command=reflowCommand(model,proposal);
-  return write(async t=>{
-   const m=await meta(t);if(m.viewVersion!==version||m.pendingCount!==0)throw Error('view-changed');
-   for(const move of proposal){
-    const confirmed=await get<EntityRow>(t,key('confirmed:',move.id)),row=await get<EntityRow>(t,key('view:',move.id));
-    if(!confirmed||!row||row.kind!=='task'||row.revision!==move.revision||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',move.id))!==undefined||await t.get(key('batch-lock:',move.id))!==undefined)throw Error('任务未确认或已经变化');
-   }
-   return stage(t,operationId,command,at,'application',version);
-  });
+  const proposal=structuredClone(expected),model=await weeklyPlanning(query,version,Date.parse(at));
+  return commitSchedule(reflowCommand(model,proposal),version,model.query.zone,operationId,at);
  }
  async function goalProgress(dates:readonly string[],timeZone:string,expectedVersion:Cursor){
   counter(expectedVersion,'cursor');const aggregate=goalProgressAccumulator([...dates],timeZone);
