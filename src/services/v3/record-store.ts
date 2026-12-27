@@ -7,6 +7,8 @@ export interface RecordTransaction{
  remove(key:string):Promise<void>;
  scan(prefix:string,limit?:number,after?:string):Promise<readonly (readonly [string,string])[]>;
 }
+// The repository supplies the namespace, access mode and read/write guards.
+export type ScopedTransaction=<T>(fn:(t:RecordTransaction)=>Promise<T>)=>Promise<T>;
 export interface RecordStore{
  transact<T>(scope:string,mode:'readonly'|'readwrite',fn:(tx:RecordTransaction)=>Promise<T>):Promise<T>;
 }

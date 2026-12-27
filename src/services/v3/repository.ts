@@ -61,7 +61,7 @@ import {createPlanningReader} from './planning-reader.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {validateTaskQuery,compileBrowsePlan,BROWSE_BUDGET} from '../../core/v3/task-query.ts';
 import type {TaskPageQuery} from '../../core/v3/task-query.ts';
-import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateCommit,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
+import {canonical,counter,exact,nextCounter,uuid,validateCommand,validateOperation,validateRow,instant,retiredKind} from '../../core/v3/contracts.ts';
 import type {Bootstrap,Command,Commit,Cursor,EntityId,EntityRow,Operation,OperationId,Receipt,TaskFields,TaskRow,ListRow,SeriesRow,ReminderRow,FocusRow,CheckinRow,FieldRow,FieldValueRow,AttachmentRow} from '../../core/v3/contracts.ts';
 import {businessKey,focusNextStage} from '../../core/v3/life-domain.ts';
 import {directRelationshipError,commandTargets,multiEntityCommand} from '../../core/v3/task-domain.ts';
@@ -71,9 +71,7 @@ import type {SnapshotProgress} from './snapshot-stage.ts';
 import {validateStagedImage} from './snapshot-validation.ts';
 import type {SnapshotManifest,SnapshotPage} from './transport.ts';
 import {jsonBytes} from '../../core/v3/sync-budget.ts';
-import {advanceFragment,checkFragmentManifest,checkFragmentProgress,fragmentMeta,fragmentRows,fragmentIds,fragmentRowKey,matchFragmentManifest,newFragment} from './fragment-stage.ts';
-import type {FragmentManifest,FragmentProgress} from './fragment-stage.ts';
-import type {CommitFragment} from './transport.ts';
+import {createFragmentStore} from './fragment-store.ts';
 import {activeImage,activeImageKey,retiredImageKey,imagePrefix,imagePrefixes,imageTransaction} from './image-generation.ts';
 import type {Scope as Identity} from './transport.ts';
 import {affectedStatusTasks,checklistTail,sectionMembers,planCommand} from './command-planning.ts';
@@ -327,55 +325,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
- async function readFragment(t:RecordTransaction):Promise<FragmentProgress|null>{
-  const p=await get<unknown>(t,fragmentMeta);if(p===undefined)return null;
-  checkFragmentProgress(p,space);return p;
- }
- async function clearFragment(t:RecordTransaction){
-  const p=await readFragment(t);if(!p)return;
-  // Exactly one bounded frame per workspace/device; delete only its staging
-  // keys, within the same transaction that applies the authoritative image.
-  for(let offset=0;offset<p.offset;offset++)await t.remove(fragmentRowKey(offset));
-  for(const [k] of await t.scan(fragmentIds,1001))await t.remove(k);
-  await t.remove(fragmentMeta);
- }
- async function matchProgress(t:RecordTransaction,expected:FragmentProgress){
-  const p=await readFragment(t);if(!p||canonical(p)!==canonical(expected)||p.from!==(await meta(t)).cursor)throw Error('fragment stage changed');return p;
- }
- const beginFragment=(manifest:FragmentManifest)=>write(async t=>{
-  const m=await meta(t);checkFragmentManifest(manifest,m.cursor);
-  const current=await readFragment(t);
-  if(current){
-   matchFragmentManifest(current,manifest);
-   if(current.head===manifest.head)return current;
-   const next={...current,head:manifest.head};await put(t,fragmentMeta,next);return next;
-  }
-  if((await t.scan(fragmentRows,1)).length||(await t.scan(fragmentIds,1)).length)throw Error('orphan fragment stage');
-  const p=newFragment(space,manifest);await put(t,fragmentMeta,p);return p;
- });
- const appendFragment=(expected:FragmentProgress,page:CommitFragment)=>write(async t=>{
-  const current=await matchProgress(t,expected),next=advanceFragment(current,page);
-  if(page.status!=='ok')throw Error('invalid commit fragment');
-  for(let i=0;i<page.changes.length;i++){
-   const row=page.changes[i],offset=current.offset+i,k=fragmentRowKey(offset),idKey=fragmentIds+row.id;
-   if(await t.get(k)!==undefined||await t.get(idKey)!==undefined)throw Error('duplicate change');
-   await put(t,k,row);await put(t,idKey,offset);
-  }
-  await put(t,fragmentMeta,next);return next;
- });
- const stagedCommit=(expected:FragmentProgress)=>read(async t=>{
-  const p=await matchProgress(t,expected);if(p.offset!==p.total)throw Error('incomplete fragment stage');
-  const changes:EntityRow[]=[];let bytes=newFragment(space,{...p,status:'fragment-required'}).bytes;
-  // Read the exact offsets in order, not an unbounded scan of raw records.
-  for(let offset=0;offset<p.total;offset++){
-   const row=await get<unknown>(t,fragmentRowKey(offset));validateRow(row,space);
-   if(await get<number>(t,fragmentIds+row.id)!==offset)throw Error('invalid staged change identity');
-   changes.push(row);bytes+=jsonBytes(row)+(offset?1:0);
-   if(bytes>p.bytes)throw Error('fragment stage exceeds manifest');
-  }
-  if(bytes!==p.bytes)throw Error('fragment stage mismatch');
-  const frame={workspaceId:space,from:p.from,to:p.to,changes};validateCommit(frame,space,p.from);return frame;
- });
+ const {beginFragment,appendFragment,stagedCommit,clearFragment}=createFragmentStore(space,{read,write,meta});
  async function receiveCommit(input:Commit){
   const commit=structuredClone(input);
   return write(async t=>{
