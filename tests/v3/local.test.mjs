@@ -6612,3 +6612,116 @@ test('日历在禁用历史图层时不查统计索引，索引未就绪时明�
   assert.equal((await repo.calendarSupplement({...query,layers:[]},'999')).status,'restart');
  }finally{db.destroy()}
 });
+
+test('完整统计按日期分页读取冻结计划，保留日期倒序、任务顺序和清单范围',async()=>use(async(repo,store)=>{
+ const {shiftDay}=await import('../../src/core/v3/planning.ts');
+ const {baselineTask}=await import('../../src/core/v3/plan-baseline.ts');
+ const today='2024-03-02',zone=overviewZone(),version=await repo.catalogVersion(),namespace=canonical([w,d,'1']);
+ const make=date=>{
+  const first={...task,start:{kind:'date',date},durationMinutes:30};
+  return {format:1,date,zone,capturedAt:new Date(date+'T09:00').toISOString(),cursor:'0',viewVersion:version,
+   tasks:[baselineTask(first),baselineTask({...first,id:id(3),durationMinutes:10})]};
+ };
+ const insert=async days=>store.transact(namespace,'readwrite',async t=>{
+  for(const i of days){
+   const date=shiftDay(today,-i);
+   await t.put('plan-baseline:'+date,JSON.stringify(make(date)));
+  }
+ });
+ const calls=[];
+ const observe=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){if(k.startsWith('plan-baseline:'))calls.push(['get',k]);return t.get(k)},
+  async scan(k,n,after){if(k.startsWith('plan-baseline:'))calls.push(['scan',k,n,after]);return t.scan(k,n,after)}
+ }))},scope);
+ async function query(offsets,selected=false){
+  calls.length=0;
+  const result=await observe.statisticsWorkspace(today,zone,version,undefined,selected?list.id:null);
+  const expected=offsets.flatMap(i=>{
+   const b=make(shiftDay(today,-i));
+   return b.tasks.slice(0,selected?1:2).map(({id,durationMinutes})=>({id,estimate:durationMinutes,date:b.date,capturedAt:b.capturedAt}));
+  });
+  assert.deepEqual(result.data.frozenEstimates,expected);
+  assert.ok(calls.every(([name,,limit])=>name==='scan'&&limit>0&&limit<=7),'基线必须分页读取');
+  assert.ok(calls.length<=1+Math.floor(offsets.length/7),'未跳过没有基线的日期');
+ }
+ await query([]);
+ await insert([180,179,-1,365]);
+ await query([179]);
+ const offsets=[0,1,2,3,4,5,6,7,8,15,21,28,57,98,130,168,179];
+ await insert(offsets.slice(0,-1));
+ await query(offsets);await query(offsets,true);
+ const wrong=make(shiftDay(today,-3));
+ await store.transact(namespace,'readwrite',t=>t.put('plan-baseline:'+today,JSON.stringify(wrong)));
+ await assert.rejects(observe.statisticsWorkspace(today,zone,version),/计划基线身份不一致/);
+}));
+
+test('完整统计在清单读取、末次余额和事务返回时取消，不发布部分结果',async()=>use(async(repo,store)=>{
+ const today='2026-12-05',zone=overviewZone(),version=await repo.catalogVersion();
+ for(const legacy of [false,true])for(const stage of ['scan','balance','published']){
+  const controller=new AbortController();
+  const error=new Error('停止统计 '+stage);
+  let later=0;
+  const observed=createV3Repository({transact:async(s,m,fn)=>{
+   let finalPage=false;
+   const value=await store.transact(s,m,t=>fn({...t,
+    async get(k){
+     if(controller.signal.aborted)later++;
+     if(legacy&&k==='view-stat-ready')return undefined;
+     const raw=await t.get(k);
+     if(k==='wallet:balance'){
+      finalPage=true;
+      if(stage==='balance')controller.abort(error);
+     }
+     return raw;
+    },
+    async scan(p,n,a){
+     if(controller.signal.aborted)later++;
+     const page=await t.scan(p,n,a);
+     if(p==='view-kind:list:'&&stage==='scan')controller.abort(error);
+     return page;
+    }
+   }));
+   if(finalPage&&stage==='published')controller.abort(error);
+   return value;
+  }},scope);
+  await assert.rejects(observed.statisticsWorkspace(today,zone,version,controller.signal),e=>e===error);
+  assert.equal(later,0);
+ }
+}));
+
+test('完整统计在基线分页后重查版本和本机时区，拒绝指向不同 ID 的目录记录',async()=>use(async(repo,store)=>{
+ const today='2024-03-01',zone=overviewZone(),previous=process.env.TZ,version=await repo.catalogVersion();
+ const {shiftDay}=await import('../../src/core/v3/planning.ts');
+ await store.transact(canonical([w,d,'1']),'readwrite',async t=>{
+  for(let i=0;i<16;i++){
+   const date=shiftDay(today,-i);
+   const b={format:1,date,zone,capturedAt:new Date(date+'T10:00').toISOString(),cursor:'0',viewVersion:version,tasks:[]};
+   await t.put('plan-baseline:'+date,JSON.stringify(b));
+  }
+ });
+ for(const stage of ['version','zone','identity']){
+  let pages=0;
+  const observed=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+   async get(k){
+    if(stage==='identity'&&k==='view:'+id(49001))return JSON.stringify(list);
+    const raw=await t.get(k);
+    if(stage==='version'&&k==='meta'&&pages)return JSON.stringify({...JSON.parse(raw),viewVersion:nextCounter(version)});
+    return raw;
+   },
+   async scan(p,n,a){
+    const rows=await t.scan(p,n,a);
+    if(stage==='identity'&&p==='view-kind:list:')return rows.map(([k])=>[k,JSON.stringify(id(49001))]);
+    if(p==='plan-baseline:'){
+     pages++;
+     if(stage==='zone')process.env.TZ=zone==='UTC'?'Asia/Tokyo':'UTC';
+    }
+    return rows;
+   }
+  }))},scope);
+  try{
+   await assert.rejects(observed.statisticsWorkspace(today,zone,version),stage==='identity'?/invalid report index/:/view-changed/);
+   if(stage==='version')assert.equal(pages,1);
+   if(stage==='identity')assert.equal(pages,0);
+  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+ }
+}));

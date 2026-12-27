@@ -1,8 +1,11 @@
+import {statisticsAccumulator,statisticsFocus} from '../../core/v3/statistics.ts';
+import type {StatisticsFocus,StatisticsTask} from '../../core/v3/statistics.ts';
+import {statisticsPrefix,statisticsReady,readStatisticsTask,readStatisticsFocus,readStatisticsCheckin} from './statistics-index.ts';
 import {counter,uuid} from '../../core/v3/contracts.ts';
 import type {Cursor,EntityId,EntityRow} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {shiftDay} from '../../core/v3/planning.ts';
-import {validateBaseline} from '../../core/v3/plan-baseline.ts';
+import {baselineKey,decodeBaseline,baselineEstimates,readFrozenEstimates} from './plan-baseline-reader.ts';
 import type {FrozenEstimate} from '../../core/v3/plan-baseline.ts';
 import {frozenDurationSamples,durationForecast,durationDiagnostics} from '../../core/duration-forecast.js';
 import type {RecordTransaction} from './record-store.ts';
@@ -17,13 +20,14 @@ import {partitionState,readTaskPartitions,readHabitPartitions,readHabitPartition
 import {evidenceReady,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
 import type {DrillKind,DrillCursor} from './statistics-evidence.ts';
 
+type ReportRows=(prefix:string,version:Cursor,signal?:AbortSignal)=>AsyncIterable<EntityRow>;
 type Metadata={viewVersion:Cursor;pendingCount:number};
 type CheckEntity=(row:unknown,k:string)=>EntityRow;
 
-// All bounded statistics reads use one image and transaction per request.
-// Each section still requires its own projection and can be unavailable
-// independently of the others, even at the same view version.
-export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransaction)=>Promise<Metadata>,checkEntity:CheckEntity){
+// Each bounded projection uses a single transaction. Full reports page
+// through multiple transactions at the requested version and can fall
+// back to the source rows when a compact index is not available.
+export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransaction)=>Promise<Metadata>,checkEntity:CheckEntity,reportRows:ReportRows){
  async function statisticsList(t:RecordTransaction,listId:EntityId){
   const k=key('view:',listId),row=checkEntity(await get(t,k),k);
   if(row.kind!=='list')throw Error('invalid statistics list');
@@ -79,14 +83,11 @@ export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransact
     const samples=await readDurationEvidence(t,today,zone,listId,budget,signal),frozenEstimates:FrozenEstimate[]=[];
     // No need to read baseline days that have no eligible samples.
     for(const date of new Set(samples.map(s=>s.date))){
-     const k='plan-baseline:'+date,raw=await t.get(k);
+     const k=baselineKey(date),raw=await t.get(k);
      budget.take(k,raw);
      if(raw===undefined)continue;
-     const b:unknown=JSON.parse(raw);
-     validateBaseline(b);
-     if(b.date!==date)throw Error('计划基线身份不一致');
-     if(b.zone!==zone)continue;
-     for(const task of b.tasks)frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
+     const b=decodeBaseline(k,raw);
+     if(b.zone===zone)frozenEstimates.push(...baselineEstimates(b));
     }
     const frozen=frozenDurationSamples({frozenEstimates},samples);
     return {...base,pendingCount:m.pendingCount,estimate,accuracy:'exact' as const,
@@ -121,5 +122,83 @@ export function createStatisticsReader(read:WorkspaceRead,meta:(t:RecordTransact
    return {viewVersion:version,habit,records};
   });
  }
- return {statisticsList,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition};
+ // The full workspace and review can span several transactions. Every
+ // page, including an empty one and the last wallet read, checks the version.
+ function reportRead(version:Cursor,signal?:AbortSignal){
+  const load=withReadSignal(read,signal);
+  return <T>(fn:(t:RecordTransaction,m:Metadata)=>Promise<T>)=>load(async t=>{
+   const m=await meta(t);
+   if(m.viewVersion!==version)throw Error('view-changed');
+   return fn(t,m);
+  });
+ }
+
+ async function* statisticsRows<T>(kind:'task'|'focus'|'checkin',version:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal,listId?:EntityId){
+  const page=reportRead(version,signal),prefix=statisticsPrefix+kind+':'+(listId?listId+':':'');
+  let after:string|undefined;
+  for(;;){
+   const rows=await page(async t=>{
+    if(await t.get(statisticsReady)!=='1')throw Error('view-changed');
+    return t.scan(prefix,201,after);
+   });
+   for(const [k,raw] of rows.slice(0,200)){
+    signal?.throwIfAborted();
+    yield parse(k,raw);
+   }
+   if(rows.length<=200)return;
+   after=rows[199][0];
+  }
+ }
+
+ async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal,listId:EntityId|null=null){
+  signal?.throwIfAborted();
+  counter(expectedVersion,'cursor');
+  if(listId!==null)uuid(listId,'entity');
+  const aggregate=statisticsAccumulator(today,timeZone),page=reportRead(expectedVersion,signal);
+  const selectedIds=listId===null?null:new Set<EntityId>();
+  const indexed=await page(async t=>{
+   if(listId!==null)aggregate.list(await statisticsList(t,listId));
+   return await t.get(statisticsReady)==='1';
+  });
+  const taskFact=(r:StatisticsTask)=>{
+   if(listId!==null&&r.listId!==listId)throw Error('invalid statistics scope');
+   aggregate.task(r);
+   if(r.status!=='deleted')selectedIds?.add(r.id);
+  };
+  const focusFact=(r:StatisticsFocus)=>{
+   if(!selectedIds||r.taskId!==null&&selectedIds.has(r.taskId))aggregate.focusFact(r);
+  };
+  const taskPrefix='view-active:'+(listId===null?'':listId+':');
+  const catalog=listId===null?['view-kind:list:','view-kind:habit:']:['view-kind:habit:'];
+  if(indexed){
+   for await(const fact of statisticsRows('task',expectedVersion,readStatisticsTask,signal,listId??undefined))taskFact(fact);
+   for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact);
+  }
+  const prefixes=indexed?catalog:[taskPrefix,'view-kind:focus:',...catalog,'view-checkin:'];
+  for(const prefix of prefixes)for await(const row of reportRows(prefix,expectedVersion,signal)){
+   signal?.throwIfAborted();
+   switch(row.kind){
+    case 'task':taskFact(row);break;
+    case 'focus':{
+     const fact=statisticsFocus(row);
+     if(fact)focusFact(fact);
+     break;
+    }
+    case 'list':aggregate.list(row);break;
+    case 'habit':aggregate.habit(row);break;
+    case 'checkin':aggregate.checkin(row);break;
+    default:throw Error('unexpected statistics entity');
+   }
+  }
+  if(indexed)for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact);
+  const frozenEstimates=await readFrozenEstimates(page,today,timeZone,selectedIds);
+  const result=await page(async(t,m)=>{
+   const model=aggregate.result(expectedVersion,await wallet(t));
+   return {...model,scopeListId:listId,data:{...model.data,frozenEstimates,forecastPendingCount:m.pendingCount}};
+  });
+  if(localZone()!==timeZone)throw Error('view-changed');
+  return result;
+ }
+
+ return {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition};
 }

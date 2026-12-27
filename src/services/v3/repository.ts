@@ -41,7 +41,7 @@ import {focusActiveMs,nextFocusCycle,habitPlanned,habitStatus,habitCanRecord,val
 import {checklistAppendRank,checklistWindowPlan} from '../../core/v3/checklist-order.ts';
 import {ARCHIVE_LIMIT,ARCHIVE_ROWS,archiveRestoreCommand,validateRestoreSelection,archiveImportCommand,archiveImportMappings,validateImportSelection} from '../../core/v3/content-archive.ts';
 import type {ContentImage,RestoreSelection} from '../../core/v3/content-archive.ts';
-import {statisticsAccumulator} from '../../core/v3/statistics.ts';
+import {withReadSignal} from './workspace-read.ts';
 import type {CatalogRow} from '../../core/v3/contracts.ts';
 import {weeklyAccumulator,reflowCommand,smartCommand,validateSmartQuery} from '../../core/v3/weekly-planning.ts';
 import type {WeeklyQuery,Move,SmartQuery,Placement} from '../../core/v3/weekly-planning.ts';
@@ -52,8 +52,9 @@ import {emptyWorkflow,validateWorkflowRules,validateWorkflowState,workflowAccumu
 import type {WorkflowJournal,WorkflowWorkspace,WorkflowOutcome,WorkflowPreview} from '../../core/v3/workflow.ts';
 import type {WorkflowRule,RuleState} from '../../core/workflow.types.ts';
 import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
-import {BASELINE_LIMIT,validateBaseline,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
-import type {PlanBaseline,FrozenEstimate} from '../../core/v3/plan-baseline.ts';
+import {baselineKey,baselinePrefix,readBaseline} from './plan-baseline-reader.ts';
+import {BASELINE_LIMIT,planBaselineAccumulator,baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
+import type {PlanBaseline} from '../../core/v3/plan-baseline.ts';
 import {reviewAccumulator,validateReviewQuery} from '../../core/v3/review.ts';
 import {reviewTaskFact} from '../../core/v3/review-fact.ts';
 import {reviewPrefix,reviewReady,reviewProgress,reviewRecord,readReviewTask} from './review-index.ts';
@@ -97,7 +98,7 @@ const meta=async(t:RecordTransaction):Promise<Meta>=>{
 };
 const entries=async<T>(t:RecordTransaction,prefix:string)=> (await t.scan(prefix)).map(([k,v])=>[k,JSON.parse(v) as T] as const);
 async function requireEmpty(t:RecordTransaction){
- for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:','plan-baseline:','plan-baseline-count','project-goals','bundle-templates','project-archive:']){
+ for(const prefix of ['confirmed:','view:','view-list:','view-child:','view-kind:','view-checkin:','view-auto-series:','view-focus:','view-active:','view-trash:','view-business:','view-search:','view-search-ready','view-search-progress','view-browse:','view-browse-ready','view-browse-progress','view-plan:','view-plan-ready','view-plan-progress','view-stat:','view-stat-ready','view-stat-progress',reviewPrefix,reviewReady,reviewProgress,taskFocusPrefix,taskFocusReady,taskFocusProgress,sessionRootPrefix,sessionPhasePrefix,sessionReady,sessionProgress,derivedVersion,derivedStageCount,aggregateState,aggregatePrefix,listAggregateState,listAggregatePrefix,partitionState,partitionPrefix,evidenceState,evidencePrefix,reviewPartitionState,reviewPartitionPrefix,'confirmed-business:','wallet:','outbox:','identity:','tail:','finished:','conflict:','conflict-resolution:','conflict-audit:','batch-lock:','history:','prediction:','workflow-config','workflow-run:','observed-task:',baselinePrefix,'plan-baseline-count','project-goals','bundle-templates','project-archive:']){
   if((await t.scan(prefix,1)).length)throw Error('incomplete local workspace');
  }
 }
@@ -635,7 +636,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
  };
  const validateEvidenceRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P3 row');return r};
- const {statisticsList,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,validateEvidenceRow);
+ const {statisticsWorkspace,statisticsRows,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,validateEvidenceRow,reportRows);
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsPartitions(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 backfill row');return r}));
@@ -832,22 +833,23 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  // Each read page is independently bounded, with the same view fence.
  // A mid-query write invalidates all accumulated results.
  async function* reportRows(prefix:string,expectedVersion:Cursor,signal?:AbortSignal){
+  const load=withReadSignal(read,signal);
   let after:string|undefined;
   for(;;){
    signal?.throwIfAborted();
-   const page=await read(async t=>{
+   const page=await load(async t=>{
     const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
     const keys=await t.scan(prefix,201,after),rows:EntityRow[]=[];
     for(const [k,raw] of keys.slice(0,200)){
      signal?.throwIfAborted();
      const id=prefix===browsePrefix+'pending:'?browseIdentity(k,'pending').id:uuid(JSON.parse(raw),'entity'),r=await get<EntityRow>(t,key('view:',id));validateRow(r,space);
      const expected=prefix.startsWith('view-active:')?lifecycleIndex(r):prefix.startsWith(taskFocusPrefix)?taskFocusIndex(r):prefix.startsWith(sessionPhasePrefix)?sessionPhaseIndex(r):prefix===browsePrefix+'pending:'&&r.kind==='task'?browseKey(r):viewIndex(r);
-     if(!expected||!expected.startsWith(prefix)||expected!==k)throw Error('invalid report index');
+     if(r.id!==id||!expected||!expected.startsWith(prefix)||expected!==k)throw Error('invalid report index');
      rows.push(r);
     }
     return {rows,next:keys.length>200?keys[199][0]:undefined};
    });
-   signal?.throwIfAborted();yield* page.rows;
+   for(const row of page.rows){signal?.throwIfAborted();yield row}
    if(!page.next)break;after=page.next;
   }
  }
@@ -1036,7 +1038,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
  // Immutable daily local baseline; not part of the synced entity image.
  // A complete, version-fenced scan is committed with its cursor and a quota
  // counter in one transaction. A peer tab cannot replace a saved baseline.
- const baselineKey=(date:string)=>'plan-baseline:'+date;
  async function freezePlanBaseline(date:string,zone:string,expectedVersion:Cursor,at:string){
   counter(expectedVersion,'cursor');const aggregate=planBaselineAccumulator(date,zone,at);
   for await(const row of reportRows('view-active:',expectedVersion)){
@@ -1047,7 +1048,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(m.pendingCount!==0)throw Error('请先同步待确认操作，再冻结计划');
    if(await t.get(baselineKey(date))!==undefined)throw Error('当天计划基线已冻结，不可覆盖');
    const storedCount=await get<number>(t,'plan-baseline-count');
-   if(storedCount===undefined&&(await t.scan('plan-baseline:',1)).length)throw Error('计划基线计数缺失，原记录保留');
+   if(storedCount===undefined&&(await t.scan(baselinePrefix,1)).length)throw Error('计划基线计数缺失，原记录保留');
    const count=storedCount??0;
    if(!Number.isSafeInteger(count)||count<0||count>BASELINE_LIMIT)throw Error('计划基线计数异常，原记录保留');
    if(count===BASELINE_LIMIT)throw Error('已达到366份计划基线上限，原记录保留');
@@ -1063,14 +1064,13 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
    if(period.since!==period.until){
     const values:PlanBaseline[]=[],otherZoneDates:string[]=[];
     for(let date=period.since;date<=period.until;date=baselineShiftDay(date,1)){
-     signal?.throwIfAborted();const value=await get<PlanBaseline>(t,baselineKey(date));if(value===undefined)continue;
-     validateBaseline(value);if(value.date!==date)throw Error('计划基线身份不一致');
+     signal?.throwIfAborted();const value=await readBaseline(t,date);if(value===undefined)continue;
      if(value.zone===timeZone)values.push(value);else otherZoneDates.push(date);
     }
     return {value:null,values,otherZoneDates,blocked:null,pendingCount:m.pendingCount};
    }
-   const value=await get<PlanBaseline>(t,baselineKey(period.since));
-   if(value!==undefined){validateBaseline(value);if(value.date!==period.since)throw Error('计划基线身份不一致');if(value.zone!==timeZone)return {value:null,values:[],otherZoneDates:[period.since],blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,values:[value],otherZoneDates:[],blocked:null,pendingCount:m.pendingCount}}
+   const value=await readBaseline(t,period.since);
+   if(value!==undefined){if(value.zone!==timeZone)return {value:null,values:[],otherZoneDates:[period.since],blocked:'基线时区为 '+value.zone+'，请在原时区查看',pendingCount:m.pendingCount};return {value,values:[value],otherZoneDates:[],blocked:null,pendingCount:m.pendingCount}}
    return {value:null,values:[],otherZoneDates:[],blocked:period.since!==today?'不能补录过去日期的计划基线':m.pendingCount?'请先同步待确认操作':null,pendingCount:m.pendingCount};
   });
   const comparison=base.value?baselineComparison(base.value):null;
@@ -1398,65 +1398,6 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const model=await readFocusQueue(summary.tasks.map(t=>t.id),today,timeZone,'',expectedVersion,signal,summary.endedAt,false);
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
   return {viewVersion:expectedVersion,sessionId,rows:focusRecoveryFacts(summary,model.rows),previouslyBound:!!root.habitBinding,split:root.queuePlan?.split===true};
- }
- // Read bounded compact facts at one logical view version; do not cache
- // a partially accumulated report or reuse it after changes to the view.
- async function* statisticsRows<T>(kind:string,expectedVersion:Cursor,parse:(k:string,raw:string)=>T,signal?:AbortSignal,listId?:EntityId){
-  const prefix=statisticsPrefix+kind+':'+(listId?listId+':':'');let after:string|undefined;
-  for(;;){
-   signal?.throwIfAborted();
-   const page=await read(async t=>{
-    if((await meta(t)).viewVersion!==expectedVersion||await t.get(statisticsReady)!=='1')throw Error('view-changed');
-    return t.scan(prefix,201,after);
-   });
-   for(const [k,raw] of page.slice(0,200)){signal?.throwIfAborted();yield parse(k,raw)}
-   if(page.length<=200)break;after=page[199][0];
-  }
- }
- async function statisticsWorkspace(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal,listId:EntityId|null=null){
-  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');const aggregate=statisticsAccumulator(today,timeZone);
-  signal?.throwIfAborted();
-  const selectedIds=listId===null?null:new Set<EntityId>();
-  const indexed=await read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   if(listId!==null)aggregate.list(await statisticsList(t,listId));
-   return await t.get(statisticsReady)==='1';
-  });
-  const taskFact=(r:import('../../core/v3/statistics.ts').StatisticsTask)=>{
-   if(listId!==null&&r.listId!==listId)throw Error('invalid statistics scope');
-   aggregate.task(r);if(r.status!=='deleted')selectedIds?.add(r.id);
-  };
-  const focusFact=(r:import('../../core/v3/statistics.ts').StatisticsFocus)=>{if(!selectedIds||r.taskId!==null&&selectedIds.has(r.taskId))aggregate.focusFact(r)};
-  const taskPrefix='view-active:'+(listId===null?'':listId+':'),catalogPrefixes=listId===null?['view-kind:list:','view-kind:habit:']:['view-kind:habit:'];
-  if(indexed){
-   for await(const fact of statisticsRows('task',expectedVersion,readStatisticsTask,signal,listId??undefined))taskFact(fact);
-   for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact);
-   for(const prefix of catalogPrefixes)for await(const row of reportRows(prefix,expectedVersion)){
-    signal?.throwIfAborted();if(row.kind==='list')aggregate.list(row);else if(row.kind==='habit')aggregate.habit(row);else throw Error('unexpected statistics entity');
-   }
-   for await(const fact of statisticsRows('checkin',expectedVersion,readStatisticsCheckin,signal))aggregate.checkin(fact);
-  }else for(const prefix of [taskPrefix,'view-kind:focus:',...catalogPrefixes,'view-checkin:'])for await(const row of reportRows(prefix,expectedVersion)){
-   signal?.throwIfAborted();
-   switch(row.kind){case 'task':taskFact(row);break;case 'focus':{const fact=statisticsFocus(row);if(fact)focusFact(fact);break}case 'list':aggregate.list(row);break;case 'habit':aggregate.habit(row);break;case 'checkin':aggregate.checkin(row);break;default:throw Error('unexpected statistics entity')}
-  }
-  // Read only bounded daily local records, project the minimal estimate
-  // facts and discard full baseline bodies. The same view fence covers both
-  // the statistics index and these local observations.
-  const frozenEstimates:FrozenEstimate[]=[];
-  const hasBaselines=await read(async t=>{if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');return (await t.scan('plan-baseline:',1)).length>0});
-  for(let i=0;hasBaselines&&i<180;i+=7){
-   signal?.throwIfAborted();
-   await read(async t=>{
-    if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-    for(let j=i;j<Math.min(i+7,180);j++){
-     const date=baselineShiftDay(today,-j),b=await get<PlanBaseline>(t,baselineKey(date));if(b===undefined)continue;
-     validateBaseline(b);if(b.date!==date)throw Error('计划基线身份不一致');if(b.zone!==timeZone)continue;
-     for(const task of b.tasks)if(!selectedIds||selectedIds.has(task.id))frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
-    }
-   });
-  }
-  signal?.throwIfAborted();
-  return read(async t=>{const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');signal?.throwIfAborted();const result=aggregate.result(expectedVersion,await wallet(t));return {...result,scopeListId:listId,data:{...result.data,frozenEstimates,forecastPendingCount:m.pendingCount}}});
  }
  // Rules and journals are device/workspace/generation-scoped local
  // metadata; the resulting task operations use the existing sync protocol.
