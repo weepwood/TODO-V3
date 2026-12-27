@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {chromium,webkit} from 'playwright';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 navigation indicators follow committed selection and fall back during layout changes',async()=>{
@@ -60,3 +61,31 @@ test('V3 navigation indicators follow committed selection and fall back during l
   }}finally{await b.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('侧栏展开中滚动到末项，焦点和按下的位置保持一致',()=>localWorkspace(async(page,engine)=>{
+ const toggle=page.locator('.sidebar').getByRole('button',{name:'工作台工具',exact:true});
+ const result=await toggle.evaluate(async button=>{
+  const section=document.getElementById(button.getAttribute('aria-controls'));
+  const clip=section.querySelector('.shared-disclosure-clip');
+  const target=section.querySelector('[data-view-key="activity"]');
+  const top=()=>target.getBoundingClientRect().top-section.getBoundingClientRect().top;
+  // Pause a real transition before the last row is fully revealed. Focus
+  // and scrollIntoView must scroll the sidebar, never its temporary clip.
+  void section.offsetHeight;
+  button.click();
+  await Promise.resolve();
+  const motion=section.getAnimations().find(a=>a.transitionProperty==='grid-template-rows');
+  if(!motion)throw Error('Expected sidebar expansion');
+  motion.pause();motion.currentTime=30;
+  const partial=clip.clientHeight>0&&clip.clientHeight<clip.scrollHeight;
+  const before=top();
+  target.focus();
+  target.scrollIntoView({block:'nearest'});
+  const offset=top()-before;
+  motion.finish();
+  return {partial,offset,focused:document.activeElement===target};
+ });
+ assert.deepEqual(result,{partial:true,offset:0,focused:true},engine);
+ await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click({delay:95});
+ await page.getByRole('region',{name:'活动分析',exact:true}).waitFor();
+},{reducedMotion:'no-preference'}));

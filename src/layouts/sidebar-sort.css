@@ -11,3 +11,6 @@
 .sidebar-sort-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:860px),(pointer:coarse){.sidebar-section-toggle{min-height:44px}:is(.v2,.v3-shell) .sidebar .sidebar-section-heading{padding-block:0}}
 @media(prefers-reduced-motion:reduce){.sidebar-sort-section,.sidebar-sort-item{transition:none!important}}
+/* Focus or scrollIntoView during expansion must not scroll the clip itself.
+   The sidebar owns scrolling while the rows are being revealed. */
+.v3-shell .sidebar .shared-disclosure[data-motion-busy]>.shared-disclosure-clip{overflow:clip}
