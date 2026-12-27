@@ -325,3 +325,63 @@ test('手机长检查清单按游标前后翻页，第二页更新仍保留焦�
  await button(panel,'重新读取').tap();
  await check(1).waitFor();await panel.getByText('1 / 104').waitFor();
 },{...phone,viewport:{width:320,height:568}}));
+
+test('手机详情调整计划、截止与时长，原子保存后重开一致，非法时长禁止写入',()=>localWorkspace(async p=>{
+ const title='整理今天的任务';
+ await opened(p,title).tap();
+ const detail=p.getByRole('dialog',{name:'任务详情'});
+ await button(detail,'调整计划开始').tap();
+ const day=await field(detail,'计划日期').inputValue();
+ await field(detail,'计划时间').fill('09:30');
+ await button(detail,'调整截止时间').tap();
+ const tomorrow=new Date(Date.parse(day+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ await field(detail,'截止日期').fill(tomorrow);
+ await field(detail,'截止时间').fill('13:45');
+ await button(detail,'调整预计时长').tap();
+ const minutes=field(detail,'预计分钟数');
+ for(const bad of ['','0','30.5','10081']){
+  await minutes.fill(bad);
+  await detail.getByText(/请输入 1 至 10080/).waitFor();
+  assert.equal(await button(detail,'保存').isDisabled(),true);
+ }
+ await button(detail,'45').tap();
+ await field(detail,'任务备注').fill('一起保存日期、截止和备注');
+ await button(detail,'保存').tap();await hideDialog(p);await settled(p);
+ const [start,deadline,duration,notes,revision]=await p.evaluate(async target=>{
+  const result=await window.fixture.app.taskWorkspace(null);
+  const task=result.page.rows.find(row=>row.title===target);
+  return [task.start,task.deadline,task.durationMinutes,task.notes,task.revision];
+ },title);
+ assert.deepEqual(start,{kind:'floating',dateTime:day+'T09:30'});
+ assert.deepEqual(deadline,{kind:'floating',dateTime:tomorrow+'T13:45'});
+ assert.equal(duration,45);assert.equal(notes,'一起保存日期、截止和备注');assert.equal(revision,'2');
+ await opened(p,title).tap();await button(detail,'调整计划开始').tap();
+ assert.equal(await field(detail,'计划时间').inputValue(),'09:30');
+ await button(detail,'全天').tap();assert.equal(await field(detail,'计划时间').inputValue(),'');
+ await button(detail,'调整截止时间').tap();await button(detail,'清除').tap();
+ await button(detail,'保存').tap();await hideDialog(p);
+ await opened(p,title).tap();await button(detail,'调整截止时间').tap();
+ assert.equal(await field(detail,'截止日期').inputValue(),'');
+ await button(detail,'调整计划开始').tap();
+ assert.equal(await field(detail,'计划日期').inputValue(),day);
+ assert.equal(await field(detail,'计划时间').inputValue(),'');
+},{...phone,viewport:{width:320,height:568}}));
+
+test('手机编辑绝对时刻的任务时保留原时间信息，不转换成本地日期',()=>localWorkspace(async p=>{
+ const absolute={kind:'instant',timestamp:'2026-01-01T16:30:00.000Z'};
+ const id=await p.evaluate(async start=>{
+  const {app}=window.fixture,ws=await app.taskWorkspace(null),task=ws.page.rows[0];
+  await app.executeFromView({type:'task.schedule',id:task.id,baseRevision:task.revision,start,deadline:start,durationMinutes:25},ws.viewVersion);
+  return task.id;
+ },absolute);
+ await button(p,'清单').tap();await button(p,'全部待办').tap();
+ await opened(p,'整理今天的任务').tap();
+ const detail=p.getByRole('dialog',{name:'任务详情'});
+ await field(detail,'任务标题').waitFor();
+ assert.equal(await detail.getByText(/2026-01-01T16:30:00/).count(),2);
+ assert.equal(await detail.getByRole('button',{name:/调整计划开始|调整截止时间/}).count(),0);
+ await button(detail,'调整预计时长').tap();await button(detail,'60').tap();
+ await button(detail,'保存').tap();await hideDialog(p);
+ const task=await p.evaluate(async id=>(await window.fixture.app.taskDetail(id)).task,id);
+ assert.deepEqual(task.start,absolute);assert.deepEqual(task.deadline,absolute);assert.equal(task.durationMinutes,60);
+},phone));
