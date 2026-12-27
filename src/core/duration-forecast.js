@@ -1,17 +1,24 @@
-import {dayKey,shiftDay,validDate,civilWeekday} from './domain.js';
+import {dayKey,shiftDay,validDate,civilWeekday} from './civil-date.ts';
 import {deadlineEnd,validDeadline} from './deadline.ts';
-const dateOf=value=>Number.isFinite(Date.parse(value))?dayKey(new Date(value)):'';
 const q=(sorted,p)=>{const i=(sorted.length-1)*p,lo=Math.floor(i);return sorted[lo]+(sorted[Math.ceil(i)]-sorted[lo])*(i-lo)};
 const round=n=>Math.round(n*10)/10;
 export function durationSamples(data,today,list='all'){
  if(!validDate(today))return [];
  const since=shiftDay(today,-179),eligible=new Map();
- for(const t of data.tasks){const date=dateOf(t.completedAt);if(!t.deletedAt&&t.status==='completed'&&date>=since&&date<=today&&(list==='all'||t.listId===list)&&Number.isFinite(t.duration)&&t.duration>0)eligible.set(t.id,{id:t.id,date,completedAt:Date.parse(t.completedAt),estimate:t.duration,actual:0,intervals:[]})}
+ for(const t of data.tasks){
+  if(t.deletedAt||t.status!=='completed'||list!=='all'&&t.listId!==list||!Number.isFinite(t.duration)||t.duration<=0)continue;
+  const completedAt=Date.parse(t.completedAt);
+  if(!Number.isFinite(completedAt))continue;
+  const date=dayKey(new Date(t.completedAt));
+  if(date>=since&&date<=today)eligible.set(t.id,{id:t.id,date,completedAt,estimate:t.duration,actual:0,intervals:[]});
+ }
  // V3 provides the true wall-clock end and effective active seconds. Do not
  // infer pause placement or treat start + active seconds as the real end.
  for(const s of data.forecastSessions??data.sessions){
-  const t=eligible.get(s.taskId),start=Date.parse(s.startedAt);
-  if(!t||!['focus','stopwatch'].includes(s.mode)||!Number.isFinite(s.seconds)||s.seconds<=0||!Number.isFinite(start))continue;
+  const t=eligible.get(s.taskId);
+  if(!t||!['focus','stopwatch'].includes(s.mode)||!Number.isFinite(s.seconds)||s.seconds<=0)continue;
+  const start=Date.parse(s.startedAt);
+  if(!Number.isFinite(start))continue;
   const explicit=Object.hasOwn(s,'endedAt'),active=explicit?Math.round(s.seconds*1000):s.seconds*1000,end=explicit?Date.parse(s.endedAt):start+active;
   if(!Number.isFinite(end)||end<=start||active<=0||active>end-start||end>t.completedAt)continue;
   t.intervals.push([start,end,active]);
@@ -30,20 +37,78 @@ export function frozenDurationSamples(data,samples){
   return b&&Number.isFinite(at)&&at<=s.firstFocus&&Number.isFinite(b.estimate)&&b.estimate>0?[{...s,estimate:b.estimate}]:[];
  });
 }
+const historyLimit=500,backtestLimit=200,minSamples=10;
+function ratioDistribution(samples,end){
+ if(end<minSamples)return null;
+ // Apply the history cap before excluding unusable ratios.
+ const ratios=samples.slice(Math.max(0,end-historyLimit),end).map(s=>s.actual/s.estimate)
+  .filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+ if(ratios.length<minSamples)return null;
+ return {count:ratios.length,median:q(ratios,.5),low:q(ratios,.1),high:q(ratios,.9)};
+}
+function predict(ratios,estimate){
+ if(!ratios)return null;
+ return {count:ratios.count,median:round(estimate*ratios.median),low:round(estimate*ratios.low),high:round(estimate*ratios.high)};
+}
 export function durationForecast(samples,estimate){
  if(!Number.isFinite(estimate)||estimate<=0)return null;
- const ratios=samples.slice(-500).map(s=>s.actual/s.estimate).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
- if(ratios.length<10)return null;
- return {count:ratios.length,median:round(estimate*q(ratios,.5)),low:round(estimate*q(ratios,.1)),high:round(estimate*q(ratios,.9))};
+ return predict(ratioDistribution(samples,samples.length),estimate);
+}
+function priorDayEnd(samples,i){
+ const date=samples[i].date;
+ let lo=0,hi=i;
+ while(lo<hi){
+  const mid=(lo+hi)>>1;
+  if(samples[mid].date<date)lo=mid+1;
+  else hi=mid;
+ }
+ return lo;
 }
 export function durationDiagnostics(samples){
- const errors=samples.map(s=>Math.abs(s.actual-s.estimate)).sort((a,b)=>a-b);
- const weeks=[];
- for(const s of samples){const monday=shiftDay(s.date,-((civilWeekday(s.date)+6)%7));let row=weeks.at(-1);if(!row||row.week!==monday){row={week:monday,count:0,estimated:0,actual:0};weeks.push(row)}row.count++;row.estimated+=s.estimate;row.actual+=s.actual}
- // Expanding chronological evaluation; exclude same-day observations to avoid leakage.
+ const errors=[],weeks=[];
+ let lastDate,monday;
+ for(const s of samples){
+  const {actual,estimate}=s;
+  errors.push(Math.abs(actual-estimate));
+  if(lastDate!==s.date){
+   monday=shiftDay(s.date,-((civilWeekday(s.date)+6)%7));
+   lastDate=s.date;
+  }
+  let row=weeks.at(-1);
+  if(!row||row.week!==monday){
+   row={week:monday,count:0,estimated:0,actual:0};
+   weeks.push(row);
+  }
+  row.count++;
+  row.estimated+=estimate;
+  row.actual+=actual;
+ }
+ errors.sort((a,b)=>a-b);
+ // Use only earlier completion days. Rows with the same cutoff share
+ // unrounded quantiles, but each prediction uses its own estimate.
  let evaluated=0,covered=0,modelError=0,baselineError=0;
- for(let i=Math.max(0,samples.length-200);i<samples.length;i++){const s=samples[i];let lo=0,hi=i;while(lo<hi){const mid=(lo+hi)>>1;if(samples[mid].date<s.date)lo=mid+1;else hi=mid}const prior=samples.slice(Math.max(0,lo-500),lo),f=durationForecast(prior,s.estimate);if(!f)continue;evaluated++;covered+=Number(s.actual>=f.low&&s.actual<=f.high);modelError+=Math.abs(s.actual-f.median);baselineError+=Math.abs(s.actual-s.estimate)}
- return {count:samples.length,medianError:errors.length?round(q(errors,.5)):null,weeks:weeks.map(w=>({...w,estimated:round(w.estimated),actual:round(w.actual)})),evaluated,coverage:evaluated?round(100*covered/evaluated):null,mae:evaluated?round(modelError/evaluated):null,baselineMae:evaluated?round(baselineError/evaluated):null};
+ let cutoff=-1,ratios=null;
+ for(let i=Math.max(0,samples.length-backtestLimit);i<samples.length;i++){
+  const s=samples[i];
+  if(!Number.isFinite(s.estimate)||s.estimate<=0)continue;
+  const end=priorDayEnd(samples,i);
+  if(end!==cutoff){
+   cutoff=end;
+   ratios=ratioDistribution(samples,end);
+  }
+  const f=predict(ratios,s.estimate);
+  if(!f)continue;
+  evaluated++;
+  covered+=Number(s.actual>=f.low&&s.actual<=f.high);
+  modelError+=Math.abs(s.actual-f.median);
+  baselineError+=Math.abs(s.actual-s.estimate);
+ }
+ return {
+  count:samples.length,medianError:errors.length?round(q(errors,.5)):null,
+  weeks:weeks.map(w=>({...w,estimated:round(w.estimated),actual:round(w.actual)})),
+  evaluated,coverage:evaluated?round(100*covered/evaluated):null,
+  mae:evaluated?round(modelError/evaluated):null,baselineMae:evaluated?round(baselineError/evaluated):null
+ };
 }
 
 // Reconstruct pre-first-recorded-focus estimates only from retained, coherent

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {durationSamples,durationForecast,durationDiagnostics} from '../src/core/duration-forecast.js';
-import {shiftDay} from '../src/core/domain.js';
+import {shiftDay} from '../src/core/civil-date.ts';
 const today='2026-11-26';
 test('时长样本排除无效、休息、未来及完成后记录，保留清单范围',()=>{
  const t={id:'a',status:'completed',listId:'work',duration:30,completedAt:today+'T12:00:00'};
@@ -46,4 +46,55 @@ test('冻结估时样本只采用完成当日且不晚于首个专注的基线�
  assert.equal(frozenDurationSamples({frozenEstimates:b},samples).length,10);
  assert.equal(durationForecast(frozenDurationSamples({frozenEstimates:b.slice(0,11)},samples),20),null);
  assert.deepEqual(frozenDurationSamples({},samples),[]);
+});
+
+test('同一完成日只读取一次训练比例，按各任务原估时缩放后再舍入',()=>{
+ let reads=0;
+ const history=Array.from({length:500},()=>Object.freeze({
+  date:'2024-12-29',estimate:7,get actual(){reads++;return 3}
+ }));
+ const today=Array.from({length:200},(_,i)=>Object.freeze({date:'2024-12-30',estimate:7*(i+1),actual:3*(i+1)}));
+ const rows=Object.freeze([...history,...today]);
+ const result=durationDiagnostics(rows);
+ assert.equal(result.evaluated,200);
+ assert.equal(result.coverage,100);
+ assert.equal(result.mae,0);
+ assert.equal(result.baselineMae,402);
+ assert.deepEqual(result.weeks,[
+  {week:'2024-12-23',count:500,estimated:3500,actual:1500},
+  {week:'2024-12-30',count:200,estimated:140700,actual:60300}
+ ]);
+ assert.ok(reads<=history.length*3,'相同训练区间重复读取了历史样本 '+reads+' 次');
+});
+
+test('回测在跨日、跨周和闰日只采用更早日期，逐项对照最近 200 次独立预测',()=>{
+ const days=['2024-02-18','2024-02-19','2024-02-28','2024-02-29','2024-03-01','2024-03-04'];
+ const rows=days.flatMap((date,i)=>Array.from({length:[494,6,10,82,85,98][i]},(_,j)=>({
+  date,estimate:2+(j*17+i)%101,actual:(5+(j*237+i*41)%799)/10
+ })));
+ const expected=rows.slice(-200).map(row=>{
+  const forecast=durationForecast(rows.filter(other=>other.date<row.date),row.estimate);
+  assert.equal(forecast.count,500);
+  return {covered:row.actual>=forecast.low&&row.actual<=forecast.high,
+   error:Math.abs(row.actual-forecast.median),baseline:Math.abs(row.actual-row.estimate)};
+ });
+ const mean=(key,factor=1)=>Math.round(expected.reduce((n,s)=>n+Number(s[key]),0)*factor*10/expected.length)/10;
+ const d=durationDiagnostics(rows);
+ assert.equal(d.evaluated,expected.length);
+ assert.equal(d.coverage,mean('covered',100));
+ assert.equal(d.mae,mean('error'));
+ assert.equal(d.baselineMae,mean('baseline'));
+ assert.deepEqual(d.weeks.map(w=>[w.week,w.count]),[['2024-02-12',494],['2024-02-19',6],['2024-02-26',177],['2024-03-04',98]]);
+});
+
+test('预测先截取最近 500 项再检查有效比例，样本不足时不回填较早记录',()=>{
+ const valid={date:'2024-05-27',actual:60,estimate:30};
+ const recent=Array.from({length:500},(_,i)=>i<9?valid:{...valid,estimate:0});
+ const rows=[valid,...recent];
+ assert.equal(durationForecast(rows,20),null);
+ const next={...valid,date:'2024-05-28'};
+ assert.equal(durationDiagnostics([...rows,next,next]).evaluated,0);
+ recent[9]=valid;
+ assert.deepEqual(durationForecast([valid,...recent],20),{count:10,median:40,low:40,high:40});
+ assert.equal(durationDiagnostics([valid,...recent,next,next]).evaluated,2);
 });
