@@ -1,11 +1,11 @@
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
 import {canonical,exact,uuid,validRank,instant} from '../../core/v3/contracts.ts';
-import {shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {statisticsFocus,statisticsTaskDetail} from '../../core/v3/statistics.ts';
 import type {StatisticsFocus} from '../../core/v3/statistics.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {get,put} from './record-json.ts';
-import {aggregateDayProjector,aggregateDateOf,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
+import {aggregateDateOf,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
 import {readStatisticsFocus,statisticsPrefix} from './statistics-index.ts';
 
 export const evidenceState='view-p3-aggregate-state',evidencePrefix='view-p3-aggregate:';
@@ -157,7 +157,7 @@ export function validateDrillCursor(cursor:DrillCursor|null,version:Cursor,zone:
 export async function readDrillPage(t:RecordTransaction,version:Cursor,zone:string,date:string,listId:EntityId|null,kind:DrillKind,limit:number,cursor:DrillCursor|null,validate:(row:unknown,k:string)=>EntityRow,signal?:AbortSignal){
  const prefix=validateDrillCursor(cursor,version,zone,date,listId,kind);
  const page=await t.scan(prefix,limit+1,cursor?.after),rows=[];
- const day=aggregateDayProjector(zone),owners=new Map<EntityId,EntityRow|undefined>();
+ const day=sharedDayProjector(zone),owners=new Map<EntityId,EntityRow|undefined>();
  let bytes=0;
  const charge=(key:string,raw:string|undefined)=>{bytes+=(key.length+(raw?.length??0))*4;if(bytes>24*1024*1024)throw Error('日期明细超过安全读取预算')};
  const entity=async(id:EntityId)=>{

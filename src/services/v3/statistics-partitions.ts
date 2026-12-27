@@ -1,12 +1,12 @@
 import type {EntityRow,EntityId,Cursor,HabitRow,CheckinRow} from '../../core/v3/contracts.ts';
 import {canonical,quantityValue} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {habitTrendAccumulator} from '../../core/v3/habit-statistics.ts';
 import {taskPoints} from '../../core/points.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
-import {aggregateDayProjector,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
+import {aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState} from './statistics-aggregate.ts';
 
 export const partitionState='view-p2-aggregate-state',partitionPrefix='view-p2-aggregate:';
 const scope=(id:EntityId|null)=>partitionPrefix+'task:'+(id??'all')+':';
@@ -22,7 +22,7 @@ function add(d:Deltas,key:string,length:number,i:number,n:number){
 }
 function taskContribution(d:Deltas,r:EntityRow|undefined,zone:string,sign:number){
  if(r?.kind!=='task'||r.status==='deleted')return;
- const date=aggregateDayProjector(zone)(r.start),plan=civilDay(date)?date:null;
+ const date=sharedDayProjector(zone)(r.start),plan=civilDay(date)?date:null;
  const done=r.status==='completed'&&r.completedAt?aggregateDateOf(zone,r.completedAt):null,p=taskPoints(r);
  const diff=done&&plan?dayDiff(done,plan):null;
  for(const prefix of [scope(null),scope(r.listId)]){

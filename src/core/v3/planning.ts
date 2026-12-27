@@ -25,6 +25,13 @@ export function dayProjector(timeZone:string){
   return p.year+'-'+p.month+'-'+p.day;
  };
 }
+// Keep one formatter for an explicit zone, never a date or the device's
+// current zone. A reader keeps its own function if another zone takes over.
+let projection:{zone:string;day:ReturnType<typeof dayProjector>}|undefined;
+export function sharedDayProjector(zone:string){
+ if(!projection||projection.zone!==zone)projection={zone,day:dayProjector(zone)};
+ return projection.day;
+}
 export function planningDays(q:PlanningQuery):string[]{
  validatePlanningQuery(q);
  const first=q.mode==='month'?q.day.slice(0,7)+'-01':q.day;

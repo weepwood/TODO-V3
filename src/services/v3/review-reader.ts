@@ -6,7 +6,7 @@ import type {ReviewRange} from '../../core/v3/review.ts';
 import {reviewTaskFact} from '../../core/v3/review-fact.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import type {StatisticsFocus} from '../../core/v3/statistics.ts';
-import {baselineComparison,periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
+import {periodBaselineComparison} from '../../core/v3/plan-baseline.ts';
 import type {PlanBaseline} from '../../core/v3/plan-baseline.ts';
 import {planBaselines,readBaseline} from './plan-baseline-reader.ts';
 import {readAtVersion} from './workspace-read.ts';
@@ -43,7 +43,7 @@ function publish<T>(zone:string,signal:AbortSignal|undefined,result:T){
 // report keeps the distinction between missing dates and other time zones.
 async function reviewBaselines(load:WorkspaceRead,period:ReviewRange,today:string,zone:string,pendingCount:number){
  const values:PlanBaseline[]=[],otherZoneDates:string[]=[];
- let value:PlanBaseline|null=null,blocked:string|null=null;
+ let blocked:string|null=null;
  if(period.since===period.until){
   const day=await load(t=>readBaseline(t,period.since));
   if(!day)blocked=period.since!==today?'不能补录过去日期的计划基线':pendingCount?'请先同步待确认操作':null;
@@ -52,7 +52,6 @@ async function reviewBaselines(load:WorkspaceRead,period:ReviewRange,today:strin
    blocked='基线时区为 '+day.zone+'，请在原时区查看';
   }else{
    values.push(day);
-   value=day;
   }
  }else{
   for await(const day of planBaselines(load,period.since,period.until)){
@@ -60,7 +59,7 @@ async function reviewBaselines(load:WorkspaceRead,period:ReviewRange,today:strin
    else otherZoneDates.push(day.date);
   }
  }
- return {value,values,otherZoneDates,blocked,pendingCount};
+ return {values,otherZoneDates,blocked,pendingCount};
 }
 
 export function createReviewReader({read,meta,checkEntity,reportRows,statisticsRows}:Sources){
@@ -116,11 +115,9 @@ export function createReviewReader({read,meta,checkEntity,reportRows,statisticsR
    pendingCount:m.pendingCount,statistics:await t.get(statisticsReady)==='1',review:await t.get(reviewReady)==='1'
   }));
   const base=await reviewBaselines(load,period,today,timeZone,flags.pendingCount);
-  const comparison=base.value?baselineComparison(base.value):null;
   const periodComparison=periodBaselineComparison(period.since,period.until,base.values,base.otherZoneDates);
   const indexed=flags.statistics;
-  const baselineIds=new Set(base.values.flatMap(b=>b.tasks.map(t=>t.id)));
-  const consumeEntity=(row:TaskRow)=>{aggregate.action(row);comparison?.task(row);periodComparison.task(row)};
+  const consumeEntity=(row:TaskRow)=>{aggregate.action(row);periodComparison.task(row)};
   if(flags.review){
    // Pair the compact page with the authoritative lifecycle directory.
    // A missing, extra or reordered fact is an error, not a partial report.
@@ -137,7 +134,7 @@ export function createReviewReader({read,meta,checkEntity,reportRows,statisticsR
       const [k,raw]=facts[i],fact=readReviewTask(k,raw);
       if(uuid(JSON.parse(active[i][1]),'entity')!==fact.id)throw Error('invalid review task owner');
       aggregate.task(fact);
-      if(baselineIds.has(fact.id)||aggregate.needsAction(fact)){
+      if(periodComparison.hasTask(fact.id)||aggregate.needsAction(fact)){
        const entityKey=key('view:',fact.id),row=checkEntity(await get(t,entityKey),entityKey);
        if(row.kind!=='task'||lifecycleIndex(row)!==active[i][0]||canonical(reviewTaskFact(row))!==canonical(fact))throw Error('invalid review task entity');
        consumeEntity(row);
@@ -150,7 +147,7 @@ export function createReviewReader({read,meta,checkEntity,reportRows,statisticsR
   }else for await(const row of reportRows('view-active:',expectedVersion,signal)){
    if(row.kind!=='task')throw Error('unexpected review task');aggregate.task(reviewTaskFact(row));consumeEntity(row);
   }
-  const focusFact=(fact:StatisticsFocus)=>{aggregate.focusFact(fact);comparison?.focusFact(fact);periodComparison.focusFact(fact)};
+  const focusFact=(fact:StatisticsFocus)=>{aggregate.focusFact(fact);periodComparison.focusFact(fact)};
   if(indexed){for await(const fact of statisticsRows('focus',expectedVersion,readStatisticsFocus,signal))focusFact(fact)}
   else for await(const row of reportRows('view-kind:focus:',expectedVersion,signal)){
    if(row.kind!=='focus')throw Error('unexpected review focus');const fact=statisticsFocus(row);if(fact)focusFact(fact);
@@ -167,14 +164,13 @@ export function createReviewReader({read,meta,checkEntity,reportRows,statisticsR
   }
   // A concurrent write after the last directory page invalidates the whole report.
   await load(async()=>undefined);
-  const result=aggregate.result(expectedVersion),baseline=comparison?.result()??null;
+  const result=aggregate.result(expectedVersion),{baseline,baselinePeriod}=periodComparison.report();
   if(baseline){
    const {capturedAt,cursor}=baseline.baseline;
    result.r.notes.push('计划基线冻结于 '+capturedAt+'（游标 '+cursor+'，仅本机）：原计划 '+baseline.planned+' 项 / '+baseline.plannedMinutes+' 分钟；当前本机状态显示当天完成 '+baseline.completed+' 项，计划属性已变更 '+baseline.changed+' 项，当前缺失 '+baseline.missing+' 项。');
    if(base.pendingCount)result.r.notes.push('当前对照包含本机 '+base.pendingCount+' 项待同步操作，可能因冲突而变化；冻结基线不受影响。');
    result.r.notes.push('冻结后有绑定专注且当天完成的样本 '+baseline.matched+' 项；原估计 '+baseline.estimated+' 分钟，已记录专注 '+Math.round(baseline.recorded*10)/10+' 分钟。未记录或冻结前的投入不计入偏差，不代表全部工时。');
   }
-  const baselinePeriod=periodComparison.result();
   if(period.since!==period.until){
    const b=baselinePeriod;
    result.r.notes.push('本机计划基线覆盖 '+b.frozen+'/'+b.dates.length+' 天（其他时区及未冻结日期不计入）；原计划 '+b.planned+' 任务日 / '+b.plannedMinutes+' 分钟，当日完成 '+b.completed+' 任务日，计划属性变更 '+b.changed+'，当前缺失 '+b.missing+'。重复安排的任务按任务日计数。');

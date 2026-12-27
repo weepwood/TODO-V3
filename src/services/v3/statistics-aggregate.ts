@@ -1,6 +1,6 @@
 import type {EntityRow,Cursor} from '../../core/v3/contracts.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
-import {dayProjector,shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {get,put} from './record-json.ts';
@@ -50,15 +50,8 @@ export function aggregateVector(raw:string|undefined,length:number){
  return v as number[];
 }
 const monthKey=(day:string,prefix=aggregatePrefix)=>prefix+'month:'+day.slice(0,7);
-// Keep one formatter for an explicit zone, never a date or the device's
-// current zone. A reader keeps its own function if another zone takes over.
-let projection:{zone:string;day:ReturnType<typeof dayProjector>}|undefined;
-export function aggregateDayProjector(zone:string){
- if(!projection||projection.zone!==zone)projection={zone,day:dayProjector(zone)};
- return projection.day;
-}
 export function aggregateDateOf(zone:string,at:string){
- const date=aggregateDayProjector(zone)({kind:'instant',timestamp:at});
+ const date=sharedDayProjector(zone)({kind:'instant',timestamp:at});
  if(!civilDay(date))throw Error('invalid aggregate day');return date;
 }
 function add(d:Delta,k:string,length:number,i:number,n:number){

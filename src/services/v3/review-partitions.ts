@@ -2,14 +2,14 @@ import {monthStart,reviewMonthEnds} from '../../core/review-calendar.ts';
 import {v3ReviewTime,reviewDeviation} from '../../core/review-duration.ts';
 import type {Cursor,EntityId,EntityRow,TaskRow} from '../../core/v3/contracts.ts';
 import {canonical,exact,uuid,validRank} from '../../core/v3/contracts.ts';
-import {shiftDay} from '../../core/v3/planning.ts';
+import {sharedDayProjector,shiftDay} from '../../core/v3/planning.ts';
 import {civilDay} from '../../core/v3/recurrence.ts';
 import {statisticsTaskDetail} from '../../core/v3/statistics.ts';
 import {conflictsOf,reviewActions,timedInstant} from '../../core/v3/review.ts';
 import type {BusyRange,ReviewRange} from '../../core/v3/review.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {put} from './record-json.ts';
-import {aggregatePrefix,aggregateDayProjector,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
+import {aggregatePrefix,aggregateDateOf,aggregateVector,currentAggregateState,localZone,newAggregateState,parseAggregateState,readActivityDays} from './statistics-aggregate.ts';
 import {readMonthlyPoints,readTaskPeriod,readHabitPartition} from './statistics-partitions.ts';
 import {EvidenceBudget,EvidenceBudgetExceeded,readDrillPage,validateDrillCursor,ownerPrefix,parseOwned} from './statistics-evidence.ts';
 import type {DrillCursor} from './statistics-evidence.ts';
@@ -28,7 +28,7 @@ function project(r:EntityRow|undefined,zone:string):Projection{
  const ranges:BusyRange[]=[];let unresolved=0,plannedDay:string|null=null;
  const add=(id:string,start:number|null,end:number|null)=>{if(start===null||end===null||end<=start){unresolved++;return}ranges.push({id,start,end})};
  if(r.kind==='task'&&r.status!=='deleted'){
-  plannedDay=aggregateDayProjector(zone)(r.start);
+  plannedDay=sharedDayProjector(zone)(r.start);
   if(plannedDay){
    p.records.set(planKey('planned',plannedDay,r),r.id);
    const i=(Number(plannedDay.slice(8))-1)*4;
@@ -222,7 +222,7 @@ export async function readReviewDetail(t:RecordTransaction,version:Cursor,zone:s
  const {base,since,until}=planRange(p,kind);
  const after=cursor?.after??(since?base+since:undefined);
  const page=await t.scan(base,limit+1,after),rows=[],actionLabels:Record<string,string>={};
- const day=aggregateDayProjector(zone),actions=kind==='action'?reviewActions(today,day):null;
+ const day=sharedDayProjector(zone),actions=kind==='action'?reviewActions(today,day):null;
  const inRange=([k]:readonly [string,string])=>k.slice(base.length,base.length+10)<=until;
  for(const [k,raw] of page.slice(0,limit)){
   signal?.throwIfAborted();if(!inRange([k,raw]))break;
