@@ -114,9 +114,20 @@ export async function readActivityDays(t:RecordTransaction,since:string,until:st
  }
  return days;
 }
-export async function readStatisticsOverview(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,prefix=aggregatePrefix):Promise<StatisticsOverview>{
+async function checkedTotals(t:RecordTransaction,prefix:string){
  const [active,pending]=aggregateVector(await t.get(prefix+'totals'),2) as Totals;
  if(pending>active)throw Error('invalid statistics aggregate totals');
+ return {active,pending};
+}
+// Drill pages still validate the totals and the full target month vector.
+// Other months do not participate in this day's counts.
+export async function readActivityDay(t:RecordTransaction,date:string,prefix=aggregatePrefix){
+ await checkedTotals(t,prefix);
+ const [day]=await readActivityDays(t,date,date,prefix);
+ return day;
+}
+export async function readStatisticsOverview(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,prefix=aggregatePrefix):Promise<StatisticsOverview>{
+ const {active,pending}=await checkedTotals(t,prefix);
  const days=await readActivityDays(t,shiftDay(today,-363),today,prefix);
  return {viewVersion:version,today,zone,active,pending,balance,days};
 }

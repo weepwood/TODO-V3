@@ -3,11 +3,11 @@ import {validateConflictAudit,validateConflictResolution} from '../../core/v3/co
 import type {ConflictAudit,ConflictResolution,ResolvedConflictStatus} from '../../core/v3/conflict-resolution.ts';
 import {reviewPartitionState,reviewPartitionPrefix,reviewPartitionsReady,maintainReviewPartitions,reviewSection,readReviewMetrics,readReviewHabits,readReviewConflicts,readReviewDetail,readReviewDeviation,readReviewLongTrend} from './review-partitions.ts';
 import type {ReviewDetailKind,ReviewDetailCursor} from './review-partitions.ts';
-import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence,readDrillPage,readDurationEvidence,EvidenceBudget,EvidenceBudgetExceeded} from './statistics-evidence.ts';
-import type {DrillKind,DrillCursor} from './statistics-evidence.ts';
-import {partitionState,partitionPrefix,maintainStatisticsPartitions,readTaskPartitions,readHabitPartitions,readHabitPartition} from './statistics-partitions.ts';
-import {listAggregateState,listAggregatePrefix,listAggregateReady,maintainListAggregate,readListStatisticsOverview} from './list-statistics-aggregate.ts';
-import {aggregateState,aggregatePrefix,newAggregateState,currentAggregateState,localZone,addAggregateBatch,readStatisticsOverview} from './statistics-aggregate.ts';
+import {evidenceState,evidencePrefix,evidenceReady,maintainStatisticsEvidence} from './statistics-evidence.ts';
+import {createStatisticsReader} from './statistics-reader.ts';
+import {partitionState,partitionPrefix,maintainStatisticsPartitions} from './statistics-partitions.ts';
+import {listAggregateState,listAggregatePrefix,listAggregateReady,maintainListAggregate} from './list-statistics-aggregate.ts';
+import {aggregateState,aggregatePrefix,newAggregateState,currentAggregateState,localZone,addAggregateBatch} from './statistics-aggregate.ts';
 import {checkedIndexBatch} from './index-batch.ts';
 import {derivedVersion,derivedStageCount,guardDerivedRead,guardDerivedWrite,invalidateDerived,cleanDerived} from './index-lifecycle.ts';
 import {validText} from '../../core/v3/contracts.ts';
@@ -15,7 +15,7 @@ import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PR
 import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts';
 import {projectForecastAccumulator,validateProjectForecast} from '../../core/v3/project-forecast.ts';
 import type {ProjectForecastQuery} from '../../core/v3/project-forecast.ts';
-import {durationSamples,frozenDurationSamples,durationForecast,durationDiagnostics} from '../../core/duration-forecast.js';
+import {durationSamples,frozenDurationSamples,durationForecast} from '../../core/duration-forecast.js';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
@@ -636,90 +636,15 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   return write(async t=>maintainStatisticsEvidence(t,(await meta(t)).viewVersion,batch,validateEvidenceRow));
  };
  const validateEvidenceRow=(r:unknown,k:string)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P3 row');return r};
- async function activityDrillPage(today:string,date:string,timeZone:string,expectedVersion:Cursor,kind:DrillKind,limit=50,cursor:DrillCursor|null=null,signal?:AbortSignal,listId:EntityId|null=null){
-  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
-  if(!civilDay(today)||!civilDay(date)||!civilDay(shiftDay(today,-363))||date<shiftDay(today,-363)||date>today||timeZone!==localZone()||!['task','focus'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>100)throw Error('invalid drill query');
-  if(cursor&&(cursor.version!==expectedVersion||cursor.zone!==timeZone||cursor.date!==date||cursor.listId!==listId||cursor.kind!==kind))throw Error('invalid or stale drill cursor');
-  signal?.throwIfAborted();
-  return read(async t=>{
-   const version=(await meta(t)).viewVersion;if(version!==expectedVersion)throw Error('view-changed');
-   if(listId!==null){const r=await get<EntityRow>(t,key('view:',listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid statistics list')}
-   if(await t.get(derivedVersion)!==JSON.stringify(version)||!await evidenceReady(t,version,timeZone))return null;
-   // Day totals are independent exact P0/P1 buckets, not page counts.
-   const overviewReady=listId===null?(await currentAggregateState(t,version,timeZone))?.phase==='ready':await listAggregateReady(t,version);
-   if(!overviewReady)return null;
-   const overview=listId===null?await readStatisticsOverview(t,version,today,timeZone,0):await readListStatisticsOverview(t,version,today,timeZone,0,listId);
-   const day=overview.days.find(d=>d.date===date)!;
-   const page=await readDrillPage(t,version,timeZone,date,listId,kind,limit,cursor,validateEvidenceRow,signal);
-   return {...page,total:kind==='task'?day.completed:day.focusCount,focusMinutes:Math.round(day.focusMs/60000)};
-  });
- }
- async function durationEvidence(today:string,timeZone:string,expectedVersion:Cursor,estimate=30,signal?:AbortSignal,listId:EntityId|null=null){
-  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
-  if(!civilDay(today)||!civilDay(shiftDay(today,-179))||timeZone!==localZone()||!Number.isFinite(estimate)||estimate<=0||estimate>10080)throw Error('invalid duration evidence query');
-  signal?.throwIfAborted();
-  return read(async t=>{
-   const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   if(listId!==null){const r=await get<EntityRow>(t,key('view:',listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid statistics list')}
-   if(await t.get(derivedVersion)!==JSON.stringify(expectedVersion)||!await evidenceReady(t,expectedVersion,timeZone))return null;
-   const budget=new EvidenceBudget();
-   try{
-    const samples=await readDurationEvidence(t,today,timeZone,listId,budget,signal),frozenEstimates:FrozenEstimate[]=[];
-    // No need to read baseline days that have no eligible samples.
-    for(const date of new Set(samples.map(s=>s.date))){
-     signal?.throwIfAborted();const k='plan-baseline:'+date,raw=await t.get(k);budget.take(k,raw);if(raw===undefined)continue;
-     const b:unknown=JSON.parse(raw);validateBaseline(b);if(b.date!==date)throw Error('计划基线身份不一致');if(b.zone!==timeZone)continue;
-     for(const task of b.tasks)frozenEstimates.push({id:task.id,date,capturedAt:b.capturedAt,estimate:task.durationMinutes});
-    }
-    const frozen=frozenDurationSamples({frozenEstimates},samples);
-    signal?.throwIfAborted();return {viewVersion:expectedVersion,today,zone:timeZone,scopeListId:listId,pendingCount:m.pendingCount,estimate,accuracy:'exact' as const,diagnostics:durationDiagnostics(samples),forecast:durationForecast(samples,estimate),frozenDiagnostics:durationDiagnostics(frozen),frozenForecast:durationForecast(frozen,estimate)};
-   }catch(e){if(e instanceof EvidenceBudgetExceeded)return {viewVersion:expectedVersion,today,zone:timeZone,scopeListId:listId,unavailable:'budget' as const};throw e}
-  });
- }
+ const {statisticsList,statisticsOverview,activityDrillPage,durationEvidence,statisticsPartitions,habitPartition}=createStatisticsReader(read,meta,validateEvidenceRow);
  const maintainPartitions=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainStatisticsPartitions(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 backfill row');return r}));
  };
- async function statisticsPartitions(today:string,timeZone:string,range:number,expectedVersion:Cursor,signal?:AbortSignal,listId:EntityId|null=null){
-  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
-  if(!civilDay(today)||!civilDay(shiftDay(today,-179))||timeZone!==localZone()||!Number.isInteger(range)||range<1||range>90)throw Error('invalid P2 statistics query');
-  signal?.throwIfAborted();return read(async t=>{
-   const version=(await meta(t)).viewVersion;if(version!==expectedVersion)throw Error('view-changed');
-   if(listId!==null){const r=await get<EntityRow>(t,key('view:',listId));validateRow(r,space);if(r.kind!=='list')throw Error('invalid statistics list')}
-   if(await t.get(derivedVersion)!==JSON.stringify(version)||(await currentAggregateState(t,version,timeZone,partitionState))?.phase!=='ready')return null;
-   const tasks=await readTaskPartitions(t,today,range,listId,signal);
-   const habits=await readHabitPartitions(t,today,range,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid P2 habit row');return r},signal);
-   signal?.throwIfAborted();return {viewVersion:version,today,zone:timeZone,range,scopeListId:listId,balance:await wallet(t),...tasks,habits};
-  });
- }
- async function habitPartition(id:EntityId,today:string,days:number,expectedVersion:Cursor,signal?:AbortSignal){
-  uuid(id,'entity');counter(expectedVersion,'cursor');if(!civilDay(today)||!Number.isInteger(days)||days<1||days>180||!civilDay(shiftDay(today,1-days)))throw Error('invalid habit partition query');
-  signal?.throwIfAborted();return read(async t=>{
-   const version=(await meta(t)).viewVersion;if(version!==expectedVersion)throw Error('view-changed');
-   if(await t.get(derivedVersion)!==JSON.stringify(version)||(await currentAggregateState(t,version,localZone(),partitionState))?.phase!=='ready')return null;
-   const habit=await get<EntityRow>(t,key('view:',id));validateRow(habit,space);if(habit.kind!=='habit')throw Error('invalid habit');
-   const records=await readHabitPartition(t,habit,today,days,signal);signal?.throwIfAborted();return {viewVersion:version,habit,records};
-  });
- }
  const maintainListStatisticsAggregate=async(batch=100)=>{
   checkedIndexBatch(batch);
   return write(async t=>maintainListAggregate(t,(await meta(t)).viewVersion,batch,(r,k)=>{validateRow(r,space);if(k!==key('view:',r.id))throw Error('invalid list aggregate backfill row');return r}));
  };
- async function statisticsOverview(today:string,timeZone:string,expectedVersion:Cursor,signal?:AbortSignal,listId:EntityId|null=null){
-  counter(expectedVersion,'cursor');if(listId!==null)uuid(listId,'entity');
-  if(!civilDay(today)||timeZone!==localZone()||!civilDay(shiftDay(today,-363)))throw Error('invalid statistics overview query');
-  signal?.throwIfAborted();
-  return read(async t=>{
-   const version=(await meta(t)).viewVersion;
-   if(version!==expectedVersion)throw Error('view-changed');
-   if(listId!==null){const row=await get<EntityRow>(t,key('view:',listId));validateRow(row,space);if(row.kind!=='list')throw Error('invalid statistics list')}
-   if(await t.get(derivedVersion)!==JSON.stringify(version))return null;
-   if(listId!==null){if(!await listAggregateReady(t,version))return null}
-   else if((await currentAggregateState(t,version,timeZone))?.phase!=='ready')return null;
-   const balance=await wallet(t),result=listId===null?await readStatisticsOverview(t,version,today,timeZone,balance):await readListStatisticsOverview(t,version,today,timeZone,balance,listId);
-   signal?.throwIfAborted();return {...result,scopeListId:listId};
-  });
- }
  // Independent readiness permits existing images to continue using the full
  // task path while bounded active-task backfill progresses.
  const maintainReviewIndex=async(batch=100)=>{
@@ -1495,7 +1420,7 @@ export function createV3Repository(store:RecordStore,identity:Identity,policy:{p
   const selectedIds=listId===null?null:new Set<EntityId>();
   const indexed=await read(async t=>{
    if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   if(listId!==null){const row=await get<EntityRow>(t,key('view:',listId));validateRow(row,space);if(row.kind!=='list')throw Error('invalid statistics list');aggregate.list(row)}
+   if(listId!==null)aggregate.list(await statisticsList(t,listId));
    return await t.get(statisticsReady)==='1';
   });
   const taskFact=(r:import('../../core/v3/statistics.ts').StatisticsTask)=>{

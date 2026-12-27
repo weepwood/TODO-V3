@@ -3,7 +3,7 @@ import {uuid} from '../../core/v3/contracts.ts';
 import {statisticsFocus} from '../../core/v3/statistics.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {get,put} from './record-json.ts';
-import {aggregateDateOf,aggregateVector,parseAggregateState,currentAggregateState,localZone,newAggregateState,readStatisticsOverview} from './statistics-aggregate.ts';
+import {aggregateDateOf,aggregateVector,parseAggregateState,currentAggregateState,localZone,newAggregateState,readStatisticsOverview,readActivityDay} from './statistics-aggregate.ts';
 
 export const listAggregateState='view-list-aggregate-state',listAggregatePrefix='view-list-aggregate:';
 const scopePrefix=(id:EntityId)=>listAggregatePrefix+'list:'+id+':';
@@ -108,3 +108,4 @@ export async function maintainListAggregate(t:RecordTransaction,version:Cursor,b
  return done;
 }
 export const readListStatisticsOverview=(t:RecordTransaction,version:Cursor,today:string,zone:string,balance:number,listId:EntityId)=>readStatisticsOverview(t,version,today,zone,balance,scopePrefix(listId));
+export const readListActivityDay=(t:RecordTransaction,date:string,listId:EntityId)=>readActivityDay(t,date,scopePrefix(listId));

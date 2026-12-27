@@ -5504,6 +5504,112 @@ test('R5.8 P3 drill pages preserve source order, exact totals, empty/full/tail p
   const cancelled=new AbortController();cancelled.abort();await assert.rejects(repo.activityDrillPage(p3Today,date,overviewZone(),await repo.catalogVersion(),'task',7,null,cancelled.signal),/abort/i);
  }finally{store.destroy()}
 });
+
+test('单日统计只读取对应月份，分页游标固定为调用时的值',async()=>{
+ const store=sqliteFixture(),keys=[];
+ let invalid;
+ const repo=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){if(m==='readonly')keys.push(k);if(k===invalid)return '[0,1]';return t.get(k)}
+ }))},scope);
+ try{
+  const date='2026-12-05',stamp=p3Stamp(date),zone=overviewZone();
+  const rows=Array.from({length:12},(_,i)=>p2Task(86010+i,date,stamp));
+  const sessions=rows.map((r,i)=>overviewFocus(86040+i,r.id,p3Stamp(date,'08:00')));
+  await repo.bootstrap({...initial,rows:[list,...rows,...sessions]});await p3Ready(repo);
+  const version=await repo.catalogVersion();
+  for(const owner of [null,list.id])for(const kind of ['task','focus']){
+   keys.length=0;
+   const first=await repo.activityDrillPage(p3Today,date,zone,version,kind,7,null,undefined,owner);
+   assert.equal(first.total,12);assert.equal(first.rows.length,7);assert.ok(first.next);
+   const prefix=owner?'view-list-aggregate:list:'+owner+':':'view-aggregate:';
+   assert.deepEqual(keys.filter(k=>k.includes(':month:')),[prefix+'month:2026-12']);
+   assert.ok(keys.includes(prefix+'totals'));
+   const cursor={...first.next};
+   keys.length=0;
+   const pending=repo.activityDrillPage(p3Today,date,zone,version,kind,7,cursor,undefined,owner);
+   cursor.after='changed-after-call';cursor.version='invalid';
+   const last=await pending;
+   assert.equal(last.total,12);assert.equal(last.rows.length,5);assert.equal(last.next,null);
+   assert.deepEqual(keys.filter(k=>k.includes(':month:')),[prefix+'month:2026-12']);
+   assert.equal(new Set([...first.rows,...last.rows].map(r=>r.id)).size,12);
+   await assert.rejects(repo.activityDrillPage(p3Today,date,zone,version,kind,7,cursor,undefined,owner),/cursor/);
+  }
+ for(const prefix of ['view-aggregate:','view-list-aggregate:list:'+list.id+':']){
+   const owner=prefix==='view-aggregate:'?null:list.id;
+   invalid=prefix+'totals';
+   await assert.rejects(p3Page(repo,date,'task',owner),/invalid statistics aggregate totals/);
+   invalid=prefix+'month:2026-12';
+   await assert.rejects(p3Page(repo,date,'focus',owner),/invalid statistics aggregate bucket/);
+  }
+ }finally{store.destroy()}
+});
+
+test('统计查询在取消后停止读取，事务结束时取消也不能发布数据',async()=>{
+ const store=sqliteFixture();
+ let controller,stop,atCommit=false,extra=0;
+ const repo=createV3Repository({async transact(s,m,fn){
+  const track=k=>{
+   if(m!=='readonly'||!controller)return;
+   if(controller.signal.aborted)extra++;
+   if(stop?.(k))controller.abort();
+  };
+  const result=await store.transact(s,m,t=>fn({...t,
+   async get(k){const result=await t.get(k);track(k);return result},
+   async scan(k,...args){const result=await t.scan(k,...args);track(k);return result}
+  }));
+  if(m==='readonly'&&atCommit)controller.abort();
+  return result;
+ }},scope);
+ try{
+  const date='2026-12-05',zone=overviewZone(),habit=p2Habit(86070),done=p2Task(86071,date,p3Stamp(date));
+  await repo.bootstrap({...initial,rows:[list,habit,done,overviewFocus(86072,done.id,p3Stamp(date,'08:00'))]});
+  await p3Ready(repo);await p2Finish(repo);
+  const v=await repo.catalogVersion();
+  const month=k=>k.includes(':month:'),derived=k=>k==='view-derived-version';
+  for(const [run,until] of [
+   [s=>repo.statisticsOverview(p3Today,zone,v,s),month],
+   [s=>repo.statisticsOverview(p3Today,zone,v,s,list.id),month],
+   [s=>repo.activityDrillPage(p3Today,date,zone,v,'focus',7,null,s,list.id),month],
+   [s=>repo.activityDrillPage(p3Today,date,zone,v,'task',7,null,s),k=>k.includes(':drill:task:')],
+   [s=>repo.statisticsPartitions(p3Today,zone,14,v,s),derived],
+   [s=>repo.durationEvidence(p3Today,zone,v,30,s),derived],
+   [s=>repo.habitPartition(habit.id,p3Today,30,v,s),derived]
+  ]){
+   for(const commit of [false,true]){
+    controller=new AbortController();extra=0;atCommit=commit;stop=commit?null:until;
+    await assert.rejects(run(controller.signal),{name:'AbortError'});
+    assert.ok(controller.signal.aborted);assert.equal(extra,0);
+   }
+  }
+ }finally{store.destroy()}
+});
+
+test('统计拒绝存储中与请求身份不符的同类清单或习惯',async()=>{
+ const store=sqliteFixture(),other={...list,id:id(86080)},habit=p2Habit(86081);
+ let redirect=false;
+ const repo=createV3Repository({transact:(s,m,fn)=>store.transact(s,m,t=>fn({...t,
+  async get(k){
+   if(redirect&&k==='view:'+list.id)return canonical(other);
+   if(redirect&&k==='view:'+habit.id)return canonical({...habit,id:id(86082)});
+   return t.get(k);
+  }
+ }))},scope);
+ try{
+  await repo.bootstrap({...initial,rows:[list,other,task,habit]});
+  await p3Ready(repo);await p2Finish(repo);
+  const v=await repo.catalogVersion(),zone=overviewZone();
+  redirect=true;
+  for(const run of [
+   ()=>repo.statisticsOverview(p3Today,zone,v,undefined,list.id),
+   ()=>repo.statisticsWorkspace(p3Today,zone,v,undefined,list.id),
+   ()=>repo.statisticsPartitions(p3Today,zone,14,v,undefined,list.id),
+   ()=>repo.activityDrillPage(p3Today,p3Today,zone,v,'task',7,null,undefined,list.id),
+   ()=>repo.durationEvidence(p3Today,zone,v,30,undefined,list.id),
+   ()=>repo.habitPartition(habit.id,p3Today,14,v)
+  ])await assert.rejects(run(),/invalid .*row|identity/);
+ }finally{store.destroy()}
+});
+
 test('R5.8 P3 exact forecast, 500-sample quantiles, same-day exclusion, frozen estimates and overlapping/late focus',async()=>{
  const store=sqliteFixture(),repo=createV3Repository(store,scope);
  try{
