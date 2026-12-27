@@ -1,3 +1,4 @@
+import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -95,3 +96,121 @@ test('V3 template creation, filtering and dialog presence',async()=>{
  }}finally{await b.close()}
  }}finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('模板标题、备注、检查项与项目变量保留完整草稿，修正后原样写入',()=>localWorkspace(async(p,engine)=>{
+ const get=(where,role,name)=>where.getByRole(role,{name,exact:true});
+ const button=(scope,name)=>get(scope,'button',name),box=(scope,name)=>get(scope,'textbox',name);
+ const fill=async(field,value)=>{
+  await field.fill(value);
+  assert.ok(await field.inputValue()===value,'完整保留 '+await field.getAttribute('aria-label'));
+ };
+ const boundary=async(field,save,value)=>{
+  await fill(field,value+'a');
+  assert.equal(await save.isDisabled(),true);
+  await fill(field,value);
+  assert.equal(await save.isEnabled(),true);
+ };
+ await button(p.locator('.sidebar'),'任务模板').click();
+ const panel=get(p,'region','模板');
+ await button(panel,'新建模板').click();
+ const modal=get(p,'dialog','新建任务模板'),save=button(modal,'创建模板');
+ await get(modal,'combobox','业务目标清单').click();
+ await get(p,'option','工作项目').click();
+ await fill(box(modal,'模板任务标题'),'执行 {{项目}}');
+ const title='草'.repeat(999)+'🧠',notes='文'.repeat(99999)+'🧠';
+ await boundary(box(modal,'业务名称'),save,'名'.repeat(199)+'🧠');
+ await fill(box(modal,'业务名称'),'模板边界');
+ await boundary(box(modal,'模板任务标题'),save,title);
+ await boundary(box(modal,'模板检查项'),save,title);
+ await fill(box(modal,'模板检查项'),Array(41).fill('确认').join('\n'));
+ assert.equal(await save.isDisabled(),true);
+ await fill(box(modal,'模板检查项'),title);
+ await boundary(box(modal,'业务备注'),save,notes);
+ await save.click();await modal.waitFor({state:'detached'});
+ const card=panel.getByRole('article').filter({hasText:'模板边界'});
+ await button(card,'编辑模板周期 模板边界').click();
+ for(const [name,text] of [['编辑模板任务标题',title],['编辑模板备注',notes],['模板检查项',title]]){
+  assert.ok(await box(card,name).inputValue()===text,name);
+ }
+ const update=button(card,'保存模板周期');
+ await boundary(box(card,'编辑模板任务标题'),update,title);
+ await fill(box(card,'编辑模板任务标题'),'执行 {{项目}}');
+ await boundary(box(card,'编辑模板备注'),update,notes);
+ await update.click();
+ await button(card,'从模板创建 模板边界').click();
+ const dialog=get(p,'dialog','从模板创建任务'),create=button(dialog,'创建任务');
+ const project='🧠'.repeat(100);
+ await boundary(box(dialog,'模板项目变量'),create,project);
+ await create.click();await dialog.waitFor({state:'detached'});
+ const saved=await p.evaluate(async title=>{
+  const app=window.fixture.app,list=(await app.listCatalog('list')).find(l=>l.name==='工作项目');
+  const row=(await app.listTasks(list.id)).find(t=>t.title===title);
+  return row&&{notes:row.notes,check:(await app.listChildren(row.id,'checklist'))[0]?.text};
+ },'执行 '+project);
+ assert.ok(saved?.notes===notes&&saved.check===title);
+ console.log('V3_TEMPLATE_UNICODE_OK',engine);
+}));
+
+test('组合模板和重复规则不会截断含有补充平面字符的标题',()=>localWorkspace(async(p,engine)=>{
+ const get=(scope,role,name)=>scope.getByRole(role,{name,exact:true});
+ const button=(scope,name)=>get(scope,'button',name);
+ const box=(scope,name)=>get(scope,'textbox',name);
+ const side=p.locator('.sidebar');
+ const title='规'.repeat(999)+'🧠';
+ async function check(field,save,value){
+  await field.fill(value+'外');
+  assert.ok((await field.inputValue())===value+'外');
+  assert.ok(await save.isDisabled());
+  await field.fill(value);
+  assert.ok((await field.inputValue())===value);
+  assert.ok(await save.isEnabled());
+ }
+ await button(side,'任务模板').click();
+ const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'多任务组合模板'})});
+ await panel.locator('summary').click();
+ await button(panel,'新建组合模板').click();
+ await box(panel,'组合模板名称').fill('组合边界');
+ await box(panel,'组合任务标题').fill('准备 {{项目}}');
+ await get(panel,'combobox','编辑组合任务').click();
+ await get(p,'option','2. 未命名任务').click();
+ const save=button(panel,'保存组合模板');
+ await check(box(panel,'组合任务标题'),save,title);
+ // The separate 256 KiB bundle budget still applies to valid text.
+ const notes=box(panel,'组合任务备注');
+ await notes.fill('🧠'.repeat(100000));
+ assert.ok((await notes.inputValue())==='🧠'.repeat(100000));
+ assert.ok(await save.isDisabled());
+ await panel.getByText(/超出事务实体或字节预算/).waitFor();
+ await check(notes,save,'a'.repeat(99999)+'🧠');
+ await check(box(panel,'组合任务检查项'),save,title);
+ await save.click();
+ await button(panel,'配置组合实例').click();
+ await get(panel,'combobox','组合目标清单').click();
+ await get(p,'option','工作项目').click();
+ const preview=button(panel,'预览组合实例');
+ await check(box(panel,'组合项目变量'),preview,'🧠'.repeat(200));
+ await preview.click();
+ await panel.getByText('准备 '+'🧠'.repeat(200),{exact:true}).waitFor();
+ await button(panel,'取消组合实例').click();
+
+ const group=button(side,'业务模块');
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await button(side,'重复规则').click();
+ const series=get(p,'region','重复规则');
+ await button(series,'新建重复规则').click();
+ const form=get(p,'dialog','新建重复规则');
+ await get(form,'combobox','业务目标清单').click();
+ await get(p,'option','工作项目').click();
+ const create=button(form,'创建重复规则');
+ await check(box(form,'业务名称'),create,title);
+ await box(form,'业务名称').fill('规则边界');
+ await create.click();
+ await form.waitFor({state:'detached'});
+ await button(series,'编辑规则 规则边界').click();
+ const update=button(series,'保存重复规则');
+ await check(box(series,'编辑规则标题'),update,title);
+ await update.click();
+ await button(series,'编辑规则 '+title).waitFor();
+ assert.equal(await p.evaluate(async()=>(await window.fixture.app.listCatalog('series'))[0].title),title);
+ console.log('V3_BUNDLE_SERIES_UNICODE_OK',engine);
+}));

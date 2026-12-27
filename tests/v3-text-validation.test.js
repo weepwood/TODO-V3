@@ -1,3 +1,4 @@
+import {textFeedback,checklistFeedback} from '../src/core/v3/form-validation.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validText} from '../src/core/v3/contracts.ts';
@@ -16,4 +17,20 @@ test('文本校验和按 Unicode 标量计数在代理项边界、控制字符�
  }
  assert.equal(validText(null,100),false);
  assert.equal(validText({length:1},100),false);
+});
+
+test('模板与规则提示按字符计数，非法输入和第 41 项检查内容保留错误位置',()=>{
+ for(const max of [100,200,1000,100000]){
+  const exact='🧠'.repeat(max);
+  assert.equal(textFeedback('标题',exact,max),'');
+  for(const value of [exact+'文','\ud800','\0','\udc00']){
+   const error=textFeedback('标题',value,max);
+   assert.ok(error.includes('标题')&&error.includes(String(max)));
+  }
+ }
+ const list=Array(40).fill('🧠'.repeat(1000));
+ assert.equal(checklistFeedback(list),'');
+ list[25]+='超';
+ assert.match(checklistFeedback(list),/第 26 项.*1000/);
+ assert.match(checklistFeedback([...list,'末项']),/40 项/);
 });

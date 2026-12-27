@@ -1,3 +1,5 @@
+import {TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
+import {textFeedback,checklistFeedback} from '../../../core/v3/form-validation.ts';
 import {useState,useEffect,useLayoutEffect,useRef} from 'react';
 import type {Cursor,EntityId,ListRow,TemplateRow,Priority} from '../../../core/v3/contracts.ts';
 import {validateBundle,BUNDLE_TASK_LIMIT,BUNDLE_LIMIT} from '../../../core/v3/bundle-template.ts';
@@ -46,9 +48,20 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
   if(current.current.app===app&&current.current.version===version&&current.current.instance)setCatalog({...catalog,rows:[...catalog.rows,...rows.slice(0,100).filter((r):r is ListRow=>r.kind==='list')],more:rows.length>100})
  }catch(e){setCatalogError(String(e))}finally{setCatalogBusy(false)}};
  const changeInput=(p:Partial<BundleInput>)=>setInstance(i=>i?{...i,input:{...i.input,...p},preview:null}:i);
- let validation='';if(draft)try{validateBundle(draft.value)}catch(e){validation=String((e as Error).message)}
+ const projectError=active&&textFeedback('项目变量',active.input.project,200);
+ let validation='';
+ if(draft)try{validateBundle(draft.value)}catch(e){
+  // Surface the field to fix without silently clipping the text on input.
+  validation=textFeedback('组合名称',draft.value.name,200);
+  for(const [index,n] of draft.value.nodes.entries()){
+   if(validation)break;
+   const issue=textFeedback('任务标题',n.title,1000)||textFeedback('备注',n.notes,TASK_NOTES_LIMIT)||checklistFeedback(n.checklist);
+   if(issue)validation='第 '+(index+1)+' 个任务的'+issue;
+  }
+  validation ||= String((e as Error).message);
+ }
  const save=async(b:BundleTemplate|null,id:EntityId)=>{setSaving(true);setError('');try{await run(()=>app.saveBundleTemplate(id,b,version),()=>{if(current.current.app===app){setEdit(null);setModel(null);setRetry(n=>n+1)}})}finally{setSaving(false)}};
- const preview=async()=>{if(!active||locked)return;setSaving(true);setError('');const request=active;try{
+ const preview=async()=>{if(!active||locked||projectError)return;setSaving(true);setError('');const request=active;try{
   const p=await app.previewBundle(request.input,request.version);
   if(current.current.instance===request&&current.current.app===app&&current.current.version===version)setInstance({...request,preview:p})
  }catch(e){setError(String(e))}finally{setSaving(false)}};
@@ -62,12 +75,12 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
   {ready&&!data.rows.length&&!dirty&&<p className="muted small">暂无组合模板。</p>}
   {data?.rows.map(b=><div className="record-row" key={b.id}><div><strong>{b.name}</strong><small> · {b.nodes.length} 项任务 · {entityCount(b)} 个实体</small></div><div className="workspace-actions"><button type="button" className="primary compact" disabled={!ready||dirty} onClick={()=>beginInstance(b)}>配置组合实例</button><button type="button" className="secondary compact" disabled={!ready||dirty} onClick={()=>begin(b)}>编辑组合</button><button type="button" className="text-link" disabled={!ready||dirty} onClick={()=>{if(confirm('删除该组合定义？已经生成的任务不受影响。'))void save(null,b.id)}}>删除组合</button></div></div>)}
   {draft&&node&&<div className="v3-form">
-   <label>组合名称<input aria-label="组合模板名称" maxLength={200} disabled={locked} value={draft.value.name} onChange={e=>setEdit({...draft,value:{...draft.value,name:e.target.value}})}/></label>
+   <label>组合名称<input aria-label="组合模板名称" disabled={locked} value={draft.value.name} onChange={e=>setEdit({...draft,value:{...draft.value,name:e.target.value}})}/></label>
    <div className="workspace-actions"><V3Select aria-label="编辑组合任务" value={draft.selected} disabled={locked} onValueChange={id=>setEdit({...draft,selected:id as EntityId})}>{draft.value.nodes.map((n,i)=><V3Option key={n.key} value={n.key}>{i+1}. {n.title||'未命名任务'}</V3Option>)}</V3Select><button type="button" className="secondary compact" disabled={locked||draft.value.nodes.length>=BUNDLE_TASK_LIMIT} onClick={()=>add(emptyNode())}>添加任务</button><button type="button" className="secondary compact" disabled={locked||draft.value.nodes.length<=2} onClick={()=>{if(draft.value.nodes.some(n=>n.parent===node.key||n.dependencies.includes(node.key))&&!confirm('移除该任务及指向它的组合关系？'))return;const nodes=draft.value.nodes.filter(n=>n.key!==node.key).map(n=>({...n,parent:n.parent===node.key?null:n.parent,dependencies:n.dependencies.filter(id=>id!==node.key)}));setEdit({...draft,value:{...draft.value,nodes},selected:nodes[0].key})}}>移除当前任务</button></div>
    <div className="workspace-actions"><V3Select aria-label="复制单任务模板" value={source} disabled={locked} onValueChange={setSource}><V3Option value="">从本页单任务模板复制</V3Option>{templates.filter(t=>!t.archived).map(t=><V3Option key={t.id} value={t.id}>{t.name}</V3Option>)}</V3Select><button type="button" className="secondary compact" disabled={locked||!source||draft.value.nodes.length>=BUNDLE_TASK_LIMIT} onClick={()=>{const t=templates.find(t=>t.id===source&&!t.archived);if(t){add({...emptyNode(),title:t.title,notes:t.notes,priority:t.priority,durationMinutes:t.durationMinutes,points:t.points,tagIds:[...(t.content?.tagIds??[])],checklist:[...(t.content?.checklist??[])]});setSource('')}}}>复制为组合任务</button></div>
    <small>复制标题、备注、优先级、预计时长、积分、标签及检查项；不继承单任务模板的执行周期、目标清单。</small>
-   <label>任务标题<input aria-label="组合任务标题" maxLength={1000} disabled={locked} value={node.title} onChange={e=>patch({title:e.target.value})}/></label>
-   <label>备注<textarea aria-label="组合任务备注" maxLength={100000} disabled={locked} value={node.notes} onChange={e=>patch({notes:e.target.value})}/></label>
+   <label>任务标题<input aria-label="组合任务标题" disabled={locked} value={node.title} onChange={e=>patch({title:e.target.value})}/></label>
+   <label>备注<textarea aria-label="组合任务备注" disabled={locked} value={node.notes} onChange={e=>patch({notes:e.target.value})}/></label>
    <small>标题、备注、检查项支持 <code>{'{{项目}}、{{日期}}、{{清单}}'}</code>；日期为每项实际计划日。</small>
    <label>计划日偏移（天）<input type="number" aria-label="组合计划日偏移" min={-365} max={365} step={1} disabled={locked} value={Number.isNaN(node.dayOffset)?'':node.dayOffset} onChange={e=>patch({dayOffset:e.target.valueAsNumber})}/></label>
    <label>截止日偏移（可空）<input type="number" aria-label="组合截止日偏移" min={-365} max={365} step={1} disabled={locked} value={node.deadlineOffset===null||Number.isNaN(node.deadlineOffset)?'':node.deadlineOffset} onChange={e=>patch({deadlineOffset:e.target.value===''?null:e.target.valueAsNumber})}/></label>
@@ -76,7 +89,7 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
    <label>积分<input type="number" aria-label="组合任务积分" min={-99999} max={99999} disabled={locked} value={Number.isNaN(node.points)?'':node.points} onChange={e=>patch({points:e.target.valueAsNumber})}/></label>
    <label>父任务<V3Select aria-label="组合父任务" value={node.parent??''} disabled={locked} onValueChange={v=>patch({parent:v?v as EntityId:null})}><V3Option value="">无父任务</V3Option>{draft.value.nodes.filter(n=>n.key!==node.key).map(n=><V3Option key={n.key} value={n.key}>{refName(n.key)}</V3Option>)}</V3Select></label>
    <fieldset disabled={locked}><legend>前置依赖</legend>{draft.value.nodes.filter(n=>n.key!==node.key).map(n=><label key={n.key}><input type="checkbox" aria-label={'依赖 '+refName(n.key)} checked={node.dependencies.includes(n.key)} onChange={e=>patch({dependencies:e.target.checked?[...node.dependencies,n.key]:node.dependencies.filter(id=>id!==n.key)})}/>{refName(n.key)}</label>)}</fieldset>
-   <label>检查项（每行一项）<textarea key={node.key} aria-label="组合任务检查项" disabled={locked} defaultValue={node.checklist.join('\n')} maxLength={40040} onChange={e=>patch({checklist:e.target.value.split('\n').map(v=>v.trim()).filter(Boolean)})}/></label>
+   <label>检查项（每行一项）<textarea key={node.key} aria-label="组合任务检查项" disabled={locked} defaultValue={node.checklist.join('\n')} onChange={e=>patch({checklist:e.target.value.split('\n').map(v=>v.trim()).filter(Boolean)})}/></label>
    {node.tagIds.length>0&&<div className="workspace-actions">{node.tagIds.map(id=><button key={id} type="button" className="secondary compact" disabled={locked} onClick={()=>patch({tagIds:node.tagIds.filter(t=>t!==id)})}>移除标签 {data?.tags[id]??id.slice(0,8)}</button>)}</div>}
    <small>{draft.value.nodes.length} 项任务 · {entityCount(draft.value)}/50 个实体</small>
    {validation&&<small role="status">{validation}</small>}
@@ -88,9 +101,10 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
    <label>目标清单<V3Select aria-label="组合目标清单" value={active.input.listId} disabled={locked} onValueChange={v=>changeInput({listId:v as EntityId})}>{available.map(l=><V3Option key={l.id} value={l.id}>{l.name}</V3Option>)}</V3Select></label>
    {catalog?.more&&<button type="button" className="secondary compact" disabled={locked||catalogBusy} onClick={()=>void moreLists()}>更多目标清单</button>}{catalogError&&<p role="alert">{catalogError}</p>}
    <label>基准日期<input aria-label="组合基准日期" type="date" disabled={locked} value={active.input.anchor} onChange={e=>changeInput({anchor:e.target.value})}/></label>
-   <label>项目变量<input aria-label="组合项目变量" maxLength={200} disabled={locked} value={active.input.project} onChange={e=>changeInput({project:e.target.value})}/></label>
+   <label>项目变量<input aria-label="组合项目变量" disabled={locked} value={active.input.project} onChange={e=>changeInput({project:e.target.value})}/></label>
+   {projectError&&<p role="alert">{projectError}</p>}
    {stale&&<p role="alert">数据版本已变化，请取消后重新配置。</p>}
-   <button type="button" className="secondary compact" disabled={locked||!active.input.listId||!civilDay(active.input.anchor)} onClick={()=>void preview()}>预览组合实例</button>
+   <button type="button" className="secondary compact" disabled={locked||!!projectError||!active.input.listId||!civilDay(active.input.anchor)} onClick={()=>void preview()}>预览组合实例</button>
    {active.preview&&<><small>{active.preview.rows.length} 项任务 · {active.preview.entityCount} 个实体 · 预计 {active.preview.totalMinutes} 分钟 · {active.preview.listName}</small>
     <div className="review-rows">{active.preview.rows.map(n=><div className="record-row" key={n.key}><div><strong>{n.title}</strong><small> · {n.date}{n.deadlineDate?' → 截止 '+n.deadlineDate:''} · {n.durationMinutes} 分钟</small>{n.parent&&<small> · 父任务：{active.preview!.rows.find(t=>t.key===n.parent)?.title}</small>}{n.dependencies.length>0&&<small> · 依赖：{n.dependencies.map(id=>active.preview!.rows.find(t=>t.key===id)?.title).join('、')}</small>}{n.checklist.length>0&&<ul>{n.checklist.map((t,i)=><li key={i}>{t}</li>)}</ul>}{n.notes&&<small>{n.notes}</small>}</div></div>)}</div></>}
    <div className="workspace-actions"><button type="button" className="secondary" disabled={saving} onClick={()=>setInstance(null)}>取消组合实例</button><button type="button" className="primary" disabled={locked||!active.preview} onClick={()=>void create()}>确认创建整组任务</button></div>

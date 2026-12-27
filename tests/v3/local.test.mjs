@@ -6938,3 +6938,23 @@ test('回顾推迟到明天时跳过跳时、重复时刻和日期上界，保�
   });
  }finally{if(saved===undefined)delete process.env.TZ;else process.env.TZ=saved}
 });
+
+test('模板变量展开对标题、备注和检查项统一按 Unicode 标量计数，超限整次拒绝',()=>use(async repo=>{
+ for(const [index,field] of ['title','notes','checklist'].entries()){
+  const limit=field==='notes'?100000:1000,base=14500+index*10;
+  const template=id(base),taskId=id(base+1),child=id(base+2);
+  const text='文'.repeat(limit-10)+'{{项目}}';
+  const patch=field==='checklist'?{content:{tagIds:[],checklist:[text]}}:{[field]:text};
+  const fields={name:'Launch '+field,listId:list.id,title:'模板',notes:'',priority:1,durationMinutes:60,points:8,...patch};
+  await repo.execute(op(base),{type:'template.create',id:template,...fields},at);
+  const create=amount=>({type:'template.instantiate',id:taskId,templateId:template,templateRevision:'1',
+   instance:{listId:list.id,title:fields.title,start:null,durationMinutes:60,priority:1,project:'🧠'.repeat(amount)},
+   ...(field==='checklist'?{checklistIds:[child]}:{})});
+  await assert.rejects(repo.execute(op(base+1),create(11),at),/template-expanded-content-invalid/);
+  assert.equal(await repo.find(taskId),undefined);
+  assert.equal(await repo.find(child),undefined);
+  await repo.execute(op(base+1),create(10),at);
+  const saved=field==='checklist'?(await repo.find(child)).text:(await repo.find(taskId))[field];
+  assert.equal(saved==='文'.repeat(limit-10)+'🧠'.repeat(10),true);
+ }
+}));
