@@ -1,4 +1,5 @@
 import {build} from 'esbuild';
+import {v3PreviewAlias} from './v3-preview-alias.mjs';
 import {writeFileSync,mkdtempSync,mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {minify} from 'terser';
@@ -6,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const hosted=process.argv[2]==='--pages';
 if(process.argv.length>(hosted?3:2))throw Error('unexpected demo build argument');
 const root=fileURLToPath(new URL('../',import.meta.url)),dir=mkdtempSync(hosted?'/tmp/todo-v3-pages-demo-':'/tmp/todo-v3-ui-demo-');
-const result=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx',gallery:'src/component-gallery-entry.jsx'},bundle:true,write:false,outdir:dir,format:'esm',splitting:true,minify:true,chunkNames:'chunks/[name]-[hash]-t5514',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','__TODO_V3_PAGES_DEMO__':JSON.stringify(hosted)},loader:{'.svg':'dataurl'},logLevel:'error'});
+const result=await build({absWorkingDir:root,alias:v3PreviewAlias,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx',gallery:'src/component-gallery-entry.jsx'},bundle:true,write:false,outdir:dir,format:'esm',splitting:true,minify:true,chunkNames:'chunks/[name]-[hash]-t5514',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','__TODO_V3_PAGES_DEMO__':JSON.stringify(hosted)},loader:{'.svg':'dataurl'},logLevel:'error'});
 // A deterministic, conservative second compression pass on demo JS only.
 // The chunk-name suffix versions this post-processing step for browser caches.
 for(const file of result.outputFiles){

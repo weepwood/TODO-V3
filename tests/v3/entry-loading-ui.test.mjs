@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {mkdtempSync,readFileSync,existsSync,rmSync,statSync} from 'node:fs';
@@ -215,6 +216,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await offlinePage.locator('.task-body').filter({hasText:fixtureTask.title}).click();
   const offlineDetail=offlinePage.getByRole('complementary',{name:'任务详情',exact:true});
   await offlineDetail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+  await verifyNoteWorkbench(offlinePage);
   await offlineDetail.getByRole('button',{name:'关闭详情',exact:true}).click();
   await offlineDetail.waitFor({state:'detached'});
   console.log('V3_OFFLINE_DETAIL_CHUNK_OK',engine.name());

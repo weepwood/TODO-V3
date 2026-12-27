@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -48,6 +49,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
    const files=readdirSync(dir,{recursive:true}).filter(f=>f.endsWith('.js'));
    const bytes=files.reduce((n,f)=>n+statSync(resolve(dir,f)).size,0);
    // Standalone gallery has a separate 100 KB distribution allowance; initial workbench budget below is unchanged.
+   console.log('V3_DEMO_ALL_JS',dir===local?'local':'hosted',bytes);
    assert.ok(files.length>1&&bytes<=3700000,JSON.stringify({files:files.length,bytes}));
   }
   server=createServer((req,res)=>{const path=new URL(req.url,'http://127.0.0.1').pathname.slice(1),r=response(local,path);res.writeHead(r.status,{'content-type':r.contentType??'text/plain'});res.end(r.body)});
@@ -165,6 +167,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
 
      assert.notEqual(await row.evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
      assert.ok(Math.abs(await row.evaluate(el=>el.getBoundingClientRect().height)-rowHeight)<1);
+     await verifyNoteWorkbench(p);
      await p.getByRole('button',{name:'关闭详情',exact:true}).click();await p.locator('.detail-content[data-inspector=true]').waitFor({state:'detached'});
      const planningNav=side.getByRole('button',{name:'规划视图',exact:true});
      if(await planningNav.getAttribute('aria-expanded')==='false')await planningNav.click();
