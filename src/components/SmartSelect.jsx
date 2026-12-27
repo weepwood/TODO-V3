@@ -5,6 +5,18 @@ import React,{useRef,useState} from 'react';
 import * as Select from '@radix-ui/react-select';
 import {Check,ChevronDown,ChevronUp} from 'lucide-react';
 
+// When a scroll arrow appears, Radix scrolls the focused option back into
+// view. Release an option the user has scrolled away from, keeping keyboard
+// focus inside the list. Visible options retain normal arrow-key navigation.
+function keepScrollPosition({currentTarget:viewport}){
+ const active=viewport.ownerDocument.activeElement;
+ if(!viewport.contains(active)||active?.getAttribute('role')!=='option')return;
+ const edge=viewport.getBoundingClientRect(),box=active.getBoundingClientRect();
+ if(box.top<edge.top-1||box.bottom>edge.bottom+1){
+  viewport.closest('[role=listbox]')?.focus({preventScroll:true});
+ }
+}
+
 // Declarative options are consumed by SmartSelect, never rendered as native options.
 export function SelectOption(){return null}
 const encode=value=>'v:'+String(value??'');
@@ -29,7 +41,7 @@ export function SmartSelect({value,onValueChange,children,disabled=false,'aria-l
     escaped.current=false;
    }} className="smart-select-content" position="popper" sideOffset={popoverGeometry.sideOffset} collisionPadding={popoverGeometry.collisionPadding}>
    <Select.ScrollUpButton className="smart-select-scroll"><ChevronUp size={16}/></Select.ScrollUpButton>
-   <Select.Viewport className="smart-select-viewport">{options.map(o=><Select.Item key={encode(o.props.value)} value={encode(o.props.value)} disabled={o.props.disabled} className="smart-select-option" data-option-value={String(o.props.value??'')}>
+   <Select.Viewport className="smart-select-viewport" onScrollCapture={keepScrollPosition}>{options.map(o=><Select.Item key={encode(o.props.value)} value={encode(o.props.value)} disabled={o.props.disabled} className="smart-select-option" data-option-value={String(o.props.value??'')}>
     <Select.ItemText>{o.props.children}</Select.ItemText><Select.ItemIndicator className="smart-select-check"><Check size={16}/></Select.ItemIndicator>
    </Select.Item>)}</Select.Viewport>
    <Select.ScrollDownButton className="smart-select-scroll"><ChevronDown size={16}/></Select.ScrollDownButton>

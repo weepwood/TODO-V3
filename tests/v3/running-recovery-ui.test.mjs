@@ -194,3 +194,63 @@ test('专注队列同步两个标签页，冲突时保留新内容并阻止旧�
   await b.close();
  }
 }));
+
+test('长下拉列表滚动不回弹，滚轮、键盘和指针仍能操作专注候选',()=>localWorkspace(async(page,engine)=>{
+ const find=(node,role,name)=>node.getByRole(role,{name,exact:true});
+ const side=page.locator('.sidebar'),group=find(side,'button','业务模块');
+ if(await group.getAttribute('aria-expanded')==='false')await group.click();
+ await find(side,'button','专注').click();
+ const queue=find(page,'region','今日专注队列');
+ await queue.locator('summary').click();
+ await queue.getByText(/显示 [1-9]\d*\/\d+ 项候选/).waitFor();
+ const select=find(queue,'combobox','选择队列任务');
+ const viewport=page.locator('.smart-select-viewport');
+ async function open(){
+  await select.click();
+  await viewport.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='option');
+ }
+ async function keyboard(key,last){
+  await page.keyboard.press(key);
+  await page.waitForFunction(last=>{
+   const options=document.querySelectorAll('.smart-select-viewport [role=option]:not([aria-disabled=true])');
+   return options[last?options.length-1:0]===document.activeElement;
+  },last);
+ }
+ await open();
+ assert(await viewport.evaluate(el=>el.scrollHeight>el.clientHeight));
+ // Wait through the mounting of the scroll arrows, then inspect the destination.
+ await viewport.evaluate(el=>{el.scrollTop=el.scrollHeight});
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='listbox');
+ await page.locator('.smart-select-scroll ~ .smart-select-viewport').waitFor();
+ assert(await viewport.evaluate(el=>el.scrollTop>0&&el.scrollTop+el.clientHeight>=el.scrollHeight-1));
+ await keyboard('Home',false);
+ await keyboard('End',true);
+ const last=await page.locator('[role=option]:focus').getAttribute('data-option-value');
+ await page.keyboard.press('Enter');
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),last);
+
+ await open();
+ const box=await viewport.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ await page.mouse.wheel(0,-300);
+ await page.waitForFunction(()=>document.querySelector('.smart-select-viewport')?.scrollTop===0);
+ await page.keyboard.press('Escape');
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),last);
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='combobox');
+ await open();
+ await keyboard('Home',false);
+ await page.keyboard.press('Enter');
+ await viewport.waitFor({state:'detached'});
+
+ await open();
+ const chosen=find(page,'option','散步与运动');
+ assert(await chosen.evaluate(el=>el.getBoundingClientRect().bottom>el.closest('.smart-select-viewport').getBoundingClientRect().bottom));
+ const expected=await chosen.getAttribute('data-option-value');
+ await chosen.click();
+ await viewport.waitFor({state:'detached'});
+ assert.equal(await select.getAttribute('data-value'),expected);
+ console.log('V3_SELECT_SCROLL_OK',engine);
+}));
