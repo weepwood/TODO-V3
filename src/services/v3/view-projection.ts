@@ -49,16 +49,35 @@ export async function updateBusiness(t:RecordTransaction,prefix:string,old:Entit
 export async function wallet(t:RecordTransaction){
  const n=await get<number>(t,'wallet:balance');if(typeof n!=='number'||!Number.isSafeInteger(n))throw Error('invalid wallet balance');return n;
 }
+function applyWalletDelta(balance:number,delta:number){
+ const n=balance+delta;
+ if(!Number.isSafeInteger(n))throw Error('wallet overflow');
+ return n;
+}
 async function updateWallet(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow|undefined){
  const delta=(row?walletContribution(row):0)-(old?walletContribution(old):0);
- if(delta!==0){const n=await wallet(t)+delta;if(!Number.isSafeInteger(n))throw Error('wallet overflow');await put(t,'wallet:balance',n)}
+ if(delta!==0)await put(t,'wallet:balance',applyWalletDelta(await wallet(t),delta));
 }
 export async function writeView(t:RecordTransaction,row:EntityRow,baseOnly=false){
  const old=await lookupEntity(t,row.id,row.workspaceId);
- await projectView(t,old,row,baseOnly);
+ await projectView(t,old,row,baseOnly?'base':'incremental');
 }
 
-async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,baseOnly=false){
+// Only for unique, validated rows in an empty image range. The importer
+// owns aggregate construction and publishes the balance before replay.
+export async function insertImageBatch(t:RecordTransaction,rows:readonly EntityRow[],balance:number){
+ for(const row of rows){
+  await put(t,key('confirmed:',row.id),row);
+  await updateBusiness(t,'confirmed-business:',undefined,row);
+  await projectView(t,undefined,row,'initial');
+  balance=applyWalletDelta(balance,walletContribution(row));
+ }
+ return balance;
+}
+
+type ProjectionMode='incremental'|'base'|'initial';
+async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:EntityRow,mode:ProjectionMode='incremental'){
+ const baseOnly=mode==='base';
  const oldIndex=old?viewIndex(old):null,index=viewIndex(row);
  // Recovery builds only fresh base rows; the 12 deferred families must
  // subsequently pass normal maintenance readiness before publication.
@@ -74,7 +93,8 @@ async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:Entit
  if(priorAuto&&priorAuto!==auto)await t.remove(priorAuto);if(auto&&priorAuto!==auto)await put(t,auto,row.id);
  const priorLife=old?lifecycleIndex(old):null,life=lifecycleIndex(row);
  if(priorLife&&priorLife!==life)await t.remove(priorLife);if(life&&priorLife!==life)await put(t,life,row.id);
- await updateBusiness(t,'view-business:',old,row);await updateWallet(t,old,row);
+ await updateBusiness(t,'view-business:',old,row);
+ if(mode!=='initial')await updateWallet(t,old,row);
  if(oldIndex&&oldIndex!==index)await t.remove(oldIndex);
  if(index&&oldIndex!==index)await put(t,index,row.id);
  if(baseOnly){await put(t,key('view:',row.id),row);return}
@@ -93,11 +113,13 @@ async function projectView(t:RecordTransaction,old:EntityRow|undefined,row:Entit
  const priorReview=old?reviewRecord(old):null,nextReview=reviewRecord(row);
  if(priorReview&&priorReview.key!==nextReview?.key)await t.remove(priorReview.key);
  if(nextReview&&(!priorReview||priorReview.key!==nextReview.key||canonical(priorReview.value)!==canonical(nextReview.value)))await put(t,nextReview.key,nextReview.value);
- await updateStatisticsAggregate(t,old,row);
- await updateListStatisticsAggregate(t,old,row);
- await updateStatisticsPartitions(t,old,row);
- await updateStatisticsEvidence(t,old,row);
- await updateReviewPartitions(t,old,row);
+ if(mode==='incremental'){
+  await updateStatisticsAggregate(t,old,row);
+  await updateListStatisticsAggregate(t,old,row);
+  await updateStatisticsPartitions(t,old,row);
+  await updateStatisticsEvidence(t,old,row);
+  await updateReviewPartitions(t,old,row);
+ }
  await put(t,key('view:',row.id),row);
 }
 export async function removeView(t:RecordTransaction,id:EntityId,space:WorkspaceId){

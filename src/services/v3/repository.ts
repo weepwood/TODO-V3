@@ -111,7 +111,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    const retired=old?await compareBootstrap(space,{current:t,exact:old.cursor===cursor},rows):[];
    if(old)await clearBootstrapRows(t);
    const version=nextCounter(old?.viewVersion??counter('0','cursor'),'cursor');
-   await writeBootstrapRows(t,rows.values(),version);
+   await writeBootstrapRows(t,rows,version);
    await finishBootstrap(t,cursor,old,retired);
    await put(t,derivedVersion,(await meta(t)).viewVersion);
    await markImageIndexesReady(t);

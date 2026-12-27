@@ -7,13 +7,13 @@ import {imagePrefixes} from './image-generation.ts';
 import {imageIndexPrefixes,resetImageIndexState} from './index-lifecycle.ts';
 import {listAggregatePrefix} from './list-statistics-aggregate.ts';
 import {baselinePrefix} from './plan-baseline-reader.ts';
-import {key,put} from './record-json.ts';
+import {put} from './record-json.ts';
 import type {RecordTransaction} from './record-store.ts';
 import {reviewPartitionPrefix} from './review-partitions.ts';
-import {aggregatePrefix,aggregateState,newAggregateState} from './statistics-aggregate.ts';
+import {addAggregateBatch,aggregatePrefix,aggregateState,newAggregateState} from './statistics-aggregate.ts';
 import {evidencePrefix} from './statistics-evidence.ts';
 import {partitionPrefix} from './statistics-partitions.ts';
-import {updateBusiness,writeView} from './view-projection.ts';
+import {insertImageBatch} from './view-projection.ts';
 
 // Only a missing workspace is initialized from scratch. Look for the whole
 // image namespace, including indexes written by versions we don't recognize.
@@ -71,14 +71,26 @@ export async function clearBootstrapRows(t:RecordTransaction){
    if(page.length<100)break;
   }
  }
+ // The fast insertion path relies on a completely empty row range.
+ for(const prefix of ['confirmed:','view:']){
+  if((await t.scan(prefix,1)).length)throw Error('incomplete bootstrap cleanup');
+ }
 }
 
-export async function writeBootstrapRows(t:RecordTransaction,rows:Iterable<EntityRow>,version:Cursor){
- await put(t,'wallet:balance',0);
- await put(t,aggregateState,newAggregateState(version,'ready'));
- for(const row of rows){
-  await put(t,key('confirmed:',row.id),row);
-  await updateBusiness(t,'confirmed-business:',undefined,row);
-  await writeView(t,row);
+export async function writeBootstrapRows(t:RecordTransaction,rows:ReadonlyMap<EntityId,EntityRow>,version:Cursor){
+ const state=newAggregateState(version,'ready');
+ await put(t,aggregateState,state);
+ const batch:EntityRow[]=[];
+ let balance=0;
+ async function flush(){
+  balance=await insertImageBatch(t,batch,balance);
+  await addAggregateBatch(t,batch,state.zone);
+  batch.length=0;
  }
+ for(const row of rows.values()){
+  batch.push(row);
+  if(batch.length===100)await flush();
+ }
+ if(batch.length)await flush();
+ await put(t,'wallet:balance',balance);
 }
