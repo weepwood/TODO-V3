@@ -234,7 +234,14 @@ test('长下拉列表滚动不回弹，滚轮、键盘和指针仍能操作专�
  await open();
  const box=await viewport.boundingBox();
  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
- await page.mouse.wheel(0,-300);
+ // One -300 wheel tick reaches the top in Chromium but only partway in
+ // WebKit (101 -> 89, then 8 -> 0 on the next tick). Repeat the same tick
+ // a bounded number of times, as a user would, keeping the top assertion.
+ for(let tick=0;tick<10;tick++){
+  await page.mouse.wheel(0,-300);
+  await page.waitForTimeout(200);
+  if(await viewport.evaluate(el=>el.scrollTop)===0)break;
+ }
  await page.waitForFunction(()=>document.querySelector('.smart-select-viewport')?.scrollTop===0);
  await page.keyboard.press('Escape');
  await viewport.waitFor({state:'detached'});

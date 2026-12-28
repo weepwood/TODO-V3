@@ -1,5 +1,21 @@
 # TODO 设计规范
 
+## 当前设计依据与职责分工
+
+V3 Web 默认保留 TODO Studio、浅色与深色主题、现有强调色、字号和密度偏好。保留跟随系统、原版兼容和可选材质入口。建立基线不引入新视觉方向，也不改变已有用户设置。
+
+| 依据 | 负责回答的问题 |
+| --- | --- |
+| [PRODUCT.md](PRODUCT.md) | 用户要完成什么任务，产品应遵循哪些行为原则？ |
+| [DESIGN.md](DESIGN.md) | 当前设计原则、默认规格和兼容约束是什么？下文按版本保留历史决策。 |
+| [Studio 规格](docs/todo-studio-design-system.md) | 如何组织视觉层次、控件尺寸、状态和交互反馈？ |
+| [组件契约](docs/design-system.md) | 复用哪个组件，如何用实现和测试核对行为？ |
+| [CSS 所有权](docs/ui-css-ownership.md) | 哪一层负责样式属性，哪些例外和审计边界需要保留？ |
+| [tokens.css](src/design-system/tokens.css) | 当前主题和偏好实际使用哪些设计令牌？ |
+| [原版迁移登记](docs/v3-ui-parity.json) | 各模块的复用要求、证据与迁移状态是什么？ |
+
+按 [Web 视觉基线](docs/ui-visual-baseline.md) 复跑桌面、窄屏兼容与独立手机矩阵。历史数值需结合当前实现与计算样式复核。截图不能替代原版等价验收或发布门禁。
+
 ### Apple Design 交互补充（2026-12-02）
 按需使用 .agents/skills/apple-design/SKILL.md；参照 HIG 的目的性、用户自主性、反馈、适应性与可访问性，不复制 Apple 专属材质。功能预设由实际状态推导，选中不能仅依赖颜色；触摸开关关联标签。多字段显式提交的周期编辑采用桌面短对话框、窄屏底部面板，取消不写数据、无效草稿阻止保存，回退焦点并验证真实视口。详见 docs/apple-design-review-20261202.md。
 
