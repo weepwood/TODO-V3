@@ -291,6 +291,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   catch(e){if(mounted.current){setError(explain(message(e)));if(message(e)==='view-changed')refresh(v=>v+1)}return false}
   finally{gate.current=false;if(mounted.current)setBusy(false)}
  };
+ const confirmDiscardRejected=()=>{
+  if(!snapshot?.rejection)return;
+  const {viewVersion,pendingCount,rejection}=snapshot;
+  const expected={viewVersion,pendingCount,operationId:rejection.operationId};
+  if(window.confirm('将当前待同步的 '+pendingCount+' 项操作全部移入冲突记录？原始操作和预测内容将保留。')){
+   void run(()=>app.discardRejected(expected),()=>setConflictOpen(true));
+  }
+ };
  const undoHistory=(sequence:Cursor)=>{
   if(gate.current||reading||readError||historyLoading||historyReadError||draftDirty.current||inlineId||moduleDirty.current){setHistoryFeedback({kind:'alert',text:'请先保存草稿或等待当前操作完成'});return}
   setHistoryFeedback(null);
@@ -723,7 +731,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {readError&&<div role="alert" className="v3-notice">读取失败：{explain(readError)}{snapshot?'（保留上次读取结果，暂不可编辑）':''}<Button disabled={busy} onClick={retryWorkspace}>重新读取</Button></div>}
     {error&&<div role="alert" className="v3-notice">{error}</div>}
 
-    {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy} onClick={()=>{if(window.confirm('将当前待同步队列全部移入冲突记录？原始操作和预测内容将保留。'))void run(()=>app.discardRejected(),()=>setConflictOpen(true))}}>保留冲突并恢复权威数据</Button></div>}
+    {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy||reading||!!readError} onClick={confirmDiscardRejected}>保留冲突并恢复权威数据</Button></div>}
     {(module||planning||smart||goals||report||workflow||activity)&&<WorkspaceLoadBoundary key={visualModule} title={toolbarTitle} onBack={()=>navigate('tasks')}>
     <Suspense fallback={<WorkspaceState kind="loading" title={'正在加载'+toolbarTitle}/>}>
     {activity&&<ActivityWorkspace scope={activityScope} port={activityPort} today={localDay()} onOpenReview={date=>navigate('report',date)}/>}

@@ -285,6 +285,105 @@ test('active and trash indexes follow lifecycle, history only records terminal r
  await repo.discardRejected();assert.equal((await repo.history()).at(-1).outcome,'conflict');
  assert.equal((await repo.find(task.id)).title,task.title);
 }));
+
+const archiveRows=store=>store.transact(canonical([w,d,'1']),'readonly',t=>t.scan(''));
+const archiveExpectation=async repo=>{
+ const {viewVersion,pendingCount,rejection}=await repo.workspaceContext('summary');
+ return {viewVersion,pendingCount,operationId:rejection.operationId};
+};
+async function seedRejection(repo){
+ const request=await repo.execute(op(1),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Local intent'}},at);
+ await repo.receiveReceipt({...ack(request,'0',null),status:'conflict',reason:'field-conflict'});
+ return archiveExpectation(repo);
+}
+const appendAfterRejection=repo=>repo.execute(op(2),{type:'task.create',id:id(3),listId:list.id,title:'Later intent',notes:'',priority:0},at);
+async function assertStaleArchive(repo,store,expected){
+ const before=await archiveRows(store);
+ await assert.rejects(repo.discardRejected(expected),{message:'view-changed'});
+ assert.deepEqual(await archiveRows(store),before);
+}
+test('discardRejected rejects a stale view even with the same count and rejected operation',()=>use(async(repo,store)=>{
+ const seen=await seedRejection(repo);
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[{...task,revision:'2',title:'Remote edit'}]});
+ const current=await archiveExpectation(repo);
+ assert.notEqual(current.viewVersion,seen.viewVersion);
+ assert.deepEqual(current,{...seen,viewVersion:current.viewVersion});
+ await assertStaleArchive(repo,store,seen);
+}));
+test('discardRejected checks the pending count independently after another writer appends',()=>use(async(repo,store)=>{
+ const seen=await seedRejection(repo);
+ await appendAfterRejection(createV3Repository(store,scope));
+ const current=await archiveExpectation(repo);
+ assert.equal(current.pendingCount,seen.pendingCount+1);
+ assert.equal(current.operationId,seen.operationId);
+ await assertStaleArchive(repo,store,{...seen,viewVersion:current.viewVersion});
+ assert.equal((await repo.find(id(3))).title,'Later intent');
+}));
+test('discardRejected requires the rejected head operation, not just a matching view and count',()=>use(async(repo,store)=>{
+ await seedRejection(repo);await appendAfterRejection(repo);
+ await assertStaleArchive(repo,store,{...await archiveExpectation(repo),operationId:op(2)});
+}));
+test('discardRejected treats an already archived rejection as stale and preserves the legacy no-argument check',()=>use(async(repo,store)=>{
+ const seen=await seedRejection(repo);
+ const peer=await openV3Application(store,scope,{},()=>at);
+ await peer.discardRejected();await peer.dispose();
+ await assertStaleArchive(repo,store,seen);
+ await assert.rejects(repo.discardRejected(),/terminal rejection required/);
+}));
+test('discardRejected rejects malformed expectations without falling back to an unguarded archive',()=>use(async(repo,store)=>{
+ const app=await openV3Application(store,scope,{},()=>at);
+ const seen=await seedRejection(repo),before=await archiveRows(store);
+ for(const invalid of [null,false,[],{},{...seen,extra:true},{...seen,viewVersion:'01'},{...seen,operationId:'bad'},{...seen,operationId:()=>{}},
+  ...[0,-1,1.5,'1',Number.MAX_SAFE_INTEGER+1].map(pendingCount=>({...seen,pendingCount}))]){
+  await assert.rejects(repo.discardRejected(invalid),{message:/^invalid /});
+  await assert.rejects(app.discardRejected(invalid),{message:/^invalid /});
+  assert.deepEqual(await archiveRows(store),before);
+ }
+ await app.dispose();
+}));
+test('discardRejected captures application input and rechecks it inside the write after a peer append',()=>use(async(repo,store)=>{
+ await seedRejection(repo);
+ let intercept=false,before,notifications=0;
+ // Insert a real peer commit after any preflight reads, just before the archive transaction starts.
+ const delayed={async transact(key,mode,work){
+  if(intercept&&mode==='readwrite'){
+   intercept=false;
+   await appendAfterRejection(repo);
+   before=await archiveRows(store);
+  }
+  return store.transact(key,mode,work);
+ }};
+ const app=await openV3Application(delayed,scope,{},()=>at);
+ app.subscribe(()=>notifications++);
+ const seen=await archiveExpectation(app);
+ intercept=true;
+ const pending=app.discardRejected(seen);
+ seen.pendingCount++;seen.viewVersion=nextCounter(seen.viewVersion,'cursor');
+ await assert.rejects(pending,{message:'view-changed'});
+ assert.deepEqual(await archiveExpectation(repo),seen);
+ assert.deepEqual(await archiveRows(store),before);
+ assert.equal(notifications,0);
+ await app.dispose();
+}));
+test('discardRejected with a fresh confirmation rolls back failed writes and preserves all archive evidence',()=>use(async(repo,store)=>{
+ await seedRejection(repo);await appendAfterRejection(repo);
+ const seen=await archiveExpectation(repo),{pending}=await repo.status(),before=await archiveRows(store);
+ const predictions=before.filter(([k])=>k.startsWith('prediction:'));
+ assert.equal(predictions.length,2);
+ store.failNext();await assert.rejects(repo.discardRejected(seen),/injected local failure/);
+ assert.deepEqual(await archiveRows(store),before);
+ await repo.discardRejected(seen);
+ const after=await archiveRows(store);
+ assert.deepEqual(after.filter(([k])=>k.startsWith('prediction:')),predictions);
+ assert.deepEqual(await repo.conflicts(),pending.map((p,i)=>({...p,predicted:[JSON.parse(predictions[i][1])]})));
+ assert.deepEqual(await repo.history(),pending.map((p,i)=>({sequence:String(i+1),operation:p.operation,at:p.at,
+  receipt:p.receipt,outcome:'conflict',reason:p.receipt?.reason??'queue-discarded',beforeEdit:p.beforeEdit})));
+ assert.deepEqual(after.filter(([k])=>k.startsWith('finished:')).map(([k,v])=>[k,JSON.parse(v)]),[['finished:'+op(1),pending[0].receipt]]);
+ assert.deepEqual(await repo.find(task.id),task);assert.equal(await repo.find(id(3)),undefined);
+ assert.deepEqual((await repo.status()).pending,[]);
+ assert.equal(await repo.catalogVersion(),nextCounter(seen.viewVersion,'cursor'));
+}));
+
 test('list reorder is complete membership CAS, preserves deleted rows, and releases all participant locks on no-op',async()=>{
  const store=sqliteFixture();try{
   const repo=createV3Repository(store,scope);

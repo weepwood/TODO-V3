@@ -81,6 +81,15 @@ import {checkReceipt,validateBeforeEdit,checkPending,checkedPending,firstPending
 import type {Pending,History,Tail} from './outbox-replay.ts';
 export type {TaskPageQuery} from '../../core/v3/task-query.ts';
 type Meta={format:5;cursor:Cursor;sequence:Cursor;viewVersion:Cursor;pendingCount:number};
+export type DiscardRejectedExpectation={viewVersion:Cursor;pendingCount:number;operationId:OperationId};
+// Capture only the three values shown at confirmation, before any lock or transaction wait.
+export function snapshotDiscardExpectation(expected?:DiscardRejectedExpectation):DiscardRejectedExpectation|undefined{
+ if(expected===undefined)return undefined;
+ if(!exact(expected,['viewVersion','pendingCount','operationId']))throw Error('invalid discard expectation');
+ const {viewVersion,pendingCount,operationId}=expected;
+ if(!Number.isSafeInteger(pendingCount)||pendingCount<1)throw Error('invalid discard pending count');
+ return {viewVersion:counter(viewVersion,'cursor'),pendingCount,operationId:uuid(operationId,'operation')};
+}
 export type {PlanningToken} from './planning-reader.ts';
 export type {TaskPageToken} from './task-page-request.ts';
 type IdentityRecord={operation:Operation;sequence:Cursor;source:'capture'};
@@ -1287,10 +1296,15 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  const status=()=>read(async t=>{const m=await meta(t);return {cursor:m.cursor,pending:(await checkedPending(t,identity,m)).map(([,p])=>p)}});
  const syncState=()=>read(async t=>{const m=await meta(t),first=await firstPending(t,identity,m);return {cursor:m.cursor,pendingCount:m.pendingCount,first}});
 
- async function discardRejected(){
+ async function discardRejected(expected?:DiscardRejectedExpectation){
+  const seen=snapshotDiscardExpectation(expected);
   return write(async t=>{
-   const m=await meta(t),pending=await checkedPending(t,identity,m),first=pending[0];
-   if(!first?.[1].receipt||first[1].receipt.status==='accepted')throw Error('terminal rejection required');
+   const m=await meta(t);
+   if(seen&&(seen.viewVersion!==m.viewVersion||seen.pendingCount!==m.pendingCount))throw Error('view-changed');
+   const pending=await checkedPending(t,identity,m),first=pending[0]?.[1];
+   const rejectedId=first?.receipt&&first.receipt.status!=='accepted'?first.operation.operationId:null;
+   if(seen&&seen.operationId!==rejectedId)throw Error('view-changed');
+   if(!rejectedId)throw Error('terminal rejection required');
    // All subsequent requests may depend on the rejected operation. Preserve
    // them as recoverable conflicts, never transmit them with an altered base.
    const affected=new Set<EntityId>();
