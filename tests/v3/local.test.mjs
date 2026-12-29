@@ -4935,6 +4935,41 @@ test('R4 project archive freezes original membership, timing and marks, retains 
  }finally{store.destroy()}
 });
 
+test('R4 project archive catalog projects and orders all pages up to 50 records',()=>use(async(repo,store)=>{
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,namespace=canonical([w,d,'1']);
+ const review=await repo.captureProjectArchive(id(31150),list.id,'review',zone,[],'',await repo.catalogVersion(),at);
+ await repo.execute(op(31150),{type:'task.edit',id:task.id,baseRevision:'1',patch:{title:'Pending'}},at);
+ const viewVersion=await repo.catalogVersion(),rows=Array.from({length:50},(_,i)=>({id:id(31150+i),kind:'review',listId:list.id,name:list.name,zone,capturedAt:at,taskCount:1}));
+ rows.at(-1).capturedAt='2026-12-06T00:00:00.000Z';
+ await store.transact(namespace,'readwrite',async t=>{
+  for(const {id,capturedAt} of rows.slice(1))await t.put('project-archive:'+id,canonical({...review,id,capturedAt}));
+ });
+ assert.deepEqual(await repo.projectArchiveCatalog(viewVersion),{viewVersion,pendingCount:1,rows:[rows.at(-1),...rows.slice(0,-1)]});
+ await store.transact(namespace,'readwrite',t=>t.put('project-archive:'+id(31200),canonical({...review,id:id(31200)})));
+ await assert.rejects(repo.projectArchiveCatalog(viewVersion),{message:'项目归档目录超出上限'});
+}));
+
+test('R4 project archive reads check arguments, version, contents and identity before duplicate baselines',()=>use(async(repo,store)=>{
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,stale=await repo.catalogVersion(),other=id(31151);
+ const baseline=await repo.captureProjectArchive(id(31150),list.id,'baseline',zone,[],'',stale,at),version=await repo.catalogVersion();
+ const inject=value=>store.transact(canonical([w,d,'1']),'readwrite',t=>t.put('project-archive:'+other,canonical(value)));
+ const rejectBoth=async(v,message)=>{
+  await assert.rejects(repo.projectArchiveCatalog(v),{message});
+  await assert.rejects(repo.readProjectArchive(other,v),{message});
+ };
+ await assert.rejects(repo.readProjectArchive('bad','bad'),{message:'invalid entity'});
+ await rejectBoth('bad','invalid cursor');
+ await assert.rejects(repo.readProjectArchive(other,version),{message:'项目归档无效'});
+ await inject({});
+ await rejectBoth(stale,'view-changed');
+ await rejectBoth(version,'项目归档无效或超出512 KiB');
+ await inject(baseline);
+ await rejectBoth(version,'项目归档身份不一致');
+ await inject({...baseline,id:other});
+ await assert.rejects(repo.projectArchiveCatalog(version),{message:'项目基线重复'});
+ await assert.rejects(repo.captureProjectArchive(id(31152),list.id,'review',zone,[],'',version,at),{message:'项目基线重复'});
+}));
+
 test('R4 project review without baseline retains unknown effort and excludes overlapping focus',async()=>{
  const {projectArchiveAccumulator,projectReviewSummary}=await import('../../src/core/v3/project-archive.ts');
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,at='2026-12-09T12:00:00.000Z',a=projectArchiveAccumulator(list.id,zone,at,[],null);

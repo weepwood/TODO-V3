@@ -1,5 +1,7 @@
 # TODO V3 当前开发状态 · 2026-12-29
 
+- 2026-12-29 · 批次 8「仓储拆分一个独立查询域」已完成。项目归档读取职责（记录键、目录分页扫描、目录查询、单条读取）从 `repository.ts`（1376→1356 行）逐字移入新增 `project-archive-reader.ts`（34 行，`createProjectArchiveReader(read,meta)` 注入事务与元数据读取）；`captureProjectArchive` 写路径函数体未改、复用导出键与目录读取，事务边界、分页大小（4）、校验与错误顺序、排序和对外 API 均不变，存储格式与同步协议未改。local 新增 2 项（50/51 条目录边界与排序投影；参数/版本/内容/身份/重复基线拒绝顺序）。沙箱外验收：unit 855/855、local 336/336、typecheck、check:contracts、check:ui-css（0/0/46）、build 通过；双引擎 project-archive/project-goals/multitab 浏览器用例 8/8。parity 0/15，正式发布仍为 NO-GO。
+
 - 2026-12-29 · 批次 7「任务行 CSS 所有权收敛」已完成。[共享任务行、选择状态与 V3 编辑画布](ui-css-ownership.md)已按属性归位，CSS 审计 0/1/53 → 0/0/46（4578→4573 规则、13405→13396 声明），阈值不变。沙箱外验收：unit 855/855、local 334/334、r7-local 52/52、scale 9/9、typecheck、check:contracts、build 通过；双引擎任务行几何 2/2、拖柄 1/1（慢机时序首轮失败、隔离复跑通过，改前基线同条件亦失败）、长按选择与点按完成 1/1、视觉一致性 1/1；80 张截图矩阵改前（11082fe）与改后逐张哈希一致。parity 0/15，正式发布仍为 NO-GO。
 
 - 2026-12-29 · 批次 6「搜索定位与操作连续性」已实现当前页定位（展开折叠分组、滚动聚焦）、命中与详情同版本校验、过期结果拒绝、关闭详情后恢复原筛选/页码/阅读位置与焦点归属；跨页目标仍只打开详情、不做任意距离定位。沙箱外验收：unit 855/855、local 334/334、r7-local 52/52、scale 9/9、build 通过；双引擎 palette-selection 7/7、navigation-continuity 6/6、mobile-search 7/7、detail-lifecycle 2/2、mobile-workspace 21/21。parity 0/15，正式发布仍为 NO-GO。
