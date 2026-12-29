@@ -15,6 +15,7 @@ import {derivedVersion,guardDerivedRead,guardDerivedWrite,markImageIndexesReady,
 import {validText} from '../../core/v3/contracts.ts';
 import {validateProjectArchive,validateProjectMarks,projectArchiveAccumulator,PROJECT_ARCHIVE_LIMIT} from '../../core/v3/project-archive.ts';
 import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts';
+import {createProjectArchiveReader,projectArchiveKey,readProjectArchives} from './project-archive-reader.ts';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
 import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
@@ -488,28 +489,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   }
  }
  async function checkReportVersion(version:Cursor){await read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed')})}
- const projectArchiveKey=(id:EntityId)=>'project-archive:'+id;
- const readProjectArchives=async(t:RecordTransaction)=>{
-  // Read small pages and retain only directory metadata; the requested
-  // baseline is loaded by ID separately instead of retaining all bodies.
-  const entries:({id:EntityId;kind:ProjectArchive['kind'];listId:EntityId;name:string;zone:string;capturedAt:string;taskCount:number})[]=[];
-  let after:string|undefined;const baselines=new Set<EntityId>();
-  for(;;){const records=await t.scan('project-archive:',4,after);
-   for(const [k,raw] of records){const r:unknown=JSON.parse(raw);validateProjectArchive(r);if(k!==projectArchiveKey(r.id))throw Error('项目归档身份不一致');if(r.kind==='baseline'){if(baselines.has(r.listId))throw Error('项目基线重复');baselines.add(r.listId)}
-    entries.push({id:r.id,kind:r.kind,listId:r.listId,name:r.name,zone:r.zone,capturedAt:r.capturedAt,taskCount:r.tasks.length});if(entries.length>PROJECT_ARCHIVE_LIMIT)throw Error('项目归档目录超出上限');
-   }
-   if(records.length<4)break;after=records.at(-1)![0];
-  }
-  return entries;
- };
- async function projectArchiveCatalog(version:Cursor){
-  counter(version,'cursor');return read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');const rows=await readProjectArchives(t);
-   return {viewVersion:version,pendingCount:m.pendingCount,rows:rows.sort((a,b)=>b.capturedAt.localeCompare(a.capturedAt)||a.id.localeCompare(b.id))};
-  });
- }
- async function readProjectArchive(id:EntityId,version:Cursor){
-  uuid(id,'entity');counter(version,'cursor');return read(async t=>{if((await meta(t)).viewVersion!==version)throw Error('view-changed');const r=await get<unknown>(t,projectArchiveKey(id));validateProjectArchive(r);if(r.id!==id)throw Error('项目归档身份不一致');return r});
- }
+ const {projectArchiveCatalog,readProjectArchive}=createProjectArchiveReader(read,meta);
  async function captureProjectArchive(id:EntityId,listId:EntityId,kind:'baseline'|'review',zone:string,marks:ProjectMark[],notes:string,version:Cursor,at:string){
   uuid(id,'entity');uuid(listId,'entity');counter(version,'cursor');const copied=structuredClone(marks);validateProjectMarks(copied);if(kind!=='baseline'&&kind!=='review'||!validText(notes,8000)||kind==='baseline'&&notes!=='')throw Error('项目归档参数无效');
   const initial=await read(async t=>{

@@ -350,34 +350,3 @@
  display:grid;place-items:center;color:var(--muted);
 }
 .v3-shell.compact-mobile .task-row:has(>[data-row-layout=phone])>.multi-toggle[aria-pressed=true]{color:var(--accent)}
-
-/* Editorial ledger: one shared surface. Reserve the same hit areas in every
-   state so the row doesn't move when the pointer or keyboard enters it. */
-:root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row[data-row-id]{
- background:transparent;box-shadow:none;border-radius:var(--radius-small);
- margin-block-end:0;
- &::before{opacity:0}
- &::after{background:var(--task-separator)}
- &:is(.selected,.checked){background:color-mix(in srgb,var(--accent) 9%,transparent);box-shadow:none}
- &.checked{background:color-mix(in srgb,var(--accent) 15%,transparent)}
- &:is(.selected,.checked)::before{opacity:1;background:var(--accent);height:var(--marker-active)}
- &:has(>.task-body:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
- &>.task-more{display:grid;place-items:center;padding:0;flex:none;color:var(--muted)}
- &>.task-more:is([data-state=open],:focus-visible,:hover){color:var(--accent-text);background:var(--hover);opacity:1}
- &>.task-row-meta .task-date{font-variant-numeric:tabular-nums;line-height:1.4}
- &>.task-body>small{color:var(--muted);font-variant-numeric:tabular-nums}
-}
-@media(hover:hover) and (pointer:fine){
- :root[data-visual-profile=studio] .v3-shell .task-content[data-task-canvas=editorial] .task-row[data-row-id]:not(.selected):not(.checked):hover{background:var(--hover)}
-}
-:root[data-visual-profile=studio] .v3-shell:not(.compact-mobile) .task-content[data-task-canvas=editorial] .task-row[data-row-id]{
- --ledger-inset:4px;
- --ledger-gap:6px;
- padding-inline:var(--ledger-inset);gap:var(--ledger-gap);align-items:center;
- &::after{inset-inline:calc(var(--ledger-inset) + 32px + var(--ledger-gap)) var(--ledger-inset)}
- &>.task-body{padding-inline:0;justify-content:center}
- &>.task-body>span{line-height:1.45}
- &>.task-check{margin:0;flex:none;align-self:center}
- &>.task-row-meta{align-items:center;justify-content:flex-end}
- &>.task-more{align-self:center}
-}

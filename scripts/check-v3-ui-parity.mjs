@@ -16,6 +16,19 @@ for(const m of report.modules){
 const inventory=readdirSync(resolve(root,'src/features/tasks/v3')).filter(f=>f.endsWith('.tsx'));
 const unreviewed=inventory.filter(f=>!report.transitionRenderFiles.includes(f));
 if(unreviewed.length)throw Error('Unreviewed V3 render entry: '+unreviewed.join(', ')+'. Adapt the original V2 page instead of adding another rendering tree.');
+const mobileDir='src/features/mobile/v3';
+if(!Array.isArray(report.mobileEntryFiles))throw Error('Expected a mobileEntryFiles array in docs/v3-ui-parity.json');
+const mobileFiles=new Set(readdirSync(resolve(root,mobileDir),{withFileTypes:true})
+ .filter(entry=>entry.isFile()&&entry.name.endsWith('.tsx'))
+ .map(entry=>mobileDir+'/'+entry.name));
+const registeredMobile=new Set();
+for(const file of report.mobileEntryFiles){
+ if(registeredMobile.has(file))throw Error('Duplicate V3 mobile entry in mobileEntryFiles: '+file);
+ if(!mobileFiles.has(file))throw Error('Missing or invalid V3 mobile entry in mobileEntryFiles: '+JSON.stringify(file)+' (expected '+mobileDir+'/*.tsx)');
+ registeredMobile.add(file);
+}
+const unregisteredMobile=[...mobileFiles].filter(file=>!registeredMobile.has(file));
+if(unregisteredMobile.length)throw Error('Unregistered V3 mobile entry (add to mobileEntryFiles): '+unregisteredMobile.join(', '));
 const rootMismatches=[];
 function renderedOriginal(entry){
  const adapter=resolve(root,entry.adapter),original=resolve(root,entry.original);

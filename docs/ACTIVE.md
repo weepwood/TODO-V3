@@ -1,5 +1,19 @@
 # TODO V3 当前开发状态 · 2026-12-29
 
+## 2026-12-29 · 九批计划批次 9「UI 迁移清单与核心候选复验」
+
+- 已按批次 8 基线 `6a1a33d` 逐项核对[迁移清单](v3-ui-parity.json)的 15 个模块，更新批次 3–8 的测试证据与剩余缺口。[检查脚本](../scripts/check-v3-ui-parity.mjs)核对独立手机入口 26/26，路径失效、漏登或重复均会失败。
+- 新增[独立 Web 支持矩阵](v3-web-support-matrix.md)，区分桌面、窄屏兼容和独立手机 Web，记录双引擎双主题 80 张截图、浏览器固定范围基线 158/160、两项既有超时与设置弹窗 SmartSelect 键盘焦点缺陷。包体预算沿用批次 1，待管理者在沙箱外同口径复核。
+- 沙箱内脚本语法、typecheck、check:contracts、check:ui-css（0/0/46）及普通 parity 检查退出 0。仍为 **0/15 complete、15 partial、0 blocked**。11 个页面根中 6 个复用、5 个仅共享布局，`--release` 与 `--original-ui` 均退出 1。**正式发布仍为 NO-GO**。
+
+- 沙箱外全量复验（Node v22.14.0、Chromium/WebKit 双引擎）：core 全套通过（unit 855/855、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local 52/52、build 通过）；浏览器固定范围整套复跑（r7-browser 5 项 + 清单 62 文件，排除 pages-recovery）合并隔离复跑后 173/173 通过，含 80 张截图矩阵 1/1。首轮 11 个文件共 20 项失败（analysis-workspaces、detail-interaction、inspector-targets 各 1 项，及环境劣化时段内 8 个文件 17 项），逐文件隔离复跑全部通过，归为慢机时序/环境失败，非回归；批次 3 基线 158/160 的两项既有超时本轮隔离复跑均通过。包体同口径复核：dist 4468045 B（批次 1 基线 4459505 B，+8540 B）、JS gzip 1227284 B（基线 1224170 B，+3114 B），增长来自批次 3–8 功能代码，预算口径未放宽、超基线部分如实登记。九批计划至此收尾，正式发布仍 NO-GO。
+
+---
+
+- 2026-12-29 · 批次 8「仓储拆分一个独立查询域」已完成。项目归档读取职责（记录键、目录分页扫描、目录查询、单条读取）从 `repository.ts`（1376→1356 行）逐字移入新增 `project-archive-reader.ts`（34 行，`createProjectArchiveReader(read,meta)` 注入事务与元数据读取）；`captureProjectArchive` 写路径函数体未改、复用导出键与目录读取，事务边界、分页大小（4）、校验与错误顺序、排序和对外 API 均不变，存储格式与同步协议未改。local 新增 2 项（50/51 条目录边界与排序投影；参数/版本/内容/身份/重复基线拒绝顺序）。沙箱外验收：unit 855/855、local 336/336、typecheck、check:contracts、check:ui-css（0/0/46）、build 通过；双引擎 project-archive/project-goals/multitab 浏览器用例 8/8。parity 0/15，正式发布仍为 NO-GO。
+
+- 2026-12-29 · 批次 7「任务行 CSS 所有权收敛」已完成。[共享任务行、选择状态与 V3 编辑画布](ui-css-ownership.md)已按属性归位，CSS 审计 0/1/53 → 0/0/46（4578→4573 规则、13405→13396 声明），阈值不变。沙箱外验收：unit 855/855、local 334/334、r7-local 52/52、scale 9/9、typecheck、check:contracts、build 通过；双引擎任务行几何 2/2、拖柄 1/1（慢机时序首轮失败、隔离复跑通过，改前基线同条件亦失败）、长按选择与点按完成 1/1、视觉一致性 1/1；80 张截图矩阵改前（11082fe）与改后逐张哈希一致。parity 0/15，正式发布仍为 NO-GO。
+
 - 2026-12-29 · 批次 6「搜索定位与操作连续性」已实现当前页定位（展开折叠分组、滚动聚焦）、命中与详情同版本校验、过期结果拒绝、关闭详情后恢复原筛选/页码/阅读位置与焦点归属；跨页目标仍只打开详情、不做任意距离定位。沙箱外验收：unit 855/855、local 334/334、r7-local 52/52、scale 9/9、build 通过；双引擎 palette-selection 7/7、navigation-continuity 6/6、mobile-search 7/7、detail-lifecycle 2/2、mobile-workspace 21/21。parity 0/15，正式发布仍为 NO-GO。
 
 ## 2026-12-29 · 九批计划批次 5「手机任务编辑冲突恢复」
