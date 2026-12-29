@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {draftFromTask,draftStatus,sameDraft,persistDraft} from '../src/features/tasks/v3/task-draft.ts';
+import {draftFromTask,draftStatus,sameDraft,persistDraft,draftConflict,rebaseDraft} from '../src/features/tasks/v3/task-draft.ts';
 
 const id='30000000-0000-4000-8000-000000000012',at='2026-12-05T00:00:00.000Z';
 const task={id,kind:'task',revision:'7',status:'pending',title:'Plan',notes:'N'.repeat(100000),priority:1,points:3,manualProgress:50,
@@ -77,6 +77,71 @@ test('只在目标任务仍一致时重试一次，时钟字段不决定任务�
  await assert.rejects(persistDraft({...app,async executeFromView(c,v){attempts.push(v);throw Error('view-changed')}},renamed,'19'),/view-changed/);
  assert.deepEqual(attempts,['19','20']);
  await assert.rejects(persistDraft({async executeFromView(){throw Error('write failed')}},renamed,'19'),/write failed/);
+});
+
+test('任务详情冲突只允许标题备注重基，其他并发字段明确阻止',()=>{
+ const latest={...task,revision:'8',notes:'另一处备注',updatedAt:'2026-12-06T00:00:00.000Z'};
+ const conflict=draftConflict(renamed,latest);
+ assert.deepEqual(conflict.changed,{title:false,notes:true,other:false});
+ assert.deepEqual(conflict.sameAsDraft,{title:false,notes:false});
+ const kept=rebaseDraft(renamed,latest,'keep-mine');
+ assert.equal(kept.base.revision,'8');
+ assert.equal(kept.fields.title,'Changed');
+ assert.equal(kept.fields.notes,latest.notes);
+ const adopted=rebaseDraft(renamed,latest,'use-latest');
+ assert.equal(adopted.fields.title,renamed.fields.title);
+ assert.equal(adopted.fields.notes,latest.notes);
+
+ const remotePriority={...task,revision:'8',priority:3};
+ assert.deepEqual(draftConflict(renamed,remotePriority).changed,{title:false,notes:false,other:true});
+});
+
+test('三方合并镜像场景中仅我改备注时两种选择都保留我的备注和最新版标题',()=>{
+ const mine={...initial,fields:{...initial.fields,notes:'我的备注'}};
+ const latest={...task,revision:'8',title:'远端标题'};
+ const conflict=draftConflict(mine,latest);
+ assert.deepEqual(conflict.changed,{title:true,notes:false,other:false});
+ for(const choice of ['keep-mine','use-latest']){
+  const merged=rebaseDraft(mine,latest,choice);
+  assert.equal(merged.fields.title,latest.title);
+  assert.equal(merged.fields.notes,mine.fields.notes);
+ }
+});
+
+test('三方合并两边都改同一字段时按选择取对应版本',()=>{
+ const mine={...initial,fields:{...initial.fields,title:'我的标题',notes:'我的备注'}};
+ const latest={...task,revision:'8',title:'远端标题',notes:'远端备注'};
+ const kept=rebaseDraft(mine,latest,'keep-mine');
+ assert.equal(kept.fields.title,'我的标题');
+ assert.equal(kept.fields.notes,'我的备注');
+ const adopted=rebaseDraft(mine,latest,'use-latest');
+ assert.equal(adopted.fields.title,'远端标题');
+ assert.equal(adopted.fields.notes,'远端备注');
+});
+
+test('冲突重读发现最新版已经等于我的标题备注时可直接采用新版且不重复写入',()=>{
+ const latest={...task,revision:'8',title:'Changed',updatedAt:'2026-12-06T00:00:00.000Z'};
+ const mine={...renamed,fields:{...renamed.fields,title:'Changed'}};
+ const conflict=draftConflict(mine,latest);
+ assert.deepEqual(conflict.changed,{title:true,notes:false,other:false});
+ assert.deepEqual(conflict.sameAsDraft,{title:true,notes:true});
+ for(const choice of ['keep-mine','use-latest']){
+  const rebased=rebaseDraft(mine,latest,choice);
+  assert.equal(rebased.base.revision,'8');
+  assert.equal(rebased.fields.title,'Changed');
+  assert.equal(draftStatus(rebased).dirty,false);
+ }
+});
+
+test('明确保留本机修改后，重试命令使用最新版 revision 和 viewVersion',async()=>{
+ const latest={...task,revision:'8',notes:'远端备注'};
+ const rebased=rebaseDraft(renamed,latest,'keep-mine');
+ const calls=[];
+ const result=await persistDraft({async executeFromView(command,version){calls.push([command,version])}},rebased,'latest-view');
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][0].baseRevision,'8');
+ assert.equal(calls[0][1],'latest-view');
+ assert.equal(result.savedAgainst,'latest-view');
 });
 
 test('备注校验遵循十万 Unicode 标量上限，非法输入在构造命令前拒绝',async()=>{

@@ -1,6 +1,6 @@
 import {isInbox,preferredList} from '../../../core/v3/list-selection.ts';
 import {readSidebar} from './sidebar-preferences.ts';
-import {workspaceRequest} from './workspace-request.ts';
+import {paletteTaskPage,resolvePaletteHit,workspaceRequest} from './workspace-request.ts';
 import {EditCatalog} from './EditCatalog.tsx';
 import {planCatalogEdit,type CatalogDialog,type CatalogInput} from './catalog-edit.ts';
 import {TaskEditorialCapture,TaskEditorialHeader} from './TaskEditorialHeader.tsx';
@@ -29,7 +29,7 @@ const ActivityWorkspaceLoad=deferredWorkspace(()=>import('./ActivityWorkspace.ts
 const TimelineWorkspaceLoad=deferredWorkspace(()=>import('./TimelineWorkspace.tsx').then(m=>({default:m.TimelineWorkspace}))),TimelineWorkspace=TimelineWorkspaceLoad.Component;
 import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
-import {useEffect,useMemo,useRef,useState,Suspense} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,Suspense} from 'react';
 import type {ComponentType,ReactNode,FormEvent} from 'react';
 import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,MoreHorizontal,FolderInput,GripVertical,ListChecks} from 'lucide-react';
 import {Menu} from '../../../ui.jsx';
@@ -96,6 +96,12 @@ type HistoryRows=Awaited<ReturnType<V3Application['history']>>;
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 const PAGE_SIZE=50;
 const FIRST_PAGE: (TaskPageToken|null)[]=[null];
+type TaskPage={query:TaskPageQuery;tokens:(TaskPageToken|null)[]};
+type ReadingPlace=TaskPage&{search:string;priority:Priority|null;filterOpen:boolean;folded:string[];top:number};
+type SearchVisit={
+ app:V3Application;id:EntityId;version:Cursor;page:TaskPage;origin:ReadingPlace|null;
+ phase:'locate'|'reading'|'returning';
+};
 type RowSelectionEvent={shiftKey?:boolean;ctrlKey?:boolean;metaKey?:boolean};
 type RowProps={
  task:ReturnType<typeof rowPresentation>['task'];lists:ListRow[];tags:CatalogRow[];selected:boolean;checked:boolean;picking?:boolean;studioSelection?:boolean;
@@ -201,6 +207,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const navigationEpoch=useRef(0),[pendingModule,setPendingModule]=useState<string|null>(null);
  const cancelNavigation=()=>{navigationEpoch.current++;setPendingModule(null)};
  const [palette,setPalette]=useState(false),[palettePresent,setPalettePresent]=useState(false);
+ const paletteOpener=useRef<Element|null>(null),visit=useRef<SearchVisit|null>(null);
+ // An old callback must stay invalid even after a later visit to the same
+ // page. Finishing a previous close animation is not a new user action.
+ const hitScope=useMemo(()=>({active:false,epoch:0}),[app,requestKey,palette]);
+ useLayoutEffect(()=>{
+  hitScope.active=palette;
+  return ()=>{hitScope.active=false;hitScope.epoch++};
+ },[hitScope,palette]);
  const [search,setSearch]=useState(''),[priority,setPriority]=useState<Priority|null>(null),[filterOpen,setFilterOpen]=useState(false),[statusOpenSignal,setStatusOpenSignal]=useState(0);
  const paletteSource=useMemo(()=>(text:string,scope:SearchScope,recent:string[],version:string,signal:AbortSignal)=>app.searchCommands(text,scope,recent,version as Cursor,signal),[app]);
  const studioTools=useStudioProfile(true);
@@ -256,7 +270,14 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    if(!current())return;
    if(soft&&(data.viewVersion!==snapshot?.viewVersion||data.page?.status==='restart')){invalidateAuthority();return}
    if(data.page?.status==='restart'){
-    clearSelection();setTokens([null]);setNotice('任务已变化，正在重新加载第一页。');
+    const back=visit.current;
+    if(back?.phase==='returning'&&back.origin){
+     // The filter still belongs to this visit, but the offset and collapsed
+     // groups belong to the expired continuation, not to the first page.
+     const origin={...back.origin,tokens:FIRST_PAGE,folded:[],top:0};
+     visit.current={...back,page:origin,origin};
+    }
+    clearSelection();setTokens(FIRST_PAGE);setNotice('任务已变化，正在重新加载第一页。');
     // A restart at the first page also needs a new request identity.
     if(requestedTokens.length===1&&requestedTokens[0]===null)throw Error('无法取得一致的任务分页，请重新读取');
     return;
@@ -266,8 +287,15 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    lastPublished.current={app,key,indexVersion};
    setPublished({app,data,tokens:requestedTokens,key});
    if(requestedQuery===null&&resolved!==null)setQuery(resolved);
-   if(canonical(query)!==canonical(resolved)){
-    setFolded([]);selectionAnchor.current=null;
+   const changed=canonical(query)!==canonical(resolved);
+   const restoring=visit.current?.phase==='returning'?visit.current.origin:null;
+   const back=restoring&&request.matchesPage(restoring.query,restoring.tokens)?restoring:null;
+   if(changed||tokens!==requestedTokens){
+    setFolded(back?.folded??[]);selectionAnchor.current=null;
+   }
+   if(back){
+    setFilterOpen(back.filterOpen);setSearch(back.search);setPriority(back.priority);
+   }else if(changed){
     setFilterOpen(resolved?.kind==='search'||resolved?.kind==='browse'&&!!(resolved.text||resolved.priority!==null||resolved.tagId));
     setSearch(resolved?.kind==='search'||resolved?.kind==='browse'?resolved.text:'');
     setPriority(resolved?.kind==='browse'?resolved.priority:null);
@@ -291,18 +319,30 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   catch(e){if(mounted.current){setError(explain(message(e)));if(message(e)==='view-changed')refresh(v=>v+1)}return false}
   finally{gate.current=false;if(mounted.current)setBusy(false)}
  };
+ const confirmDiscardRejected=()=>{
+  if(!snapshot?.rejection)return;
+  const {viewVersion,pendingCount,rejection}=snapshot;
+  const expected={viewVersion,pendingCount,operationId:rejection.operationId};
+  if(window.confirm('将当前待同步的 '+pendingCount+' 项操作全部移入冲突记录？原始操作和预测内容将保留。')){
+   void run(()=>app.discardRejected(expected),()=>setConflictOpen(true));
+  }
+ };
  const undoHistory=(sequence:Cursor)=>{
   if(gate.current||reading||readError||historyLoading||historyReadError||draftDirty.current||inlineId||moduleDirty.current){setHistoryFeedback({kind:'alert',text:'请先保存草稿或等待当前操作完成'});return}
   setHistoryFeedback(null);
   void run(async()=>{try{await app.undoEdit(sequence)}catch(e){const reason=message(e);setHistoryFeedback({kind:'alert',text:reason==='undo requires unchanged confirmed task'?'任务已变化或存在待同步操作，不能撤销此编辑。':reason==='edit cannot be undone'||reason==='history not found'?'该历史编辑已不可撤销。':explain(reason)});throw e}},()=>{setHistoryFeedback({kind:'status',text:'撤销已保存到本机，等待同步确认。'});setNotice('撤销已保存到本机，等待同步确认。')});
  };
- const choose=(q:TaskPageQuery,approved=false)=>{
+ const cancelVisit=()=>{
+  if(visit.current?.phase==='returning')inspector.focusAfterClose.current=null;
+  visit.current=null;
+ };
+ const choose=(q:TaskPageQuery,approved=false,history=FIRST_PAGE)=>{
   if(gate.current&&!approved||!approved&&!permitModuleExit())return false;
-  cancelNavigation();
-  const same=canonical(q)===canonical(requestedQuery)&&requestedTokens.length===1&&requestedTokens[0]===null;
+  cancelNavigation();cancelVisit();
+  const same=request.matchesPage(q,history);
   setRoute(tasksRoute);setSmartCreateRequested(false);setMobileNav(false);
   if(same&&!readError)return true;
-  readEpoch.current++;setReading(true);setReadError('');clearSelection();setReorder(null);setQuery(q);setTokens([null]);
+  readEpoch.current++;setReading(true);setReadError('');clearSelection();setReorder(null);setQuery(q);setTokens(history);
   if(same)refresh(v=>v+1);
   return true;
  };
@@ -312,7 +352,10 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    if(leaveRequest.current){leaveRequest.current(()=>{if(mounted.current)open(id,true)});return}
    if(!permitDiscard())return;
   }
+  hitScope.epoch++;
   void TaskEditorLoad.load().catch(()=>{});
+  const origin=!approved&&id!==selected&&displayed.some(row=>row.id===id)?readingPlace():null;
+  if(origin&&snapshot)visit.current={app,id,version:snapshot.viewVersion,page:origin,origin,phase:'reading'};
   inspector.show(id);
  };
  const captureInput=useRef<HTMLInputElement>(null),restoreCaptureFocus=useRef(false);
@@ -476,7 +519,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(range&&selectionAnchor.current&&ids.includes(selectionAnchor.current)){const a=ids.indexOf(selectionAnchor.current),b=ids.indexOf(t.id);updateSelection([...checked,...ids.slice(Math.min(a,b),Math.max(a,b)+1)]);return}
   if(updateSelection(checked.includes(t.id)?checked.filter(id=>id!==t.id):[...checked,t.id]))selectionAnchor.current=t.id;
  }
- const focusRow=(id:EntityId)=>{const node=[...contentRef.current?.querySelectorAll<HTMLButtonElement>('.task-body[data-task-id]')??[]].find(n=>n.dataset.taskId===id);node?.focus({preventScroll:true});node?.scrollIntoView({block:'nearest'})};
+ const rowButton=(id:EntityId)=>[...contentRef.current?.querySelectorAll<HTMLButtonElement>('.task-body[data-task-id]')??[]].find(n=>n.dataset.taskId===id);
+ const focusRow=(id:EntityId)=>{const node=rowButton(id);node?.focus({preventScroll:true});node?.scrollIntoView({block:'nearest'});return node};
  const endRowEdit=(id:EntityId,restoreFocus=true)=>{setInlineId(null);if(restoreFocus)requestAnimationFrame(()=>focusRow(id))};
  const navigateRow=(t:TaskRow,key:string,range=false)=>{
   const rows=displayed,index=rows.findIndex(r=>r.id===t.id),next=key==='Home'?0:key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(key==='ArrowUp'?-1:1))),target=rows[next];if(!target)return;
@@ -500,7 +544,6 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const loadOrder=()=>{const l=snapshot?.selectedList;if(!l)return;void run(async()=>{const context=await app.reorderContext(l.id);if(!context.complete)throw Error('当前清单超过 100 个未删除任务，暂不支持整组重排');setReorder(context);setOrderRows(context.rows)})};
  const changeOrder=(i:number,delta:number)=>setOrderRows(rows=>{const n=i+delta;if(n<0||n>=rows.length)return rows;const next=[...rows];[next[i],next[n]]=[next[n],next[i]];return next});
  const submitOrder=()=>{if(!reorder||draftDirty.current){setError('请先保存或放弃详情草稿');return}void run(()=>app.executeFromView(reorderList(reorder.list,orderRows),reorder.viewVersion),()=>setReorder(null))};
- useEffect(()=>{setFolded([]);selectionAnchor.current=null},[tokens]);
  // Update relative-date views at midnight or local time-zone change.
  useEffect(()=>{if(requestedQuery?.kind!=='browse'&&requestedQuery?.kind!=='smart')return;const update=()=>{const current=browseQuery(requestedQuery.kind==='browse'?requestedQuery.view:'all');if(current.day!==requestedQuery.day||current.timeZone!==requestedQuery.timeZone){readEpoch.current++;setReading(true);setQuery({...requestedQuery,day:current.day,timeZone:current.timeZone});setTokens([null]);clearSelection()}};const timer=window.setInterval(update,60000);window.addEventListener('focus',update);return()=>{window.clearInterval(timer);window.removeEventListener('focus',update)}},[requestedQuery]);
 
@@ -528,7 +571,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(draftDirty.current){setError('请先保存或放弃详情草稿');return false}
   const hadDirty=moduleDirty.current;
   if(!permitModuleExit())return false;
-  cancelNavigation();
+  cancelNavigation();cancelVisit();
   if(key===railModule&&!createSmart&&(key!=='report'||date===reportDate)){setMobileNav(false);return true}
   const commit=()=>{
    setRoute(destination);
@@ -552,30 +595,85 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   return true;
  };
  const railModules=[['tasks','任务',ListTodo],['planning:month','日历',CalendarDays],['planning:board','看板',Kanban],['planning:matrix','四象限',Grid2X2],['planning:timeline','项目时间线',ChartNoAxesGantt],['planning:day','每日规划',Clock],['module:focus','专注',Timer],['module:habit','习惯',CheckCircle2],['module:stats','统计',ChartNoAxesCombined],['goals','目标',Target],['report','回顾',ChartNoAxesCombined],['activity','活动分析',ChartNoAxesCombined],['workflow','自动化工作台',Workflow]];
- const showPalette=()=>{if(!gate.current){cancelNavigation();setPalettePresent(true);setPalette(true)}};
+ const showPalette=()=>{if(!gate.current){cancelNavigation();paletteOpener.current=document.activeElement;setPalettePresent(true);setPalette(true)}};
  const searchAll=(text:string)=>{
   if(gate.current||!permitModuleExit())return false;
   setSearch(text);setPriority(null);return choose({kind:'search',text},true);
  };
+ function readingPlace():ReadingPlace|null{
+  if(!activeTasks||!query)return null;
+  if((query.kind==='list'||query.kind==='trash')&&!filterOpen&&!search&&priority===null&&tokens.length===1)return null;
+  return {query,tokens,search,priority,filterOpen,folded,top:contentRef.current?.scrollTop??0};
+ }
  const selectPaletteHit=async(hit:SearchHit,fence:string,signal:AbortSignal)=>{
-  if(gate.current||signal.aborted)return false;
-  const epoch=readEpoch.current;
-  const row=await app.resolveSearchHit(hit.entityId,fence as Cursor,signal);
-  if(signal.aborted||!mounted.current||gate.current)return false;
-  // An authority notification can arrive between the transaction finishing
-  // and React publishing its newer view. Check the synchronous invalidation
-  // before requesting permission to leave a draft or changing the route.
-  if(epoch!==readEpoch.current||!row||row.id!==hit.entityId||row.kind!==hit.kind)throw Error('搜索结果已变化，请重新选择。');
-  if(!permitModuleExit()||row.kind==='task'&&row.id!==selected&&!permitDiscard())return false;
+  if(gate.current||signal.aborted||!hitScope.active)return false;
+  if(reading||readError||snapshot?.viewVersion!==fence)throw Error('view-changed');
+  const epoch=readEpoch.current,action=++hitScope.epoch,navigation=navigationEpoch.current;
+  const current=()=>mounted.current&&!gate.current&&epoch===readEpoch.current&&hitScope.active&&action===hitScope.epoch&&navigation===navigationEpoch.current;
+  const {row,detail}=await resolvePaletteHit(app,hit,snapshot.viewVersion,signal,current);
+  if(signal.aborted||!current())return false;
+  if(detail){
+   const task=detail.task;
+   const page=paletteTaskPage(task,activeTasks?buckets:[],query,tokens);
+   if(!permitModuleExit()||task.id!==selected&&!permitDiscard())return false;
+   const origin=visit.current?.origin??readingPlace();
+   if(page.bucket===null)choose(page.query,true);
+   else if(folded.includes(page.bucket))setFolded(ids=>ids.filter(id=>id!==page.bucket));
+   clearSelection();
+   visit.current={app,id:task.id,version:detail.viewVersion,page,origin,phase:'locate'};
+   void TaskEditorLoad.load().catch(()=>{});
+   inspector.show(task.id,detail);
+   return true;
+  }
+  if(!permitModuleExit())return false;
   setSearch('');setPriority(null);
-  if(row.kind==='task'){
-   choose(row.status==='completed'?browseQuery('completed'):{kind:'list',listId:row.listId},true);
-   open(row.id,true);
-  }else if(row.kind==='list')choose({kind:'list',listId:row.id},true);
+  if(row.kind==='list')choose({kind:'list',listId:row.id},true);
   else if(row.kind==='tag')choose({...browseQuery('all'),tagId:row.id},true);
   else if(row.kind==='smart-list'){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone},true)}
   return true;
  };
+
+ // Modal restores its opener on exit. Wait for that handoff, the published
+ // page and the actual inspector close, in whichever order they complete.
+ useLayoutEffect(()=>{
+  if(detailPending||detailClosing)return;
+  const closed=inspector.focusAfterClose.current;
+  let activeVisit=visit.current;
+  if(activeVisit&&(activeVisit.app!==app||!activeTasks||activeVisit.id!==(selected??closed)||
+   !request.matchesPage(activeVisit.page.query,activeVisit.page.tokens))){
+   activeVisit=visit.current=null;
+  }
+  if(palettePresent||busy)return;
+  const origin=activeVisit?.origin;
+  if(closed&&activeVisit&&origin&&activeVisit.phase!=='returning'&&!request.matchesPage(origin.query,origin.tokens)){
+   // Restore only the address. The reader still owns version checks and
+   // restarts at page one if a saved continuation has expired.
+   choose(origin.query,true,origin.tokens);
+   visit.current={...activeVisit,page:origin,phase:'returning'};
+   return;
+  }
+  if(reading||!closed&&activeVisit?.phase!=='locate')return;
+  if(closed){
+   inspector.focusAfterClose.current=null;
+   visit.current=null;
+  }else if(activeVisit){
+   activeVisit.phase='reading';
+   if(readError||snapshot?.viewVersion!==activeVisit.version||activePage?.viewVersion!==activeVisit.version)return;
+  }
+  const host=contentRef.current,workspace=host?.closest('.v3-workspace');
+  if(!host||!workspace||document.querySelector('.dialog[data-state=open],.dropdown[data-state=open],.smart-select-content[data-state=open]'))return;
+  const active=document.activeElement;
+  if(active&&active!==document.body&&active!==document.documentElement&&
+   !active.matches('.global-search-trigger,.detail-toggle')&&
+   !(closed?active.closest('.details')||active===rowButton(closed):active===paletteOpener.current))return;
+  if(closed){
+   const row=!readError&&activeTasks?rowButton(closed):null;
+   if(origin&&!readError)host.scrollTop=origin.top;
+   (row??workspace.querySelector<HTMLElement>('.global-search-trigger'))?.focus({preventScroll:true});
+  }else if(compact||!selected||!focusRow(selected)){
+   workspace.querySelector<HTMLElement>('.details .detail-header [aria-label="关闭详情"]')?.focus({preventScroll:true});
+  }
+ });
  const commands=[...(onSettings&&!onRailTool?[{id:'settings',name:'打开 设置',run:()=>{onSettings();return true}}]:[]),...railModules.map(([key,label])=>({id:'module:'+key,name:'打开 '+label,run:()=>navigate(String(key))})),...views.map(([view,label])=>({id:'view:'+view,name:'打开 '+label,run:()=>choose(browseQuery(view))})),{id:'view:trash',name:'打开 回收站',run:()=>choose({kind:'trash'})},{id:'organization',name:'跨清单组织任务',run:openOrganization},{id:'history',name:'打开 操作历史',run:()=>{setHistoryOpen(true);setHistoryAfter(undefined);return true}},{id:'conflicts',name:'打开 冲突记录',run:()=>{setConflictOpen(true);return true}},...(onRailTool?[{id:'capture',name:'快捷录入',run:()=>{onRailTool('capture');return true}},{id:'settings',name:'打开 设置',run:()=>{onRailTool('settings');return true}}]:[])];
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
@@ -629,7 +727,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const openBatchCapture=()=>{if(snapshot?.selectedList&&!cannotEditList())setCaptureDialog({listId:snapshot.selectedList.id,version:snapshot.viewVersion,day:localDay()})};
  const layoutMenu=allLoaded&&!trash&&<SharedViewMenu disabled={layoutBlocked} editsDisabled={listEditBlocked} triggerLabel={studioTools?'视图':undefined} onBatchCapture={snapshot?.selectedList?openBatchCapture:undefined} onAddGroup={snapshot?.selectedList?()=>openSection():undefined} presets={listPresets} savePreset={saveLayoutPreset} applyPreset={(preset:ListPreset)=>updateLayout(preset.layout)} deletePreset={(name:string)=>persistPresets(listPresets.filter(p=>p.name!==name))} sort={listLayout.sort} group={listLayout.group} order={listLayout.order} compact={compact} fields={listLayout.fields} completed={snapshot?.selectedList?listLayout.completed:undefined} inheritCompleted={false} onSort={(sort:ListLayout['sort'])=>updateLayout({sort,order:sort==='priority'||sort==='created'?'desc':'asc'})} onGroup={(group:ListLayout['group'])=>updateLayout({group})} onOrder={(order:ListLayout['order'])=>updateLayout({order})} onFields={(fields:string[])=>updateLayout({fields})} onCompleted={(completed:string)=>updateLayout({completed:completed==='hide'?'hide':'show'})}/>;
  const finishDetailClose=(approved=false)=>{
-  if(!gate.current&&(approved||permitDiscard()))inspector.close();
+  if(!gate.current&&(approved||permitDiscard())){hitScope.epoch++;inspector.close()}
  };
  const detailIssue=inspector.issue;
  const detailAlert=detailIssue&&<div role="alert" className="v3-notice">
@@ -690,13 +788,13 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    {canFilter&&<button type="button" ref={filterTrigger} className={'v3-view-tool '+(studioTools?'v3-filter-trigger':'icon-button')}
      aria-label="筛选任务" title="筛选任务" aria-expanded={filterOpen} aria-controls={filterOpen?'v3-task-filters':undefined}
      data-active={filterOpen||activeFilter||undefined} disabled={reading||!!readError}
-     onClick={()=>{focusFilter.current=!filterOpen;setFilterOpen(!filterOpen)}}>
+     onClick={()=>{cancelVisit();focusFilter.current=!filterOpen;setFilterOpen(!filterOpen)}}>
      <Filter size={studioTools?16:17} aria-hidden="true"/>{studioTools&&<span>{activeFilter?'已筛选':'筛选'}</span>}
    </button>}
    {layoutMenu}
    {menuItems.length>0&&<Menu trigger={<button ref={studioTools?selectionTrigger:undefined} type="button" className="icon-button v3-view-tool" aria-label="清单管理" title="清单管理" aria-controls={studioPicking?'v3-selection-actions':undefined}><MoreHorizontal size={19}/>{studioTools&&<span>管理</span>}</button>} items={menuItems} open={undefined} onOpenChange={undefined} onCloseAutoFocus={undefined}/>}</>;
 
- const filterForm=canFilter&&filterOpen&&<form id="v3-task-filters" className="v3-filter-bar" aria-label="任务筛选" onSubmit={searchTasks}>
+ const filterForm=canFilter&&filterOpen&&<form id="v3-task-filters" className="v3-filter-bar" aria-label="任务筛选" onChange={cancelVisit} onSubmit={searchTasks}>
       <SearchField inputRef={filterField} onKeyDown={e=>{
         if(e.key!=='Escape'||e.nativeEvent.isComposing||e.keyCode===229)return;
         e.preventDefault();e.stopPropagation();
@@ -723,7 +821,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
     {readError&&<div role="alert" className="v3-notice">读取失败：{explain(readError)}{snapshot?'（保留上次读取结果，暂不可编辑）':''}<Button disabled={busy} onClick={retryWorkspace}>重新读取</Button></div>}
     {error&&<div role="alert" className="v3-notice">{error}</div>}
 
-    {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy} onClick={()=>{if(window.confirm('将当前待同步队列全部移入冲突记录？原始操作和预测内容将保留。'))void run(()=>app.discardRejected(),()=>setConflictOpen(true))}}>保留冲突并恢复权威数据</Button></div>}
+    {snapshot?.rejection&&<div role="alert" className="v3-notice">同步冲突：{explain(snapshot.rejection.reason??'未知原因')}。待处理操作仍保留。<Button disabled={busy||reading||!!readError} onClick={confirmDiscardRejected}>保留冲突并恢复权威数据</Button></div>}
     {(module||planning||smart||goals||report||workflow||activity)&&<WorkspaceLoadBoundary key={visualModule} title={toolbarTitle} onBack={()=>navigate('tasks')}>
     <Suspense fallback={<WorkspaceState kind="loading" title={'正在加载'+toolbarTitle}/>}>
     {activity&&<ActivityWorkspace scope={activityScope} port={activityPort} today={localDay()} onOpenReview={date=>navigate('report',date)}/>}

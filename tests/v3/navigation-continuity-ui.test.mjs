@@ -91,3 +91,117 @@ test('侧栏展开中滚动到末项，焦点和按下的位置保持一致',()=
  await page.locator('.sidebar').getByRole('button',{name:'活动分析',exact:true}).click({delay:95});
  await page.getByRole('region',{name:'活动分析',exact:true}).waitFor();
 },{reducedMotion:'no-preference'}));
+
+async function searchPage(page){
+ const search=page.getByRole('button',{name:'全局搜索',exact:true});
+ const palette=page.getByRole('dialog',{name:'命令面板',exact:true});
+ const input=palette.getByRole('combobox',{name:'搜索命令与任务'});
+ const host=page.locator('.task-content'),row=text=>host.locator('.task-body').filter({hasText:text});
+ const close=page.locator('.details').getByRole('button',{name:'关闭详情',exact:true});
+ const filter=host.getByLabel('搜索任务',{exact:true});
+ await search.click();await input.fill('分页任务');
+ await palette.getByRole('button',{name:'查看全部任务结果'}).click();
+ await palette.waitFor({state:'detached'});
+ await row('分页任务 001').waitFor();
+ await host.getByRole('button',{name:'下一页',exact:true}).click();
+ await row('分页任务 051').waitFor();
+ await filter.fill('尚未执行的条件');
+ const top=await host.evaluate(el=>{el.scrollTop=430;return el.scrollTop});
+ assert.ok(top>300);
+ const select=async title=>{
+  await search.click();await input.fill(title);
+  await palette.getByRole('option').filter({hasText:title}).click();
+  await palette.waitFor({state:'detached'});
+  await page.waitForFunction(value=>document.querySelector('.details [aria-label="任务标题"]')?.value===value,title);
+ };
+ const restored=async()=>{
+  await page.locator('.details').waitFor({state:'detached'});
+  await row('分页任务 051').waitFor();
+  await host.locator('.v3-pagination').getByText(/第 2 页/).waitFor();
+  await page.waitForFunction(y=>Math.abs(document.querySelector('.task-content').scrollTop-y)<2,top);
+  assert.equal(await filter.inputValue(),'尚未执行的条件');
+  assert.equal(await row('分页任务 001').count(),0);
+ };
+ return {row,close,select,restored,host};
+}
+
+test('命令面板定位已加载的第二页行，关闭后保留搜索、草稿和阅读位置',()=>localWorkspace(async page=>{
+ const {row,close,select,restored,host}=await searchPage(page);
+ const target='分页任务 100',id=await row(target).getAttribute('data-task-id');
+ await page.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskWorkspace;
+  window.fixture.pageReads=[];
+  app.taskWorkspace=(...args)=>{window.fixture.pageReads.push(args[0]);return read(...args)};
+ });
+ await select(target);
+ await page.waitForFunction(id=>{
+  const active=document.activeElement,box=document.querySelector('.task-content').getBoundingClientRect();
+  return active?.dataset.taskId===id&&active.getBoundingClientRect().bottom<=box.bottom+1;
+ },id);
+ assert.equal(await row(target).getAttribute('aria-pressed'),'true');
+ await close.click();await restored();
+ await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,id);
+ assert.deepEqual(await page.evaluate(()=>window.fixture.pageReads),[]);
+ await host.getByRole('button',{name:'上一页',exact:true}).click();
+ await row('分页任务 001').waitFor();
+},{search:'?multipage'}));
+
+test('跨清单查看后等待原搜索页发布再恢复，主动换视图则取消返回',()=>localWorkspace(async page=>{
+ const {row,close,select,restored}=await searchPage(page);
+ const target='检查 V3 索引性能';
+ await select(target);
+ const id=await row(target).getAttribute('data-task-id');
+ await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,id);
+ await page.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskWorkspace;
+  app.taskWorkspace=async(...args)=>{
+   if(args[0]?.kind==='search'&&args[2]){
+    app.taskWorkspace=read;
+    await new Promise(resolve=>{window.fixture.restorePage=resolve});
+   }
+   return read(...args);
+  };
+ });
+ await close.click();
+ await page.waitForFunction(()=>!!window.fixture.restorePage);
+ assert.notEqual(await page.evaluate(()=>document.activeElement?.dataset.taskId),id);
+ await page.evaluate(()=>window.fixture.restorePage());
+ await restored();
+ await page.waitForFunction(()=>document.activeElement?.matches('.global-search-trigger'));
+ await select(target);await row(target).waitFor();
+ await page.locator('.sidebar').getByRole('button',{name:'今天',exact:true}).click();
+ await page.locator('.sidebar button[aria-current=page]').filter({hasText:'今天'}).waitFor();
+ await close.click();await page.locator('.details').waitFor({state:'detached'});
+ assert.equal(await page.locator('.sidebar button[aria-current=page]').filter({hasText:'今天'}).count(),1);
+ assert.equal(await row('分页任务 051').count(),0);
+},{search:'?multipage',reducedMotion:'no-preference'}));
+
+test('从搜索结果直接打开详情，关闭后焦点和阅读位置回到原行',()=>localWorkspace(async page=>{
+ const {row,close,host}=await searchPage(page);
+ const target=row('分页任务 063');
+ await target.evaluate(button=>{button.scrollIntoView({block:'center'});button.focus({preventScroll:true})});
+ const before=await host.evaluate(el=>el.scrollTop);
+ await page.keyboard.press('Enter');
+ await page.locator('.details [aria-label="任务标题"]').waitFor();
+ await host.evaluate(el=>{el.scrollTop=0});
+ await close.click();await page.locator('.details').waitFor({state:'detached'});
+ await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,await target.getAttribute('data-task-id'));
+ assert.ok(before>0&&Math.abs(await host.evaluate(el=>el.scrollTop)-before)<2);
+},{search:'?multipage'}));
+
+test('返回搜索时游标已经过期，保留条件但不把旧页的滚动值用在首页',()=>localWorkspace(async page=>{
+ const {row,close,select,host}=await searchPage(page);
+ await select('检查 V3 索引性能');
+ await row('检查 V3 索引性能').waitFor();
+ await page.evaluate(async()=>{
+  const {app}=window.fixture;
+  const task=await app.find(document.querySelector('.task-body[data-task-id]').dataset.taskId);
+  await app.execute({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{notes:'模拟另一端编辑'}});
+ });
+ await page.waitForFunction(()=>!document.querySelector('[aria-label="筛选任务"]')?.disabled);
+ await close.click();await row('分页任务 001').waitFor();
+ await host.locator('.v3-pagination').getByText(/第 1 页/).waitFor();
+ assert.equal(await host.getByLabel('搜索任务',{exact:true}).inputValue(),'尚未执行的条件');
+ assert.equal(await host.evaluate(el=>el.scrollTop),0);
+ assert.equal(await row('分页任务 051').count(),0);
+},{search:'?multipage'}));

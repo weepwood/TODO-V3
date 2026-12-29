@@ -8,7 +8,7 @@ import type {Command,OperationId,Cursor,TransactionMember,EntityId} from '../../
 import type {RecordStore} from './record-store.ts';
 import type {Scope,Transport} from './transport.ts';
 import {focusMembers} from './focus-queue-reader.ts';
-import {createV3Repository} from './repository.ts';
+import {createV3Repository,snapshotDiscardExpectation,type DiscardRejectedExpectation} from './repository.ts';
 import {createSyncEngine} from './sync-engine.ts';
 import {unknownCapacity,type CapacityMonitor} from './storage-pressure.ts';
 // Application-facing composition boundary. The host chooses its storage and
@@ -153,7 +153,12 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   inspectStaging:run(repository.inspectStaging),
   inspectUndoRetention:run(repository.inspectUndoRetention),
   pruneConfirmedHistory:run(async(through:Cursor,limit:number=100,after?:Cursor)=>{const result=await repository.pruneConfirmedHistory(through,limit,after);notify();return result}),
-  discardRejected:run(async()=>{await repository.discardRejected();notify()}),
+  discardRejected:run(async(expected?:DiscardRejectedExpectation)=>{
+   await repository.discardRejected(expected);notify();
+  },true,args=>{
+   args[0]=snapshotDiscardExpectation(args[0]);
+   return args;
+  }),
   subscribe(listener:(kind:'authority'|'indexes')=>void){assertOpen();listeners.add(listener);return()=>{listeners.delete(listener)}},
   async freezeForRebind(){
    assertOpen();closed=true;listeners.clear();await Promise.allSettled([...active]);

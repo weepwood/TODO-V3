@@ -187,5 +187,50 @@ test('blank search retains a recent task beyond the first page and reports the f
  await page.keyboard.press('Escape');
  await palette.waitFor({state:'hidden'});
  assert.equal(await title.inputValue(),last);
+ assert.equal(await page.locator('.task-body').filter({hasText:last}).count(),0);
+ await page.locator('.details').getByRole('button',{name:'关闭详情',exact:true}).click();
+ await page.locator('.details').waitFor({state:'detached'});
+ await page.waitForFunction(()=>document.activeElement?.matches('.global-search-trigger'));
  console.log('V3_BLANK_SEARCH_RECENT_OK',engine);
 },{search:'?multipage'}));
+
+test('详情版本不符时留在面板，取消后的旧详情不能覆盖下一次选择',()=>localWorkspace(async page=>{
+ const {open,select,settle,palette,detail,recent}=await selection(page);
+ await page.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskDetail;
+  let count=0;
+  app.taskDetail=async(...args)=>{
+   const next=await read(...args);
+   if(++count===1)return {...next,viewVersion:'999998'};
+   if(count===2)await new Promise(resolve=>{window.fixture.releaseDetail=resolve});
+   return next;
+  };
+ });
+ await open();await select(first,1);await settle(0);
+ await palette.getByRole('alert').filter({hasText:'搜索结果已变化'}).waitFor();
+ assert.equal(await detail.count(),0);
+ assert.deepEqual(await recent(),[]);
+ await select(first,2);await settle(1);
+ await page.waitForFunction(()=>!!window.fixture.releaseDetail);
+ await page.keyboard.press('Escape');await palette.waitFor({state:'hidden'});
+ await open();await select(second,3);await settle(2);
+ await palette.waitFor({state:'hidden'});
+ const title=detail.getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ await page.evaluate(async()=>{window.fixture.releaseDetail();await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)});
+ assert.equal(await title.inputValue(),second);
+ assert.equal((await recent()).length,1);
+}));
+
+test('搜索定位展开命中的折叠分组，面板退出后焦点交给对应任务',()=>localWorkspace(async page=>{
+ const {open,select,settle,palette,detail}=await selection(page);
+ const row=page.locator('.task-body').filter({hasText:second});
+ const id=await row.getAttribute('data-task-id');
+ await page.locator('.task-content .group-collapse').first().click();
+ await row.waitFor({state:'detached'});
+ await open();await select(second,1);await settle(0);
+ await palette.waitFor({state:'detached'});
+ await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
+ await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,id);
+ assert.equal(await row.getAttribute('aria-pressed'),'true');
+},{reducedMotion:'no-preference'}));

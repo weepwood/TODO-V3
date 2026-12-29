@@ -83,7 +83,7 @@ test('手机添加、编辑、完成、重开与桌面工作区共用同一份 I
  assert.deepEqual(value,[['编辑内容在两端一致',3,'pending','date']]);
 },phone));
 
-test('手机浏览器默认走独立界面，返回可取消，保存冲突保留草稿，版本不被覆盖',()=>localWorkspace(async p=>{
+test('手机浏览器默认走独立界面，返回可取消，详情冲突核对后才能重基保存',()=>localWorkspace(async p=>{
  const title='检查 V3 索引性能';
  await opened(p,title).tap();
  const notes=field(p,'任务备注');
@@ -101,12 +101,94 @@ test('手机浏览器默认走独立界面，返回可取消，保存冲突保�
  await button(p,'保存').tap();
  await p.getByText(/这项任务已在其他地方修改/).waitFor();
  assert.equal(await notes.inputValue(),'保留这份手机草稿');
- p.once('dialog',d=>d.accept());await button(p,'读取新版').tap();
- await p.waitForFunction(()=>document.querySelector('[aria-label="任务备注"]')?.value==='另一处已保存的版本');
- await p.evaluate(()=>history.back());await hideDialog(p);
- await opened(p,title).waitFor();
- assert.equal(await p.evaluate(()=>document.body.innerText.includes('手机草稿')),false);
+ assert.equal(await button(p,'保存').isDisabled(),true);
+ assert.equal(await button(p,'编辑标签').isDisabled(),true);
+ assert.equal(await button(p,'管理提醒').isDisabled(),true);
+ const guarded=p.waitForEvent('dialog');await p.evaluate(()=>history.back());
+ const guardDialog=await guarded;assert.match(guardDialog.message(),/放弃/);await guardDialog.dismiss();
+ await button(p,'读取新版').tap();
+ await p.getByText('我的备注',{exact:true}).waitFor();
+ await p.getByText('另一处已保存的版本',{exact:true}).waitFor();
+ assert.equal(await notes.inputValue(),'保留这份手机草稿');
+ assert.equal(await button(p,'保存').isDisabled(),true);
+ await button(p,'保留我的修改').tap();
+ assert.equal(await notes.inputValue(),'保留这份手机草稿');
+ assert.equal(await button(p,'保存').isDisabled(),false);
+ await button(p,'保存').tap();await hideDialog(p);
+ const saved=await p.evaluate(async target=>{
+  const result=await window.fixture.app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null});
+  return result.page.rows.find(row=>row.title===target);
+ },title);
+ assert.equal(saved.notes,'保留这份手机草稿');
 },{...phone,search:'',userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'}));
+
+test('手机详情冲突读取失败保留标题备注，重试成功后可选择最新版或保留本机',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await opened(p,title).tap();
+ const detail=p.getByRole('dialog',{name:'任务详情'}),notes=field(p,'任务备注'),titleField=field(p,'任务标题');
+ await titleField.fill('手机上的标题');await notes.fill('手机上的备注');
+ await p.evaluate(async target=>{
+  const {app}=window.fixture,ws=await app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null}),task=ws.page.rows.find(row=>row.title===target);
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{title:'其他地方的标题',notes:'其他地方的备注'}},ws.viewVersion);
+ },title);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskDetail;let count=0;
+  app.taskDetail=async(...args)=>{count++;if(count===2)throw Error('synthetic latest read failure');return read(...args)};
+ });
+ await button(detail,'保存').tap();await p.getByText(/这项任务已在其他地方修改/).waitFor();
+ assert.equal(await titleField.inputValue(),'手机上的标题');assert.equal(await notes.inputValue(),'手机上的备注');
+ await button(detail,'读取新版').tap();await p.getByText(/读取最新版失败/).waitFor();
+ assert.equal(await titleField.inputValue(),'手机上的标题');assert.equal(await notes.inputValue(),'手机上的备注');
+ assert.equal(await button(detail,'保存').isDisabled(),true);
+ await button(detail,'读取新版').tap();
+ await detail.getByText('其他地方的标题',{exact:true}).waitFor();
+ await detail.getByText('其他地方的备注',{exact:true}).waitFor();
+ await button(detail,'使用最新版').tap();
+ assert.equal(await titleField.inputValue(),'其他地方的标题');assert.equal(await notes.inputValue(),'其他地方的备注');
+ assert.equal(await button(detail,'保存').isDisabled(),true);
+},phone));
+
+test('手机详情读取空结果或发现任务已删除时保留草稿且禁止写回',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await opened(p,title).tap();
+ const detail=p.getByRole('dialog',{name:'任务详情'}),notes=field(p,'任务备注');
+ await notes.fill('删除前仍要保留');
+ await p.evaluate(async target=>{
+  const {app}=window.fixture,ws=await app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null}),task=ws.page.rows.find(row=>row.title===target);
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{notes:'远端内容'}},ws.viewVersion);
+ },title);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskDetail;let count=0;
+  app.taskDetail=async(...args)=>{
+   count++;const result=await read(...args);
+   if(count===2)return null;
+   if(count===3&&result)return {...result,task:{...result.task,status:'deleted'}};
+   return result;
+  };
+ });
+ await button(detail,'保存').tap();await p.getByText(/这项任务已在其他地方修改/).waitFor();
+ await button(detail,'读取新版').tap();await p.getByText(/未读取到最新版/).waitFor();
+ assert.equal(await notes.inputValue(),'删除前仍要保留');assert.equal(await button(detail,'保存').isDisabled(),true);
+ await button(detail,'读取新版').tap();await p.getByText(/任务已删除/).waitFor();
+ assert.equal(await notes.inputValue(),'删除前仍要保留');assert.equal(await button(detail,'保存').isDisabled(),true);
+},phone));
+
+test('手机详情发现其他字段并发修改时明确阻止覆盖，标题备注仍可核对',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await opened(p,title).tap();
+ const detail=p.getByRole('dialog',{name:'任务详情'}),notes=field(p,'任务备注');
+ await notes.fill('本机备注');
+ await p.evaluate(async target=>{
+  const {app}=window.fixture,ws=await app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-27',timeZone:'Asia/Shanghai',text:'',priority:null,listId:null,tagId:null}),task=ws.page.rows.find(row=>row.title===target);
+  await app.executeFromView({type:'task.edit',id:task.id,baseRevision:task.revision,patch:{priority:2,notes:'远端备注'}},ws.viewVersion);
+ },title);
+ await button(detail,'保存').tap();await p.getByText(/这项任务已在其他地方修改/).waitFor();
+ await button(detail,'读取新版').tap();
+ await p.getByText(/最新版还修改了优先级/).waitFor();
+ await detail.getByText('远端备注',{exact:true}).waitFor();
+ assert.equal(await notes.inputValue(),'本机备注');
+ assert.equal(await button(detail,'保存').isDisabled(),true);
+},phone));
 
 test('手机快速添加在本地保存后丢失回执时保留请求，重试只创建一次',()=>localWorkspace(async p=>{
  await p.evaluate(()=>{
