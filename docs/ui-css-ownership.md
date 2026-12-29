@@ -26,6 +26,43 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## 九批计划批次 7 · 任务行与选择状态
+
+### 入口与级联
+
+- `src/v3-entry.jsx`、兼容入口 `src/main.jsx`、演示 `tests/v3/fixtures/ui-demo.tsx` 和测试入口 `tests/v3/ui-entry.tsx` 均导入 `app-styles.js`。相关共享文件的先后顺序为 `workbench` → `workbench-interactions` → `refined-ui` → `workspace-ui` → `visual-system` → `shell-design` → `selection-detail` → `business-design` → `clean-rows` → `desktop-list-interaction`。兼容入口仍渲染 `.app.v2`，保留 `:is(.v2,.v3-shell)` 的两个分支。
+- `WorkspaceEntry` 的桌面及窄屏兼容布局都使用 `TaskWorkspace` 和 `task-workspace.css`。独立手机分支另载 `MobileWorkspace` 和 `phone.css`，根为 `.phone-app`，不匹配上述前缀。共享层的胜者不依赖桌面分支加载。
+- Vite 应用先加载全局样式，再按需加载桌面样式。esbuild 的演示、矩阵和拖柄夹具把 V3 清单排在共享清单之前。两份清单各自的内部顺序一致。已选栏同时带 `.bulk-bar.v3-bulk-bar`，`task-shell.css:17` 和 `selection-detail.css:48` 的已选规则同为 `(0,3,0)`。前者在应用中胜出（间距 6px、控件圆角），后者在这些夹具中胜出（7px、9px）。保留这个既有差异。
+
+### 删除与迁移
+
+下表均省略 `:is(.v2,.v3-shell)` 前缀。删除和迁移前的行号以 `11082fe` 为准。每对声明都在根层，选择器、属性和重要性相同，只删除靠前的一条。第三列记录同选择器胜者及迁移后位置，特定视图仍可再覆盖。
+
+| 选择器与属性 | 删除的早期声明 | 胜者及职责 |
+| --- | --- | --- |
+| `.task-body` 的 `gap` | `workbench.css:11` 2px | `workbench.css:41` 3px 移至 `selection-detail.css:233`，与正文收缩、截断同处。 |
+| `.task-group` 的 `margin` | `workbench.css:2` 12px 0 24px | `workbench.css:11` 10px 0 19px 留在原位。`refined-ui.css:10` 再设下边距 22px，后移简写会覆盖它。 |
+| `.list-caption` 的 `font-size` | `workbench.css:11` 11px | `workbench.css:46` 12px 移至 `selection-detail.css:43`。任务模块在同文件第 163 行使用 `--font-body`。 |
+| `.list-caption` 的 `letter-spacing` | `workbench.css:11` .2px | `workbench-interactions.css:8` .01em。`workspace-ui.css:16` 的 `.task-group .list-caption` 特异性更高，保留分组字重与字距。 |
+| `.list-caption` 的 `border-bottom` | `workbench.css:46` 1px 实线 | `selection-detail.css:33` 的 0 现位于第 43 行。保留 `workbench.css` 的 `padding` 原位，避免跨过 `visual-system.css:50` 的 `padding-block`。 |
+| `.bulk-bar` 的 `gap` | `workbench.css:38` 8px | `refined-ui.css:15` 12px 为基础值。已选和未选分支由 `selection-detail.css:48–51` 分别设为 7px 和 14px，再按入口处理 V3 覆盖。 |
+| `.task-content` 的 `container-type` | `selection-detail.css:34` inline-size | `business-design.css:455` 同时定义 `work-area` 和 `inline-size`，统一提供查询容器。 |
+| `.task-content>.heading` 的 `gap` | `selection-detail.css:35` 12px | `business-design.css:456` 的 `var(--space-3)` 胜出。保留共享对齐、下内边距、容器查询及 V3 标题适配。 |
+
+**迁移时核对的中间规则**
+
+- 正文和焦点归 `selection-detail.css:29,233–235`。原 `workbench.css:15,41,113` 的最小宽度、截断、间距和行轮廓在跨过的规则中没有同目标同属性竞争。`shell-design.css:29` 设正文行高，`workbench-interactions.css:7` 设正文按钮焦点。分组字号迁移跨过的规则只调整该标题的字重、字距、颜色及内边距。
+- 行操作显隐归 `selection-detail.css:33–41,80–81`。原 `workbench.css:44–45,71` 与 `workspace-ui.css:17–18,21` 的多选、拖柄、更多按钮保持各自静止透明度，合并同为 1 的悬停、聚焦和勾选反馈。中间的手势和触控尺寸规则不设这些按钮的透明度。在 `@media(max-width:860px)` 内，只有更多按钮的显隐规则还要求 `.compact-mobile`。
+- 已选栏及其文字按钮由 `workspace-ui.css:25–27,30` 移至 `selection-detail.css:48–50,82`。中间的 `shell-design.css:23` 只管隐藏栏的 `display`，其他文字链接规则限于历史或规划区域。积分输入结构留在 `workspace-ui.css`。
+- Studio 编辑画布的 `[data-task-canvas=editorial] .task-row[data-row-id]` 及子规则从 `task-shell.css:354–383` 整块移至 `editorial-task-canvas.css:86–115`，保留嵌套、精细指针条件和桌面限定，仍在多选与日期按钮之前。中间九份清单样式中仅 `navigation-motion.css:32` 直接命中任务行正文，设置的是此块未声明的 `min-height`。目标文件前部只处理标题、录入与分组。
+
+### 保留的交互边界
+
+- `selection-detail.css:24–32,78–92,226–227` 使用行高和内边距令牌，管理虚拟行间距、选中标记和分隔线。`workbench.css:2` 的 `.task-row.checked` 不限定祖先，保留在按住和拖动背景规则之前。窄屏 `.task-row:not(.checked).selected` 仍在 `refined-ui.css:77` 之后恢复选中底色。`clean-rows.css` 隐藏未选标记，`desktop-list-interaction.css` 再显示桌面仅勾选标记并保留 21px 拖柄区域。
+- `task-shell.css:109–176` 保留窄屏元数据网格与无元数据回退、Studio 拖柄命中和桌面 32px 完成按钮。`product-ui.css:45–49` 保留窄屏 44px 完成按钮。`editorial-task-canvas.css` 管理画布选中、勾选、焦点和多选替换槽位。保留基础字号及其窄屏、大字覆盖，也保留导航 `.sidebar` 间距和详情首组内边距，后两项属于其他区域。
+
+本批 53 个文件，527376 → 527107 字节，4578 → 4573 条规则，13405 → 13396 条声明。完整重复、同值、冲突组从 0/1/53 降至 0/0/46。8 条早期声明被删除，合并显隐规则再少 1 条声明。阈值不变。沙箱外双引擎复验已完成：任务行几何、拖柄、长按选择与点按完成、视觉一致性通过，80 张[截图矩阵](ui-visual-baseline.md)改前（11082fe）与改后逐张哈希一致。
+
 ## R6 审查结果
 相同选择器的同值声明组 9 → 1；冲突值声明组 67 → 53；完整重复规则组 0 → 0；声明 10969 → 10939；规则 3837 → 3825。
 归并主要集中于 workbench.css 的历史多轮尺寸声明、refined-ui.css 的任务字号/数字输入及钱包重复规则，以及业务视图的重复声明。最终所有者和原导入顺序保持不变。目标、工作流指标表面与模板边界改为复用已有统计表面令牌，不新加组件。

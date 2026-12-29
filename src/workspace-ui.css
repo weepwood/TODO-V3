@@ -14,20 +14,14 @@
 :is(.v2,.v3-shell) .sidebar .nav-row{border-radius:var(--nav-row-radius)}
 :is(.v2,.v3-shell) .task-content .heading{border-bottom-color:var(--line)}
 :is(.v2,.v3-shell) .task-group .list-caption{font-weight:600;letter-spacing:.01em}
-:is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
-:is(.v2,.v3-shell) .task-row:hover .task-more,:is(.v2,.v3-shell) .task-row:focus-within .task-more{opacity:1}
 @media(max-width:860px){
  .datetime-date-label .date-trigger,.datetime-actions button{min-height:44px}
- :is(.v2,.v3-shell).compact-mobile .task-row .task-more{opacity:1}
  :is(.v2,.v3-shell).compact-mobile .detail-content .extra-reminder{gap:6px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .extra-reminder>.icon-button{width:44px;height:44px;flex:none}
 }
-:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]{padding:9px 10px;gap:7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);align-items:center}
-:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link{min-height:30px;padding:4px 6px;border-radius:6px;white-space:nowrap}
-:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link:hover{background:var(--hover)}
 :is(.v2,.v3-shell) .bulk-bar .bulk-points{display:inline-flex;align-items:center;gap:4px}
 :is(.v2,.v3-shell) .bulk-bar .bulk-points .number-control{width:136px}
-@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .bulk-bar[data-has-selection=true]>.text-link{min-height:44px}:is(.v2,.v3-shell).compact-mobile .bulk-bar .bulk-points input{height:44px;font-size:16px}}
+@media(max-width:860px){:is(.v2,.v3-shell).compact-mobile .bulk-bar .bulk-points input{height:44px;font-size:16px}}
 
 .datetime-date-label .date-trigger svg:last-child{margin-left:auto}
 

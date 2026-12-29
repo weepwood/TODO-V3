@@ -26,16 +26,28 @@
 :is(.v2,.v3-shell) .task-row:not(.selected):not(.checked){background:transparent}
 :is(.v2,.v3-shell) .task-row:not(.selected):not(.checked):hover{background:var(--hover)}
 :is(.v2,.v3-shell) .task-row.selected{background:var(--active)}
+:is(.v2,.v3-shell) .task-row:focus-within{outline:1px solid var(--line);outline-offset:-1px}
 :is(.v2,.v3-shell) .task-row::before{opacity:.16}
 :is(.v2,.v3-shell) .task-row:hover::before{opacity:.42}
 :is(.v2,.v3-shell) .task-row.selected::before{opacity:1}
+:is(.v2,.v3-shell) .task-row .multi-toggle,:is(.v2,.v3-shell) .task-row .drag-handle{opacity:.35}
+:is(.v2,.v3-shell) .task-row .task-more{opacity:.6}
+:is(.v2,.v3-shell) .task-row:hover .multi-toggle,
+:is(.v2,.v3-shell) .task-row:hover .drag-handle,
+:is(.v2,.v3-shell) .task-row:focus-within .multi-toggle,
+:is(.v2,.v3-shell) .task-row:focus-within .drag-handle,
+:is(.v2,.v3-shell) .task-row.checked .multi-toggle,
+:is(.v2,.v3-shell) .task-row:hover .task-more,
+:is(.v2,.v3-shell) .task-row:focus-within .task-more{opacity:1}
 :is(.v2,.v3-shell) .task-group{margin-top:10px}
-:is(.v2,.v3-shell) .list-caption{padding-bottom:6px;border-bottom:0;margin-bottom:4px}
-:is(.v2,.v3-shell) .task-content{container-type:inline-size}
-:is(.v2,.v3-shell) .task-content>.heading{align-items:center;gap:12px;padding-bottom:4px}
+:is(.v2,.v3-shell) .list-caption{padding-bottom:6px;border-bottom:0;margin-bottom:4px;font-size:12px}
+:is(.v2,.v3-shell) .task-content>.heading{align-items:center;padding-bottom:4px}
 :is(.v2,.v3-shell) .task-content>.heading .view-toolbar{gap:8px;justify-content:flex-end}
 :is(.v2,.v3-shell) .task-content>.heading .sort{gap:6px}
 :is(.v2,.v3-shell) .task-content .quick-add{margin-bottom:10px}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]{padding:9px 10px;gap:7px;border:1px solid var(--line);border-radius:9px;background:var(--panel);align-items:center}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link{min-height:30px;padding:4px 6px;border-radius:6px;white-space:nowrap}
+:is(.v2,.v3-shell) .bulk-bar[data-has-selection=true]>.text-link:hover{background:var(--hover)}
 :is(.v2,.v3-shell) .bulk-bar:not([data-has-selection=true]){min-height:28px;gap:14px;margin-bottom:10px}
 :is(.v2,.v3-shell) .bulk-select-all{padding:5px 8px;border-radius:6px}
 :is(.v2,.v3-shell) .bulk-select-all:hover{background:var(--hover);text-decoration:none}
@@ -65,6 +77,9 @@
 @media(max-width:860px){
  :is(.v2,.v3-shell).compact-mobile{--task-row-height:62px;--task-row-padding:5px}
  :is(.v2,.v3-shell).compact-mobile .task-row{gap:5px;padding-inline-end:2px}
+ :is(.v2,.v3-shell) .task-row .multi-toggle,:is(.v2,.v3-shell) .task-row .drag-handle{opacity:1}
+ :is(.v2,.v3-shell).compact-mobile .task-row .task-more{opacity:1}
+ :is(.v2,.v3-shell).compact-mobile .bulk-bar[data-has-selection=true]>.text-link{min-height:44px}
  :is(.v2,.v3-shell).compact-mobile .task-row,:is(.v2,.v3-shell).compact-mobile .task-row:not(.selected):not(.checked){padding-inline-start:11px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .detail-group{padding:12px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .detail-group .field{min-height:48px}
@@ -215,6 +230,9 @@
 :is(.v2,.v3-shell) .task-row-meta>.row-tags .tag-chip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 :is(.v2,.v3-shell) .task-row-meta>.task-date{flex:none;text-align:right}
 :is(.v2,.v3-shell) .task-row-meta>svg,:is(.v2,.v3-shell) .task-row-meta>.task-warning,:is(.v2,.v3-shell) .task-row-meta>.task-points{flex:none}
+:is(.v2,.v3-shell) .task-body{gap:3px}
+:is(.v2,.v3-shell) .task-row .task-body{min-width:0}
+:is(.v2,.v3-shell) .task-body span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(.v2,.v3-shell) .task-body .task-title-text{display:inline;cursor:default}
 :is(.v2,.v3-shell):not(.compact-mobile) .task-body .task-title-text[data-editable=true]{cursor:text}
 :is(.v2,.v3-shell) .task-body>span{max-width:100%}
