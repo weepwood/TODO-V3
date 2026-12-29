@@ -32,10 +32,12 @@ export function Modal({open,onClose,title,children,description,className='',shee
   finish();const frame=requestAnimationFrame(finish);return()=>cancelAnimationFrame(frame);
  },[open]);
  const escape=e=>{
+  // Holding Escape after a child Select closes must not dismiss this dialog.
+  if(e.repeat){e.preventDefault();return}
   // Radix retains the closing DismissableLayer until Presence finishes.
   // A subsequent deliberate Escape belongs to the next live dialog.
   if(latest.current.open)return;
-  e.preventDefault();if(e.repeat||e.isComposing)return;
+  e.preventDefault();if(e.isComposing)return;
   const next=[...document.querySelectorAll('.dialog[data-state=open]')].sort((a,b)=>Number(b.dataset.dialogOrder)-Number(a.dataset.dialogOrder))[0];
   if(next)dialogCloseRequests.get(next)?.();
  };

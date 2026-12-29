@@ -122,18 +122,14 @@ const desktop={
  },
  async 'settings-overlay'(page){
   const dialog=await openSettings(page),combo=by(dialog,'combobox','控件密度');
-  // Registered defect (docs/ui-visual-baseline.md): inside the settings
-  // dialog the opened listbox never takes keyboard focus or highlight, in
-  // either engine, so the focus sample is the combobox that retains it.
   await page.keyboard.press('Tab');
   await combo.focus();
   await page.keyboard.press('ArrowDown');
   const popup=page.locator('.smart-select-content[data-state=open]');
   await popup.waitFor();
-  // The open listbox aria-hides the dialog, so role queries cannot see the
-  // trigger that retains focus; address it by its stable class and label.
-  const trigger=page.locator('.smart-select-trigger[aria-label="控件密度"]');
-  return {content:by(popup,'option','紧凑'),control:trigger,autoFocus:true};
+  const highlighted=popup.locator('.smart-select-option[data-highlighted]');
+  await highlighted.waitFor();
+  return {content:highlighted,control:highlighted,autoFocus:true};
  }
 };
 
