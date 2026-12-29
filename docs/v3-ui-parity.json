@@ -154,13 +154,16 @@
       "id": "search", "name": "命令、搜索和智能清单", "status": "partial",
       "sources": ["src/command-palette.jsx","src/smart-ui.jsx","src/components/AdvancedTaskView.jsx"],
       "remaining": [
-        "定位仅覆盖当前已加载页。跨页命中可点查打开详情，仍缺任意距离翻页、滚动并聚焦目标行",
-        "补齐全局搜索条件保存、完整筛选、历史检索及快捷键，验证大规模搜索性能和跨平台操作连续性。"
+        "跨页定位最多检查 10000 项。剩余预算不足一页或翻完未找到时，回到目标视图首页打开详情，仍缺超出预算的任意距离定位。",
+        "浏览筛选可保存为智能清单，Mod+K 和 Mod+F 可打开命令面板。仍需补齐全局搜索的条件保存与完整筛选、历史检索，并验证大规模搜索性能和跨平台操作连续性。"
       ],
       "evidence": [
         "tests/v3/local.test.mjs",
         "tests/v3/planning-ui.test.mjs",
         "tests/v3/r705-tail-ui.test.mjs",
+        "tests/command-search.test.js",
+        "tests/shortcuts.test.js",
+        "tests/v3-task-page-request.test.js",
         "tests/workspace-request.test.js",
         "tests/v3/palette-selection-ui.test.mjs",
         "tests/v3/navigation-continuity-ui.test.mjs",

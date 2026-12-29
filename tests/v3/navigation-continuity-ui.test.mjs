@@ -146,6 +146,25 @@ test('命令面板定位已加载的第二页行，关闭后保留搜索、草�
  await row('分页任务 001').waitFor();
 },{search:'?multipage'}));
 
+test('从搜索第二页定位清单第三页末行，关闭详情恢复原搜索页和滚动位置',()=>localWorkspace(async page=>{
+ const {row,close,select,restored,host}=await searchPage(page);
+ const target='分页任务 125';
+ assert.equal(await row(target).count(),0);
+ await select(target);
+ await host.locator('.v3-pagination').getByText('第 3 页',{exact:true}).waitFor();
+ const id=await row(target).getAttribute('data-task-id');
+ await page.waitForFunction(id=>{
+  const active=document.activeElement,box=document.querySelector('.task-content').getBoundingClientRect();
+  if(!id||active?.dataset.taskId!==id)return false;
+  const rect=active.getBoundingClientRect();
+  return rect.height>0&&rect.top>=box.top-1&&rect.bottom<=box.bottom+1;
+ },id);
+ assert.equal(await row(target).getAttribute('aria-pressed'),'true');
+ await close.click();await restored();
+ assert.equal(await row(target).count(),0);
+ await page.waitForFunction(()=>document.activeElement?.matches('.global-search-trigger'));
+},{search:'?multipage'}));
+
 test('跨清单查看后等待原搜索页发布再恢复，主动换视图则取消返回',()=>localWorkspace(async page=>{
  const {row,close,select,restored}=await searchPage(page);
  const target='检查 V3 索引性能';

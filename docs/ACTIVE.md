@@ -1,5 +1,17 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 12「逐模块补证据 · search」
+
+- 从 `shell`、`search`、`templates` 中先选 [search](v3-ui-parity.json)，基线 `433b887` 仅列两项缺口，跨页定位可独立验收。核实浏览视图可将已应用的筛选保存为智能清单，`Mod+K`、`Mod+F` 均可打开命令面板。全局搜索条件保存与完整筛选、历史检索、超出预算的定位、大规模性能和跨平台连续性仍有缺口，见[支持矩阵](v3-web-support-matrix.md)。
+- [定位请求](../src/features/tasks/v3/workspace-request.ts)优先复用当前页的查询、游标和分组。未命中时从所属清单首页查起，已完成任务走已完成视图。每页 50 行，累计 `examined` 上限 **10000 项**。读取前为整页预留额度，清单最多检查 50 项，已完成视图最多 200 项，带游标的空页也按实际检查数计入预算。额度不足或翻完未找到时在目标视图首页打开已校验详情。
+- 定位期间每页核对版本，目标行核对任务指纹。过期游标、`restart` 或校验失败按 `view-changed` 拒绝，取消或失效后不导航。[工作区](../src/features/tasks/v3/TaskWorkspace.tsx)用完整游标链跳页，沿用原有分组展开、滚动聚焦和关闭返回逻辑，跨页时也记录普通清单首页的阅读位置。
+- [请求单测](../tests/workspace-request.test.js)原有 **7/7**，新增断言后旧实现 **6/14**，实现后 **14/14**。追加异常检查数和过期续页游标断言时 **12/14 → 14/14**。沙箱内 Node v22.14.0 相关单测共 **39/39**（含请求单测），local 搜索、浏览和智能清单相关子集 **16/16**。
+- SQLite 隔离探针使用 250 个合成任务，待办和已完成目标均能读取第 3 页和前两页，并恢复原搜索第 2 页。两页间发生编辑时拒绝旧版本。另用 10001 个同清单任务验证边界，第 10000 项落到第 200 页，第 10001 项回退首页，两次均读 200 页、累计检查 10000 项。该探针只验证读取边界。
+- `typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity、`git diff --check` 和 `npm run build`（3528 模块）通过。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件 gzip，**1,213,860 → 1,214,079 B**，增加 219 B，距基线 1,224,170 B 还余 **10,091 B**。
+- `npm test` 串行与最终默认复跑均退出 1，按文件汇总 **168/170**。单独复核 `activitywatch-summary` 7/8、`release-gate` 4/6，失败的 3 项均受沙箱 `spawnSync EPERM` 阻断。单独计算纽约夏令时切换日得到预期的 23/25 小时。
+- [命令面板](../tests/v3/palette-selection-ui.test.mjs)、[导航返回](../tests/v3/navigation-continuity-ui.test.mjs)、[跨页与撤销](../tests/v3/r705-tail-ui.test.mjs)通过 `node --check`，两套合成夹具通过 esbuild 打包。沙箱内未运行 Chromium / WebKit，目标行可见性、焦点、关闭返回及 Escape 取消待管理者在沙箱外复验。search 仍为 `partial`，parity **0/15 complete、15 partial、0 blocked**，正式发布仍为 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：搜索相关浏览器五文件（palette-selection、navigation-continuity、r705-tail、mobile-search、detail-lifecycle）**25/25**，含跨页落到第 3 页目标行可见聚焦、关闭恢复原搜索页、快捷键打开与 Escape 取消迟到页不覆盖新选择；串行 core 全套退出 0（unit **862/862**、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local 52/52、build 通过）；80 张截图矩阵与视觉一致性 **2/2**；包体同口径复核 JS gzip **1,214,079 B** 与上文一致。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
 ## 2026-12-30 · 批次 11「包体瘦身」
 
 - Rollup 显示 [Glisse 加载器](../src/design-system/glisse-runtime.jsx)缓存整个模块，导致 50 个导出全部保留。工作区和组件展厅只读取 `Button`、`Glass`、`SegmentedControl`、`Switch`。改为在原动态导入的回调里解构并缓存这四项，构建移除 39 个未用导出。未新增分块或改变加载时机，保留原生回退、样式注入与离线预缓存。

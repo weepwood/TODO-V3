@@ -1,6 +1,6 @@
 import {isInbox,preferredList} from '../../../core/v3/list-selection.ts';
 import {readSidebar} from './sidebar-preferences.ts';
-import {paletteTaskPage,resolvePaletteHit,workspaceRequest} from './workspace-request.ts';
+import {PAGE_SIZE,paletteTaskPage,resolvePaletteHit,workspaceRequest} from './workspace-request.ts';
 import {EditCatalog} from './EditCatalog.tsx';
 import {planCatalogEdit,type CatalogDialog,type CatalogInput} from './catalog-edit.ts';
 import {TaskEditorialCapture,TaskEditorialHeader} from './TaskEditorialHeader.tsx';
@@ -94,7 +94,6 @@ function OrderRow({row,index,count,disabled,move}:{row:TaskRow;index:number;coun
 type Workspace=Awaited<ReturnType<V3Application['taskWorkspace']>>;
 type HistoryRows=Awaited<ReturnType<V3Application['history']>>;
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
-const PAGE_SIZE=50;
 const FIRST_PAGE: (TaskPageToken|null)[]=[null];
 type TaskPage={query:TaskPageQuery;tokens:(TaskPageToken|null)[]};
 type ReadingPlace=TaskPage&{search:string;priority:Priority|null;filterOpen:boolean;folded:string[];top:number};
@@ -600,9 +599,10 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(gate.current||!permitModuleExit())return false;
   setSearch(text);setPriority(null);return choose({kind:'search',text},true);
  };
- function readingPlace():ReadingPlace|null{
+ function readingPlace(acrossPages=false):ReadingPlace|null{
   if(!activeTasks||!query)return null;
-  if((query.kind==='list'||query.kind==='trash')&&!filterOpen&&!search&&priority===null&&tokens.length===1)return null;
+  // 跨页定位离开普通清单首页时也要保存滚动位置。
+  if(!acrossPages&&(query.kind==='list'||query.kind==='trash')&&!filterOpen&&!search&&priority===null&&tokens.length===1)return null;
   return {query,tokens,search,priority,filterOpen,folded,top:contentRef.current?.scrollTop??0};
  }
  const selectPaletteHit=async(hit:SearchHit,fence:string,signal:AbortSignal)=>{
@@ -614,10 +614,11 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   if(signal.aborted||!current())return false;
   if(detail){
    const task=detail.task;
-   const page=paletteTaskPage(task,activeTasks?buckets:[],query,tokens);
+   const page=await paletteTaskPage(task,activeTasks?buckets:[],query,tokens,{app,version:detail.viewVersion,signal,current});
+   if(signal.aborted||!current())return false;
    if(!permitModuleExit()||task.id!==selected&&!permitDiscard())return false;
-   const origin=visit.current?.origin??readingPlace();
-   if(page.bucket===null)choose(page.query,true);
+   const origin=visit.current?.origin??readingPlace(page.bucket===null);
+   if(page.bucket===null)choose(page.query,true,page.tokens);
    else if(folded.includes(page.bucket))setFolded(ids=>ids.filter(id=>id!==page.bucket));
    clearSelection();
    visit.current={app,id:task.id,version:detail.viewVersion,page,origin,phase:'locate'};
