@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
+import {mkdtemp} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 test('V3 actual theme switching, common page rhythm, density and contrast',async()=>{
+ const output=await mkdtemp(join(tmpdir(),'todo-v3-consistency-'));
+ console.log('V3_CONSISTENCY_DIR',output);
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'preferences-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
  const server=createServer((req,res)=>{res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'");if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js)}else if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>')}});
@@ -43,7 +48,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  assert.ok(dg.radius>0&&dg.left>=-1&&dg.right<=dg.vw+1&&dg.top>=-1&&dg.bottom<=dg.vh+1&&dg.overflow<=1&&dg.bodyOverflow<=1&&dg.form&&dg.headGap>=11&&dg.footerGap>=11,JSON.stringify(dg));assert.ok(Math.abs(dg.input-dg.select)<=1&&dg.inputWidth>0&&dg.selectWidth>0&&dg.bodyOverflow<=1,JSON.stringify(dg));if(mobile)assert.ok(dg.input>=44&&dg.footerHeight>=44);
  await habitDialog.getByRole('button',{name:'关闭',exact:true}).click();await habitDialog.waitFor({state:'hidden'});
 
- await p.screenshot({path:'/tmp/todo-v3-visual-'+engine.name()+'-'+viewport.width+'-'+material+'-'+theme+'.png'});
+ await p.screenshot({path:join(output,engine.name(),`habits-${viewport.width}-${material}-${theme}.png`)});
  console.log('V3_THEME_OK',engine.name(),viewport.width,material,theme,contrast.toFixed(2));
  }
  }

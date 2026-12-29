@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import test from 'node:test';
+import {localWorkspace} from './fixtures/local-workspace.mjs';
+
+const fixedTime='2026-12-16T10:00:00+09:00',timezoneId='Asia/Tokyo';
+const task='检查 V3 索引性能';
+const by=(root,role,name)=>root.getByRole(role,{name,exact:true});
+const button=(root,name)=>by(root,'button',name);
+const field=(root,name)=>root.getByLabel(name,{exact:true});
+const heading=(root,name)=>by(root,'heading',name);
+const row=(page,title)=>page.locator('.task-body').filter({hasText:title});
+const settings=page=>by(page,'dialog','设置与数据管理');
+const phoneTask=page=>button(page,'查看「'+task+'」');
+const phoneReady=page=>page.locator('.phone-app main[aria-busy=false]').waitFor();
+
+async function chooseTheme(page,{theme,phone}){
+ // Use the same preference controls as a user, including on the phone.
+ const label=theme==='dark'?'深色':'浅色';
+ if(phone){
+  await phoneReady(page);
+  await button(page,'更多').tap();
+  await button(page,'设置').tap();
+  await button(page,label).tap();
+ }else{
+  await button(page,'设置').click();
+  await button(settings(page),label).click();
+ }
+ await page.waitForFunction(value=>document.documentElement.dataset.theme===value,theme);
+ if(phone){
+  await button(page,'返回').tap();
+  await button(page,'今天').tap();
+  await phoneReady(page);
+  await phoneTask(page).waitFor();
+ }else{
+  await button(settings(page),'关闭').click();
+  await settings(page).waitFor({state:'hidden'});
+ }
+}
+
+async function navigate(page,name,group){
+ const side=page.locator('.sidebar');
+ if(page.viewportSize().width===390)await button(page,'打开导航').click();
+ if(group&&await button(side,group).getAttribute('aria-expanded')==='false')await button(side,group).click();
+ await button(side,name).click();
+ await heading(page,name).waitFor();
+}
+
+async function openList(page){
+ await navigate(page,'工作项目');
+ const target=row(page,task);
+ await target.waitFor();
+ return target;
+}
+
+async function openDetail(page){
+ const target=await openList(page);
+ await target.click();
+ const detail=page.locator('.details');
+ assert.equal(await by(detail,'textbox','任务标题').inputValue(),task);
+ await by(detail,'textbox','备注').waitFor();
+ return detail;
+}
+
+async function calendar(page){
+ await navigate(page,'月历','规划视图');
+ const month=by(page,'region','月历');
+ await month.locator('.calendar-main [data-date="2026-12-16"]').waitFor();
+ return {content:heading(month,'月历'),control:button(month,'新建事件')};
+}
+
+async function openSettings(page){
+ await button(page,'设置').click();
+ const dialog=settings(page);
+ await by(dialog,'combobox','控件密度').waitFor();
+ return dialog;
+}
+
+// Each entry returns a visible content anchor and a keyboard sample. On the
+// phone the same control must also be a reachable 44 × 44 CSS pixel target.
+const desktop={
+ async today(page){
+  await navigate(page,'今天');
+  const target=row(page,'整理今天的任务');
+  return {content:target.locator('.task-title-text'),control:target};
+ },
+ async 'list-selected'(page){
+  const detail=await openDetail(page);
+  const selected=page.locator('.task-row.selected .task-title-text').filter({hasText:task});
+  return {content:selected,control:button(detail,'关闭详情')};
+ },
+ async 'detail-long-notes'(page){
+  const detail=await openDetail(page),notes=by(detail,'textbox','备注');
+  const text=Array.from({length:12},(_,i)=>(i+1)+'．核对任务索引的读取结果，记录列表排序、分页边界和长标题换行。').join('\n');
+  await notes.fill(text);
+  await detail.getByText('已保存到本机',{exact:true}).waitFor();
+  assert.equal(await notes.inputValue(),text);
+  await notes.press('Control+Home');
+  return {content:notes,control:button(detail,'关闭详情')};
+ },
+ async 'capture-preview'(page){
+  const input=field(page,'新任务名称');
+  await input.fill('明天下午3点整理项目文档 !3 积分2');
+  const preview=page.locator('#v3-capture-preview');
+  await preview.getByText('2026-12-17 15:00',{exact:true}).waitFor();
+  await preview.getByText('高优先级',{exact:true}).waitFor();
+  return {content:preview.getByText('整理项目文档',{exact:true}),control:input};
+ },
+ calendar,
+ async 'daily-plan'(page){
+  await navigate(page,'每日规划','规划视图');
+  const daily=by(page,'region','每日规划');
+  await daily.locator('.v3-day[aria-label="2026-12-16"]').waitFor();
+  return {content:heading(daily,'每日规划'),control:button(daily,'智能时间安排')};
+ },
+ async habits(page){
+  await button(page.locator('.rail'),'习惯').click();
+  const habit=page.locator('.habit-row').filter({hasText:'每日阅读'});
+  return {content:habit,control:button(page,'新建习惯')};
+ },
+ async 'settings-overlay'(page){
+  const dialog=await openSettings(page),combo=by(dialog,'combobox','控件密度');
+  // Registered defect (docs/ui-visual-baseline.md): inside the settings
+  // dialog the opened listbox never takes keyboard focus or highlight, in
+  // either engine, so the focus sample is the combobox that retains it.
+  await page.keyboard.press('Tab');
+  await combo.focus();
+  await page.keyboard.press('ArrowDown');
+  const popup=page.locator('.smart-select-content[data-state=open]');
+  await popup.waitFor();
+  // The open listbox aria-hides the dialog, so role queries cannot see the
+  // trigger that retains focus; address it by its stable class and label.
+  const trigger=page.locator('.smart-select-trigger[aria-label="控件密度"]');
+  return {content:by(popup,'option','紧凑'),control:trigger,autoFocus:true};
+ }
+};
+
+const narrow={
+ async list(page){
+  const target=await openList(page);
+  return {content:target.locator('.task-title-text'),control:target};
+ },
+ async detail(page){
+  const detail=await openDetail(page);
+  return {content:by(detail,'textbox','任务标题'),control:button(detail,'关闭详情')};
+ },
+ calendar,
+ async settings(page){
+  const dialog=await openSettings(page);
+  return {content:heading(dialog,'工作台外观'),control:button(dialog,'关闭')};
+ }
+};
+
+const mobile={
+ async today(page){
+  await heading(page,'今天').waitFor();
+  await page.getByText('6 项待办',{exact:true}).waitFor();
+  return {content:phoneTask(page).locator('.phone-title'),control:button(page,'添加任务')};
+ },
+ async add(page){
+  await button(page,'添加任务').tap();
+  const input=field(page,'任务名称');
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='任务名称');
+  await input.fill('明天下午三点开会 !3');
+  return {content:page.getByRole('status').filter({hasText:'开会 · 2026-12-17 · 15:00 · 高优先级'}),control:button(page,'确认添加')};
+ },
+ async 'search-filter'(page){
+  await button(page,'搜索待办').tap();
+  await field(page,'搜索待办').fill('索引');
+  await button(page,'搜索').tap();
+  await field(page,'按优先级筛选').selectOption('3');
+  await page.getByRole('status').filter({hasText:'找到 1 项'}).waitFor();
+  assert.equal(await field(page,'按优先级筛选').inputValue(),'3');
+  return {content:phoneTask(page).locator('.phone-title'),control:button(page,'筛选清单和标签')};
+ },
+ async 'detail-checklist'(page){
+  await phoneTask(page).tap();
+  assert.equal(await field(page,'任务标题').inputValue(),task);
+  const panel=by(page,'region','检查清单');
+  await panel.getByText('1 / 3',{exact:true}).waitFor();
+  const step=by(panel,'checkbox','验证索引一致性');
+  await step.scrollIntoViewIfNeeded();
+  return {content:step.getByText('验证索引一致性',{exact:true}),control:step};
+ },
+ async 'reminder-edit'(page){
+  await phoneTask(page).tap();
+  await button(page,'管理提醒').tap();
+  await button(page,'添加提醒').tap();
+  await field(page,'提醒日期').fill('2026-12-17');
+  await field(page,'提醒时间').fill('15:45');
+  await button(page,'保存').tap();
+  await button(page,'编辑2026-12-17 15:45 提醒').tap();
+  await field(page,'提醒时间').fill('16:00');
+  assert.equal(await field(page,'提醒日期').inputValue(),'2026-12-17');
+  return {content:heading(page,'编辑提醒'),control:button(page,'保存')};
+ },
+ async calendar(page){
+  await button(page,'打开今日日历').tap();
+  await page.locator('.phone-agenda[aria-busy=false]').waitFor();
+  const day=page.locator('.phone-month [aria-current=date][aria-pressed=true]');
+  assert.equal(await day.getAttribute('data-date'),'2026-12-16');
+  return {content:heading(page,'2026年12月'),control:day};
+ },
+ async focus(page){
+  await phoneTask(page).tap();
+  await button(page,'前往专注').tap();
+  const panel=by(page,'region','专注计时');
+  await panel.getByText(task,{exact:true}).waitFor();
+  await button(page,'15 分钟').tap();
+  assert.equal(await panel.getByRole('timer').textContent(),'15:00');
+  return {content:panel.getByRole('timer'),control:button(panel,'开始任务专注')};
+ },
+ async 'save-conflict'(page){
+  await phoneTask(page).tap();
+  const notes=field(page,'任务备注'),draft='核对索引时保留这份手机草稿';
+  await notes.fill(draft);
+  // A second writer advances the real fixture row. Keep the old editor open.
+  await page.evaluate(async({task,timezoneId})=>{
+   const {app}=window.fixture;
+   const view=await app.taskWorkspace({kind:'browse',view:'all',day:'2026-12-16',timeZone:timezoneId,
+    text:'',priority:null,listId:null,tagId:null});
+   const current=view.page.rows.find(item=>item.title===task);
+   await app.executeFromView({type:'task.edit',id:current.id,baseRevision:current.revision,
+    patch:{notes:'另一处已保存的版本'}},view.viewVersion);
+  },{task,timezoneId});
+  await button(page,'保存').tap();
+  const error=page.getByRole('alert').filter({hasText:'这项任务已在其他地方修改'});
+  await error.scrollIntoViewIfNeeded();
+  assert.equal(await notes.inputValue(),draft);
+  return {content:error,control:button(error,'读取新版')};
+ }
+};
+
+const scenarios=[];
+for(const [surface,scenes,width,height] of [
+ ['desktop',desktop,1440,1000],['narrow',narrow,390,844],['mobile',mobile,390,844]
+]){
+ const phone=surface==='mobile';
+ for(const [scene,open] of Object.entries(scenes)){
+  for(const theme of ['light','dark']){
+   scenarios.push({surface,scene,open,theme,viewport:{width,height},phone,search:phone?'?ui=mobile':'?ui=desktop'});
+  }
+ }
+}
+
+async function settle(page){
+ await page.locator('[aria-busy=true]:visible').first().waitFor({state:'hidden'});
+ await page.evaluate(async()=>{
+  await document.fonts.ready;
+  const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  await frame();
+  await frame();
+ });
+}
+
+// IntersectionObserver also accounts for clipping by ancestor scroll ports.
+function measure(locator){
+ return locator.evaluate(el=>new Promise(resolve=>{
+  const observer=new IntersectionObserver(([entry])=>{
+   observer.disconnect();
+   const {width,height}=entry.boundingClientRect;
+   const {x,y,width:visibleWidth,height:visibleHeight}=entry.intersectionRect;
+   const style=getComputedStyle(el);
+   resolve({x,y,width,height,visibleWidth,visibleHeight,opacity:style.opacity});
+  });
+  observer.observe(el);
+ }));
+}
+
+async function inspect(page,{surface,theme,phone,viewport},{content,control,autoFocus}){
+ await content.waitFor();
+ await control.waitFor();
+ await settle(page);
+ if(!autoFocus){
+  // Establish keyboard modality through a real Tab, then sample the named
+  // control instead of relying on platform-dependent tab ordering.
+  await page.keyboard.press('Tab');
+  await control.focus();
+ }
+ await settle(page);
+ const metrics=await page.evaluate(()=>{
+  const root=document.documentElement;
+  return {
+   viewport:{width:innerWidth,height:innerHeight},scrollWidth:root.scrollWidth,overflow:root.scrollWidth-innerWidth,
+   theme:root.dataset.theme,profile:root.dataset.visualProfile,material:root.dataset.material,
+   accent:root.dataset.accent,density:root.dataset.density,font:root.dataset.font,
+   surface:document.querySelector('.phone-app')?'mobile':document.querySelector('.v3-workspace')?'desktop':null,
+   reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,dpr:devicePixelRatio,
+   time:Date.now(),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone
+  };
+ });
+ assert.deepEqual(metrics.viewport,viewport);
+ assert.equal(metrics.surface,phone?'mobile':'desktop',surface);
+ assert.equal(metrics.theme,theme);
+ assert.equal(metrics.profile,'studio');
+ assert.equal(metrics.material,'classic');
+ assert.equal(metrics.accent,'blue');
+ assert.equal(metrics.density,'regular');
+ assert.equal(metrics.font,'normal');
+ assert.equal(metrics.reducedMotion,true);
+ assert.equal(metrics.dpr,1);
+ assert.equal(metrics.time,Date.parse(fixedTime));
+ assert.equal(metrics.timeZone,timezoneId);
+ assert.ok(metrics.scrollWidth<=viewport.width+1,'document overflow '+JSON.stringify(metrics));
+
+ const anchor=await measure(content),target=await measure(control);
+ for(const box of [anchor,target]){
+  assert.ok(box.visibleWidth>0&&box.visibleHeight>0&&Number(box.opacity)>0,'not in view '+JSON.stringify(box));
+ }
+ const focus=await control.evaluate(el=>{
+  // The shared quick-add field draws its ring around the containing form.
+  const ring=el.closest('.quick-add')??el,s=getComputedStyle(ring);
+  const r=el.getBoundingClientRect();
+  const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+  return {active:el===document.activeElement,visible:el.matches(':focus-visible'),hit:el.contains(hit),
+   name:el.getAttribute('aria-label')||el.textContent.trim(),outline:s.outlineStyle,
+   width:parseFloat(s.outlineWidth),color:s.outlineColor};
+ });
+ assert.ok(focus.active&&focus.visible&&focus.width>0&&!['none','hidden'].includes(focus.outline)
+  &&focus.color!=='rgba(0, 0, 0, 0)','keyboard focus '+JSON.stringify(focus));
+ assert.ok(focus.hit,'obscured control '+JSON.stringify({target,focus}));
+ if(phone)assert.ok(target.width>=44&&target.height>=44,'phone target '+JSON.stringify({target,focus}));
+ return {scrollWidth:metrics.scrollWidth,overflow:metrics.overflow,anchor,target,focus};
+}
+
+const filename=(engine,{surface,scene,theme})=>engine+'/'+surface+'-'+scene+'-'+theme+'.png';
+
+test('V3 Studio 视觉基线 · 桌面、窄屏兼容及独立手机 Web',async()=>{
+ assert.deepEqual([desktop,narrow,mobile].map(views=>Object.keys(views).length),[8,4,8]);
+ const expected=['chromium','webkit'].flatMap(engine=>scenarios.map(item=>filename(engine,item)));
+ assert.equal(new Set(expected).size,80);
+ console.log('V3_VISUAL_MATRIX_PLAN',expected.length);
+ const output=process.env.TODO_VISUAL_BASELINE_DIR
+  ?resolve(process.env.TODO_VISUAL_BASELINE_DIR):await mkdtemp(join(tmpdir(),'todo-v3-visual-'));
+ await mkdir(output,{recursive:true});
+ console.log('V3_VISUAL_MATRIX_DIR',output);
+ const captures=[],failures=[];
+ await localWorkspace(async(page,engine,variant)=>{
+  const {surface,scene,theme,viewport,open}=variant;
+  const file=filename(engine,variant),path=join(output,file);
+  try{
+   await chooseTheme(page,variant);
+   await page.mouse.move(1,1);
+   const sample=await open(page);
+   const measurements=await inspect(page,variant,sample);
+   const png=await page.screenshot({type:'png',animations:'disabled',caret:'hide'});
+   assert.equal(png.readUInt32BE(16),viewport.width);
+   assert.equal(png.readUInt32BE(20),viewport.height);
+   await mkdir(join(output,engine),{recursive:true});
+   await writeFile(path,png,{flag:'wx'});
+   captures.push({surface,scene,engine,version:page.context().browser().version(),theme,viewport,
+    file,bytes:png.length,...measurements});
+   console.log('V3_VISUAL_SHOT',captures.length,path,png.length);
+  }catch(cause){
+   // Continue with fresh contexts so one broken scene cannot hide another.
+   if(cause.code==='EEXIST')throw cause;
+   console.error('V3_VISUAL_SHOT_FAILED',file,cause.message);
+   failures.push(new Error(file+' · '+cause.message,{cause}));
+  }
+ },{scenarios,fixedTime,timezoneId,reducedMotion:'reduce',locale:'zh-CN',deviceScaleFactor:1});
+ if(failures.length)throw new AggregateError(failures,'Visual baseline failed · '+failures.length+' / '+expected.length);
+ assert.deepEqual(captures.map(item=>item.file),expected);
+ const manifest={schema:1,fixedTime,timezoneId,locale:'zh-CN',deviceScaleFactor:1,reducedMotion:'reduce',count:captures.length,captures};
+ await writeFile(join(output,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
+ console.log('V3_VISUAL_MATRIX_OK',captures.length,output);
+});

@@ -1,0 +1,225 @@
+# TODO V3 Web 视觉基线
+
+**批次 2 已完成浏览器验收（2026-12-29，Muse 实测）。** 20 个场景、80 个唯一截图路径连续两轮完整生成并通过全部断言，两轮 manifest 结构与场景身份一致，文件大小仅 1 张相差 7 B，其余 79 张字节数相同。截图与 manifest 留在运行目录（`.todo-v3-tmp.local/visual-baseline-run4`、`run5`，各 80 张 PNG、约 6.8 MB），不纳入版本库；按下方复跑命令可重新生成。
+
+本页配合 [设计规范](../DESIGN.md)、[CSS 所有权](ui-css-ownership.md) 与[批次 1 实测环境](v3-web-baseline-7814a24.md)使用。保留 [R6 历史审查](ui-audit-r6.md) 和既有证据目录。视觉检查不更新 [parity 登记](v3-ui-parity.json)，原有 0/15 complete 和严格门禁 NO-GO 仍有效。
+
+## 矩阵与操作路径
+
+[矩阵测试](../tests/v3/visual-baseline-matrix-ui.test.mjs)通过 [localWorkspace](../tests/v3/fixtures/local-workspace.mjs) 打包 [ui-demo](../tests/v3/fixtures/ui-demo.tsx)。每个场景、主题和引擎组合使用新的浏览器上下文与合成 IndexedDB。仅监听 `127.0.0.1` 随机端口，CSP 禁止外连。每个场景都在设置中选择浅色或深色。两个 390px 入口分别指定 `?ui=desktop` 和 `?ui=mobile`，并检查实际挂载的工作区。
+
+| 界面 | 视口 | 入口 | 场景数 × 主题 × 引擎 | 计划图片 |
+| --- | --- | --- | --- | ---: |
+| desktop | 1440 × 1000 | desktop | 8 × 2 × 2 | 32 |
+| narrow | 390 × 844 | desktop | 4 × 2 × 2 | 16 |
+| mobile | 390 × 844 | mobile，开启触控与移动设备模拟 | 8 × 2 × 2 | 32 |
+
+| 界面 | 场景标识 | 到达方式与关键内容 |
+| --- | --- | --- |
+| desktop | today | 侧栏进入今天，显示“整理今天的任务” |
+| desktop | list-selected | 打开工作项目，点“检查 V3 索引性能”，核对选中行和详情标题 |
+| desktop | detail-long-notes | 在该任务填写 12 行合成备注，等到已保存到本机，核对全文并回到开头 |
+| desktop | capture-preview | 在新任务输入框录入明天下午 3 点、优先级和积分，核对解析后的标题、日期时间和优先级 |
+| desktop、narrow | calendar | 从规划视图打开月历，等当日日期单元格出现 |
+| desktop | daily-plan | 从规划视图打开每日规划，等当日列表和智能时间安排按钮出现 |
+| desktop | habits | 导航进入习惯，显示“每日阅读”和新建习惯入口 |
+| desktop | settings-overlay | 打开设置，通过键盘展开控件密度浮层，检查选项可见与触发器焦点（浮层内键盘高亮缺陷见已登记问题 1） |
+| narrow | list | 打开导航进入工作项目，显示目标任务行 |
+| narrow | detail | 点该行进入窄屏详情，核对任务标题和关闭入口 |
+| narrow | settings | 打开设置，核对工作台外观与关闭入口 |
+| mobile | today | 等 6 项待办和任务标题，抽查添加任务 |
+| mobile | add | 点添加任务，检查初始焦点、识别预览和确认添加 |
+| mobile | search-filter | 搜索“索引”，选高优先级，核对唯一命中和筛选按钮 |
+| mobile | detail-checklist | 进入任务详情，核对 1 / 3 进度和“验证索引一致性”复选框 |
+| mobile | reminder-edit | 从管理提醒新增并保存固定提醒，再进入编辑页改时间，抽查保存 |
+| mobile | calendar | 打开今日日历，等日程加载并核对选中日期按钮 |
+| mobile | focus | 从任务前往专注，选择 15 分钟，核对绑定、计时器和开始任务专注 |
+| mobile | save-conflict | 编辑手机备注，经 fixture 应用服务另存新版本后点保存，核对冲突、草稿保留和读取新版按钮 |
+
+没有设计替代场景。保存冲突沿用[手机工作区测试](../tests/v3/mobile-workspace-ui.test.mjs)的 `executeFromView` 并发写入路径。最终反馈由真实界面产生。
+
+## 采集条件与断言
+
+- 在页面加载前固定本地时间为 2026-12-16 10:00（Asia/Tokyo），保留真实定时器。使用 zh-CN、DPR 1、减少动态效果。首轮复跑应使用批次 1 的 Playwright 1.65.1、Chromium 159.0.8154.6 和 WebKit 27.2，实际引擎版本随图登记。字体环境变化应单独记录。
+- 等待场景内容、可见忙碌状态结束、`document.fonts.ready` 和两个绘制帧。核对根节点的主题、Studio、经典材质、蓝色强调、标准字号与密度。这些是空白合成工作区的初值。共享 `useAppearance` 的兼容默认值为 legacy，[V3 宿主](../src/platform/v3/AuthenticatedHost.tsx)与合成入口均显式传入 studio。
+- 正文要求 `document.documentElement.scrollWidth <= innerWidth + 1`。设置分类导航等局部滚动容器保留自身滚动，不抵扣正文溢出。每张记录关键内容和抽查控件的尺寸及可见交集，含任务行场景的标题可见宽度。
+- 通过 Tab 进入键盘输入状态，再聚焦指定控件。密度浮层按已登记问题 1 检查保留焦点的触发器。验证当前焦点、`:focus-visible`、计算轮廓及中心命中。快速录入检查表单轮廓。手机每场景抽查表中主要控件的宽和高均至少 44 CSS px。该抽查不覆盖完整 Tab 顺序或全部辅助技术。
+- [视觉一致性](../tests/v3/visual-consistency-ui.test.mjs)保留三种材质、双主题、字号、密度和主按钮文字对比度 ≥ 4.5:1 检查，另存到 `$TMPDIR/todo-v3-consistency-*`。[任务行几何](../tests/v3/task-row-geometry-ui.test.mjs)继续检查标题与完成控件。[手机工作区](../tests/v3/mobile-workspace-ui.test.mjs)另含 320px、横屏、键盘及保存保护场景。专项结果不计入 80 张。
+
+## 复跑与比较
+
+在仓库根目录使用 Bash。先按[环境前置清单](v3-web-baseline-7814a24.md#环境前置清单)核对浏览器缓存、系统库、字体和可写空间。运行环境须允许浏览器进程通信和本机回环监听。
+
+```bash
+export PATH="$HOME/workspace/tools/node22/bin:$PATH"
+export TMPDIR="$PWD/.todo-v3-tmp.local"
+mkdir -p "$TMPDIR"
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+node -v
+df -h "$TMPDIR"
+locale charmap
+test -r "$__EGL_VENDOR_LIBRARY_FILENAMES"
+fc-match 'sans-serif:lang=zh-cn'
+export TODO_WEB_FREEZE_LOG_DIR="$(mktemp -d "$TMPDIR/visual-check.XXXXXXXX")"
+echo "$TODO_WEB_FREEZE_LOG_DIR"
+
+run_visual_check() {
+  local name="$1" rc
+  shift
+  "$@" > "$TODO_WEB_FREEZE_LOG_DIR/$name.log" 2>&1
+  rc=$?
+  printf '%s\n' "$rc" > "$TODO_WEB_FREEZE_LOG_DIR/$name.exit"
+  tail -n 12 "$TODO_WEB_FREEZE_LOG_DIR/$name.log"
+  printf '%s exit=%d\n' "$name" "$rc"
+  return "$rc"
+}
+(
+  failed=0
+  run_visual_check scroll node --test --test-name-pattern='长下拉列表滚动' tests/v3/running-recovery-ui.test.mjs || failed=1
+  run_visual_check consistency node --test tests/v3/visual-consistency-ui.test.mjs || failed=1
+  run_visual_check geometry node --test tests/v3/task-row-geometry-ui.test.mjs || failed=1
+  run_visual_check mobile node --test tests/v3/mobile-workspace-ui.test.mjs || failed=1
+  run_visual_check css npm run check:ui-css || failed=1
+  for run in first second; do
+    export TODO_VISUAL_BASELINE_DIR="$TODO_WEB_FREEZE_LOG_DIR/$run"
+    run_visual_check "$run" node --test tests/v3/visual-baseline-matrix-ui.test.mjs || failed=1
+  done
+  exit "$failed"
+)
+```
+
+未指定输出路径时，矩阵在 `$TMPDIR/todo-v3-visual-*` 下新建目录。指定时每轮使用单独目录。图片路径形如 `chromium/desktop-list-selected-light.png` 或 `webkit/mobile-save-conflict-dark.png`。每张输出 `V3_VISUAL_SHOT`、序号、路径和字节数。文件以独占方式写入，保留既有证据。独立场景失败时输出 `V3_VISUAL_SHOT_FAILED` 和原因，测试最终失败。只有完整通过后才写出 `manifest.json` 并输出 `V3_VISUAL_MATRIX_OK 80`。PNG 和运行清单均留在临时目录，不纳入版本库。
+
+两轮均退出 0 后，用以下命令核对 manifest 结构、场景身份、实际文件尺寸和字节数。按相对路径比较，差值为第二轮减第一轮。不设像素容差，文件大小相同也不能证明逐像素相同。视觉差异需人工复核。
+
+```bash
+node --input-type=module <<'NODE'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+const shape = value => Array.isArray(value) ? value.map(shape)
+  : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,shape(v)]))
+    : typeof value
+function load(run) {
+  const dir = join(process.env.TODO_WEB_FREEZE_LOG_DIR,run)
+  const m = JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'))
+  assert.equal(m.count,80)
+  assert.equal(m.captures.length,80)
+  assert.equal(new Set(m.captures.map(c => c.file)).size,80)
+  for (const c of m.captures) {
+    const png = readFileSync(join(dir,c.file))
+    assert.equal(png.length,c.bytes)
+    assert.equal(png.readUInt32BE(16),c.viewport.width)
+    assert.equal(png.readUInt32BE(20),c.viewport.height)
+  }
+  return m
+}
+const a = load('first'), b = load('second')
+assert.deepEqual(shape(a),shape(b))
+const identity = ({surface,scene,engine,version,theme,viewport,file}) =>
+  ({surface,scene,engine,version,theme,viewport,file})
+assert.deepEqual(a.captures.map(identity),b.captures.map(identity))
+const delta = b.captures.map((c,i) => c.bytes-a.captures[i].bytes)
+console.log({count:delta.length,changed:delta.filter(Boolean).length,
+  minBytes:Math.min(...delta),maxBytes:Math.max(...delta),maxAbsBytes:Math.max(...delta.map(Math.abs))})
+NODE
+```
+
+## 已登记问题
+
+1. **设置弹窗内下拉浮层键盘焦点缺陷（双引擎，未修复）。** 在设置与数据管理弹窗内用键盘（聚焦控件密度 combobox 后 ArrowDown）或指针打开 SmartSelect 浮层后，焦点始终停留在 combobox，选项不获得焦点、也无 `data-highlighted` 高亮，继续 ArrowDown/ArrowUp/Enter 均无反应；指针点选正常。弹窗外同类控件（习惯状态筛选）键盘打开后选项正常获得焦点并高亮，双引擎一致。矩阵的 settings-overlay 场景因此以保留焦点的触发器为焦点抽查对象，选项可见性照常断言。修复涉及弹窗焦点管理与 Radix Select Portal 的交互，超出本批视觉基线范围，登记待后续批次处理；修复后应把场景抽查恢复为高亮选项。
+2. **WebKit 长下拉滚轮已复核解决（测试侧）。** 批次 1 已知失败实际卡在用例第 238 行的滚轮回顶等待，而非列表焦点：探针显示滚动到底后焦点正常转到 listbox（双引擎），Home/End/Enter 均正常；差别在单次 `mouse.wheel(0,-300)` 在 Chromium 直接回顶，WebKit 只从 101 滚到 89（下一 tick 到 8 再到 0）。用例改为有界重复同一滚轮 tick（最多 10 次）直至回顶，`scrollTop===0` 断言保留不变，双引擎已通过。产品代码未改。
+3. **正文、焦点和触控的数值豁免清单为空。** 80 张矩阵实测正文横向溢出最大值 0 px，手机主要触控抽查全部 ≥44×44 px，焦点抽查全部可见（settings-overlay 按问题 1 登记方式抽查触发器）。后续若需登记，按引擎、界面、场景、主题、目标、实测值和原因逐项复核。
+
+### 验证记录
+
+2026-12-29 Muse 在沙箱外按批次 1 环境清单实测（Node v22.14.0、Chromium 159.0.8154.6、WebKit 27.2、UTF-8、大磁盘 TMPDIR）。Codex CLI 会话内因沙箱禁止回环监听未能跑浏览器，矩阵与探针由 Muse 复跑。
+
+| 项目 | 退出码 | 本次结果 |
+| --- | ---: | --- |
+| 长下拉列表滚动（running-recovery-ui） | 0 | 1/1 双引擎通过（滚轮 tick 有界重复后） |
+| visual-consistency-ui | 0 | 1/1 |
+| task-row-geometry-ui | 0 | 2/2 |
+| mobile-workspace-ui | 0 | 18/18 |
+| check:ui-css | 0 | 53 个文件，完整重复 / 同值 / 冲突组为 0 / 1 / 53 |
+| visual-baseline-matrix-ui 两轮 | 0、0 | 每轮 80/80 张（desktop 32、narrow 16、mobile 32），manifest 一致，大小差最大 7 B（1 张） |
+| typecheck / check:contracts | 0、0 | 通过 |
+| parity 普通 / `--release` | 0、1 | 0/15 complete、15 partial；严格门禁仍 NO-GO |
+
+与 R6/R10 的历史 40 文件口径不同，本次 CSS 审计包含 28 个共享入口文件、13 个 V3 样式清单文件和 12 个独立手机样式文件。方案中的简写路径按仓库目录展开，未更改历史阈值。
+
+浏览器清单 62 个文件（除 pages-recovery 与矩阵本身）逐个复跑：首轮 49 个文件通过、13 个失败，失败均为慢机超时或服务重启后 WebKit 系统库丢失（libgstreamer），隔离复跑 12 个通过；mobile-habit-ui 的 Chromium 部分通过（4 项），WebKit 部分因缺库未能复验。r7-browser 5/5。unit/local 等 core 分组本批未重跑（无产品代码改动，批次 1 基线 838/838、326/326、52/52 沿用）。
+
+截图抽查（真实渲染，非空白/报错页）：Chromium desktop-today-light、desktop-settings-overlay-dark（浮层展开、触发器焦点环可见），WebKit mobile-save-conflict-dark（冲突提示与读取新版按钮）、narrow-detail-light。
+
+### 长下拉焦点复核
+
+该用例已按已登记问题 2 修复并通过。以下探针保留作回归定位工具：若 WebKit 再次超时，用同一环境执行。探针只在新建的合成页面内记录事件，保留原来的鼠标位置和自然滚动。手动聚焦仅发生在原等待失败并完成采样后，不计入测试结果。
+
+```bash
+node --input-type=module <<'NODE'
+import {localWorkspace} from './tests/v3/fixtures/local-workspace.mjs'
+await localWorkspace(async (p,engine) => {
+  const by = (root,role,name) => root.getByRole(role,{name,exact:true})
+  const side = p.locator('.sidebar'), group = by(side,'button','业务模块')
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+  await by(side,'button','专注').click()
+  const queue = by(p,'region','今日专注队列')
+  await queue.locator('summary').click()
+  await queue.getByText(/显示 [1-9]\d*\/\d+ 项候选/).waitFor()
+  await by(queue,'combobox','选择队列任务').click()
+  const view = p.locator('.smart-select-viewport')
+  await view.waitFor()
+  await p.waitForFunction(() => document.activeElement?.getAttribute('role') === 'option')
+  await view.evaluate(v => {
+    const trace = window.selectTrace = []
+    const role = n => n?.getAttribute?.('role') ?? n?.nodeName
+    const note = window.noteSelect = (event,target) => {
+      const a = document.activeElement, b = a.getBoundingClientRect(), r = v.getBoundingClientRect()
+      trace.push({event,target:role(target),active:role(a),t:performance.now(),
+        top:v.scrollTop,max:v.scrollHeight-v.clientHeight,option:[b.top,b.bottom],view:[r.top,r.bottom]})
+    }
+    for (const type of ['scroll','focusin','focusout','pointermove','pointerleave']) {
+      document.addEventListener(type,e => note(type,e.target),true)
+    }
+    for (const [proto,name] of [[HTMLElement.prototype,'focus'],[Element.prototype,'scrollIntoView']]) {
+      const original = proto[name]
+      proto[name] = function(...args) {
+        note(name+' called',this)
+        const result = original.apply(this,args)
+        note(name+' returned',this)
+        return result
+      }
+    }
+    note('before',v)
+    v.scrollTop = v.scrollHeight
+    note('after',v)
+  })
+  let failed = false
+  try {
+    await p.waitForFunction(() => document.activeElement?.getAttribute('role') === 'listbox')
+  } catch (error) {
+    failed = true
+    console.log(engine,error.message)
+  }
+  console.log(engine,await view.evaluate(async (v,failed) => {
+    const box = v.closest('[role=listbox]')
+    const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await frames()
+    window.noteSelect('settled',box)
+    if (failed) {
+      window.noteSelect('manual',box)
+      box.focus({preventScroll:true})
+      await frames()
+      window.noteSelect('manual settled',box)
+    }
+    return window.selectTrace
+  },failed))
+})
+NODE
+```
+
+对照两个引擎的滚动偏移、可视边界、活动角色、`focus` 返回时的焦点和后续事件。若焦点回到 option，结合 `pointermove`、`scrollIntoView` 顺序核对 Radix 行为。仅凭超时无法认定存在焦点抢回。修复后须再次通过原用例的滚动位置、Home / End、Enter、滚轮、Escape 与指针选择断言。

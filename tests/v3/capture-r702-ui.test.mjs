@@ -53,9 +53,46 @@ test('R7-02 capture parity, date confirmation, paging, IME and idempotency',asyn
     const result=await p.evaluate(async()=>{const {app,attempts}=window.fixture;const image=await app.contentImage();return {attempts,task:image.rows.find(r=>r.kind==='task'&&r.title==='分页任务'),pending:image.pendingCount}});
     assert.equal(result.attempts.at(-1),result.attempts.at(-2));assert.equal(result.pending,5);assert.ok(result.task.listId.endsWith('000000000204'));assert.ok(result.task.tagIds[0].endsWith('000000000500'));
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await checkRetryFeedback(p,main,dialog,quick,save,count);
     await p.evaluate(()=>window.fixture.close());
-    console.log('R702_OK',engine.name(),width,JSON.stringify({tasks:5,pending:5,duplicate:0,parity:true,literal:true,dateConfirmation:true,continuation:true,ime:true}));
+    console.log('R702_OK',engine.name(),width,JSON.stringify({tasks:8,pending:8,duplicate:0,parity:true,literal:true,dateConfirmation:true,continuation:true,ime:true}));
    }finally{await context.close()}
   }}finally{await browser.close()}
  }}finally{await new Promise(r=>server.close(r))}
 });
+
+async function checkRetryFeedback(p,main,dialog,quick,save,count){
+ const retry=p.getByRole('button',{name:'重试创建',exact:true});
+ const lose=()=>p.evaluate(()=>window.fixture.fail('after'));
+ const conflict=scope=>scope.getByRole('alert').filter({hasText:'冲突记录'});
+ await main.fill('连续录入');await lose();await main.press('Enter');await retry.click();
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('[aria-label="新任务名称"]'));
+ assert.equal(await main.inputValue(),'');assert.equal(await count(),6);
+
+ await p.evaluate(()=>{
+  const {app}=window.fixture;
+  window.statusChecks=[];
+  app.captureStatus=async id=>{window.statusChecks.push(id);return {phase:'conflict',receipt:null}};
+ });
+ const raw='冲突原文 明天 !2';
+ await main.fill(raw);await lose();await main.press('Enter');await retry.click();
+ await conflict(p).waitFor();
+ assert.equal(await main.inputValue(),raw);
+ assert.equal(await p.getByText('任务已保存到本机',{exact:true}).count(),0);
+ assert.ok(await p.getByRole('button',{name:'录入冲突'}).isDisabled());
+ assert.equal(await count(),7);
+
+ await p.getByRole('button',{name:'快捷录入',exact:true}).click();await dialog.waitFor();
+ await quick.fill(raw);await lose();await save();
+ await dialog.getByRole('button',{name:'重试快捷任务'}).click();
+ await conflict(dialog).waitFor();
+ assert.equal(await quick.inputValue(),raw);
+ assert.ok(await dialog.getByRole('button',{name:'录入冲突'}).isDisabled());
+ assert.equal(await count(),8);
+ const {attempts,checks,pending}=await p.evaluate(async()=>({
+  attempts:window.fixture.attempts.slice(-6),checks:window.statusChecks,pending:(await window.fixture.app.contentImage()).pendingCount
+ }));
+ assert.equal(pending,8);
+ assert.deepEqual(attempts,[attempts[0],attempts[0],checks[0],checks[0],checks[1],checks[1]]);
+ assert.equal(checks.length,2);assert.equal(new Set(attempts).size,3);
+}

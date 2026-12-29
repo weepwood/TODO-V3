@@ -101,6 +101,41 @@ test('手机快速添加遇到另一个窗口先写入时允许重新核对，�
  assert.equal(names.includes('初稿'),false);
 },phone));
 
+test('手机录入丢失回执后重试遇到终态冲突，保留原文并提示查看冲突记录',()=>localWorkspace(async p=>{
+ await p.evaluate(()=>{
+  const {app}=window.fixture,write=app.capture;
+  const attempts=[],checks=[];
+  window.captureTrace={attempts,checks};
+  app.capture=async(...args)=>{
+   attempts.push(args[1]);
+   const operation=await write(...args);
+   if(attempts.length===1)throw Error('lost acknowledgement');
+   return operation;
+  };
+  app.captureStatus=async id=>{
+   checks.push(id);
+   return {phase:'conflict',receipt:null};
+  };
+ });
+ await button(p,'添加任务').tap();
+ const name=field(p,'任务名称'),raw='明天下午三点核对草稿 !3';
+ await name.fill(raw);await button(p,'确认添加').tap();
+ await p.getByText(/还没有确认添加结果/).waitFor();
+ await button(p,'重试添加').tap();
+ const conflict=p.getByRole('alert').filter({hasText:'冲突记录'});
+ await conflict.or(field(p,'任务标题')).first().waitFor();
+ assert.ok(await conflict.isVisible(),'冲突不能按保存成功打开任务详情');
+ assert.equal(await name.inputValue(),raw);
+ assert.equal(await field(p,'任务标题').count(),0);
+ assert.ok(await button(p,'添加冲突').isDisabled());
+ const {attempts,checks}=await p.evaluate(()=>window.captureTrace);
+ assert.deepEqual(attempts,[attempts[0],attempts[0]]);
+ assert.deepEqual(checks,[attempts[0]]);
+ const prompt=p.waitForEvent('dialog'),cancel=button(p,'取消').tap();
+ const ask=await prompt;assert.match(ask.message(),/放弃/);await ask.dismiss();await cancel;
+ assert.equal(await name.inputValue(),raw);
+},phone));
+
 test('手机录入支持自选闰日，单独的时刻可以改期，清空日期不能意外保存',()=>localWorkspace(async p=>{
  const dest=await manyLists(p);await settled(p);
  await button(p,'添加任务').tap();

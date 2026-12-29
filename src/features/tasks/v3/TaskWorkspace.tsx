@@ -21,7 +21,8 @@ import {BulkPropertiesDialog} from './BulkPropertiesDialog.tsx';
 import {readMoveCatalog,readListSections} from './move-catalog.ts';
 import type {BulkSelection} from './BulkPropertiesDialog.tsx';
 import {CapturePreview} from './CapturePreview.tsx';
-import {captureIntent,makeCaptureRequest,parsedCapturePreview,parsedCaptureCommand} from './task-defaults.ts';
+import {captureIntent,parsedCapturePreview,parsedCaptureCommand} from './task-defaults.ts';
+import {submitCaptureRequest,type CaptureIssue,type CaptureSubmission} from './capture-result.ts';
 const StatisticsWorkspaceLoad=deferredWorkspace(()=>import('./StatisticsWorkspace.tsx').then(m=>({default:m.StatisticsWorkspace}))),StatisticsWorkspace=StatisticsWorkspaceLoad.Component;
 import type {ActivityPort} from './ActivityWorkspace.tsx';
 const ActivityWorkspaceLoad=deferredWorkspace(()=>import('./ActivityWorkspace.tsx').then(m=>({default:m.ActivityWorkspace}))),ActivityWorkspace=ActivityWorkspaceLoad.Component;
@@ -320,23 +321,34 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const [literalCapture,setLiteralCapture]=useState<string|null>(null),[captureComposing,setCaptureComposing]=useState(false),[,refreshCapturePreview]=useState(0);
  const captureContext=query?.kind==='browse'?{today:query.view==='today',...(query.tagId?{tagId:query.tagId}:{}),...(query.priority===null?{}:{priority:query.priority})}:undefined;
  const captureDay=localDay(),literal=literalCapture===title;
- const compositionRef=useRef(false),captureRequest=useRef<{request:ReturnType<typeof makeCaptureRequest>;listId:EntityId}|null>(null);
- const [captureRetry,setCaptureRetry]=useState(false);
+ const compositionRef=useRef(false);
+ const [captureRetry,setCaptureRetry]=useState<CaptureIssue&{continuous:boolean}>();
+ const captureConflict=captureRetry?.kind==='conflict';
  const intent=captureList&&title.trim()&&!captureComposing?captureIntent(preferences,captureList.id,captureDay,title,literal,Date.now(),captureContext):null;
  const preview=intent?.preview??null;
  const captureDraft=(value:string)=>{setTitle(value);setLiteralCapture(null)};
  const submitCapture=(continuous:boolean)=>{
-  const list=captureList;if(!list||!snapshot||!title.trim()||busy||reading||readError||compositionRef.current||captureComposing||(!captureRetry&&intent?.error))return;
-  if(continuous?draftDirty.current:!permitDiscard()){if(continuous)setError('请先保存详情中的编辑');return}
-  const now=Date.now(),today=localDay();
-  if(!captureRequest.current){
-   const latest=captureIntent(preferences,list.id,today,title,literal,now,captureContext);
+  const list=captureList;if(!list||!snapshot||!title.trim()||busy||reading||readError||compositionRef.current||captureComposing||captureConflict||(!captureRetry&&intent?.error))return;
+  const keepAdding=captureRetry?.continuous??continuous;
+  if(keepAdding?draftDirty.current:!permitDiscard()){if(keepAdding)setError('请先保存详情中的编辑');return}
+  let source:CaptureSubmission|undefined=captureRetry;
+  if(!source){
+   const latest=captureIntent(preferences,list.id,localDay(),title,literal,Date.now(),captureContext);
    if(intent?.fingerprint!==latest.fingerprint){refreshCapturePreview(v=>v+1);setNotice('录入日期或默认提醒已变化，请核对预览后再次创建');return}
-   captureRequest.current={request:makeCaptureRequest(latest),listId:list.id};
+   source=latest;
   }
-  if(captureRequest.current.listId!==list.id){setError('请返回原录入清单重试，或放弃本次请求');return}
-  const r=captureRequest.current.request;
-  void run(async()=>{await app.capture(r.command,r.operationId,snapshot.viewVersion)},()=>{captureRequest.current=null;setCaptureRetry(false);captureDraft('');setTokens([null]);if(continuous)restoreCaptureFocus.current=true;else open(r.id,true);setNotice('任务已保存到本机')}).then(ok=>{if(!ok&&captureRequest.current?.request===r)setCaptureRetry(true)});
+  void run(async()=>{
+   const result=await submitCaptureRequest(app,{title,listId:list.id,literal,...captureContext},source,snapshot.viewVersion);
+   if(!mounted.current)return;
+   if(result.kind==='retryable')throw Error('view-changed');
+   if(result.kind!=='saved'){
+    setCaptureRetry({...result,continuous:keepAdding});
+    throw Error(result.detail||result.message);
+   }
+   setCaptureRetry(undefined);captureDraft('');setTokens([null]);
+   if(keepAdding)restoreCaptureFocus.current=true;else open(result.id,true);
+   setNotice('任务已保存到本机');
+  });
  };
  const addTask=(e:FormEvent)=>{e.preventDefault();submitCapture(false)};
  const captureKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key==='Escape'&&preview&&!literal&&!captureComposing&&!captureRetry){e.preventDefault();e.stopPropagation();setLiteralCapture(title);return}if(e.key!=='Enter')return;if(e.nativeEvent.isComposing||e.keyCode===229||compositionRef.current||captureComposing){e.preventDefault();return}e.preventDefault();submitCapture(true)};
@@ -691,9 +703,9 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
         setFilterOpen(false);
         filterTrigger.current?.focus({preventScroll:true});
       }} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder={query?.kind==="search"?"标题、备注、标签或清单":"标题或备注"}/>{query?.kind!=='search'&&<SharedSelect aria-label="优先级筛选" value={priority===null?'':String(priority)} onValueChange={value=>setPriority(value===''?null:priorityFromInput(value))}><Option value="">所有优先级</Option>{['无优先级','低优先级','中优先级','高优先级'].map((n,i)=><Option key={i} value={String(i)}>{n}</Option>)}</SharedSelect>}<Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&<Button type="button" disabled={busy||reading||!!readError||!!draftDirty.current||!!inlineId} onClick={openSaveSearch}>保存当前筛选为智能清单</Button>}{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button type="button" disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>;
- const captureBar=captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>{compositionRef.current=true;setCaptureComposing(true)}} onCompositionEnd={()=>{compositionRef.current=false;setCaptureComposing(false)}} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError||captureRetry} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||!captureRetry&&!!intent?.error} placeholder={snapshot?.selectedList?(studioTools?'添加任务':'添加任务，例如：阅读 明天 09:00 !2'):'添加任务到 '+captureList?.name+'…'} submitLabel={captureRetry?"重试创建":"创建任务"} menu={undefined}/>
-    <CapturePreview preview={preview} literal={literal} id="v3-capture-preview" disabled={busy||reading||captureRetry} onToggle={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}/>
-    {captureRetry&&<p role="status">本次请求已保留，重试不会重复创建。<button type="button" className="text-link" disabled={busy} onClick={()=>{if(window.confirm('放弃本次请求？若此前已保存，放弃不会删除任务。')){captureRequest.current=null;setCaptureRetry(false);captureDraft('')}}}>放弃本次请求</button></p>}</>;
+ const captureBar=captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>{compositionRef.current=true;setCaptureComposing(true)}} onCompositionEnd={()=>{compositionRef.current=false;setCaptureComposing(false)}} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError||!!captureRetry} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||captureConflict||!captureRetry&&!!intent?.error} placeholder={snapshot?.selectedList?(studioTools?'添加任务':'添加任务，例如：阅读 明天 09:00 !2'):'添加任务到 '+captureList?.name+'…'} submitLabel={captureConflict?'录入冲突':captureRetry?'重试创建':'创建任务'} menu={undefined}/>
+    <CapturePreview preview={preview} literal={literal} id="v3-capture-preview" disabled={busy||reading||!!captureRetry} onToggle={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}/>
+    {captureRetry&&<p role="status">{captureConflict?'本次请求已保留。':'本次请求已保留，重试不会重复创建。'}<button type="button" className="text-link" disabled={busy} onClick={()=>{if(window.confirm('放弃本次请求？若此前已保存，放弃不会删除任务。')){setCaptureRetry(undefined);captureDraft('');setError('')}}}>放弃本次请求</button></p>}</>;
  const toolbarTitle=activeTasks?(trash?'回收站':heading):route.title;
  const {value:searchViewPayload}=searchView,{value:migrationViewPayload}=migrationView,{value:captureViewPayload}=captureView,{value:rowViewPayload}=rowView,{value:catalogViewPayload}=catalogView,{value:bulkViewPayload}=bulkView;
  return <WorkspaceFrame rootClass={'app v3-shell v3-workspace '+(compact?'compact-mobile ':'')+(currentDetail?'has-detail':'')} style={layout.style as React.CSSProperties} compact={compact} sidebarHidden={sidebarPrefs.hidden} detailVisible={!!currentDetail} mobileNav={mobileNav} closeNav={()=>setMobileNav(false)}
