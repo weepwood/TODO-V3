@@ -1,5 +1,30 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 13「逐模块补证据 · settings」
+
+- 对照基线 `d25f8e9` 核对[设置清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)。**a 类**补登批次 10 `6071ff2` 的 [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs)，移除焦点与高亮待修复项。双引擎 **2/2** 是批次 10 管理者复验结果。本批将 3 条混合缺口拆为 6 条，证据 **12 → 34** 个文件，其他 14 个模块未改。
+- **b 类**补充本地证据。[设置渲染](../tests/v3-settings.test.js)覆盖桌面八类设置、初始显示与快捷键范围。[偏好与快照](../tests/v3/feature-recovery-r7.test.mjs)使用合成账号、内存偏好、SQLite 和模拟传输。改偏好不入队，录入时只提交应用默认值后的任务命令。初始快照、分页快照的清单与正文、清单实体均拒绝夹带偏好，拒绝后仍可发布合法页。
+- [同源导出对照](../tests/v3/backup-restore.test.mjs)核对 25 类可见记录，包括待同步修改、附件元数据及六类删除标记。内容归档仅支持复制普通待办，或按同空间、同身份恢复标题、备注、优先级。完整备份另含附件文件、本机偏好与冲突证据。隔离恢复工具在覆盖前生成保护副本，最多保留三份，满额拒绝覆盖。[复杂冲突](../tests/v3/complex-conflict-review.test.mjs)四类五个样本均拒绝单任务字段合并，保留基线和审计。
+- **c 类**修正设置说明。[共享分类](../src/components/SettingsLayout.jsx)允许指定说明，未指定时沿用原文。[V3 设置](../src/platform/v3/WorkspaceSettings.tsx)修正账号、任务、专注和数据四处说明，避免提示可同步偏好或直接备份附件。新渲染单测在修正前 **1/2**，修正后 **2/2**。未改布局、存储格式和同步协议。
+- **d 类**仍待接入或外部验收。侧栏排序与折叠未覆盖模块开关、组合和导航固定项配置。更新检查及安装状态、其余设置、跨设备偏好、其他对象与属性交换、日常自动备份历史、复杂冲突回写仍有缺口。附件文件、加密和独立副本恢复限隔离演练，正式入口、真实容量与介质、安全审查及原生端未验收。
+- 沙箱内 Node v22.14.0 相关单测 **31/31**（含渲染单测），local 子集 **18/18**，R7 子集 **4/4**，复跑命令见[支持矩阵](v3-web-support-matrix.md)。`typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity 和 `git diff --check` 通过。`--release` 与 `--original-ui` 均退出 1，11 个页面根中 6 个复用、5 个只共享布局。
+- `sh tests/v3/check-web-freeze.sh core serial` 退出 1。沙箱内按文件汇总，`npm test` 为 **169/171**。单独复跑 `activitywatch-summary` **7/8**、`release-gate` **4/6**，夏令时、无签名配置拒绝和原生隔离拒绝共 3 项在启动子进程时收到 `spawnSync … EPERM`。完整 local、series-epoch3、scale、date 均退出 0，r7-local **12/12 文件**通过。未放宽断言，待管理者沙箱外复跑串行 core。
+- 独立执行及串行 core 中的 `npm run build` 均通过（3528 模块），两次包体一致。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件用 `node:zlib` 默认参数 gzip，**1,214,079 → 1,214,164 B**，增加 85 B，距基线 1,224,170 B 还余 **10,006 B**。
+- 沙箱内未运行浏览器。settings 证据中的 15 个浏览器文件仅通过 `node --check`，含[固定清单](../tests/v3/web-freeze-browser.txt)中 10 个及 [R7 浏览器组](../tests/v3/check-web-freeze.sh)的 5 个。设置弹窗、手机、归档与冲突、快照和备份恢复交互、双引擎双主题 80 张截图及视觉一致性待管理者沙箱外复验。settings 保持 `partial`，parity **0/15 complete、15 partial、0 blocked**，正式发布 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：settings 证据 15 个浏览器文件全跑通过（设置交互/截图矩阵/视觉一致性 8/8，归档、冲突、快照、备份恢复、隔离决策 12/12），含 80 张截图矩阵断言全过；串行 core 全套退出 0（unit **864/864**、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local **55/55**、build 通过）；check:ui-css 0/0/46，普通 parity 退出 0、`--release`/`--original-ui` 退出 1；包体同口径复核 JS gzip **1,214,164 B** 与上文一致。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
+## 2026-12-30 · 批次 12「逐模块补证据 · search」
+
+- 从 `shell`、`search`、`templates` 中先选 [search](v3-ui-parity.json)，基线 `433b887` 仅列两项缺口，跨页定位可独立验收。核实浏览视图可将已应用的筛选保存为智能清单，`Mod+K`、`Mod+F` 均可打开命令面板。全局搜索条件保存与完整筛选、历史检索、超出预算的定位、大规模性能和跨平台连续性仍有缺口，见[支持矩阵](v3-web-support-matrix.md)。
+- [定位请求](../src/features/tasks/v3/workspace-request.ts)优先复用当前页的查询、游标和分组。未命中时从所属清单首页查起，已完成任务走已完成视图。每页 50 行，累计 `examined` 上限 **10000 项**。读取前为整页预留额度，清单最多检查 50 项，已完成视图最多 200 项，带游标的空页也按实际检查数计入预算。额度不足或翻完未找到时在目标视图首页打开已校验详情。
+- 定位期间每页核对版本，目标行核对任务指纹。过期游标、`restart` 或校验失败按 `view-changed` 拒绝，取消或失效后不导航。[工作区](../src/features/tasks/v3/TaskWorkspace.tsx)用完整游标链跳页，沿用原有分组展开、滚动聚焦和关闭返回逻辑，跨页时也记录普通清单首页的阅读位置。
+- [请求单测](../tests/workspace-request.test.js)原有 **7/7**，新增断言后旧实现 **6/14**，实现后 **14/14**。追加异常检查数和过期续页游标断言时 **12/14 → 14/14**。沙箱内 Node v22.14.0 相关单测共 **39/39**（含请求单测），local 搜索、浏览和智能清单相关子集 **16/16**。
+- SQLite 隔离探针使用 250 个合成任务，待办和已完成目标均能读取第 3 页和前两页，并恢复原搜索第 2 页。两页间发生编辑时拒绝旧版本。另用 10001 个同清单任务验证边界，第 10000 项落到第 200 页，第 10001 项回退首页，两次均读 200 页、累计检查 10000 项。该探针只验证读取边界。
+- `typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity、`git diff --check` 和 `npm run build`（3528 模块）通过。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件 gzip，**1,213,860 → 1,214,079 B**，增加 219 B，距基线 1,224,170 B 还余 **10,091 B**。
+- `npm test` 串行与最终默认复跑均退出 1，按文件汇总 **168/170**。单独复核 `activitywatch-summary` 7/8、`release-gate` 4/6，失败的 3 项均受沙箱 `spawnSync EPERM` 阻断。单独计算纽约夏令时切换日得到预期的 23/25 小时。
+- [命令面板](../tests/v3/palette-selection-ui.test.mjs)、[导航返回](../tests/v3/navigation-continuity-ui.test.mjs)、[跨页与撤销](../tests/v3/r705-tail-ui.test.mjs)通过 `node --check`，两套合成夹具通过 esbuild 打包。沙箱内未运行 Chromium / WebKit，目标行可见性、焦点、关闭返回及 Escape 取消待管理者在沙箱外复验。search 仍为 `partial`，parity **0/15 complete、15 partial、0 blocked**，正式发布仍为 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：搜索相关浏览器五文件（palette-selection、navigation-continuity、r705-tail、mobile-search、detail-lifecycle）**25/25**，含跨页落到第 3 页目标行可见聚焦、关闭恢复原搜索页、快捷键打开与 Escape 取消迟到页不覆盖新选择；串行 core 全套退出 0（unit **862/862**、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local 52/52、build 通过）；80 张截图矩阵与视觉一致性 **2/2**；包体同口径复核 JS gzip **1,214,079 B** 与上文一致。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
 ## 2026-12-30 · 批次 11「包体瘦身」
 
 - Rollup 显示 [Glisse 加载器](../src/design-system/glisse-runtime.jsx)缓存整个模块，导致 50 个导出全部保留。工作区和组件展厅只读取 `Button`、`Glass`、`SegmentedControl`、`Switch`。改为在原动态导入的回调里解构并缓存这四项，构建移除 39 个未用导出。未新增分块或改变加载时机，保留原生回退、样式注入与离线预缓存。

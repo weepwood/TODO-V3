@@ -187,11 +187,46 @@ test('blank search retains a recent task beyond the first page and reports the f
  await page.keyboard.press('Escape');
  await palette.waitFor({state:'hidden'});
  assert.equal(await title.inputValue(),last);
- assert.equal(await page.locator('.task-body').filter({hasText:last}).count(),0);
+ assert.equal(await page.locator('.task-body').filter({hasText:last}).count(),1);
  await page.locator('.details').getByRole('button',{name:'关闭详情',exact:true}).click();
  await page.locator('.details').waitFor({state:'detached'});
+ await page.locator('.task-body').filter({hasText:first}).waitFor();
  await page.waitForFunction(()=>document.activeElement?.matches('.global-search-trigger'));
  console.log('V3_BLANK_SEARCH_RECENT_OK',engine);
+},{search:'?multipage'}));
+
+test('快捷键打开命令面板，Escape 取消第二页读取后迟到结果不覆盖新选择',()=>localWorkspace(async page=>{
+ const palette=page.getByRole('dialog',{name:'命令面板',exact:true});
+ const select=async(shortcut,text)=>{
+  await page.keyboard.press(shortcut);
+  await palette.getByRole('combobox',{name:'搜索命令与任务'}).fill(text);
+  await palette.getByRole('option').filter({hasText:text}).click();
+ };
+ await page.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskPage;
+  app.taskPage=async(...args)=>{
+   const result=await read(...args);
+   if(args[2]){
+    app.taskPage=read;
+    window.fixture.pageSignal=args[3];
+    await new Promise(resolve=>{window.fixture.releasePage=resolve});
+   }
+   return result;
+  };
+ });
+ await select('Control+k','分页任务 125');
+ await page.waitForFunction(()=>!!window.fixture.releasePage);
+ await page.keyboard.press('Escape');
+ await palette.waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>window.fixture.pageSignal.aborted),true);
+ assert.equal(await page.locator('.details').count(),0);
+ await select('Control+f',first);
+ await palette.waitFor({state:'detached'});
+ const title=page.locator('.details').getByRole('textbox',{name:'任务标题',exact:true});
+ await title.waitFor();
+ await page.evaluate(async()=>{window.fixture.releasePage();await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)});
+ assert.equal(await title.inputValue(),first);
+ assert.equal(await page.locator('.task-body').filter({hasText:first}).getAttribute('aria-pressed'),'true');
 },{search:'?multipage'}));
 
 test('详情版本不符时留在面板，取消后的旧详情不能覆盖下一次选择',()=>localWorkspace(async page=>{

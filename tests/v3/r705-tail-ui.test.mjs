@@ -22,8 +22,11 @@ test('R7-05 cross-page search and finite undo feedback',async()=>{
     await palette.waitFor({state:'hidden'});
     await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
     assert.equal(await detail.getByRole('textbox',{name:'任务标题',exact:true}).inputValue(),'跨页任务 125');
-    assert.equal(await p.locator('.task-body[data-task-id]').filter({hasText:'跨页任务 125'}).count(),0);
+    await p.locator('.v3-pagination').getByText('第 3 页',{exact:true}).waitFor({state:'attached'});
+    await p.locator('.task-body[data-task-id]').filter({hasText:'跨页任务 125'}).waitFor({state:'attached'});
     await detail.getByRole('button',{name:'关闭详情',exact:true}).click();await detail.waitFor({state:'detached'});
+    await p.locator('.v3-pagination').getByText('第 1 页',{exact:true}).waitFor();
+    await p.locator('.task-body[data-task-id]').filter({hasText:'跨页任务 001'}).waitFor();
     await p.evaluate(async()=>{const {app,target}=window.fixture;const row=await app.find(target);await app.execute({type:'task.edit',id:target,baseRevision:row.revision,patch:{title:'已确认编辑'}});await app.sync()});
     assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),0);
     if(width===390)await p.getByRole('button',{name:'打开导航',exact:true}).click();

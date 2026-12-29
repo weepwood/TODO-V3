@@ -5,6 +5,11 @@ import {decide} from '../../src/core/v3/task-domain.ts';
 import {createContentArchive,inspectContentArchive,archiveImportCandidates,archiveImportId,archiveRestoreCandidates} from '../../src/core/v3/content-archive.ts';
 import {openV3Application} from '../../src/services/v3/application.ts';
 import {createV3Repository} from '../../src/services/v3/repository.ts';
+import {accountUiPreferences,accountAppearancePreferences} from '../../src/platform/v3/ui-preferences.ts';
+import {memoryPreferences} from '../../src/features/tasks/v3/ui-preferences.ts';
+import {readCaptureDefaults,saveCaptureDefaults,captureTaskCommand} from '../../src/features/tasks/v3/task-defaults.ts';
+import {defaultFocusCycle,saveFocusCycle,readFocusCycle} from '../../src/features/tasks/v3/focus-preferences.ts';
+import {SHORTCUT_KEY,defaults,loadShortcuts} from '../../src/core/shortcuts.js';
 import {sqliteFixture} from './sqlite-fixture.mjs';
 const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0'),w=id(1),dest=id(2),at='2026-12-05T00:00:00.000Z';
 const scope=(space,device)=>({workspaceId:space,deviceId:id(device),generation:'1'});
@@ -22,6 +27,58 @@ const offline={bootstrap(){throw Error('unexpected bootstrap')},push(){throw Err
 const count=rs=>Object.fromEntries([...new Set(rs.map(r=>r.kind))].sort().map(k=>[k,rs.filter(r=>r.kind===k).length]));
 const byId=rs=>[...rs].sort((a,b)=>a.id.localeCompare(b.id));
 const exportArchive=async app=>inspectContentArchive(await createContentArchive(await app.contentImage(),at));
+test('V3 settings stay local to the account, only the resulting task enters the outbox',async()=>{
+ const store=sqliteFixture(),storage=memoryPreferences(),owner=id(60),other=id(61);
+ const prefs=accountUiPreferences(owner,storage),appearance=accountAppearancePreferences(owner,storage);
+ const repo=createV3Repository(store,s),snapshot={workspaceId:w,cursor:'0',rows:[list]};
+ let app;
+ try{
+  const acknowledged=[];
+  app=await openV3Application(store,s,{...offline,bootstrap:async()=>snapshot,
+   pull:async cursor=>({status:'ok',head:cursor,commits:[]}),ack:async cursor=>acknowledged.push(cursor)},()=>at);
+  const before=await exportArchive(app);
+  const cycle={...defaultFocusCycle,focusMinutes:42},bindings={...defaults(),command:'Mod+J'};
+  saveFocusCycle(prefs,cycle);
+  prefs.setItem(SHORTCUT_KEY,JSON.stringify(bindings));
+  appearance.setItem('todo-appearance-v1','{"density":"compact"}');
+  saveCaptureDefaults(prefs,list.id,{duration:45,priority:3,points:7,date:'tomorrow'});
+  await app.sync(); // The offline push stub would reject any unexpected operation.
+  assert.deepEqual(acknowledged,['0']);
+  assert.equal(await repo.nextPush(),null);
+  assert.deepEqual(await exportArchive(app),before);
+  const separate=accountUiPreferences(other,storage);
+  assert.equal(readCaptureDefaults(separate)[list.id],undefined);
+  assert.deepEqual(readFocusCycle(separate),defaultFocusCycle);
+  assert.deepEqual(loadShortcuts(separate),defaults());
+  assert.equal(accountAppearancePreferences(other,storage).getItem('todo-appearance-v1'),null);
+
+  const reopened=accountUiPreferences(owner,storage);
+  assert.deepEqual(readFocusCycle(reopened),cycle);
+  assert.deepEqual(loadShortcuts(reopened),bindings);
+  assert.equal(accountAppearancePreferences(owner,storage).getItem('todo-appearance-v1'),'{"density":"compact"}');
+  const command=captureTaskCommand(reopened,list.id,'2026-12-05',id(62),'New task',()=>id(63));
+  await app.execute(command,id(64));
+  assert.deepEqual((await repo.nextPush()).command,{type:'task.create',id:id(62),listId:list.id,title:'New task',notes:'',
+   priority:3,initial:{durationMinutes:45,points:7,startDate:'2026-12-06'}});
+  assert.equal((await app.contentImage()).pendingCount,1);
+ }finally{await app?.dispose();store.destroy()}
+});
+test('V3 bootstrap and staged sync snapshots reject preferences without publishing partial data',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,s);
+ try{
+  const preferences={theme:'dark'},image={workspaceId:w,cursor:'1',rows:[list]};
+  await assert.rejects(repo.bootstrap({...image,preferences}),/invalid bootstrap/);
+  const manifest={workspaceId:w,cursor:'1',snapshotId:id(65),total:1};
+  await assert.rejects(repo.beginSnapshot({...manifest,preferences}),/invalid snapshot manifest/);
+  const checkpoint=await repo.beginSnapshot(manifest),page={...manifest,status:'ok',rows:[list],next:null};
+  await assert.rejects(repo.appendSnapshot(checkpoint,{...page,preferences}),/invalid snapshot page/);
+  await assert.rejects(repo.appendSnapshot(checkpoint,{...page,rows:[{...list,preferences}]}),/invalid catalog row/);
+  assert.deepEqual(await repo.snapshotProgress(),checkpoint);
+  assert.equal(await repo.isInitialized(),false);
+  await repo.publishSnapshot(await repo.appendSnapshot(checkpoint,page));
+  assert.deepEqual((await repo.contentImage()).rows,[list]);
+ }finally{store.destroy()}
+});
 test('R7-01 rich content export, limited new-workspace copy, same-space restore and fail-closed rejection',async()=>{
  const a=sqliteFixture(),b=sqliteFixture();let source,destination;
  try{

@@ -3,9 +3,9 @@ import {UserRound,RefreshCw,Palette,ListTodo,Timer,PanelsTopLeft,Keyboard,Databa
 
 const icons={account:UserRound,updates:RefreshCw,appearance:Palette,tasks:ListTodo,focus:Timer,components:PanelsTopLeft,shortcuts:Keyboard,data:Database,platform:Monitor,notifications:Bell,modules:SlidersHorizontal};
 const descriptions={account:'账号、同步状态和跨设备偏好',updates:'当前版本、更新渠道与安装状态',appearance:'主题、文字、密度与工作台布局',tasks:'任务默认值及清单显示方式',focus:'专注记录和智能番茄规划',components:'查看公共控件与交互状态',shortcuts:'应用操作与任务列表快捷键',data:'导入、导出、备份及本机附件',platform:'本机系统能力与后台行为',notifications:'系统提醒及权限',modules:'按需显示工作台与管理后台行为'};
-export function SettingsSection({id,title,children,hidden=false}){
+export function SettingsSection({id,title,children,hidden=false,description=descriptions[id]}){
  return <section id={'settings-'+id} className="settings-section" hidden={hidden} aria-label={id==='updates'?undefined:title}>
-  <header className="settings-section-heading"><h2>{title}</h2><p>{descriptions[id]}</p></header>
+  <header className="settings-section-heading"><h2>{title}</h2><p>{description}</p></header>
   <div className="settings-section-body">{children}</div>
  </section>
 }
