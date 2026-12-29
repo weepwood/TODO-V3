@@ -5,7 +5,8 @@ import {mkdtempSync,openSync,closeSync,writeSync,createReadStream,rmSync,statSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {canonical} from '../../src/core/v3/contracts.ts';
-import {fullBackupSections} from '../../src/core/v3/backup-registry.ts';
+import {backupEntityKinds,fullBackupSections} from '../../src/core/v3/backup-registry.ts';
+import {createContentArchive,inspectContentArchive,archiveImportCandidates,archiveRestoreCandidates} from '../../src/core/v3/content-archive.ts';
 import {backupHeader,exportBackup} from '../../src/services/v3/backup-codec.ts';
 import {exportLocalBackup,backupPreferences} from '../../src/services/v3/backup-export.ts';
 import {createBackupValidationStage} from '../../src/services/v3/backup-validation.ts';
@@ -60,6 +61,29 @@ async function inspectOriginal(file){
  const lines=file.toString().trimEnd().split('\n').map(JSON.parse);
  return lines.filter(r=>r.type==='record');
 }
+test('V3 settings content archive contains all visible kinds but only offers eligible task fields',async()=>{
+ const store=sqliteFixture();
+ try{
+  const {file}=await sourceFile(store),full=await inspectOriginal(file);
+  const repo=createV3Repository(store,source);
+  const {image}=await inspectContentArchive(await createContentArchive(await repo.contentImage(),at));
+  // Same source, two exports. Binary chunks and local state belong to the full backup.
+  for(const section of ['attachment-binary','preferences','goals','workflow','pending','conflict']){
+   assert.ok(full.some(r=>r.section===section),section);
+  }
+  assert.deepEqual(Object.keys(image).sort(),['cursor','pendingCount','rows','viewVersion','workspaceId']);
+  assert.equal(image.pendingCount,1);
+  assert.deepEqual(image.rows.map(r=>r.kind).sort(),Object.keys(backupEntityKinds).sort());
+  assert.deepEqual(image.rows,full.filter(r=>r.section==='visible').map(r=>r.payload));
+  assert.deepEqual(image.rows.find(r=>r.kind==='attachment'),attachment);
+  const dest=id(60),target={...list,workspaceId:dest,folderId:null};
+  const preview=await archiveImportCandidates({...image,workspaceId:dest,pendingCount:0,rows:[target]},image);
+  assert.deepEqual(preview.candidates.map(r=>r.sourceId),[task.id]);
+  assert.equal(preview.candidates[0].notes,'Pending notes');
+  const restore=archiveRestoreCandidates({...image,pendingCount:0,rows},image);
+  assert.deepEqual(restore.candidates.map(r=>[r.id,r.fields]),[[task.id,['notes']]]);
+ }finally{store.destroy()}
+});
 test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings, attachment, indexes and zero replay',async()=>{
  const store=sqliteFixture();try{
   const {file,info}=await sourceFile(store),old=await image(store);

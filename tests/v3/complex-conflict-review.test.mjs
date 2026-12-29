@@ -23,7 +23,8 @@ test('complex conflict classification, full evidence, explicit manual retain-bas
   if(i===2){assert.equal(d.review.rows[0].local.listId,lists[1].id);assert.equal(d.review.rows[0].current.listId,lists[2].id)}
   if(i===3){assert.equal(d.review.rows[0].local.taskId,id(25));assert.equal(d.review.rows[0].current,null);assert.equal(d.review.context.find(r=>r.id===id(25)).current.kind,'task-tombstone')}
   if(i===4)assert.equal(d.review.rows[0].current.kind,'attachment-tombstone');
-  for(const choice of [{kind:'local'},{kind:'remote'},{kind:'ignore'}])await assert.rejects(p.decisions.resolve(request(d,100+i,choice)),/unsupported conflict shape/);
+  const merge={kind:'merge',fields:{title:'local',notes:'remote',priority:'remote',lifecycle:'remote'}};
+  for(const choice of [{kind:'local'},{kind:'remote'},{kind:'ignore'},merge])await assert.rejects(p.decisions.resolve(request(d,100+i,choice)),/unsupported conflict shape/);
   await assert.rejects(p.decisions.resolve({...request(d,100+i),basis:''}),/invalid local decision/);
   const pre=await store.transact(physical,'readonly',t=>t.scan(''));store.failNext();await assert.rejects(p.decisions.resolve(request(d,100+i)),/injected local failure/);assert.deepEqual(await store.transact(physical,'readonly',t=>t.scan('')),pre);
   const a=await p.decisions.resolve(request(d,100+i));assert.equal(a.version,2);assert.equal(a.to,'ignored');assert.deepEqual(a.categories,expected[i]);assert.equal(a.comparisonSha256,d.review.comparisonSha256);assert.equal(a.evidenceSha256,d.digest);

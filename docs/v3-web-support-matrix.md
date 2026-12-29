@@ -1,8 +1,8 @@
 # TODO V3 独立 Web 支持矩阵
 
-2026-12-30 · 批次 10「SmartSelect 设置弹窗键盘焦点修复」 · 核对基线 `11c3616`（批次 9）
+2026-12-30 · 批次 13「逐模块补证据 · settings」 · 核对基线 `d25f8e9`（批次 12）
 
-**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 10 复验了 SmartSelect、截图矩阵和相关专项，未整套复跑浏览器套件。core 全套及浏览器固定范围合并隔离复跑后 173/173 的结果属于[批次 9](ACTIVE.md)。
+**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 13 在沙箱内只对设置相关浏览器文件做语法检查。浏览器固定范围合并隔离复跑后 173/173 属于批次 9，SmartSelect 收尾复验属于批次 10，最近一次 80 张截图矩阵复验属于批次 12，详见[批次记录](ACTIVE.md)。
 
 ## 三种界面的视觉覆盖
 
@@ -21,7 +21,7 @@
 
 [批次 2 视觉基线](ui-visual-baseline.md)在固定时间、独立浏览器上下文和合成 IndexedDB 下连续两轮生成 80/80 张。正文横向溢出最大 0 px，手机抽查控件至少 44 × 44 CSS px。[批次 7 样式复核](ui-css-ownership.md)中，改动前后 80 张截图逐张哈希一致。证据见[截图矩阵测试](../tests/v3/visual-baseline-matrix-ui.test.mjs)与[视觉一致性测试](../tests/v3/visual-consistency-ui.test.mjs)。这些断言只覆盖选定场景和控件，未穷举全部交互、键盘顺序或辅助技术。
 
-## 批次 3–8 的能力与边界
+## 批次 3–8 和 12 的能力与边界
 
 每行指向可复核的测试文件。批次 3 对应提交 `0c45eda`，批次 4–8 的专项验收见[批次记录](ACTIVE.md)。各批次结果不相加。
 
@@ -33,6 +33,34 @@
 | 6、12 · 搜索定位与返回 | `Mod+K`、`Mod+F` 打开命令面板。浏览视图可将已应用的筛选保存为智能清单。当前页展开命中分组，跨页按所属清单或已完成视图逐页定位，核对版本与任务指纹。桌面端滚动聚焦目标行，关闭详情后按有效游标恢复筛选、页码、阅读位置和焦点。 | 每页 50 行，累计最多检查 10000 项。预算不足一页或未找到时在目标视图首页打开详情。过期游标保留条件，舍弃旧页滚动值。全局搜索条件保存与完整筛选、历史检索、大规模性能及跨平台连续性仍待补证。 | [请求与版本](../tests/workspace-request.test.js) · [命令面板与快捷键](../tests/v3/palette-selection-ui.test.mjs) · [导航返回](../tests/v3/navigation-continuity-ui.test.mjs) · [清单跨页](../tests/v3/r705-tail-ui.test.mjs) · [保存筛选](../tests/v3/planning-ui.test.mjs) · [详情切换](../tests/v3/detail-lifecycle-ui.test.mjs) · [手机搜索](../tests/v3/mobile-search-ui.test.mjs) |
 | 7 · 任务行 CSS 收敛 | 共享任务行、选择状态与 V3 编辑画布样式归位。完整重复、同值、冲突组由 0/1/53 降至 0/0/46，阈值不变。 | 计数是静态分组，不能据此推断缺陷数。拖柄用例首轮时序失败，隔离复跑通过。 | [样式归属](ui-css-ownership.md) · [任务行几何](../tests/v3/task-row-geometry-ui.test.mjs) · [拖柄](../tests/v3/task-grip-ui.test.mjs) · [长按选择与点按完成](../tests/v3/check-hold-ui.test.mjs) |
 | 8 · 项目归档查询拆分 | [独立读取模块](../src/services/v3/project-archive-reader.ts)负责记录键、目录扫描、排序和单条读取。按 4 条分页，核对 50/51 条边界及错误顺序。 | 目录仍限 50 条，写入事务、存储格式、同步协议和外部 API 不变。 | [本地边界](../tests/v3/local.test.mjs) · [项目归档](../tests/v3/project-archive-ui.test.mjs) · [项目目标](../tests/v3/project-goals-ui.test.mjs) · [多标签](../tests/v3/multitab-ui.test.mjs) |
+
+## 批次 13 · 设置、备份与导入导出
+
+[settings](v3-ui-parity.json) 仍为 **partial**。桌面与窄屏兼容共用[设置弹窗](../src/platform/v3/WorkspaceSettings.tsx)，独立手机 Web 使用[手机设置](../src/features/mobile/v3/PhoneSettings.tsx)。下表区分工作区入口与隔离恢复工具。浏览器链接指向待管理者复跑的用例。
+
+| 范围 | 已有行为与证据 | 尚缺的能力或验收 |
+| --- | --- | --- |
+| 设置分类与输入 | [Node 渲染](../tests/v3-settings.test.js)核对账号与同步、外观与布局、组件展厅、快捷键、任务默认属性、专注设置、本地数据、提醒与平台八类。修正账号、任务、专注、数据四处说明。[桌面设置](../tests/v3/preferences-goals-workflow-ui.test.mjs)覆盖主题和默认优先级，[手机设置](../tests/v3/mobile-settings-ui.test.mjs)覆盖主题、默认专注时长与跳转桌面。[SmartSelect](../tests/v3/smart-select-modal-ui.test.mjs)的批次 10 复验见下文。 | 工作台布局预设、清单默认显示已完成、忽略不足一分钟的专注、通用撤销与重做快捷键仍缺。手机跳转不计作独立手机功能。 |
+| 模块与更新 | [工作区](../src/features/tasks/v3/TaskWorkspace.tsx)固定任务、日历、专注、习惯。[侧栏](../src/layouts/WorkspaceSidebar.jsx)分区可折叠、排序，顺序保存在[本机](../src/features/tasks/v3/sidebar-preferences.ts)。[Web 入口](../src/v3-entry.jsx)在生产构建中注册 Service Worker。 | 仍缺模块显隐、功能组合、桌面与手机自选固定项。侧栏排序不改变模块栏顺序。V3 设置未接入检查更新、渠道及安装状态，原生更新未验收。 |
+| 本机偏好与同步 | [账号存储](../src/platform/v3/ui-preferences.ts)隔离外观、快捷键、专注周期和清单录入默认值。[SQLite 与合成传输](../tests/v3/feature-recovery-r7.test.mjs)验证改偏好不入待同步队列、不改变内容归档。创建任务后，命令携带已应用的默认值。初始快照与分页快照拒绝夹带偏好，合法页仍可发布。 | [完整备份](../tests/v3/backup-r704.test.mjs)可收录白名单偏好。仍缺跨设备偏好发布与应用，未用真实账号或设备验证同步。 |
+| 内容归档 | [设置入口](../src/platform/v3/ContentArchivePanel.tsx)导出明文 JSON，上限 10 万条、24 MiB。[同源对照](../tests/v3/backup-restore.test.mjs)核对全部 25 类可见记录，含六类删除标记、待同步修改和附件元数据。仅普通待办可[复制为新任务](../tests/v3-content-archive-identity.test.js)或[同空间同身份选择性恢复](../tests/v3/local.test.mjs)，限标题、备注、优先级，每批至多 50 项。[下载与导入](../tests/v3/recovery-r7-ui.test.mjs)覆盖损坏文件与跨空间复制。 | 不含附件文件、偏好、待同步队列、冲突日志等。仍缺 CSV / Markdown 交换，日期、进度、积分、关系等其他属性和其他业务对象的导入、恢复。 |
+| 备份历史与恢复 | [隔离覆盖](../tests/v3/isolated-overwrite-r705.test.mjs)切换前生成保护副本，最多三份，满额拒绝继续覆盖，支持显式删除和回滚。[隔离合并](../tests/v3/isolated-merge-r705.test.mjs)、[附件字节](../tests/v3/backup-gates.test.mjs)、[加密](../tests/v3/backup-encryption.test.mjs)、[容量估算与故障](../tests/v3/backup-capacity.test.mjs)、[独立副本演练](../tests/v3/disaster-recovery.test.mjs)均有合成用例。 | [原版 SQLite 历史](../src/components/BackupHistory.jsx)未挂载到 V3 设置。仍缺日常自动生成、保留轮换、历史浏览及按版本恢复。附件文件、加密和独立副本仍待正式入口、真实容量、异地介质、安全审查与原生验收。 |
+| 冲突处理 | [本机归档](../tests/v3/multitab-ui.test.mjs)只确认所见队列，保留证据。[隔离单任务](../tests/v3/conflict-decision-r704.test.mjs)可按标题、备注、优先级与受支持的生命周期选择来源。[复杂冲突](../tests/v3/complex-conflict-review.test.mjs)五个样本均拒绝套用单任务字段合并，可人工保留基线并记录审计。 | 单任务字段决策未接入正式工作空间。多实体、硬删除、跨清单移动、附件引用仍缺实际合并和回写。隔离副本的整库合并不证明这些冲突已解决。 |
+
+<details>
+<summary>复跑批次 13 沙箱专项（Bash，Node v22.14.0）</summary>
+
+三组依次为相关单测 **31/31**、local 子集 **18/18**、R7 子集 **4/4**。使用单进程显示逐项结果。下列用例已包含在串行 core 的测试文件中，不重复计数。
+
+```bash
+export PATH="$HOME/workspace/tools/node22/bin:$PATH" TMPDIR="$PWD/.todo-v3-tmp.local" LANG=C.UTF-8 LC_ALL=C.UTF-8
+mkdir -p "$TMPDIR"
+node --import=tsx --test --experimental-test-isolation=none tests/{v3-settings,shortcuts,studio-release,v3-focus-preferences,v3-capture-result,v3-content-archive-identity}.test.js
+node --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^discardRejected|^V3 local goal preferences|^V3 content archive|^archive |^application archive import|^fixed snapshot|^invalid fixed snapshot|^durable snapshot|^snapshot page checkpoint' tests/v3/local.test.mjs
+node --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^V3 (settings|bootstrap)|complex conflict classification' tests/v3/{feature-recovery-r7,backup-restore,complex-conflict-review}.test.mjs
+```
+
+</details>
 
 ## 验收基线与已知问题
 
@@ -53,7 +81,7 @@
 
 **设置弹窗内 SmartSelect 浮层键盘焦点异常已在批次 10 修复。** 2026-12-30 管理者在沙箱外用 Node v22.14.0、Chromium 和 WebKit 复核。修复前两引擎均复现选项无焦点和高亮、方向键与 Enter 无效、Escape 连带关闭弹窗并残留 `body` 指针锁。SmartSelect 将 Portal 内容注册到父 Dialog 的 FocusScope，由最内层下拉捕获 Escape。修复后键盘和指针打开均聚焦并高亮当前值，方向键可移动，Enter 选中或 Escape 取消均返回触发器并保留弹窗。关闭弹窗后指针恢复，弹窗外习惯状态筛选正常。
 
-管理者实测初版 [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs) **1/1**（同一用例覆盖双引擎），`running-recovery-ui`、`visual-consistency-ui`、`template-presence-ui` 合计 **7/7**。[截图矩阵](ui-visual-baseline.md#已登记问题) **1/1**，**80/80** 张生成并通过断言。与批次 9 相比 **73/80** 张哈希一致，差异 7 张包括双引擎双主题 `settings-overlay` 的 4 张预期高亮和焦点环变化，以及 3 张各有 2–7 个像素抗锯齿差异的 Chromium 手机图。收尾时针对输入法、长按 Escape、程序关闭父弹窗及整树卸载补强了实现。专项现有 2 个用例，收尾版本尚未做浏览器复验。
+管理者实测初版 [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs) **1/1**（同一用例覆盖双引擎），`running-recovery-ui`、`visual-consistency-ui`、`template-presence-ui` 合计 **7/7**。[截图矩阵](ui-visual-baseline.md#已登记问题) **1/1**，**80/80** 张生成并通过断言。与批次 9 相比 **73/80** 张哈希一致，差异 7 张包括双引擎双主题 `settings-overlay` 的 4 张预期高亮和焦点环变化，以及 3 张各有 2–7 个像素抗锯齿差异的 Chromium 手机图。收尾时针对输入法、长按 Escape、程序关闭父弹窗及整树卸载补强了实现。管理者已在[批次 10](ACTIVE.md)沙箱外复验收尾版本 `6071ff2`，专项含嵌套弹窗整树卸载，双引擎 **2/2**。批次 13 将该证据补入 settings 清单。
 
 ### Core 与包体预算
 
@@ -66,7 +94,7 @@
 
 批次 1 的 scale 首轮因临时盘写满失败，更换 `TMPDIR` 后分轮通过。批次 8 构建通过，项目归档、项目目标和多标签的双引擎专项合计 8/8。
 
-**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。批次 9 已由管理者在沙箱外重新构建并[按相同口径复核](v3-web-baseline-7814a24.md#core规模复验与包体)：dist **4468045 B**（超基线 8540 B）、JS gzip **1227284 B**（超基线 3114 B），增长来自批次 3–8 功能代码；预算口径不放宽，超出部分如实登记，后续瘦身另行排期。
+**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。[批次 9 复核](v3-web-baseline-7814a24.md#core规模复验与包体)的 JS gzip 为 1,227,284 B，批次 11 回落至 1,213,860 B，批次 12 为 1,214,079 B。本批沙箱构建的 71 个 JS 合计 **1,214,164 B**，增加 **85 B**，低于基线 **10,006 B**。dist 共 4,424,819 B，待管理者在沙箱外复核。
 
 ## 未验收范围与发布门禁
 

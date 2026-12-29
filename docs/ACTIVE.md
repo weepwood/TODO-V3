@@ -1,5 +1,18 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 13「逐模块补证据 · settings」
+
+- 对照基线 `d25f8e9` 核对[设置清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)。**a 类**补登批次 10 `6071ff2` 的 [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs)，移除焦点与高亮待修复项。双引擎 **2/2** 是批次 10 管理者复验结果。本批将 3 条混合缺口拆为 6 条，证据 **12 → 34** 个文件，其他 14 个模块未改。
+- **b 类**补充本地证据。[设置渲染](../tests/v3-settings.test.js)覆盖桌面八类设置、初始显示与快捷键范围。[偏好与快照](../tests/v3/feature-recovery-r7.test.mjs)使用合成账号、内存偏好、SQLite 和模拟传输。改偏好不入队，录入时只提交应用默认值后的任务命令。初始快照、分页快照的清单与正文、清单实体均拒绝夹带偏好，拒绝后仍可发布合法页。
+- [同源导出对照](../tests/v3/backup-restore.test.mjs)核对 25 类可见记录，包括待同步修改、附件元数据及六类删除标记。内容归档仅支持复制普通待办，或按同空间、同身份恢复标题、备注、优先级。完整备份另含附件文件、本机偏好与冲突证据。隔离恢复工具在覆盖前生成保护副本，最多保留三份，满额拒绝覆盖。[复杂冲突](../tests/v3/complex-conflict-review.test.mjs)四类五个样本均拒绝单任务字段合并，保留基线和审计。
+- **c 类**修正设置说明。[共享分类](../src/components/SettingsLayout.jsx)允许指定说明，未指定时沿用原文。[V3 设置](../src/platform/v3/WorkspaceSettings.tsx)修正账号、任务、专注和数据四处说明，避免提示可同步偏好或直接备份附件。新渲染单测在修正前 **1/2**，修正后 **2/2**。未改布局、存储格式和同步协议。
+- **d 类**仍待接入或外部验收。侧栏排序与折叠未覆盖模块开关、组合和导航固定项配置。更新检查及安装状态、其余设置、跨设备偏好、其他对象与属性交换、日常自动备份历史、复杂冲突回写仍有缺口。附件文件、加密和独立副本恢复限隔离演练，正式入口、真实容量与介质、安全审查及原生端未验收。
+- 沙箱内 Node v22.14.0 相关单测 **31/31**（含渲染单测），local 子集 **18/18**，R7 子集 **4/4**，复跑命令见[支持矩阵](v3-web-support-matrix.md)。`typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity 和 `git diff --check` 通过。`--release` 与 `--original-ui` 均退出 1，11 个页面根中 6 个复用、5 个只共享布局。
+- `sh tests/v3/check-web-freeze.sh core serial` 退出 1。沙箱内按文件汇总，`npm test` 为 **169/171**。单独复跑 `activitywatch-summary` **7/8**、`release-gate` **4/6**，夏令时、无签名配置拒绝和原生隔离拒绝共 3 项在启动子进程时收到 `spawnSync … EPERM`。完整 local、series-epoch3、scale、date 均退出 0，r7-local **12/12 文件**通过。未放宽断言，待管理者沙箱外复跑串行 core。
+- 独立执行及串行 core 中的 `npm run build` 均通过（3528 模块），两次包体一致。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件用 `node:zlib` 默认参数 gzip，**1,214,079 → 1,214,164 B**，增加 85 B，距基线 1,224,170 B 还余 **10,006 B**。
+- 沙箱内未运行浏览器。settings 证据中的 15 个浏览器文件仅通过 `node --check`，含[固定清单](../tests/v3/web-freeze-browser.txt)中 10 个及 [R7 浏览器组](../tests/v3/check-web-freeze.sh)的 5 个。设置弹窗、手机、归档与冲突、快照和备份恢复交互、双引擎双主题 80 张截图及视觉一致性待管理者沙箱外复验。settings 保持 `partial`，parity **0/15 complete、15 partial、0 blocked**，正式发布 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：settings 证据 15 个浏览器文件全跑通过（设置交互/截图矩阵/视觉一致性 8/8，归档、冲突、快照、备份恢复、隔离决策 12/12），含 80 张截图矩阵断言全过；串行 core 全套退出 0（unit **864/864**、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local **55/55**、build 通过）；check:ui-css 0/0/46，普通 parity 退出 0、`--release`/`--original-ui` 退出 1；包体同口径复核 JS gzip **1,214,164 B** 与上文一致。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
 ## 2026-12-30 · 批次 12「逐模块补证据 · search」
 
 - 从 `shell`、`search`、`templates` 中先选 [search](v3-ui-parity.json)，基线 `433b887` 仅列两项缺口，跨页定位可独立验收。核实浏览视图可将已应用的筛选保存为智能清单，`Mod+K`、`Mod+F` 均可打开命令面板。全局搜索条件保存与完整筛选、历史检索、超出预算的定位、大规模性能和跨平台连续性仍有缺口，见[支持矩阵](v3-web-support-matrix.md)。
