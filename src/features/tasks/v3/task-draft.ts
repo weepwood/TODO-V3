@@ -31,6 +31,48 @@ export function sameDraft(a:TaskDraft,b:TaskDraft){
  return a===b||a.base.id===b.base.id&&a.base.revision===b.base.revision&&
   a.points===b.points&&a.progress===b.progress&&sameFields(a.fields,b.fields)&&sameTiming(a.timing,b.timing);
 }
+
+export type DraftConflict={
+ changed:{title:boolean;notes:boolean;other:boolean};
+ sameAsDraft:{title:boolean;notes:boolean};
+};
+
+// Revision and server-owned clocks identify the write attempt, while title and
+// notes are the only fields this recovery flow lets the user merge. Keep the
+// remaining domain facts visible to the caller so a concurrent priority,
+// schedule, progress, or lifecycle change can be blocked explicitly.
+function concurrentFacts(row:TaskRow){
+ const {title,notes,revision,createdAt,updatedAt,completedAt,deletedAt,...facts}=row;
+ return canonical(facts);
+}
+
+export function draftConflict(draft:TaskDraft,latest:TaskRow):DraftConflict{
+ return {
+  changed:{
+   title:latest.title!==draft.base.title,
+   notes:latest.notes!==draft.base.notes,
+   other:concurrentFacts(latest)!==concurrentFacts(draft.base),
+  },
+  sameAsDraft:{title:latest.title===draft.fields.title,notes:latest.notes===draft.fields.notes},
+ };
+}
+
+function mergeDraftField<T>(base:T,mine:T,latest:T,choice:'keep-mine'|'use-latest'){
+ const mineChanged=mine!==base,latestChanged=latest!==base;
+ if(!mineChanged)return latest;
+ if(!latestChanged)return mine;
+ if(mine===latest)return mine;
+ return choice==='keep-mine'?mine:latest;
+}
+
+export function rebaseDraft(draft:TaskDraft,latest:TaskRow,choice:'keep-mine'|'use-latest'):TaskDraft{
+ const fields={...draft.fields,
+  title:mergeDraftField(draft.base.title,draft.fields.title,latest.title,choice),
+  notes:mergeDraftField(draft.base.notes,draft.fields.notes,latest.notes,choice),
+ };
+ return {...draft,base:latest,fields};
+}
+
 export function draftStatus({base,fields,timing,points,progress}:TaskDraft,validNotes=validText(fields.notes,TASK_NOTES_LIMIT)){
  const validPoints=/^-?[0-9]+$/.test(points)&&pointsValue(Number(points));
  const changes={

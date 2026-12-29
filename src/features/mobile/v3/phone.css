@@ -150,6 +150,15 @@
 .phone-presets button[aria-pressed=true]{background:var(--active);font-weight:600}
 .phone-note{display:block;padding-top:26px;font-size:16px;font-weight:600}
 .phone-note textarea{display:block;line-height:1.65;padding:8px 0;width:100%;font-weight:400}
+.phone-detail-compare{margin-top:18px;padding:12px 14px;background:var(--panel);border-radius:12px;overflow-wrap:anywhere}
+.phone-detail-compare>[role=status]{font-size:14px;color:var(--phone-sub)}
+.phone-detail-compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+.phone-detail-compare-grid>div{min-width:0}
+.phone-detail-compare-grid strong{display:block;font-size:13px;color:var(--phone-sub);font-weight:500}
+.phone-detail-compare-grid p{margin:3px 0 10px;white-space:pre-wrap;line-height:1.5;color:var(--text)}
+.phone-detail-compare-actions{display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.phone-detail-compare-actions button{color:var(--accent-text);padding-inline:8px;font-size:15px}
+.phone-detail-compare-actions button:last-child{font-weight:600}
 .phone-compose{max-height:calc(100% - env(safe-area-inset-top) - 10px);padding-bottom:calc(18px + env(safe-area-inset-bottom));padding-inline:var(--phone-gutter);border-radius:22px 22px 0 0}
 .phone-compose .phone-bar{padding:12px 0}
 .phone-bar .phone-send{display:grid;place-items:center;background:var(--accent);color:var(--accent-contrast);width:44px;border-radius:50%}
