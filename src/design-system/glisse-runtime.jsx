@@ -8,7 +8,10 @@ let cached=null;
 let pending=null;
 function loadGlisse(){
  if(cached)return Promise.resolve(cached);
- if(!pending)pending=import('glisse').then(module=>(cached=module)).finally(()=>{pending=null});
+ // Keep the dynamic import statically traceable so unused controls can be removed.
+ if(!pending)pending=import('glisse')
+  .then(({Button,Glass,SegmentedControl,Switch})=>(cached={Button,Glass,SegmentedControl,Switch}))
+  .finally(()=>{pending=null});
  return pending;
 }
 

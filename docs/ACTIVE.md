@@ -1,5 +1,13 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 11「包体瘦身」
+
+- Rollup 显示 [Glisse 加载器](../src/design-system/glisse-runtime.jsx)缓存整个模块，导致 50 个导出全部保留。工作区和组件展厅只读取 `Button`、`Glass`、`SegmentedControl`、`Switch`。改为在原动态导入的回调里解构并缓存这四项，构建移除 39 个未用导出。未新增分块或改变加载时机，保留原生回退、样式注入与离线预缓存。
+- 按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)，Node v22.14.0 用 `node:zlib` 默认参数逐文件 gzip，含 `sw.js`。批次 10 `6071ff2` → 本批，JS 仍为 71 个文件，原始 **3,863,002 → 3,817,875 B**，gzip **1,227,642 → 1,213,860 B**，回收 **13,782 B**，比批次 1（1,224,170 B）少 **10,310 B**。`dist/` 实测 **4,469,078 → 4,423,951 B**，CSS 仍为 587,060 B。
+- `glisse` 原始 234,537 → 189,200 B，gzip 68,840 → 54,975 B。加载器所在的 `FieldFeedback` gzip 增加 55 B。剔除资源文件名哈希差异后，其余应用 JS 分块内容一致。Node 模拟加载探针复核等待、失败回退、重试、并发复用与卸载，四个控件的 10 组服务端渲染结果及注入样式均与改前一致。
+- 沙箱内 `typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity、`git diff --check` 与 `npm run build`（3528 模块）通过。Glisse、外观与样式归属单测 **22/22**，显示偏好与清单外观 local 子集 **4/4**。串行 core 中完整 local、series-epoch3、scale、date 和 r7-local（12/12 文件）均退出 0。
+- `npm test` 按文件汇总 **168/170**，`activitywatch-summary` 1 项、`release-gate` 2 项受 `spawnSync EPERM` 阻断，core 总退出码为 1。独立复核纽约夏令时 23/25 小时、空签名配置拒绝与原生隔离拒绝均符合预期。管理者已在沙箱外复验：重新构建同口径数字一致（gzip 1,213,860 B），串行 core 全套退出 0（unit 855/855、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local 52/52、build 通过），`visual-consistency-ui` 双引擎 1/1，80 张截图矩阵双引擎 80/80 断言全过。parity 0/15 complete，正式发布仍为 **NO-GO**。
+
 ## 2026-12-30 · 批次 10「SmartSelect 设置弹窗键盘焦点修复」
 
 - Select 2.2.6 内嵌的 FocusScope 1.1.7、DismissableLayer 1.1.11 与 Dialog 1.3.1 使用的 1.3.1、1.2.1 各自维护焦点范围和弹层栈。`SmartSelect` 通过 `useFocusScopeBranch` 将 Portal 内容注册到当前 Dialog，在 window 捕获阶段由最内层下拉处理 Escape。已将 `@radix-ui/react-focus-scope` 1.3.1 声明为直接依赖，Select 内嵌版本不变。
