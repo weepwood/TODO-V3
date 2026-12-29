@@ -1,4 +1,12 @@
-# TODO V3 当前开发状态 · 2026-12-29
+# TODO V3 当前开发状态 · 2026-12-30
+
+## 2026-12-30 · 批次 10「SmartSelect 设置弹窗键盘焦点修复」
+
+- Select 2.2.6 内嵌的 FocusScope 1.1.7、DismissableLayer 1.1.11 与 Dialog 1.3.1 使用的 1.3.1、1.2.1 各自维护焦点范围和弹层栈。`SmartSelect` 通过 `useFocusScopeBranch` 将 Portal 内容注册到当前 Dialog，在 window 捕获阶段由最内层下拉处理 Escape。已将 `@radix-ui/react-focus-scope` 1.3.1 声明为直接依赖，Select 内嵌版本不变。
+- 管理者于 2026-12-30 在沙箱外用 Node v22.14.0、Chromium 和 WebKit 复核合成工作区。修复前两引擎均复现键盘或指针打开后选项无焦点、无高亮，方向键和 Enter 无效，Escape 连带关闭弹窗并残留 `body { pointer-events: none }`。修复后当前值选项获得焦点和高亮，↑/↓ 移动，Enter 选中后焦点回到触发器，弹窗保持打开。Escape 只收起下拉，关闭弹窗后指针恢复。
+- [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs)已加入[浏览器清单](../tests/v3/web-freeze-browser.txt)，管理者实测初版 **1/1**（同一用例包含双引擎及弹窗外习惯状态筛选）。`running-recovery-ui`、`visual-consistency-ui`、`template-presence-ui` 合计 **7/7**。[视觉矩阵](ui-visual-baseline.md#已登记问题) **1/1**，**80/80** 张生成并通过断言。与批次 9 逐张比较，**73/80** 张哈希一致。差异 7 张中，4 张为双引擎双主题 `settings-overlay` 改查高亮选项后的预期高亮与焦点环变化，另 3 张 Chromium 手机图各仅有 2–7 个像素的抗锯齿差异。
+- 收尾时修正了输入法组合与重复 Escape 的事件传递。父弹窗由程序关闭时同步收起下拉，整树卸载时保留 Dialog 已恢复的指针样式。沙箱内 Node 模拟 DOM 探针使用两版实际的 DismissableLayer，核对了栈和监听清理、整树卸载及其他弹窗仍打开时保留指针锁。`typecheck`、`check:contracts`、`check:ui-css`、`git diff --check`、样式归属测试（16/16）和浏览器测试语法检查均通过。
+- 收尾版本已由管理者在沙箱外复验：专项 2 个用例（含嵌套弹窗整树卸载）双引擎 **2/2**，相关回归 7/7，视觉矩阵 80/80（与批次 9 仍 73/80 哈希一致、差异构成不变）；core 串行全套通过（unit 855/855、local 336/336、series-epoch3 6/6、scale 9/9、date 2/2、r7-local 52/52、build 通过）。**本批未整套复跑浏览器套件，正式发布仍为 NO-GO。**
 
 ## 2026-12-29 · 九批计划批次 9「UI 迁移清单与核心候选复验」
 

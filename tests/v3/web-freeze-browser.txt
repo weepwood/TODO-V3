@@ -50,6 +50,7 @@ tests/v3/ui-polish-r6.test.mjs
 tests/v3/usability-continuity-ui.test.mjs
 tests/v3/visual-consistency-ui.test.mjs
 tests/v3/visual-baseline-matrix-ui.test.mjs
+tests/v3/smart-select-modal-ui.test.mjs
 tests/v3/capture-r702-ui.test.mjs
 tests/v3/r705-tail-ui.test.mjs
 tests/v3/series-epoch3-browser.test.mjs
