@@ -93,3 +93,41 @@ test('detail failures stay local, late replies cannot reopen an editor or displa
  await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,secondId);
  console.log('V3_DETAIL_READ_LIFECYCLE_OK',engine);
 }));
+
+test('上一次关闭动画结束时，新的搜索选择仍能完成并取得焦点',()=>localWorkspace(async page=>{
+ const first='整理今天的任务',second='制定本周计划';
+ await page.locator('.task-body').filter({hasText:first}).press('Enter');
+ await page.locator('.details [aria-label="任务标题"]').waitFor();
+ await page.getByRole('button',{name:'关闭详情',exact:true}).evaluate((button,expectedTitle)=>{
+  // Hold only the timers installed synchronously by this close gesture.
+  const schedule=window.setTimeout,callbacks=[];
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms>0){callbacks.push(()=>fn(...args));return -callbacks.length}
+   return schedule(fn,ms,...args);
+  };
+  try{button.click()}finally{window.setTimeout=schedule}
+  window.fixture.finishExit=()=>callbacks.forEach(run=>run());
+  const {app}=window.fixture,read=app.taskDetail;
+  app.taskDetail=async(...args)=>{
+   const detail=await read(...args);
+   if(detail.task.title===expectedTitle){
+    app.taskDetail=read;
+    await new Promise(resolve=>{window.fixture.publishDetail=resolve});
+   }
+   return detail;
+  };
+ },second);
+ await page.locator('.details.detail-exit').waitFor({state:'attached'});
+ await page.getByRole('button',{name:'全局搜索',exact:true}).click();
+ const palette=page.getByRole('dialog',{name:'命令面板',exact:true});
+ await palette.getByRole('combobox').fill(second);
+ await palette.getByRole('option').filter({hasText:second}).click();
+ await page.waitForFunction(()=>!!window.fixture.publishDetail);
+ await page.evaluate(()=>window.fixture.finishExit());
+ await page.locator('.details').waitFor({state:'detached'});
+ await page.evaluate(()=>window.fixture.publishDetail());
+ await palette.waitFor({state:'detached'});
+ const target=page.locator('.task-body').filter({hasText:second});
+ await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,await target.getAttribute('data-task-id'));
+ assert.equal(await page.locator('.details [aria-label="任务标题"]').inputValue(),second);
+},{reducedMotion:'no-preference'}));

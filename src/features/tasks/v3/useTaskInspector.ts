@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type RefObject} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {detailCloseDuration,useDetailMotion} from '../../../components/useDetailMotion.js';
 import type {EntityId} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -8,14 +8,6 @@ type Request={app:V3Application;id:EntityId;after?:EntityId};
 type Image={request:Request;detail:Detail;version:number;indexVersion:number};
 type Failure={request:Request;message:string|null};
 type Options={app:V3Application;version:number;indexVersion:number;compact:boolean;scope:string;contentRef:RefObject<HTMLDivElement|null>};
-
-function returnFocus(id:EntityId){
- const active=document.activeElement;
- if(document.querySelector('.dialog[data-state=open],.dropdown[data-state=open],.smart-select-content[data-state=open]'))return;
- if(active&&active!==document.body&&active!==document.documentElement&&!active.closest('.details'))return;
- const origin=[...document.querySelectorAll<HTMLElement>('.task-body[data-task-id]')].find(node=>node.dataset.taskId===id);
- (origin??document.querySelector<HTMLElement>('.global-search-trigger'))?.focus({preventScroll:true});
-}
 
 // Keep the published editor (including unsaved input) mounted until a new
 // task has actually loaded. A detail failure never changes list authority.
@@ -34,15 +26,21 @@ export function useTaskInspector({app,version,indexVersion,compact,scope,content
  const motion=useDetailMotion(contentRef,{id:selected,visible:!!detail,closing,compact,scope});
  const epoch=useRef(0);
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
- const focus=useRef<number|null>(null);
+ // The workspace consumes this after unmount and any return page read.
+ const focusAfterClose=useRef<EntityId|null>(null);
 
  function cancelTimers(){
   if(timer.current!==null)clearTimeout(timer.current);
-  if(focus.current!==null)cancelAnimationFrame(focus.current);
   timer.current=null;
-  focus.current=null;
+  focusAfterClose.current=null;
  }
- useEffect(()=>()=>{epoch.current++;cancelTimers()},[app]);
+ useLayoutEffect(()=>()=>{epoch.current++;cancelTimers()},[app]);
+
+ function publish(request:Request,next:Detail){
+  if(request.id!==selected)motion.prepare(detail?'switch':'open',request.id,true);
+  setPublished({request,detail:next,version,indexVersion});
+  setFailure(old=>old?.request.id===request.id?null:old);
+ }
 
  useEffect(()=>{
   if(!request||closing)return;
@@ -59,20 +57,24 @@ export function useTaskInspector({app,version,indexVersion,compact,scope,content
    if(read!==epoch.current)return;
    if(!next){failed(null);return}
    if(next.task.id!==request.id)throw Error('任务详情与请求不一致');
-   if(request.id!==selected)motion.prepare(detail?'switch':'open',request.id,true);
-   setPublished({request,detail:next,version,indexVersion});
-   setFailure(old=>old?.request.id===request.id?null:old);
+   publish(request,next);
   }).catch(error=>failed(error instanceof Error?error.message:String(error)));
   return ()=>{epoch.current++};
  },[app,request,version,indexVersion,closing]);
 
- function show(id:EntityId){
+ function show(id:EntityId,resolved?:Detail){
   cancelTimers();
   setClosing(false);
-  if(id===target)return;
+  if(id===target&&!resolved)return;
   epoch.current++;
   setFailure(null);
-  setRequested(image?.request.id===id?image.request:{app,id});
+  const same=image?.request.id===id;
+  // Reuse the current checklist page when a search selects its open editor.
+  if(resolved&&(closing||!same||image.version!==version||image.detail.viewVersion!==resolved.viewVersion)){
+   const next={app,id};
+   setRequested(next);
+   publish(next,resolved);
+  }else setRequested(same?image.request:{app,id});
  }
  function retryCurrent(){
   if(!issue||issue.request.id!==selected)return;
@@ -98,13 +100,13 @@ export function useTaskInspector({app,version,indexVersion,compact,scope,content
    setRequested(null);
    setPublished(null);
    setFailure(null);
-   focus.current=requestAnimationFrame(()=>{focus.current=null;returnFocus(selected)});
+   focusAfterClose.current=selected;
   };
   if(matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return}
   motion.prepare('close',selected,false);
   setClosing(true);
   timer.current=setTimeout(finish,detailCloseDuration(compact));
  }
- return {detail,selected,target,closing,pending,issue,motion,show,close,checklistPage,invalidate,retryCurrent,
+ return {detail,selected,target,closing,pending,issue,motion,show,close,focusAfterClose,checklistPage,invalidate,retryCurrent,
   locked:pending||!!image&&image.version!==version||!!issue&&issue.request.id===selected};
 }

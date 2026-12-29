@@ -6425,6 +6425,17 @@ test('palette resolution verifies key identity and respects cancellation before 
  await assert.rejects(repo.resolveSearchHit(task.id,version),/invalid search target/);
 }));
 
+test('palette resolution cannot publish a target cancelled as the read transaction finishes',()=>use(async(repo,store)=>{
+ const version=await repo.catalogVersion(),controller=new AbortController();
+ const delayed=createV3Repository({async transact(key,mode,fn){
+  const result=await store.transact(key,mode,fn);
+  if(mode==='readonly'&&result?.id===task.id)controller.abort();
+  return result;
+ }},scope);
+ await assert.rejects(delayed.resolveSearchHit(task.id,version,controller.signal),{name:'AbortError'});
+ assert.deepEqual(await repo.resolveSearchHit(task.id,version),task);
+}));
+
 test('blank palette reads compact facts, matches full ranking and never loads task bodies when ready',async()=>{
  const db=sqliteFixture();
  const second={...list,id:id(26000),name:'Projects'},tag={kind:'tag',id:id(26001),workspaceId:w,revision:'1',name:'蓝图'};

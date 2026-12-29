@@ -10,7 +10,7 @@ import {statisticsReady,statisticsPrefix,readStatisticsTask} from './statistics-
 import {SearchAdaptive} from './search-adaptive.ts';
 import {searchPrefix,searchReady,readSearchDocument,querySignature,searchSignature,combineSignature,signatureIncludes} from './search-prefilter.ts';
 import type {Signature} from './search-prefilter.ts';
-import type {WorkspaceRead,ViewMeta} from './workspace-read.ts';
+import {readAtVersion,type WorkspaceRead,type ViewMeta} from './workspace-read.ts';
 
 type Labels=(id:EntityId,kind:'list'|'tag')=>Promise<string>;
 type Entries=Awaited<ReturnType<RecordTransaction['scan']>>;
@@ -192,12 +192,9 @@ export function createWorkspaceSearch(space:WorkspaceId,read:WorkspaceRead,meta:
  }
 
  async function resolveSearchHit(id:EntityId,expectedVersion:Cursor,signal?:AbortSignal){
-  uuid(id,'entity');counter(expectedVersion,'cursor');signal?.throwIfAborted();
-  return read(async t=>{
-   if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   signal?.throwIfAborted();
+  uuid(id,'entity');counter(expectedVersion,'cursor');
+  return readAtVersion(read,meta,expectedVersion,signal)(async t=>{
    const row=await get<EntityRow>(t,key('view:',id));
-   signal?.throwIfAborted();
    if(!row)return null;
    validateRow(row,space);
    if(row.id!==id)throw Error('invalid search target');
