@@ -132,8 +132,10 @@
 .board-status-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-block:8px}
 .board-status-toolbar .smart-select-trigger{min-width:160px;max-width:100%}
 .module-content .board-grid[data-custom-columns=true][data-lane=all]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
-.custom-status-rows{display:grid;gap:12px;margin-block:12px;max-height:48vh;overflow:auto}
-.custom-status-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,110px) minmax(0,85px);gap:6px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:8px}
+.custom-status-rows{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2);margin-block:var(--space-3);max-height:48vh;overflow:auto}
+.custom-status-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,110px) minmax(0,85px);gap:var(--space-2);align-items:center;
+ padding:var(--space-3);border:var(--control-border);border-radius:var(--radius-surface);background:var(--panel);
+}
 .custom-status-row>input{min-width:0;width:100%}
 .custom-status-row>.quantity-habit-actions{grid-column:1/-1;justify-content:flex-end}
 .task-row-meta>.custom-status-label{overflow:hidden;text-overflow:ellipsis;max-width:96px}
@@ -150,7 +152,7 @@
 .board-preset-row{display:flex;align-items:center;gap:6px;min-width:0}
 .board-preset-apply{flex:1;min-width:0;justify-content:space-between;text-align:start}
 .board-preset-apply span{min-width:0;overflow-wrap:anywhere;white-space:normal}
-.board-preset-edit{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.board-preset-edit{display:grid;gap:var(--space-2);padding:var(--space-3);border:var(--control-border);background:var(--card);border-radius:var(--radius-surface);overflow-wrap:anywhere}
 .board-custom-columns{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex-basis:100%;padding-top:8px;border-top:1px solid var(--line);min-width:0}
 .board-custom-columns-heading{display:flex;justify-content:space-between;align-items:center;flex-basis:100%}
 .board-selected-column{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-basis:100%;min-width:0}

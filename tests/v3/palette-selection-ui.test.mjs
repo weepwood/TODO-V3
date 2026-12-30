@@ -179,6 +179,13 @@ test('blank search retains a recent task beyond the first page and reports the f
  await palette.getByText(/139 项数据匹配/).waitFor();
  assert.equal(await input.inputValue(),'');
  assert.equal(await options.count(),60);
+ const style=await palette.evaluate(el=>{
+  const active=el.querySelector('.palette-option[aria-selected=true]'),scope=el.querySelector('.palette-scopes button[aria-pressed=true]');
+  const s=getComputedStyle(active);
+  return [getComputedStyle(el).borderRadius,getComputedStyle(scope).borderRadius,s.borderRadius,s.outlineWidth,
+   s.backgroundColor===getComputedStyle(scope).backgroundColor,getComputedStyle(el.querySelector('.palette-results')).overflowY];
+ });
+ assert.deepEqual(style,['16px','10px','10px','2px',true,'auto']);
  assert.match(await options.first().innerText(),/分页任务 125/);
  assert.match(await options.first().innerText(),/分页测试清单/);
  await input.fill('　 ');

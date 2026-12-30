@@ -72,8 +72,8 @@
 .v3-shell .sidebar-tools>span{flex:1;min-width:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .v3-shell .sidebar-tools .danger{color:var(--danger);font-weight:650}
 .v3-shell .v3-settings-entry{
- min-height:44px;flex:none;justify-content:center;gap:6px;padding-inline:8px;
- color:var(--text);font-size:var(--font-section);border-radius:var(--radius-control)
+ min-height:44px;flex:none;justify-content:center;gap:var(--space-2);padding-inline:var(--space-2);
+ color:var(--text);font-size:var(--font-section);font-weight:550;border:var(--control-border);border-radius:var(--radius-control);background:var(--card)
 }
 .v3-shell .v3-settings-entry:hover,.v3-shell .sidebar-account button:hover,.v3-shell .sidebar-head .brand:hover{background:var(--hover)}
 .v3-shell:not(.compact-mobile) .workspace>.toolbar{

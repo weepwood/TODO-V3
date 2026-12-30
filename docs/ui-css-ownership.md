@@ -26,6 +26,13 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U7 设置、菜单与反馈（2026-12-30）
+
+- `components/settings-layout.css` 统一设置标题、导航、分组卡、键值网格、选中态、外观预览和兼容模块。移除 `features/tasks/v3/styles/settings-workflows.css` 中清零卡片和重画导航的规则，仅保留分类模式的章节几何与原业务区域。共享设置不依赖 Vite 与 esbuild 两种入口的先后次序。`clean-rows.css` 管快捷键行，`workbench.css` 管归档摘要和差异值，`business-views.css` 管清单状态与预设编辑，`selection-detail.css` 管属性编辑及任务菜单专用几何。
+- `design-system/tokens.css` 提供遮罩、弹窗阴影、菜单内距、标题和提示浮层令牌。`design-system/overlays.css` 管弹窗外壳、描述、菜单几何、选中与键盘轮廓及兼容 toast 主体。原 `styles.css` 的 toast 层级 10 被 `workbench.css` 的 80 覆盖，合并后仍为 80。`workbench-interactions.css` 交出描述样式。`refined-ui.css` 继续管窄屏位置、动画和录入底部面板。`design-system/controls.css` 继续管六种共享浮层表面、开关、分段、操作按钮和危险确认。`detail-sections.css` 管属性浮层。`command-points.css` 仅管命令面板内部，搜索框仍由公共控件维护。
+- V3 样式目录的 `foundation.css`、`task-shell.css`、`workspace-controls.css` 分管行内通知、状态栏、Portal 内设备与历史及平台表单。正文中的 `.v3-workspace` 不能作为 Portal 祖先。`design-system/glisse-theme.css` 和 `native-appearance.css` 只管理材质例外与样片。独立手机的设置、状态反馈和遮罩由 `phone-settings.css`、`phone.css` 负责。
+- 审计覆盖 53 个文件。完整重复 / 同值 / 冲突由 **0 / 0 / 46** 降至 **0 / 0 / 45**，减少的是 toast 层级冲突。未改导入清单或阈值。审计范围外的 `calendar-productivity.css` 负责显示配置与日历弹层，`layouts/desktop-workbench.css` 管桌面设置入口。两者已随全部 24 个改动样式文件补做 PostCSS 解析。详见 [U7 复跑清单](ui-u7.md)。
+
 ## U6 独立手机 Web
 
 - `features/mobile/v3/phone.css` 在 `.phone-app` 内派生手机字号、留白、触控和渐变端点。色彩、字号阶梯、密度、圆角和动效仍由 `design-system/tokens.css` 提供。手机文件负责独立标题栏、今天概览、分组、圆勾、清单副行、日期和时长、完成通知、底栏、安全区、详情与录入卡片、横屏和可访问性降级。清单目录卡面限于 `.phone-scroll>main>.phone-menu`，避免影响手机设置与选择器。

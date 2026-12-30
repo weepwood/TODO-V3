@@ -24,7 +24,7 @@ export function BoardPresetControls({prefs,presets,compact,onChange,description=
  </div>)}
  {!presets.length&&<small className="muted">暂无预设，可保存当前配置。</small>}
  {edit?<div className="board-preset-edit"><Field label="预设名称"><input autoFocus aria-label="看板预设名称" maxLength={40} value={name} onChange={e=>setName(e.target.value)}/></Field><div className="dialog-actions"><button type="button" className="secondary" onClick={()=>{setEdit(null);setError('')}}>取消编辑</button><button type="button" className="primary" disabled={!name.trim()||presets.some(p=>p.id!==edit.id&&p.name===name.trim())} onClick={save}>保存预设</button></div></div>:<button type="button" className="secondary" disabled={presets.length>=MAX_BOARD_PRESETS} onClick={()=>begin(null)}><Plus size={15}/> 保存当前看板</button>}
- {remove&&<div className="board-preset-edit"><p>删除「{remove.name}」预设？当前看板和任务不会改变。</p><div className="dialog-actions"><button className="secondary" type="button" onClick={()=>setRemove(null)}>取消删除</button><button className="secondary" type="button" onClick={()=>{if(onChange(prefs,presets.filter(p=>p.id!==remove.id)))setRemove(null);else setError('删除失败。')}}>确认删除预设</button></div></div>}
+ {remove&&<div className="board-preset-edit"><p>删除「{remove.name}」预设？当前看板和任务不会改变。</p><div className="dialog-actions"><button className="secondary" type="button" onClick={()=>setRemove(null)}>取消删除</button><button className="secondary danger" type="button" onClick={()=>{if(onChange(prefs,presets.filter(p=>p.id!==remove.id)))setRemove(null);else setError('删除失败。')}}>确认删除预设</button></div></div>}
  {error&&<p role="alert">{error}</p>}
  </div></Modal></>;
 }

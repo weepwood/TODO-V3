@@ -23,7 +23,15 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  assert.equal(await settings.locator('.settings-section:visible').count(),1);
  assert.equal(await nav.getByRole('button',{name:'外观与布局',exact:true}).getAttribute('aria-current'),'location');
  await settings.getByRole('button',{name:'深色',exact:true}).click();assert.equal(await p.locator('html').getAttribute('data-theme'),'dark');
- await category('任务默认属性','tasks');
+ for(const [name,id] of [['账号与同步','account'],['组件展厅','components'],['快捷键','shortcuts'],['专注设置','focus'],['本地数据','data'],['提醒与平台','notifications'],['任务默认属性','tasks']]){
+  await category(name,id);
+  const card=settings.locator('#settings-'+id+' .settings-section-body > :first-child');
+  const measurements=await card.evaluate(el=>{
+   const s=getComputedStyle(el),pane=el.closest('.settings-sections');
+   return [s.borderRadius,s.borderTopWidth,s.boxShadow,pane.scrollWidth<=pane.clientWidth+1];
+  });
+  assert.deepEqual(measurements,['16px','1px','none',true],id);
+ }
  const select=settings.getByRole('combobox',{name:'默认优先级',exact:true});await select.click();await p.getByRole('option',{name:'高优先级',exact:true}).click();
  await category('外观与布局','appearance');assert.equal(await settings.getByRole('button',{name:'深色',exact:true}).getAttribute('aria-pressed'),'true');
  await settings.getByRole('button',{name:'浅色',exact:true}).click();

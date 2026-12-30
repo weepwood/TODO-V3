@@ -10,6 +10,8 @@
  --danger:#961432;--success:#147351;--warning:#885400;--chart-comparison:#8793a3;
  --priority-high:#b12976;--priority-medium:#996000;--priority-low:#2365b8;
  --shadow:0 12px 32px rgb(20 24 32 / .12);
+ --dialog-shadow:0 24px 64px rgb(36 33 32 / .18),var(--shadow);
+ --overlay-scrim:rgb(28 27 30 / .34);
 }
 :root[data-theme=dark]{
  color-scheme:dark;
@@ -19,6 +21,8 @@
  --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
  --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
  --shadow:0 12px 32px rgb(0 0 0 / .36);
+ --dialog-shadow:0 24px 64px rgb(0 0 0 / .42),var(--shadow);
+ --overlay-scrim:rgb(0 0 0 / .56);
 }
 @media(prefers-color-scheme:dark){:root[data-theme=system]{
  color-scheme:dark;
@@ -28,6 +32,8 @@
  --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
  --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
  --shadow:0 12px 32px rgb(0 0 0 / .36);
+ --dialog-shadow:0 24px 64px rgb(0 0 0 / .42),var(--shadow);
+ --overlay-scrim:rgb(0 0 0 / .56);
 }}
 /* Shared semantic tokens. Theme palette is owned by this file. */
 :root{
@@ -258,13 +264,14 @@
  --toolbar-icon-size:36px;
  --toolbar-add-height:34px;
  --toolbar-add-font:12px;
- --popup-inset:var(--space-1);
+ --tooltip-padding:var(--space-2) var(--space-3);
+ --popup-inset:calc(var(--popup-radius) - var(--radius-control) - 1px);
  --popup-item-gap:10px;
  --popup-item-padding-y:7px;
  --popup-item-padding-x:10px;
  --popup-item-height:var(--control-height);
  --popup-item-font:13px;
- --dialog-title-size:18px;
+ --dialog-title-size:calc(var(--font-body) + 4.5px);
  --dialog-title-weight:650;
  --dialog-section-gap:var(--space-3);
  --dialog-footer-inset:0px;
@@ -318,7 +325,7 @@
  --settings-nav-item-padding:6px 10px 6px 14px;
  --settings-heading-gap:16px;
  --settings-group-gap:16px;
- --settings-group-divider:1px solid var(--quiet-separator);
+ --settings-group-divider:1px solid var(--line);
  --settings-field-gap:var(--space-3);
  --settings-field-surface:var(--bg);
  --settings-field-border:var(--line);
@@ -391,9 +398,6 @@
  --popup-select-min-width:144px;
  --popup-select-max-width:360px;
  --dialog-footer-top:var(--space-3);
- --tooltip-padding:var(--space-2) var(--space-3);
- --dialog-title-size:16px;
- --dialog-title-weight:600;
  --dialog-section-gap:var(--space-4);
  --dialog-footer-inset:var(--dialog-padding);
  --property-gap:var(--space-2);

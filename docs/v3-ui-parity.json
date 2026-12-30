@@ -189,7 +189,10 @@
     },
     {
       "id": "search", "name": "命令、搜索和智能清单", "status": "partial",
-      "sources": ["src/command-palette.jsx","src/smart-ui.jsx","src/components/AdvancedTaskView.jsx"],
+      "sources": ["src/command-palette.jsx","src/smart-ui.jsx","src/components/AdvancedTaskView.jsx",
+        "src/command-points.css",
+        "src/components/TaskViewMenu.jsx"
+      ],
       "remaining": [
         "跨页定位最多检查 10000 项。剩余预算不足一页或翻完未找到时，回到目标视图首页打开详情，仍缺超出预算的任意距离定位。",
         "浏览筛选可保存为智能清单，Mod+K 和 Mod+F 可打开命令面板。仍需补齐全局搜索的条件保存与完整筛选、历史检索，并验证大规模搜索性能和跨平台操作连续性。"
@@ -206,7 +209,8 @@
         "tests/v3/navigation-continuity-ui.test.mjs",
         "tests/v3/detail-lifecycle-ui.test.mjs",
         "tests/v3/mobile-search-ui.test.mjs",
-        "tests/v3/mobile-workspace-ui.test.mjs"
+        "tests/v3/mobile-workspace-ui.test.mjs",
+        "tests/u7-settings-overlays.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -231,7 +235,11 @@
     },
     {
       "id": "planning", "name": "日历、每日规划、看板、四象限与时间线", "status": "partial",
-      "sources": ["src/calendar.jsx","src/views.jsx","src/components/BoardView.jsx","src/time-blocks.jsx","src/components/WeeklyPlanner.jsx","src/components/ProjectTimeline.jsx"],
+      "sources": ["src/calendar.jsx","src/views.jsx","src/components/BoardView.jsx","src/time-blocks.jsx","src/components/WeeklyPlanner.jsx","src/components/ProjectTimeline.jsx",
+        "src/components/BoardPresetControls.jsx",
+        "src/components/TimelineViewPresets.jsx",
+        "src/calendar-productivity.css"
+      ],
       "remaining": [
         "每日规划和日历仍只共享布局。补齐月周跨模块状态恢复，复验外部 ICS、周历定时与缩放、密集网格和真机触摸",
         "复验工作时段与模板、显示偏好持久化及智能安排的工作周和单日备选，补齐其他智能安排设置与看板自定义属性",
@@ -244,7 +252,8 @@
         "tests/v3/local.test.mjs",
         "tests/v3/project-archive-ui.test.mjs",
         "tests/v3/mobile-calendar-ui.test.mjs",
-        "tests/v3/visual-baseline-matrix-ui.test.mjs"
+        "tests/v3/visual-baseline-matrix-ui.test.mjs",
+        "tests/u7-settings-overlays.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -399,7 +408,18 @@
     },
     {
       "id": "settings", "name": "完整设置、备份与导入导出", "status": "partial",
-      "sources": ["src/components/WorkspaceSettings.jsx","src/components/SettingsLayout.jsx","src/workspace-backup.jsx","src/components/BackupHistory.jsx","src/components/TaskExchange.jsx","src/components/ShortcutSettings.jsx"],
+      "sources": ["src/components/WorkspaceSettings.jsx","src/components/SettingsLayout.jsx","src/workspace-backup.jsx","src/components/BackupHistory.jsx","src/components/TaskExchange.jsx","src/components/ShortcutSettings.jsx",
+        "src/components/settings-layout.css",
+        "src/design-system/tokens.css",
+        "src/design-system/controls.css",
+        "src/design-system/overlays.css",
+        "src/features/tasks/v3/styles/settings-workflows.css",
+        "src/features/tasks/v3/styles/workspace-controls.css",
+        "src/platform/v3/ArchiveRestoreFields.tsx",
+        "src/features/mobile/v3/phone-settings.css",
+        "src/components/BackupSelection.jsx",
+        "src/components/KnowledgeTools.jsx"
+      ],
       "remaining": [
         "补齐模块显隐、功能组合、桌面与手机导航固定项配置，以及软件更新检查入口、渠道和安装状态。",
         "补齐工作台布局预设、清单默认显示已完成任务、忽略不足一分钟的专注、通用撤销与重做快捷键。仍缺偏好的跨设备发布、应用及真实同步验收。",
@@ -442,7 +462,9 @@
         "tests/v3/isolated-merge-r705.test.mjs",
         "tests/v3/isolated-merge-browser.test.mjs",
         "tests/v3/backup-encryption.test.mjs",
-        "tests/v3/disaster-recovery.test.mjs"
+        "tests/v3/disaster-recovery.test.mjs",
+        "tests/u7-settings-overlays.test.js",
+        "tests/v3/mobile-workspace-ui.test.mjs"
       ],
       "review": "docs/parity-review-20261211.md"
     },

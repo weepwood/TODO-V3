@@ -18,6 +18,15 @@ test('手机设置在独立页面切换主题，系统外观变化及重载生�
  await button(p,'深色').tap();await waitTheme(p,'dark');
  await p.reload();await button(p,'更多').waitFor();await waitTheme(p,'dark');await go(p);
  assert.equal(await button(p,'深色').getAttribute('aria-pressed'),'true');
+ const groups=p.locator('.phone-settings > .phone-menu');
+ assert.deepEqual(await groups.evaluateAll(els=>els.map(el=>{
+  const s=getComputedStyle(el);
+  return [s.borderRadius,s.borderTopWidth,s.backgroundColor,el.scrollWidth<=el.clientWidth+1];
+ })),Array(3).fill(['16px','1px','rgb(41, 39, 43)',true]));
+ assert.deepEqual(await button(p,'深色').evaluate(el=>{
+  const s=getComputedStyle(el);
+  return [s.borderRadius,s.borderTopColor,s.backgroundColor,el.getBoundingClientRect().height>=44];
+ }),['10px','rgb(216, 59, 33)','rgb(63, 38, 35)',true]);
  await button(p,'跟随系统').tap();await waitTheme(p,'light');
  await p.emulateMedia({colorScheme:'dark'});await waitTheme(p,'dark');
  await button(p,'浅色').tap();await waitTheme(p,'light');

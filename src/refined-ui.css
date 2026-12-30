@@ -79,7 +79,7 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
  .mobile-sidebar-scrim{display:block;position:fixed;inset:0;z-index:29;background:#10152266;border-radius:0}
  :is(.v2,.v3-shell).compact-mobile .detail-group{padding-block:12px 8px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .field>span{font-size:13px}
- .dialog.mobile-capture-sheet{top:auto;left:0;right:0;bottom:0;width:100%;max-width:none;transform:none;border-radius:18px 18px 0 0;max-height:calc(100dvh - 16px);padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}
+ .dialog.mobile-capture-sheet{top:auto;left:0;right:0;bottom:0;width:100%;max-width:none;transform:none;border-radius:var(--radius-surface) var(--radius-surface) 0 0;max-height:calc(100dvh - 16px);padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}
  .dialog.mobile-capture-sheet .dialog-actions{gap:8px;flex-wrap:wrap}
  .calendar-info .secondary,.planner-toolbar .secondary,.planner-toolbar .primary{min-height:44px}
  .calendar-info .date-control,.planner-toolbar .date-control{flex:none}

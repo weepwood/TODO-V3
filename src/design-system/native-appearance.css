@@ -65,4 +65,4 @@
 :root[data-design-theme=native] :is(.v2,.v3-shell) .today-execution-head>button{color:var(--text)}
 /* Module cards are opaque tinted surfaces; glass remains on floating navigation. */
 
-.material-swatch[data-material-preview=native]{background:#e8dcc5}.material-swatch[data-material-preview=native] i:first-child{background:#d5b981}.material-swatch[data-material-preview=native] i:last-child{background:#faf4e7}
+.material-swatch[data-material-preview=native]{background:color-mix(in srgb,var(--native-glow) 30%,var(--panel))}.material-swatch[data-material-preview=native] i:first-child{background:var(--native-glow)}.material-swatch[data-material-preview=native] i:last-child{background:var(--detail)}

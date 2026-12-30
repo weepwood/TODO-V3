@@ -127,12 +127,12 @@
 .phone-app [role=alert] button{font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .phone-toast{
  position:absolute;bottom:calc(84px + env(safe-area-inset-bottom));max-width:calc(100% - 32px);align-self:center;
- background:var(--text);color:var(--bg);border-radius:var(--radius-surface);font-size:var(--phone-label);display:flex;align-items:center;
- padding-inline:var(--space-4);gap:var(--space-2);min-height:46px;box-shadow:var(--shadow);
+ background:var(--card);border:var(--control-border);color:var(--text);border-radius:var(--radius-surface);font-size:var(--phone-label);overflow-wrap:anywhere;display:flex;align-items:center;
+ padding-inline:var(--space-4);gap:var(--space-2);min-height:46px;box-shadow:var(--menu-shadow);
 }
-.phone-toast button{color:var(--bg);font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.phone-toast>svg{flex:none;color:var(--success)}
+.phone-toast button{color:var(--accent-text);border-radius:var(--radius-control);flex:none;font-weight:600;text-decoration:underline;text-underline-offset:4px}
 .phone-app .phone-toast button:is(:hover,:active):not(:disabled){background:transparent;text-decoration-thickness:2px}
-.phone-app .phone-toast button:focus-visible{outline-color:var(--bg)}
 .phone-toast:has(button){padding-right:var(--space-2)}
 .phone-window[data-nested=true] .phone-toast{bottom:calc(var(--space-4) + env(safe-area-inset-bottom))}
 .phone-window>.phone-write-error[role=alert]{margin:var(--space-2) var(--space-4);display:flex;align-items:center;gap:var(--space-3);justify-content:space-between}
@@ -154,7 +154,7 @@
  margin:0;padding:0;border:0;color:var(--text);background:var(--panel);overflow:hidden;
 }
 .phone-dialog[open]{display:flex;align-items:stretch}
-.phone-dialog::backdrop{background:color-mix(in srgb,black 34%,transparent)}
+.phone-dialog::backdrop{background:var(--overlay-scrim)}
 .phone-dialog.phone-sheet{align-items:flex-end;background:transparent}
 .phone-detail{padding-top:env(safe-area-inset-top)}
 .phone-bar{display:grid;grid-template-columns:1fr minmax(0,auto) 1fr;align-items:center;flex:none;gap:var(--space-1);min-height:60px;padding:var(--space-2) var(--phone-gutter)}

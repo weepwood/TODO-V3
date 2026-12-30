@@ -1,20 +1,16 @@
 /* Material is orthogonal to color mode; classic tokens and layout remain intact. */
-.material-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.material-options button{display:grid;gap:5px;text-align:left;padding:8px;border:1px solid var(--line);border-radius:10px;min-width:0}
-.material-options button[aria-pressed=true]{border-color:var(--accent);background:var(--active)}
-.material-options small{font-size:11px;line-height:1.4}
-.material-swatch{height:46px;display:flex;align-items:stretch;gap:4px;padding:5px;border-radius:6px;background:#e2e6ed}
-.material-swatch i{display:block;border-radius:4px;background:#fff;flex:1}
-.material-swatch i:first-child{flex:.35;background:#cbd2dd}
+.material-swatch{height:46px;display:flex;align-items:stretch;gap:4px;padding:5px;border-radius:var(--radius-control);background:var(--hover)}
+.material-swatch i{display:block;border-radius:4px;background:var(--card);flex:1}
+.material-swatch i:first-child{flex:.35;background:var(--line)}
 .material-swatch i:last-child{flex:.6}
-.material-swatch[data-material-preview=glisse]{background:linear-gradient(125deg,#afc9e6,#e2d7ef)}
-.material-swatch[data-material-preview=glisse] i{background:#ffffff85;border:1px solid #ffffffb0;box-shadow:0 1px 4px #35476122;border-radius:7px}
+.material-swatch[data-material-preview=glisse]{background:linear-gradient(125deg,color-mix(in srgb,#afc9e6 44%,var(--panel)),color-mix(in srgb,#e2d7ef 44%,var(--card)))}
+.material-swatch[data-material-preview=glisse] i{background:color-mix(in srgb,var(--card) 60%,transparent);border:1px solid var(--card);box-shadow:0 1px 4px #35476122;border-radius:7px}
 
 /* Material tokens: color mode is independent of material. */
 :root[data-material=glisse]{
  --lg-fill:var(--accent);--lg-foreground:var(--text);--lg-corner-shape:squircle;
  --lg-glass-bend:.35;--lg-glass-dispersion:.25;--lg-rim-shine:.75;
- --radius-control:10px;--radius-surface:14px;--popup-radius:14px;
+ --radius-control:10px;--radius-surface:14px;
  --todo-glass-border:rgb(255 255 255 / .72);
  --todo-glass-panel:rgb(255 255 255 / .60);
  --todo-glass-content:rgb(255 255 255 / .85);
@@ -57,8 +53,6 @@
 :root[data-material=glisse] :is(.v2,.v3-shell) .quick-add{background:var(--todo-glass-panel);border-color:var(--todo-glass-border);box-shadow:var(--todo-glass-shadow);border-radius:14px}
 :root[data-material=glisse] :is(.v2,.v3-shell) .task-row{border-radius:9px}
 :root[data-material=glisse] :is(.v2,.v3-shell) .task-row.selected{background:var(--active)}
-:root[data-material=glisse] .dialog:not([data-sheet=true]),
-:root[data-material=glisse] .dropdown{border-radius:var(--popup-radius);box-shadow:var(--shadow)}
 :root[data-material=glisse] .appearance-live-preview{background:var(--todo-glass-panel);border-radius:14px}
 
 /* Broad panes use Glisse's documented frost mode. A flat fallback avoids
@@ -87,6 +81,9 @@
 }
 :root[data-material=glisse] .todo-glass-action.primary{color:var(--accent-contrast)}
 :root[data-material=glisse] .todo-glass-action.secondary{color:var(--text)}
+:root[data-material=glisse] :is(.dialog,.phone-settings){--radius-surface:var(--radius-large)}
+:root[data-material=glisse] .dialog .todo-glass-action.lg-button{border-radius:var(--radius-control)}
+:root[data-material=glisse] .todo-glass-action.danger{--lg-fill:var(--danger);--lg-glass:var(--danger);color:var(--bg)}
 :root[data-material=glisse] .todo-glass-action:focus-visible,
 :root[data-material=glisse] .todo-glass-switch:focus-visible,
 :root[data-material=glisse] .todo-glass-segment .lg-tab:focus-visible{
