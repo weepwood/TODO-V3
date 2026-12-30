@@ -1,6 +1,7 @@
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -55,6 +56,7 @@ test('R4 project goal create, association, version fence and reopen in real Inde
     await p.evaluate(()=>window.fixture.app.execute({type:'list.create',id:crypto.randomUUID(),name:'Goal refresh fixture'}));
     await p.waitForFunction(()=>window.goalProbe.entered);
     assert.equal(await contribution.getAttribute('open'),'');assert.equal(await panel.getByRole('button',{name:'编辑项目目标',exact:true}).isDisabled(),true);
+    assert.equal(await panel.getByRole('button',{name:'导出项目目标',exact:true}).isDisabled(),true);
     await p.evaluate(()=>{window.fixture.app.projectGoalModel=window.goalProbe.original;window.goalProbe.release()});
     await p.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='编辑项目目标'&&!b.disabled));
     assert.equal(await contribution.getAttribute('open'),'');
@@ -117,6 +119,49 @@ test('R4 project goal create, association, version fence and reopen in real Inde
     assert.equal(await panel.getByText('未保存变更',{exact:true}).count(),0);
     p.once('dialog',d=>d.accept());await panel.getByRole('button',{name:'删除',exact:true}).click();
     await panel.getByText('该周期没有项目关联目标。',{exact:true}).waitFor();
+    const original=model.rows[0].goal;
+    const history=panel.locator('details').filter({has:p.locator('summary').filter({hasText:'项目目标历史版本'})});
+    await history.getByText('项目目标历史版本 · 2 条',{exact:true}).click();
+    const entries=history.locator('.record-row');
+    assert.equal(await entries.count(),2);
+    const deleted=entries.first(),stamp=await deleted.locator('time').getAttribute('datetime');
+    assert.equal(new Date(stamp).toISOString(),stamp);
+    assert.ok((await deleted.innerText()).includes('删除 · '+original.period+' · 本月开发目标 · 完成 5 项 · 专注 120 分钟'));
+    assert.match(await entries.last().innerText(),/创建/);
+    p.once('dialog',d=>d.accept());await deleted.getByRole('button',{name:'恢复此版本',exact:true}).click();
+    await panel.getByText('本月开发目标',{exact:true}).waitFor();
+    await history.getByText('项目目标历史版本 · 3 条',{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'编辑项目目标',exact:true}).click();
+    assert.equal(await entries.first().getByRole('button',{name:'恢复此版本'}).isDisabled(),true);
+    await panel.getByRole('textbox',{name:'项目目标名称',exact:true}).fill('本月调整');
+    await panel.getByRole('button',{name:'保存项目目标',exact:true}).click();
+    await panel.getByText('本月调整',{exact:true}).waitFor();
+    await history.getByText('项目目标历史版本 · 4 条',{exact:true}).waitFor();
+    assert.match(await entries.first().innerText(),/更新 .*本月调整/);
+    const annual=await p.evaluate(async goal=>{
+     const {app}=window.fixture,year={...goal,id:crypto.randomUUID(),period:goal.period.slice(0,4),title:'年度目标'};
+     await app.saveProjectGoal(year.id,year,await app.catalogVersion());return year;
+    },original);
+    await history.getByText('项目目标历史版本 · 5 条',{exact:true}).waitFor();
+    const [download]=await Promise.all([p.waitForEvent('download'),panel.getByRole('button',{name:'导出项目目标',exact:true}).click()]);
+    assert.equal(download.suggestedFilename(),'todo-v3-project-goals.json');
+    const file=JSON.parse(await readFile(await download.path(),'utf8')),updated={...original,title:'本月调整'};
+    assert.equal(file.format,'todo-v3-project-goals');assert.equal(file.version,1);
+    assert.equal(new Date(file.exportedAt).toISOString(),file.exportedAt);
+    assert.deepEqual(file.goals,[updated,annual]);
+    assert.deepEqual(file.history.map(v=>v.action),['create','delete','create','update','create']);
+    assert.deepEqual(file.history.map(v=>v.goal),[original,original,original,updated,annual]);
+    assert.equal(file.history[1].at,stamp);
+    assert.deepEqual(await entries.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime)),file.history.map(v=>v.at).reverse());
+    await p.evaluate(async taskId=>{
+     const {app}=window.fixture,task=await app.find(taskId);
+     await app.execute({type:'task.delete',id:task.id,baseRevision:task.revision});
+    },original.taskIds[0]);
+    await panel.getByText('不可用任务',{exact:true}).waitFor();
+    p.once('dialog',d=>d.accept());await entries.last().getByRole('button',{name:'恢复此版本'}).click();
+    await panel.getByRole('alert').filter({hasText:'目标关联已不可用'}).waitFor();
+    assert.equal(await entries.count(),5);
+    await panel.getByText('本月调整',{exact:true}).waitFor();
     await p.evaluate(()=>window.fixture.close());
     console.log('V3_PROJECT_GOAL_OK',engine.name(),viewport.width);
    }finally{await p.close()}

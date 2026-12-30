@@ -18,7 +18,7 @@ import type {ProjectArchive,ProjectMark} from '../../core/v3/project-archive.ts'
 import {createProjectArchiveReader,projectArchiveKey,readProjectArchives} from './project-archive-reader.ts';
 import {validateBundle,validateBundles,validateBundleInput,bundlePreview,bundleCommand,sameBundlePreview} from '../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleInput,BundlePreview} from '../../core/v3/bundle-template.ts';
-import {validateProjectGoal,validateProjectGoals,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
+import {PROJECT_GOAL_HISTORY_KEY,PROJECT_GOAL_HISTORY_LIMIT,validateProjectGoal,validateProjectGoals,validateProjectGoalHistory,validGoalPeriod,projectGoalAccumulator} from '../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../core/v3/project-goals.ts';
 import {createFocusQueueReader} from './focus-queue-reader.ts';
 import type {DeliveryRecord} from '../../core/v3/reminder-delivery.ts';
@@ -568,12 +568,19 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   });
  }
  // Local project goals are independent of general period targets and sync.
- const projectGoals=async(t:RecordTransaction)=>{const rows=await get<unknown>(t,'project-goals')??[];validateProjectGoals(rows);return rows};
+ async function projectGoals(t:RecordTransaction){
+  const rows=await get<unknown>(t,'project-goals'),versions=await get<unknown>(t,PROJECT_GOAL_HISTORY_KEY);
+  // Only an absent key means an empty legacy collection. Never replace corrupt data.
+  const allGoals=rows===undefined?[]:rows,history=versions===undefined?[]:versions;
+  validateProjectGoals(allGoals);validateProjectGoalHistory(history);
+  return {allGoals,history};
+ }
  async function projectGoalModel(period:string,cutoff:string,zone:string,expectedVersion:Cursor,signal?:AbortSignal){
   counter(expectedVersion,'cursor');if(!validGoalPeriod(period)||!civilDay(cutoff)||!cutoff.startsWith(period))throw Error('项目目标周期不匹配');
   const initial=await read(async t=>{
    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   const goals=(await projectGoals(t)).filter(g=>g.period===period),labels:Record<string,string|null>={};
+   const {allGoals,history}=await projectGoals(t);
+   const goals=allGoals.filter(g=>g.period===period),labels:Record<string,string|null>={};
    for(const g of goals)for(const [ids,kind] of [[g.listIds,'list'],[g.taskIds,'task']] as const)for(const id of ids){
     signal?.throwIfAborted();if(Object.hasOwn(labels,id))continue;const r=await get<EntityRow>(t,key('view:',id));
     if(r){validateRow(r,space);labels[id]=r.kind===kind?(r.kind==='list'?r.name:r.status==='deleted'?null:r.title):null}else labels[id]=null;
@@ -581,31 +588,39 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
      const owner=await get<EntityRow>(t,key('view:',r.listId));validateRow(owner,space);if(owner.kind!=='list')throw Error('invalid project goal owner');labels[r.listId]=owner.name;
     }
    }
-   return {goals,labels,pendingCount:m.pendingCount};
+   return {goals,allGoals,history,labels,pendingCount:m.pendingCount};
   });
   const aggregate=projectGoalAccumulator(initial.goals,cutoff,zone);
   if(initial.goals.length)for(const prefix of ['view-active:','view-kind:focus:'])for await(const row of reportRows(prefix,expectedVersion)){
    signal?.throwIfAborted();if(row.kind==='task')aggregate.task(row);else if(row.kind==='focus')aggregate.focus(row);else throw Error('invalid goal fact');
   }
   await checkReportVersion(expectedVersion);signal?.throwIfAborted();
-  return {viewVersion:expectedVersion,period,cutoff,zone,labels:initial.labels,pendingCount:initial.pendingCount,rows:aggregate.result()};
+  return {viewVersion:expectedVersion,period,cutoff,zone,allGoals:initial.allGoals,history:initial.history,labels:initial.labels,pendingCount:initial.pendingCount,rows:aggregate.result()};
  }
- async function saveProjectGoal(id:EntityId,value:ProjectGoal|null,expectedVersion:Cursor){
+ async function saveProjectGoal(id:EntityId,value:ProjectGoal|null,expectedVersion:Cursor,at=new Date().toISOString(),restore=false){
   uuid(id,'entity');counter(expectedVersion,'cursor');const copy=structuredClone(value);
   if(copy!==null){validateProjectGoal(copy);if(copy.id!==id)throw Error('目标身份不一致')}
   return write(async t=>{
    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   const rows=await projectGoals(t),old=rows.find(r=>r.id===id);
+   const {allGoals:rows,history}=await projectGoals(t),old=rows.find(r=>r.id===id);
    if(!copy&&!old)throw Error('目标已不存在');
    if(copy){
     if(old&&old.period!==copy.period)throw Error('不能改变已有目标周期');
     for(const [ids,kind,prior] of [[copy.listIds,'list',old?.listIds??[]],[copy.taskIds,'task',old?.taskIds??[]]] as const)for(const ref of ids){
-     if(prior.includes(ref))continue;const r=await get<EntityRow>(t,key('view:',ref));validateRow(r,space);
+     if(!restore&&prior.includes(ref))continue;
+     const r=await get<EntityRow>(t,key('view:',ref));
+     if(!r)throw Error('目标关联已不可用');
+     validateRow(r,space);
      if(r.kind!==kind||r.kind==='task'&&r.status==='deleted')throw Error('目标关联已不可用');
     }
    }
    const next=copy?[...rows.filter(r=>r.id!==id),copy]:rows.filter(r=>r.id!==id);validateProjectGoals(next);
-   await put(t,'project-goals',next);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
+   // Keep the saved configuration, or the last recoverable one on deletion.
+   const entry={at,action:copy?(old?'update':'create'):'delete',goal:copy??old};
+   validateProjectGoalHistory([entry]);
+   await put(t,'project-goals',next);
+   await put(t,PROJECT_GOAL_HISTORY_KEY,[...history,entry].slice(-PROJECT_GOAL_HISTORY_LIMIT));
+   m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  }
  // Immutable daily local baseline; not part of the synced entity image.

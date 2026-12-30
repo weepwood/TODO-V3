@@ -3,7 +3,7 @@ import {mergeSections} from './merge-mapping.ts';
 import {validateConflictAudit,validateConflictResolution} from './conflict-resolution.ts';
 import {counter,exact,instant,uuid,validateRow,validateOperation,canonical} from './contracts.ts';
 import type {EntityRow,WorkspaceId} from './contracts.ts';
-import {validateProjectGoals} from './project-goals.ts';
+import {PROJECT_GOAL_HISTORY_KEY,validateProjectGoalHistory,validateProjectGoals} from './project-goals.ts';
 import {validateBundles} from './bundle-template.ts';
 import {validateWorkflowState,validateWorkflowJournal} from './workflow.ts';
 import {validateBaseline} from './plan-baseline.ts';
@@ -37,6 +37,8 @@ export const backupPreferenceKeys=['todo-panel-layout-v1','todo-detail-density-v
 export const isBackupPreference=(key:string)=>backupPreferenceKeys.some(k=>k===key)||/^todo-note-draft-v1:[0-9a-f-]{36}$/.test(key);
 const matches=(family:string,key:string)=>family.endsWith(':')?key.startsWith(family):key===family;
 export function classifyBackupRecord(key:string){
+ // The project-goals scan covers both exact keys. Reject any other suffix.
+ if(key===PROJECT_GOAL_HISTORY_KEY)return backupRecordFamilies['project-goals'];
  for(const [prefix,kind] of Object.entries(backupRecordFamilies))if(matches(prefix,key))return kind;
  if(excludedRecordFamilies.some(p=>matches(p,key)))return null;
  throw Error('unregistered backup record family: '+key);
@@ -99,7 +101,7 @@ export function validateBackupRecord(section:BackupSection,r:BackupRecord,source
   counter(v.cursor,'cursor');counter(v.sequence,'cursor');counter(v.viewVersion,'cursor');if(BigInt(v.pendingCount)>BigInt(v.sequence as string))throw Error('invalid pending count');break;
  case 'conflict-resolution':validateConflictResolution(v);if(r.key!=='conflict-resolution:'+v.operationId)throw Error('resolution key mismatch');break;
  case 'conflict-audit':validateConflictAudit(v);if(r.key!=='conflict-audit:'+v.eventId||v.actorDeviceId!==source.deviceId)throw Error('audit key or actor mismatch');break;
- case 'goals':validateProjectGoals(v);break;
+ case 'goals':if(r.key===PROJECT_GOAL_HISTORY_KEY)validateProjectGoalHistory(v);else validateProjectGoals(v);break;
  case 'bundles':validateBundles(v);break;
  case 'workflow':validateWorkflowState(v);break;
  case 'workflow-run':validateWorkflowJournal(v);break;

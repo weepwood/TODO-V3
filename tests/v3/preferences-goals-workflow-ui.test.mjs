@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -43,6 +44,18 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  assert.equal(await goals.getByRole('progressbar',{name:'年度完成任务目标进度',exact:true}).getAttribute('max'),'365');
  const stored=await p.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.endsWith(':todo-review-goal-history-v1'));return JSON.parse(localStorage.getItem(key)).at(-1).goals});
  assert.deepEqual(stored,{completed:42,focusMinutes:0,yearCompleted:365,yearFocusMinutes:0});
+ // The existing general/period export reads the current account's saved values.
+ const expected=await p.evaluate(()=>{
+  const key=Object.keys(localStorage).find(k=>k.endsWith(':todo-review-goal-history-v1'));
+  const target={completed:8,focusMinutes:90},periodGoals={'2024-02':target};
+  const periodSnapshots={'2024-02':{target,end:'2024-02-29',capturedAt:'2024-03-01T00:00:00.000Z',actual:{completed:7,focusMinutes:60}}};
+  localStorage.setItem(key.replace('todo-review-goal-history-v1','todo-period-goals-v1'),JSON.stringify(periodGoals));
+  localStorage.setItem(key.replace('todo-review-goal-history-v1','todo-period-snapshots-v1'),JSON.stringify(periodSnapshots));
+  return {periodGoals,periodSnapshots,versions:JSON.parse(localStorage.getItem(key))};
+ });
+ const [download]=await Promise.all([p.waitForEvent('download'),goals.getByRole('button',{name:'导出目标',exact:true}).click()]);
+ assert.equal(download.suggestedFilename(),'todo-goals.json');
+ assert.deepEqual(JSON.parse(await readFile(await download.path(),'utf8')),expected);
  await openTool('自动化工作台');const workflow=p.getByRole('region',{name:'任务工作流自动化',exact:true});
  await workflow.getByRole('button',{name:'添加规则',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Fixture rule');
  await workflow.getByRole('button',{name:'保存规则',exact:true}).click();await workflow.getByText('规则已保存',{exact:true}).waitFor();await geometry('workflow','.task-content');

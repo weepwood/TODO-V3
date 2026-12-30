@@ -163,7 +163,13 @@ export function createIsolatedRecovery(store:RecordStore){
     const expected=canonical({...r,workspaceId:identity.workspaceId});
     if(await t.get('confirmed:'+r.id)!==expected||await t.get('view:'+r.id)!==expected)throw Error('merged entity readback mismatch');
    });
-   const goals=await stage.mergedGoals();if(goals!==undefined)await runtime.transact(scope,'readwrite',t=>put(t,'project-goals',goals));
+   const goals=await stage.mergedGoalRecords();
+   if(goals)await runtime.transact(scope,'readwrite',async t=>{
+    for(const [key,value] of Object.entries(goals)){
+     await put(t,key,value);
+     if(await t.get(key)!==canonical(value))throw Error('merged goal readback mismatch: '+key);
+    }
+   });
   }
   check('projected');
   const repo=createV3Repository(runtime,identity);
@@ -308,9 +314,12 @@ export function createIsolatedRecovery(store:RecordStore){
     let n=0,after:string|undefined;for(;;){const page=await read(t=>t.scan(prefix,1,after));if(!page.length)break;n++;after=page[0][0]}
     if(n!==visible)throw Error('isolated capture entity count mismatch');
    }
-   const goals=await scratch.mergedGoals();
-   for(const section of projectedLocalSections)for await(const r of scratch.records(section))await read(async t=>{if(await t.get('runtime:'+r.key)!==canonical(section==='goals'&&goals!==undefined?goals:r.payload))throw Error('isolated capture local record mismatch')});
-   if(goals!==undefined)await read(async t=>{if(await t.get('runtime:project-goals')!==canonical(goals))throw Error('isolated capture merged goals mismatch')});
+   const goals=await scratch.mergedGoalRecords();
+   for(const section of projectedLocalSections){
+    if(section==='goals'&&goals){
+     for(const [key,value] of Object.entries(goals))await read(async t=>{if(await t.get('runtime:'+key)!==canonical(value))throw Error('isolated capture merged goals mismatch')});
+    }else for await(const r of scratch.records(section))await read(async t=>{if(await t.get('runtime:'+r.key)!==canonical(r.payload))throw Error('isolated capture local record mismatch')});
+   }
    const result=await exportBackup(header,scratch.records,sink,async()=>{await read(async t=>{
     if(canonical(await get(t,'runtime:meta'))!==canonical(initial)||(await t.scan('runtime:outbox:',1)).length)throw Error('isolated capture changed');
    })},signal);

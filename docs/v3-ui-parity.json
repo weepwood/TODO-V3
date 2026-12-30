@@ -231,16 +231,30 @@
     },
     {
       "id": "goals", "name": "目标与周期目标", "status": "partial",
-      "sources": ["src/features/workspaces/GoalWorkspace.jsx","src/features/workspaces/GoalPanel.jsx","src/features/workspaces/PeriodGoals.jsx"],
+      "sources": ["src/features/workspaces/GoalWorkspace.jsx","src/features/workspaces/GoalPanel.jsx","src/features/workspaces/PeriodGoals.jsx","src/features/tasks/v3/ProjectGoals.tsx"],
       "remaining": [
-        "本机项目目标仍缺跨设备同步、历史版本快照与独立导出，周期及项目目标均待原生端回归。"
+        "项目目标及其历史版本仅存本机工作区，跨设备同步尚未接入。",
+        "独立项目目标 JSON 仅支持导出，尚无文件导入入口。",
+        "周期目标与项目目标仍待原生端回归。"
       ],
       "evidence": [
         "tests/v3/preferences-goals-workflow-ui.test.mjs",
         "tests/v3/project-goals-ui.test.mjs",
         "tests/v3/review-goal-polish-ui.test.mjs",
+        "tests/feature-forward.test.js",
+        "tests/feature-deepen.test.js",
+        "tests/feature-freeze.test.js",
+        "tests/v15-insights.test.js",
+        "tests/v3/pg-integration.test.mjs",
+        "tests/v3-project-goals.test.js",
+        "tests/v3-application-submission.test.js",
         "tests/v3/local.test.mjs",
-        "tests/v3/backup-restore.test.mjs"
+        "tests/v3/feature-recovery-r7.test.mjs",
+        "tests/v3/backup-r704.test.mjs",
+        "tests/v3/backup-gates.test.mjs",
+        "tests/v3/backup-restore.test.mjs",
+        "tests/v3/isolated-overwrite-r705.test.mjs",
+        "tests/v3/isolated-merge-r705.test.mjs"
       ],
       "review": "docs/parity-review-20261211.md"
     },

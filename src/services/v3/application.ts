@@ -99,7 +99,7 @@ export async function openV3Application(store:RecordStore,scope:Scope,transport:
   }),
   saveBundleTemplate:submit(async(id:EntityId,value:import('../../core/v3/bundle-template.ts').BundleTemplate|null,version:Cursor)=>{await repository.saveBundleTemplate(id,value,version);notify()}),
   executeBundle:submit(async(input:import('../../core/v3/bundle-template.ts').BundleInput,expected:import('../../core/v3/bundle-template.ts').BundlePreview,version:Cursor,operationId:OperationId=uuid(crypto.randomUUID(),'operation'))=>{const result=await repository.executeBundle(input,expected,version,operationId,clock());notify();return result}),
-  saveProjectGoal:submit(async(id:EntityId,goal:import('../../core/v3/project-goals.ts').ProjectGoal|null,version:Cursor)=>{await repository.saveProjectGoal(id,goal,version);notify()}),
+  saveProjectGoal:submit(async(id:EntityId,goal:import('../../core/v3/project-goals.ts').ProjectGoal|null,version:Cursor,restore?:boolean)=>{await repository.saveProjectGoal(id,goal,version,clock(),restore);notify()}),
   captureProjectArchive:submit(async(id:EntityId,listId:EntityId,kind:'baseline'|'review',zone:string,marks:import('../../core/v3/project-archive.ts').ProjectMark[],notes:string,version:Cursor)=>{const result=await repository.captureProjectArchive(id,listId,kind,zone,marks,notes,version,clock());notify();return result}),
   freezePlanBaseline:run(async(date:string,zone:string,version:Cursor)=>{const result=await repository.freezePlanBaseline(date,zone,version,clock());notify();return result}),
   saveWorkflow:submit(async(rules:WorkflowRule[],version:Cursor)=>{await repository.saveWorkflow(rules,version);notify()}),

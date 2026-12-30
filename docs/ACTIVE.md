@@ -1,5 +1,18 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 14「逐模块补证据 · goals」
+
+- 基线 `c9b520d`。对照[目标清单](v3-ui-parity.json)与[支持矩阵](v3-web-support-matrix.md)，证据 **5 → 17** 个测试文件，其他 14 个模块和顶层字段未改。原 1 条混合缺口拆成 3 项，项目目标及其历史未接入跨设备同步，独立 JSON 尚无导入入口，周期与项目目标仍待原生端回归。goals 保持 **partial**。
+- [本机项目目标](../src/services/v3/repository.ts)在同一写事务内校验视图版本，保存当前配置、历史和新版本号。沿用 `project-goals`，另存工作区记录 `project-goals:history`，所有周期合计保留最近 **100** 条，按写入顺序淘汰。创建与更新保存写入后的配置，删除保存删除前的配置。旧数据无历史时从空列表开始，损坏时拒绝读写。历史不入同步队列，不冻结实际进度。
+- [项目面板](../src/features/tasks/v3/ProjectGoals.tsx)使用已有样式列出时间、动作、周期、名称及量化目标。恢复通过 `saveProjectGoal` 按原 ID 新建或更新，重新检查全部关联。独立[导出](../src/core/v3/project-goals.ts)生成 `todo-v3-project-goals.json`，含格式、版本、时间、全部周期的目标和历史。原有「导出目标」仍导出周期目标、冻结快照和通用版本，补充[下载内容断言](../tests/v3/preferences-goals-workflow-ui.test.mjs)。
+- [完整备份](../tests/v3/backup-restore.test.mjs)沿用 `goals` 分区，保留当前目标的关联校验，历史允许已失效的引用。旧备份可恢复，内容归档仍不含两类项目目标记录。[隔离合并](../tests/v3/isolated-merge-r705.test.mjs)只追加成功应用来源的历史，按原映射规则转换目标、清单和任务 ID，合并视图保留最近 100 条，来源原文仍随二次备份保留。
+- 沙箱内 Node v22.14.0 相关单测 **38/38**，完整 local **341/341**。另用合成 SQLite 工作区经应用层核对两种周期、五条版本的 JSON 往返，过期和失效关联恢复均被拒绝，未写入或通知。
+- r7-local 12 个文件分段合计 **57/57**。服务重启前 `r7-full.log` 未生成最终汇总，只计逐项明确通过的 40 项。补跑旧协议拒绝、隔离合并和隔离覆盖，`r7-resume.log` **17/17**，按用例名核对无重叠。单独运行的 R7 目标专项 **12/12** 和完整 `backup-restore` **6/6** 均已包含在总数内，复跑命令见[支持矩阵](v3-web-support-matrix.md)。
+- `TODO_WEB_FREEZE_SERIAL=1 npm test` 退出 1，按文件汇总 **170/172**。单独复跑 `activitywatch-summary` **7/8**、`release-gate` **4/6**，夏令时、无签名配置拒绝和原生隔离拒绝三项均受沙箱 `spawnSync … EPERM` 阻断，未放宽断言。
+- `typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity、`git diff --check` 和 `npm run build`（3528 模块）通过。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件用 `node:zlib` 默认参数 gzip，**1,214,164 → 1,215,291 B**，增加 **1,127 B**，距上限 1,224,170 B 还余 **8,879 B**。dist 实测 **4,427,738 B**。
+- 沙箱内未运行浏览器。目标相关 3 个浏览器文件及 `pg-integration` 仅通过 `node --check`。待管理者沙箱外复跑 Chromium / WebKit 的目标交互与两类下载、双主题 80 张截图矩阵、视觉一致性及串行 core。未运行 PostgreSQL 集成、真实同步和原生端。parity **0/15 complete、15 partial、0 blocked**，11 个页面根中 6 个复用、5 个仅共享布局，`--release` 和 `--original-ui` 均退出 1，正式发布仍为 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：目标相关 3 个浏览器文件 **4/4**（含历史列表、删除后恢复、失效关联拒绝、两类 JSON 下载内容）；80 张截图矩阵与视觉一致性 **2/2**；串行 core 全套退出 0（unit **867/867**、local **341/341**、series-epoch3 6/6、scale 9/9、date 2/2、r7-local **57/57**、build 通过，沙箱内 3 项 spawnSync EPERM 在沙箱外均通过）；包体同口径复核 JS gzip **1,215,291 B** 与上文一致。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
 ## 2026-12-30 · 批次 13「逐模块补证据 · settings」
 
 - 对照基线 `d25f8e9` 核对[设置清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)。**a 类**补登批次 10 `6071ff2` 的 [SmartSelect 专项](../tests/v3/smart-select-modal-ui.test.mjs)，移除焦点与高亮待修复项。双引擎 **2/2** 是批次 10 管理者复验结果。本批将 3 条混合缺口拆为 6 条，证据 **12 → 34** 个文件，其他 14 个模块未改。

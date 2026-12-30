@@ -4807,6 +4807,100 @@ test('R4 project goals union list and explicit task membership, fence edits and 
  }finally{store.destroy()}
 });
 
+const projectGoal={id:id(30821),period:'2026-12',title:'本月',listIds:[list.id],taskIds:[task.id],completed:2,focusMinutes:30};
+const projectModel=async repo=>repo.projectGoalModel(projectGoal.period,'2026-12-09','UTC',await repo.catalogVersion());
+test('project goal history is atomic with the view fence, survives reopen and restores a deleted goal',()=>use(async(repo,store)=>{
+ const g=projectGoal,updated={...g,title:'调整',completed:9},v=await repo.catalogVersion();
+ const read=()=>store.transact(canonical([w,d,'1']),'readonly',t=>t.scan('project-goals'));
+ assert.deepEqual((await projectModel(repo)).history,[]);
+ store.failNext();await assert.rejects(repo.saveProjectGoal(g.id,g,v,at),/injected/);
+ assert.deepEqual(await read(),[]);assert.equal(await repo.catalogVersion(),v);
+ await repo.saveProjectGoal(g.id,g,v,at);
+ const next=await repo.catalogVersion(),before=await read();
+ await assert.rejects(repo.saveProjectGoal(g.id,updated,v,at),/view-changed/);
+ await assert.rejects(repo.saveProjectGoal(g.id,null,v,at),/view-changed/);
+ for(const value of [updated,null]){
+  store.failNext();await assert.rejects(repo.saveProjectGoal(g.id,value,next,at),/injected/);
+  assert.deepEqual(await read(),before);assert.equal(await repo.catalogVersion(),next);
+ }
+ await repo.saveProjectGoal(g.id,updated,next,at);
+ const edited=await repo.catalogVersion();
+ await repo.saveProjectGoal(g.id,null,edited,at);
+ store.close();store.reopen();const reopened=createV3Repository(store,scope),deleted=await projectModel(reopened);
+ const versions=[{at,action:'create',goal:g},{at,action:'update',goal:updated},{at,action:'delete',goal:updated}];
+ assert.deepEqual(deleted.history,versions);assert.deepEqual(deleted.allGoals,[]);assert.deepEqual(deleted.rows,[]);
+ await assert.rejects(reopened.saveProjectGoal(g.id,deleted.history[2].goal,edited,at,true),/view-changed/);
+ await reopened.saveProjectGoal(g.id,deleted.history[2].goal,deleted.viewVersion,at,true);
+ const restored=await projectModel(reopened);
+ assert.deepEqual(restored.rows[0].goal,updated);
+ assert.deepEqual(restored.history,[...versions,{at,action:'create',goal:updated}]);
+ await reopened.saveProjectGoal(g.id,restored.history[0].goal,restored.viewVersion,at,true);
+ const reverted=await projectModel(reopened);
+ assert.deepEqual(reverted.allGoals,[g]);assert.deepEqual(reverted.history.at(-1),{at,action:'update',goal:g});
+ assert.equal(reverted.pendingCount,0);assert.equal(await reopened.nextPush(),null);
+}));
+
+test('project goal history keeps the last 100 writes FIFO across periods without sharing workspace state',()=>use(async(repo,store)=>{
+ const year={...projectGoal,id:id(30822),period:'2026',title:'年度'};
+ await repo.saveProjectGoal(year.id,year,await repo.catalogVersion(),at);
+ for(let i=1;i<=99;i++)await repo.saveProjectGoal(projectGoal.id,{...projectGoal,completed:i},await repo.catalogVersion(),at);
+ const full=await projectModel(repo);
+ assert.equal(full.history.length,100);assert.deepEqual(full.history[0].goal,year);
+ assert.equal(full.rows.length,1);assert.deepEqual(full.allGoals,[year,{...projectGoal,completed:99}]);
+ await repo.saveProjectGoal(projectGoal.id,null,full.viewVersion,at);
+ const after=await projectModel(repo);
+ assert.deepEqual(after.history,[...full.history.slice(1),{at,action:'delete',goal:full.allGoals[1]}]);
+ assert.deepEqual(after.allGoals,[year]);assert.equal(after.rows.length,0);
+ await repo.bootstrap(initial);
+ assert.deepEqual((await projectModel(repo)).history,after.history);
+ const other=createV3Repository(store,{...scope,workspaceId:id(30823)});
+ await other.bootstrap({workspaceId:id(30823),cursor:'0',rows:[]});
+ const isolated=await projectModel(other);
+ assert.deepEqual(isolated.history,[]);assert.deepEqual(isolated.allGoals,[]);
+}));
+
+test('project goal history rejects corrupt persisted records on reads and writes, including null and over-limit data',()=>use(async(repo,store)=>{
+ const v=await repo.catalogVersion(),entry={at,action:'create',goal:projectGoal},key='project-goals:history';
+ const local=(mode,fn)=>store.transact(canonical([w,d,'1']),mode,fn);
+ for(const history of [null,{},Array(101).fill(entry),[{...entry,action:'bad'}],[entry,{...entry,goal:{...projectGoal,period:'2026-13'}}]]){
+  await local('readwrite',t=>t.put(key,canonical(history)));
+  await assert.rejects(projectModel(repo),/项目目标/);
+  await assert.rejects(repo.saveProjectGoal(projectGoal.id,projectGoal,v,at),/项目目标/);
+  assert.equal(await repo.catalogVersion(),v);
+  assert.deepEqual(await local('readonly',t=>t.scan('project-goals')),[[key,canonical(history)]]);
+ }
+}));
+
+test('project goal history alone prevents fresh bootstrap and old workspaces need no migration',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),namespace=canonical([w,d,'1']);
+ try{
+  await store.transact(namespace,'readwrite',t=>t.put('project-goals:history','[]'));
+  await assert.rejects(repo.bootstrap(initial),/incomplete local workspace/);
+  await store.transact(namespace,'readwrite',t=>t.remove('project-goals:history'));
+  await repo.bootstrap(initial);
+  await store.transact(namespace,'readwrite',t=>t.put('project-goals',canonical([projectGoal])));
+  const old=await projectModel(repo);assert.deepEqual(old.history,[]);assert.deepEqual(old.allGoals,[projectGoal]);
+  await repo.saveProjectGoal(projectGoal.id,null,old.viewVersion,at);
+  assert.deepEqual((await projectModel(repo)).history,[{at,action:'delete',goal:projectGoal}]);
+ }finally{store.destroy()}
+});
+
+test('project goal history restore rechecks unavailable links even when they remain on the current goal',()=>use(async(repo)=>{
+ const g=projectGoal;
+ await repo.saveProjectGoal(g.id,g,await repo.catalogVersion(),at);
+ await repo.execute(op(30824),{type:'task.delete',id:task.id,baseRevision:task.revision},at);
+ const before=await projectModel(repo);
+ assert.equal(before.labels[task.id],null);
+ await assert.rejects(repo.saveProjectGoal(g.id,before.history[0].goal,before.viewVersion,at,true),/目标关联已不可用/);
+ assert.deepEqual(await projectModel(repo),before);
+ await repo.saveProjectGoal(g.id,null,before.viewVersion,at);
+ const deleted=await projectModel(repo);
+ for(const value of [deleted.history.at(-1).goal,{...g,listIds:[id(30825)],taskIds:[]}]){
+  await assert.rejects(repo.saveProjectGoal(g.id,value,deleted.viewVersion,at,true),/目标关联已不可用/);
+ }
+ assert.deepEqual(await projectModel(repo),deleted);
+}));
+
 test('R4 bundle template preview expands relative dates and variables, creates one atomic fresh graph and preserves definitions',async()=>{
  const {validateBundle,bundlePreview,bundleCommand}=await import('../../src/core/v3/bundle-template.ts');
  const store=sqliteFixture(),repo=createV3Repository(store,scope);

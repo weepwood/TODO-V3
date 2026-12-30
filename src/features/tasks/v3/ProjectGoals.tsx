@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useState,useRef} from 'react';
 import {V3Select,V3Option} from '../../../components/TypedSelect.ts';
 import type {Cursor,EntityId,ListRow} from '../../../core/v3/contracts.ts';
-import {PROJECT_GOAL_LINK_LIMIT,validateProjectGoal} from '../../../core/v3/project-goals.ts';
+import {PROJECT_GOAL_HISTORY_LIMIT,PROJECT_GOAL_LINK_LIMIT,buildProjectGoalExport,validateProjectGoal} from '../../../core/v3/project-goals.ts';
 import type {ProjectGoal} from '../../../core/v3/project-goals.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {textFeedback} from '../../../core/v3/form-validation.ts';
@@ -10,10 +10,12 @@ import {newEntityId} from './task-intents.ts';
 type Model=Awaited<ReturnType<V3Application['projectGoalModel']>>;
 type Draft={app:V3Application;goal:ProjectGoal;version:Cursor;labels:Record<string,string|null>};
 type Props={app:V3Application;version:Cursor|undefined;cutoff:string;zone:string;lists:ListRow[];onDirty:(dirty:boolean)=>void;select:(id:EntityId)=>void};
+const actions={create:'创建',update:'更新',delete:'删除'};
 export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Props){
  const [kind,setKind]=useState<'month'|'year'>('month'),period=cutoff.slice(0,kind==='month'?7:4);
  const [expanded,setExpanded]=useState(false),[result,setResult]=useState<{app:V3Application;data:Model}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[attempt,retry]=useState(0);
  const [draft,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
+ const [restored,setRestored]=useState('');
  const [listId,setListId]=useState('');
  const [catalog,setCatalog]=useState<ListRow[]>([]),[catalogMore,setCatalogMore]=useState(false),[catalogError,setCatalogError]=useState('');
  const [catalogBusy,setCatalogBusy]=useState(false);
@@ -24,15 +26,20 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
   app.projectGoalModel(period,cutoff,zone,version,abort.signal).then(data=>{if(!abort.signal.aborted)setResult({app,data})},e=>{if(!abort.signal.aborted)setError(String(e))}).finally(()=>{if(!abort.signal.aborted)setLoading(false)});
   return()=>abort.abort();
  },[app,version,period,cutoff,zone,attempt,expanded]);
- useEffect(()=>{setDraft(null);setResult(null);setSaveError('');setCatalog([])},[app]);
+ useEffect(()=>{setDraft(null);setResult(null);setSaveError('');setRestored('');setCatalog([])},[app]);
  const data=result?.app===app&&result.data.period===period&&result.data.cutoff===cutoff&&result.data.zone===zone?result.data:null,ready=!!data&&data.viewVersion===version&&!loading&&!error;
+ const history=useMemo(()=>{
+  if(!data?.history.length)return [];
+  const date=new Intl.DateTimeFormat('zh-CN',{timeZone:data.zone,dateStyle:'medium',timeStyle:'medium'});
+  return data.history.map(v=>({...v,time:date.format(new Date(v.at))})).reverse();
+ },[data]);
  const locked=!draft||saving||!ready||draft.version!==version||draft.app!==app;
  const tasks=useProjectTaskSearch(app,draft?.goal.id,draft?.version,locked);
  const update=(patch:Partial<ProjectGoal>)=>setDraft(d=>d?{...d,goal:{...d.goal,...patch}}:d);
  const start=(goal?:ProjectGoal)=>{
   if(!ready||version===undefined)return;
   setDraft({app,goal:goal?structuredClone(goal):{id:newEntityId(),period,title:'',listIds:[],taskIds:[],completed:0,focusMinutes:0},version,labels:{...data.labels}});
-  setSaveError('');setListId('');setCatalog([]);setCatalogMore(false);setCatalogError('');setCatalogBusy(false);
+  setSaveError('');setRestored('');setListId('');setCatalog([]);setCatalogMore(false);setCatalogError('');setCatalogBusy(false);
  };
  const allLists=useMemo(()=>[...new Map([...lists,...catalog].map(l=>[l.id,l])).values()],[lists,catalog]);
  useEffect(()=>{if(!draft||draft.version!==version||draft.app!==app)return;let active=true;setCatalogBusy(true);
@@ -45,10 +52,26 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
  const remove=(type:'listIds'|'taskIds',id:EntityId)=>{if(!locked&&draft)update({[type]:draft.goal[type].filter(x=>x!==id)})};
  const titleError=draft&&textFeedback('目标名称',draft.goal.title,100);
  const valid=useMemo(()=>{try{validateProjectGoal(draft?.goal);return true}catch{return false}},[draft?.goal]);
- const save=async(goal:ProjectGoal|null,id:EntityId)=>{
+ const save=async(goal:ProjectGoal|null,id:EntityId,restore=false)=>{
   if(!ready||version===undefined||saving||draft&&(!valid||locked))return;
-  setSaving(true);setSaveError('');
-  try{await app.saveProjectGoal(id,goal,version);if(current.current.app===app){setDraft(null);retry(n=>n+1)}}catch(e){if(current.current.app===app)setSaveError(String(e))}finally{setSaving(false)}
+  setSaving(true);setSaveError('');setRestored('');
+  try{
+   await app.saveProjectGoal(id,goal,version,restore);
+   if(current.current.app===app){
+    if(restore&&goal)setRestored('已恢复 '+goal.period+' · '+goal.title);
+    setDraft(null);retry(n=>n+1);
+   }
+  }catch(e){if(current.current.app===app)setSaveError(String(e))}finally{setSaving(false)}
+ };
+ const exportGoals=()=>{
+  if(!ready||draft||saving)return;
+  setSaveError('');
+  try{
+   const file=buildProjectGoalExport(data.allGoals,data.history,new Date().toISOString());
+   const url=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));
+   const a=document.createElement('a');a.href=url;a.download='todo-v3-project-goals.json';
+   try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  }catch(e){setSaveError(String(e))}
  };
  return <details className="review-section" open={expanded} onToggle={e=>{if(!e.currentTarget.open&&draft){e.currentTarget.open=true;return}setExpanded(e.currentTarget.open)}}>
   <summary>项目关联目标</summary>
@@ -56,7 +79,12 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
       direct child of the open details element disappears during a click. */}
   <div>
    <p className="muted small">按当前清单成员与单独指定的任务并集统计，重复关联只计一次。专注仅计本周期已保存、绑定有效任务的专注（按开始日期归属）；不同目标可共享贡献，不可相加为总量。仅本机工作区，不回填历史归属。</p>
-   <div className="workspace-actions"><V3Select aria-label="项目目标周期" value={kind} disabled={!!draft||saving} onValueChange={v=>setKind(v as 'month'|'year')}><V3Option value="month">月度</V3Option><V3Option value="year">年度</V3Option></V3Select><span>{period}</span><button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>start()}>新建项目目标</button></div>
+   <div className="workspace-actions">
+    <V3Select aria-label="项目目标周期" value={kind} disabled={!!draft||saving} onValueChange={v=>setKind(v as 'month'|'year')}><V3Option value="month">月度</V3Option><V3Option value="year">年度</V3Option></V3Select>
+    <span>{period}</span>
+    <button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>start()}>新建项目目标</button>
+    <button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={exportGoals}>导出项目目标</button>
+   </div>
    {!ready&&expanded&&<p role={error?'alert':'status'}>{error?(error+(data?' · 保留上次结果，暂不可操作':'')):(data?'正在更新项目目标，暂不可操作…':'正在读取项目目标…')}{error&&<button type="button" className="text-link" onClick={()=>retry(n=>n+1)}>重试</button>}</p>}
    {data&&data.pendingCount>0&&<p className="muted small">当前统计包含 {data.pendingCount} 项待同步操作，可能变化。</p>}
    {ready&&!data.rows.length&&!draft&&<p className="muted small">该周期没有项目关联目标。</p>}
@@ -106,6 +134,17 @@ export function ProjectGoals({app,version,cutoff,zone,lists,onDirty,select}:Prop
     <div className="workspace-actions"><button type="button" className="secondary" disabled={saving} onClick={()=>setDraft(null)}>取消</button><button type="submit" className="primary" disabled={locked||!valid}>保存项目目标</button></div>
    </form>}
    {saveError&&<p role="alert">{saveError}</p>}
+   {data&&<details className="goal-history">
+    <summary>项目目标历史版本 · {history.length} 条</summary>
+    <p className="muted small">全部周期共保留最近 {PROJECT_GOAL_HISTORY_LIMIT} 条。恢复仅替换同一目标的设置，删除记录可恢复删除前的设置。导出包含全部周期的目标与历史。</p>
+    {restored&&<p role="status">{restored}</p>}
+    {history.map(({at,time,action,goal},i)=><div className="record-row" key={history.length-i}>
+     <span><time dateTime={at}>{time}</time> · {actions[action]} · {goal.period} · {goal.title} · 完成 {goal.completed} 项 · 专注 {goal.focusMinutes} 分钟</span>
+     <button type="button" className="secondary compact" disabled={!ready||!!draft||saving} onClick={()=>{
+      if(confirm('恢复 '+goal.period+'「'+goal.title+'」的目标设置？如有当前版本，将替换其设置。'))void save(goal,goal.id,true);
+     }}>恢复此版本</button>
+    </div>)}
+   </details>}
   </div>
  </details>;
 }
