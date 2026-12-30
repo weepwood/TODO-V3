@@ -47,8 +47,8 @@ test('日视图保持任务标记顺序、补充段身份与日历事件的排�
   {id:'late',start:floating('2026-12-05T23:00'),end:floating('2026-12-06T00:01')}];
  const view=planningDay(rows,events,dateKey,zone);
  assert.deepEqual(view.markers.map(m=>[m.row.id,m.label]),[
-  ['span',' · 计划区间'],['both',' · 开始/截止'],['due',' · 截止'],['completed',' · 开始'],
-  ['carry',' · 主时间块延续'],['carry',' · 补充段 2026-12-05T23:50 (15 分钟)']
+  ['span','计划中'],['both','开始和截止'],['due','截止'],['completed','开始'],
+  ['carry','跨日延续'],['carry','补充时间 2026-12-05 23:50 · 15 分钟']
  ]);
  assert.equal(view.markers.at(-1).key,segment.id);
  assert.equal(view.byId.get(carry.id),carry);

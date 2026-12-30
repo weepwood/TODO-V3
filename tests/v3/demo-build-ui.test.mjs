@@ -233,11 +233,29 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
        const card=region.locator('.board-task-card').first();await card.waitFor();
        assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
        assert.equal(await card.evaluate(el=>getComputedStyle(el).paddingTop),'8px');
+       const check=card.locator('.v3-plan-row>.task-check');
+       const circle=await check.evaluate(el=>{
+        const s=getComputedStyle(el,'::before'),rect=el.getBoundingClientRect();
+        return [s.borderRadius,s.borderTopWidth,rect.width-2*parseFloat(s.left),rect.width,rect.height];
+       });
+       assert.deepEqual(circle,['50%','2px',20,32,32]);
+       assert.equal(await card.locator('.board-card-meta .task-list-dot').count(),1);
+       assert.equal(await column.locator('h3>span:last-child').evaluate(el=>getComputedStyle(el).borderRadius),'999px');
+       if(name==='四象限'){
+        const colors=await region.locator('.board-column').evaluateAll(els=>els.map(el=>[
+         getComputedStyle(el).backgroundColor,getComputedStyle(el.querySelector('.lane-dot')).backgroundColor
+        ]));
+        assert.equal(colors.length,4);
+        assert.equal(new Set(colors.map(([surface])=>surface)).size,1);
+        assert.equal(new Set(colors.map(([,dot])=>dot)).size,4);
+       }
        const lane=await column.locator('h3>.lane-heading').evaluate(el=>{const s=getComputedStyle(el);return {background:s.backgroundColor,padding:s.paddingLeft,gap:s.gap,grid:getComputedStyle(el.closest('.board-grid')).gap}});
        assert.equal(lane.background,'rgba(0, 0, 0, 0)');assert.equal(lane.padding,'0px');assert.equal(lane.gap,'8px');assert.equal(lane.grid,'12px');
 
       }else{
        await region.locator('.v3-timeline-tools').waitFor();
+       await region.locator('dl[aria-label="每日规划概览"]').waitFor();
+       assert.deepEqual(await region.locator('.planner-grid>section').evaluateAll(els=>els.map(el=>getComputedStyle(el).borderRadius)),['16px','16px']);
        await region.getByRole('button',{name:'列表模式',exact:true}).click();
        await region.getByRole('button',{name:'时间块模式',exact:true}).click();
        assert.equal(await region.locator('.v3-timeline-tools').evaluate(el=>getComputedStyle(el).gap),'6px');

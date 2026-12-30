@@ -188,6 +188,14 @@ const desktop={
   await navigate(page,'每日规划','视图');
   const daily=by(page,'region','每日规划');
   await daily.locator('.v3-day[aria-label="2026-12-16"]').waitFor();
+  const strip=daily.locator('dl[aria-label="每日规划概览"]');
+  await strip.waitFor();
+  assert.deepEqual(await strip.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await strip.locator('dd').allTextContents(),['6','230 分钟','1']);
+  assert.equal(await strip.evaluate(el=>getComputedStyle(el).borderRadius),'16px');
+  assert.equal(await daily.locator('.metric-cards,.v3-calendar-surface,.workspace-event').count(),0);
+  await daily.locator('.v3-agenda-content .agenda-task').first().waitFor();
+  await button(daily,'完成 检查 V3 索引性能').waitFor();
   return {content:heading(daily,'每日规划'),control:button(daily,'智能时间安排')};
  },
  async habits(page){

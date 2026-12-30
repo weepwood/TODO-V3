@@ -1,5 +1,7 @@
 import {useMemo,useState} from 'react';
 import type {ComponentType} from 'react';
+import {usePlanningCheck,type planningCheckProps} from './usePlanningCheck.ts';
+import {localDay} from './workspace-metadata.ts';
 import {BoardView} from '../../../components/BoardView.jsx';
 import {useCompactLayout} from '../../../components/useCompactLayout.js';
 import {boardGesture,boardCommand,boardLanes} from '../../../core/v3/board.ts';
@@ -8,8 +10,7 @@ import type {TaskRow,ListRow,EntityId,Cursor,CatalogRow} from '../../../core/v3/
 import {matrixCanMove,matrixCapture,matrixMove} from '../../../core/v3/matrix.ts';
 import type {MatrixRule,MatrixGesture} from '../../../core/v3/matrix.ts';
 import {dayProjector} from '../../../core/v3/planning.ts';
-import {taskDateLabel} from './date-label.ts';
-import {temporalLabel} from './task-intents.ts';
+import {rowPresentation} from './row-presentation.ts';
 import type {UiPreferences} from './ui-preferences.ts';
 import type {Run} from './TaskOrganization.tsx';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -17,12 +18,12 @@ import type {V3Application} from '../../../services/v3/web-session.ts';
 // A bounded, read-only board presentation model. No legacy workspace snapshot,
 // no legacy writer, no conversion of timestamps for domain commands.
 function display(row:TaskRow,today:string,zone:string,day?:ReturnType<typeof dayProjector>){
- const start=taskDateLabel(row.start,today,zone),due=taskDateLabel(row.deadline,today,zone);
- return {id:row.id,title:row.title,listId:row.listId,status:row.status,deletedAt:row.deletedAt,completedAt:row.completedAt,
-  priority:row.priority,stage:row.stage??'todo',customStage:row.customStage,tags:row.tagIds,
-  date:day?day(row.start)??'':row.start?temporalLabel(row.start):'',deadline:day?day(row.deadline):row.deadline?temporalLabel(row.deadline):null,
-  dateLabel:start?.label,dateExact:start?.exact,deadlineLabel:due?.label,deadlineExact:due?.exact,
-  duration:row.durationMinutes,points:row.points,manualProgress:row.manualProgress};
+ const {task,source}=rowPresentation(row,today,Date.now(),zone);
+ return {...task,
+  date:day?day(row.start)??'':source.startExact??'',deadline:day?day(row.deadline):source.deadlineExact??null,
+  dateLabel:source.completedLabel??source.startLabel,dateExact:source.completedExact??source.startExact,
+  deadlineLabel:source.deadlineLabel,deadlineExact:source.deadlineExact,
+  late:row.status==='pending'&&source.startLate,deadlineLate:row.status==='pending'&&source.deadlineOverdue};
 }
 type Card=ReturnType<typeof display>;
 type Gesture=BoardGesture|MatrixGesture;
@@ -33,6 +34,7 @@ type Source={
  capture:(id:EntityId,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,rule:MatrixRule)=>Gesture|null;
  move:(id:EntityId,target:string,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,expected:Gesture|undefined,rule:MatrixRule)=>void;
  canMove?:(id:EntityId)=>boolean;
+ check:(id:EntityId,readOnly:boolean)=>ReturnType<typeof planningCheckProps>;
  canComplete:(id:EntityId)=>boolean;hasProgress:(id:EntityId)=>boolean;
 };
 const OriginalBoard=BoardView as ComponentType<{data:{tasks:Card[];lists:ListRow[];tags:CatalogRow[]};source:Source;quiet?:boolean;scopeListId:EntityId|null;scopeRows:Card[];scopeShowCompleted:boolean;onScopeShowCompleted:(v:boolean)=>void;blocked:boolean;compactLayout:boolean;preferencesStorage:UiPreferences;showCustomStatuses:boolean;showTaskPeriods:boolean;showCustomFields:boolean;showProgress:boolean;select:(id:EntityId)=>void;mode:'board'|'matrix';today:string}>;
@@ -40,7 +42,8 @@ export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,p
  const [showCompleted,setShowCompleted]=useState(true),compact=useCompactLayout();
  const allLists=useMemo(()=>Array.from(new Map([...lists,...owners].map(l=>[l.id,l])).values()),[lists,owners]);
  const ownerMap=useMemo(()=>new Map(owners.map(l=>[l.id,l])),[owners]),rowMap=useMemo(()=>new Map(rows.map(r=>[r.id,r])),[rows]);
- const cards=useMemo(()=>{const day=mode==='matrix'?dayProjector(zone):undefined;return rows.map(r=>display(r,today,zone,day))},[rows,mode,zone,today]),cardMap=useMemo(()=>new Map(cards.map(r=>[r.id,r])),[cards]);
+ const currentDay=localDay(),check=usePlanningCheck(app,version,busy,run);
+ const cards=useMemo(()=>{const day=mode==='matrix'?dayProjector(zone):undefined;return rows.map(r=>display(r,currentDay,zone,day))},[rows,mode,zone,currentDay]),cardMap=useMemo(()=>new Map(cards.map(r=>[r.id,r])),[cards]);
  const scope=(group:BoardGroup,listId:EntityId|null,showCompleted:boolean):BoardScope=>({group,listId,showCompleted});
  function capture(id:EntityId,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,rule:MatrixRule){
   const row=rowMap.get(id),list=row&&ownerMap.get(row.listId);
@@ -60,6 +63,10 @@ export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,p
    });
   },
   canMove:mode==='matrix'?id=>{const row=rowMap.get(id);return !!row&&matrixCanMove(row)&&zone===Intl.DateTimeFormat().resolvedOptions().timeZone}:undefined,
+  check:(id,readOnly)=>{
+   const row=rowMap.get(id)!;
+   return check(row,readOnly||!ownerMap.has(row.listId));
+  },
   canComplete:id=>{const row=rowMap.get(id);return !!row&&row.occurrence?.mode!=='completion'},
   hasProgress:id=>{const row=rowMap.get(id);return !!row&&(row.manualProgress!==undefined||row.status==='completed')},
  };

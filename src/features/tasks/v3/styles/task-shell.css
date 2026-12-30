@@ -147,46 +147,60 @@
  color:var(--text);background:var(--bg);box-shadow:0 0 0 1px var(--line);pointer-events:none
 }
 
-/* The real button retains the full square target, including its corners.
+/* U2 task rows and U5 planning rows share the real button, which retains the full square target, including its corners.
    Only the painted circle changes size on press. */
+.v3-shell .v3-planning .v3-plan-row,
 .v3-shell .task-content[data-workspace-module=tasks]{
  --task-hit:var(--space-8);--task-disc:20px;--task-inset:var(--space-1);--task-gap:6px;
  --task-title-start:calc(var(--task-inset) + var(--task-hit) + var(--task-gap))
 }
 @media(max-width:860px),(any-pointer:coarse){
+ .v3-shell .v3-planning .v3-plan-row,
  .v3-shell .task-content[data-workspace-module=tasks]{--task-hit:var(--control-touch-height);--task-disc:22px}
 }
 @media(max-width:860px){
  .v3-shell .task-content[data-workspace-module=tasks]{--task-inset:2px;--task-gap:var(--space-1)}
 }
+.v3-shell .v3-planning .v3-plan-row>.task-check,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{
  width:var(--task-hit);height:var(--task-hit);min-width:var(--task-hit);min-height:var(--task-hit);
  position:relative;isolation:isolate;border:0;border-radius:var(--radius-small);background:transparent;
  --task-check-ring:var(--muted);font-size:var(--font-task-title);font-weight:var(--font-page-weight)
 }
+.v3-shell .v3-planning .v3-plan-row>.task-check::before,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check::before{
  content:"";position:absolute;inset:calc((var(--task-hit) - var(--task-disc)) / 2);
  box-sizing:border-box;border:2px solid var(--task-check-ring);border-radius:50%;z-index:-1;pointer-events:none;
  transition:transform var(--motion-fast) var(--motion-ease),background-color var(--motion-selection) var(--motion-ease),border-color var(--motion-selection) var(--motion-ease)
 }
+.v3-shell .v3-planning .v3-plan-row>.task-check.p1,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:var(--priority-low)}
+.v3-shell .v3-planning .v3-plan-row>.task-check.p2,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:var(--priority-medium)}
+.v3-shell .v3-planning .v3-plan-row>.task-check.p3,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:var(--priority-high)}
+.v3-shell .v3-planning .v3-plan-row>.task-check[aria-pressed=true],
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]{
  --task-check-ring:var(--accent);color:var(--accent-contrast)
 }
+.v3-shell .v3-planning .v3-plan-row>.task-check[aria-pressed=true]::before,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]::before{background:var(--accent)}
 :root:has(.v3-workspace) .task-list-exit-visual::before{width:20px;height:20px;box-sizing:border-box;border-radius:50%}
 :root:has(.v3-workspace) .task-list-exit-visual[data-exit-check="✓"]::before{opacity:1;background:var(--accent);border-color:var(--accent);color:var(--accent-contrast)}
+.v3-shell .v3-planning .v3-plan-row>.task-check[aria-pressed=false]:enabled:not([aria-disabled=true]):hover::before,
 .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=false]:enabled:not([aria-disabled=true]):hover::before{
  background:color-mix(in srgb,var(--task-check-ring) 12%,transparent)
 }
 @media(prefers-reduced-motion:no-preference){
+ .v3-shell .v3-planning .v3-plan-row>.task-check:active:enabled,
  .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:enabled{transform:none}
+ .v3-shell .v3-planning .v3-plan-row>.task-check:active:enabled:not([aria-disabled=true])::before,
  .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:enabled:not([aria-disabled=true])::before{transform:scale(.88)}
 }
 @media(forced-colors:active){
+ .v3-shell .v3-planning .v3-plan-row>.task-check[aria-pressed=true],
  .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]{color:HighlightText}
+ .v3-shell .v3-planning .v3-plan-row>.task-check[aria-pressed=true]::before,
  .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]::before{background:Highlight;border-color:Highlight}
 }
 

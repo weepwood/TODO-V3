@@ -160,7 +160,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    // A rejected initial read must surface a retry, not spin through requests.
    await page.evaluate(()=>{const app=window.fixture.app,original=app.planningAgenda;window.fixture.agendaReadProbe={original,calls:0};app.planningAgenda=(query,...args)=>{if(query.text==='Agenda placement fixture'){window.fixture.agendaReadProbe.calls++;return Promise.resolve({status:'restart',viewVersion:'999'})}return original(query,...args)}});
    await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
-   await agenda.getByRole('alert').filter({hasText:'任务列表版本已变化'}).waitFor();
+   await agenda.getByRole('alert').filter({hasText:'任务已更新，请重新读取'}).waitFor();
    assert.equal(await page.evaluate(()=>window.fixture.agendaReadProbe.calls),1);
    assert.equal(await agenda.locator('.agenda-task button:not(:disabled)').count(),0);
    await page.evaluate(()=>window.fixture.app.planningAgenda=window.fixture.agendaReadProbe.original);
@@ -890,6 +890,7 @@ test('a daily page switch cancels the obsolete read and ignores late failures',(
  await page.waitForFunction(()=>window.fixture.dailyReads.length===1);
  await next.click();
  await page.waitForFunction(()=>window.fixture.dailyReads.length===2);
+ assert.equal(await page.locator('dl[aria-label="每日规划概览"]').count(),0);
  const state=await page.evaluate(()=>{
   const [old,current]=window.fixture.dailyReads;
   current.finish();
@@ -904,8 +905,67 @@ test('a daily page switch cancels the obsolete read and ignores late failures',(
  });
  assert.equal(await page.locator('.v3-planning-read-error').count(),0);
  assert.equal(await page.locator('.v3-day').getAttribute('aria-label'),state.date);
+ const strip=page.locator('dl[aria-label="每日规划概览"]');
+ await strip.waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['9','340 分钟','1']);
  console.log('V3_DAY_READ_CANCEL_OK',engine);
 }));
+
+test('U5 daily list scope, board and matrix drag, keyboard check and reopen',()=>localWorkspace(async(page,engine)=>{
+ const open=async name=>{
+  await expandSidebarSection(page,'视图');
+  await page.locator('.sidebar').getByRole('button',{name,exact:true}).click();
+  return page.getByRole('region',{name,exact:true});
+ };
+ const daily=await open('每日规划');
+ const strip=daily.locator('dl[aria-label="每日规划概览"]');
+ await strip.waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['6','230 分钟','1']);
+ await daily.getByRole('combobox',{name:'规划清单',exact:true}).click();
+ await page.getByRole('option',{name:'工作项目',exact:true}).click();
+ await strip.locator('dd').filter({hasText:'105 分钟'}).waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['2','105 分钟','0']);
+ const board=await open('看板'),title='整理今天的任务';
+ const card=board.locator('[data-lane-key=todo] [data-board-task]').filter({hasText:title});
+ await card.waitFor();
+ const id=await card.getAttribute('data-board-task'),selector='[data-board-task="'+id+'"]';
+ const move=async(region,source,target)=>{
+  const lane=region.locator('[data-lane-key="'+target+'"]');
+  await source.dragTo(lane.locator('h3'),{sourcePosition:{x:5,y:5}});
+  const moved=lane.locator(selector+'[draggable=true]');
+  await moved.waitFor();
+  return moved;
+ };
+ const doing=await move(board,card,'doing');
+ assert.equal((await page.evaluate(id=>window.fixture.app.find(id),id)).stage,'doing');
+ const check=doing.getByRole('button',{name:'完成 '+title,exact:true});
+ await check.focus();await page.keyboard.press('Tab');
+ assert.equal(await doing.locator('.board-card-content:focus').count(),1);
+ await page.keyboard.press('Shift+Tab');await page.keyboard.press('Space');
+ const done=board.locator('[data-lane-key=done] '+selector);
+ const reopen=done.getByRole('button',{name:'取消完成 '+title,exact:true});
+ await done.locator('.task-check:enabled:focus').waitFor();
+ assert.equal(await reopen.getAttribute('aria-pressed'),'true');
+ assert.equal(await reopen.evaluate(el=>{
+  const probe=document.createElement('span');probe.style.background='var(--accent)';el.append(probe);
+  const fill=getComputedStyle(probe).backgroundColor;probe.remove();
+  return getComputedStyle(el,'::before').backgroundColor===fill;
+ }),true);
+ await reopen.press('Enter');
+ await board.locator(selector+' .task-check[aria-pressed=false]:enabled').waitFor();
+ assert.equal((await page.evaluate(id=>window.fixture.app.find(id),id)).status,'pending');
+ assert.equal(await page.locator('.details:visible').count(),0);
+ const matrix=await open('四象限');
+ const moved=await move(matrix,matrix.locator('[data-lane-key=urgent] '+selector),'later');
+ const row=await page.evaluate(id=>window.fixture.app.find(id),id);
+ assert.equal(row.priority,1);assert.deepEqual(row.start,{kind:'date',date:'2026-12-17'});
+ assert.equal(await moved.locator('.task-check.p1').count(),1);
+ await moved.locator('.board-card-content').press('Enter');
+ await page.locator('.details').waitFor();
+ await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+ await page.locator('.details').waitFor({state:'hidden'});
+ console.log('V3_U5_PLANNING_OK',engine);
+},{fixedTime:'2026-12-16T10:00:00+09:00'}));
 
 test('日历选项键盘访问、保存失败与重开时的图层颜色及显示偏好',()=>localWorkspace(async(page,engine)=>{
  const side=page.locator('.sidebar'),calendar=page.getByRole('region',{name:'月历',exact:true});
