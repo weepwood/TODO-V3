@@ -9,7 +9,7 @@ import {Segmented} from './design-system/Controls.jsx';
 import {GlisseContext,useGlisseRuntime} from './design-system/glisse-runtime.jsx';
 import {GlisseBackdrop} from './design-system/GlisseBackdrop.jsx';
 import {useCompactLayout} from './components/useCompactLayout.js';
-import {useAppearance} from './appearance.jsx';
+import {accents,useAppearance} from './appearance.jsx';
 import {SmartSelect,SelectOption} from './components/SmartSelect.jsx';
 
 const options=rows=>rows.map(([value,label])=>({value,label}));
@@ -60,7 +60,7 @@ function GalleryPage(){
      <div><span>视觉规范</span><Segmented label="展厅视觉规范" value={appearance.value.visualProfile} onValueChange={visualProfile=>appearance.change({visualProfile})} options={options([['studio','TODO Studio'],['legacy','原版']]).map(option=>({...option,disabled:appearance.value.material!=='classic'}))}/>{appearance.value.material!=='classic'&&<small className="muted">仅经典材质应用此规范；切回经典后恢复选择。</small>}</div>
      <div><span>主题</span><Segmented label="展厅主题" value={theme} onValueChange={setTheme} options={options([['light','浅色'],['dark','深色'],['system','系统']])}/></div>
      <div><span>材质</span><Segmented label="展厅材质" value={appearance.value.material} onValueChange={material=>appearance.change({material})} options={options([['classic','经典'],['native','原生'],['glisse','玻璃']])}/></div>
-     <div><span>强调色</span><SmartSelect aria-label="展厅强调色" value={appearance.value.accent} onValueChange={accent=>appearance.change({accent})} disabled={appearance.value.material==='native'}>{[['blue','晴空'],['teal','松石'],['violet','鸢尾'],['rose','蔷薇'],['slate','石墨']].map(([v,n])=><SelectOption key={v} value={v}>{n}</SelectOption>)}</SmartSelect></div>
+     <div><span>强调色</span><SmartSelect aria-label="展厅强调色" value={appearance.value.accent} onValueChange={accent=>appearance.change({accent})} disabled={appearance.value.material==='native'}>{accents.map(([v,n])=><SelectOption key={v} value={v}>{n}</SelectOption>)}</SmartSelect></div>
     </div>
     <ComponentGallery/>
    </main>

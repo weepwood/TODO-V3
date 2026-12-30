@@ -60,14 +60,15 @@ function useCheckHold(onLongPress){
  };
  return onLongPress?{
   onPointerDown:begin,onTouchStart:begin,
-  onContextMenu:event=>{if(active.current){event.preventDefault();event.stopPropagation()}},
-  'aria-description':'长按选择任务'
+  onContextMenu:event=>{if(active.current){event.preventDefault();event.stopPropagation()}}
  }:{};
 }
 
 export function TaskCompletionButton({priority,status,taskTitle,disabled,title,onClick,onLongPress}){
  const hold=useCheckHold(onLongPress);
+ const description=[['','低优先级','中优先级','高优先级'][priority],onLongPress&&'长按选择任务'].filter(Boolean).join('，');
  return <button type="button" {...hold} data-detail-shared="check" className={'task-check p'+priority}
+  aria-description={description||undefined}
   disabled={disabled&&!onLongPress} aria-disabled={disabled||undefined} title={title}
   aria-label={(status==='completed'?'取消完成 ':'完成 ')+taskTitle} aria-pressed={status==='completed'}
   onClick={disabled?undefined:onClick}>{status==='completed'?'✓':status==='skipped'?'–':''}</button>
@@ -84,14 +85,23 @@ export function TaskSelectionButton({phone,title,checked,disabled,toggle}){
  </button>;
 }
 
-// Slots remain direct children: empty rows must collapse without an extra touch rail.
-export function TaskRowMetadata({phone,schedule,recurring,deadline,alerts,context,labels,origin}){
+// Keep the date action outside the title button and before the menu in tab order.
+// Compact rows retain direct children so an empty metadata track still collapses.
+export function TaskRowMetadata({desktop,phone,schedule,recurring,deadline,alerts,context,labels,origin,duration,checklist,late}){
  const repeat=recurring&&<Repeat size={14} className="muted" role="img" aria-label="重复任务"/>;
+ if(desktop)return <>
+  <div className="task-row-meta" data-row-layout="desktop">
+   {origin}{schedule}{repeat}{checklist}{context}{labels}
+  </div>
+  <div className="task-row-badges">
+   {late&&<span className="task-warning">逾期</span>}{deadline}{alerts}{duration}
+  </div>
+ </>;
  if(!phone)return <div className="task-row-meta">
-  {context}{deadline}{labels}{alerts}{origin}{repeat}{schedule}
+  {context}{deadline}{labels}{alerts}{origin}{duration}{repeat}{schedule}
  </div>;
  return <div className="task-row-meta" data-row-layout="phone">
-  {alerts}{deadline}{schedule}{repeat}{context}{labels}{origin}
+  {alerts}{deadline}{schedule}{repeat}{context}{labels}{origin}{duration}
  </div>;
 }
 
@@ -100,5 +110,5 @@ export function TaskChecklistSummary({phone,summary,items}){
  const total=summary?.total??items?.length;
  if(!total)return null;
  const done=summary?.done??items?.filter(item=>item.done).length;
- return <small>{phone&&<ListChecks size={14} aria-hidden="true"/>}{done}/{total} 子任务</small>;
+ return <small>{phone&&<ListChecks size={14} aria-hidden="true"/>}{done}/{total} 检查项</small>;
 }

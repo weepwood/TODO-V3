@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
@@ -46,6 +47,7 @@ test('V3 template creation, filtering and dialog presence',async()=>{
   await p.getByRole('button',{name:'新建分类',exact:true}).click();await p.getByRole('menuitem',{name:'新建清单',exact:true}).click();await closePayload('新建清单');
  }
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+ await revealMore(p.locator('.sidebar'));
  await p.locator('.sidebar').getByRole('button',{name:'任务模板',exact:true}).click();
  const panel=p.getByRole('region',{name:'模板',exact:true});
  await panel.getByRole('button',{name:'新建模板',exact:true}).click();const modal=p.getByRole('dialog',{name:'新建任务模板',exact:true});await modal.waitFor();
@@ -75,7 +77,7 @@ test('V3 template creation, filtering and dialog presence',async()=>{
  await modal.getByRole('button',{name:'关闭',exact:true}).click();await p.waitForFunction(()=>!window.exitProbe.el.isConnected);
  assert.ok(await p.evaluate(()=>window.exitProbe.states.some(x=>x.state==='closed'&&x.content&&x.inert)));
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
- const side=p.locator('.sidebar'),historyGroup=side.getByRole('button',{name:'历史记录',exact:true});
+ const side=p.locator('.sidebar');await revealMore(side);const historyGroup=side.getByRole('button',{name:'历史记录',exact:true});
  if(await historyGroup.getAttribute('aria-expanded')==='false')await historyGroup.click();
  await side.getByRole('button',{name:'操作历史',exact:true}).click();
  const history=p.getByRole('dialog',{name:'操作历史',exact:true});await history.waitFor();
@@ -110,6 +112,7 @@ test('模板标题、备注、检查项与项目变量保留完整草稿，修�
   await fill(field,value);
   assert.equal(await save.isEnabled(),true);
  };
+ await revealMore(p.locator('.sidebar'));
  await button(p.locator('.sidebar'),'任务模板').click();
  const panel=get(p,'region','模板');
  await button(panel,'新建模板').click();
@@ -165,6 +168,7 @@ test('组合模板和重复规则不会截断含有补充平面字符的标题',
   assert.ok((await field.inputValue())===value);
   assert.ok(await save.isEnabled());
  }
+ await revealMore(p.locator('.sidebar'));
  await button(side,'任务模板').click();
  const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'多任务组合模板'})});
  await panel.locator('summary').click();

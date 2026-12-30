@@ -1,3 +1,4 @@
+import {openSidebarGroup,revealMore} from './fixtures/sidebar.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,14 +18,14 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const p=await browser.newPage({viewport,reducedMotion:'reduce',timezoneId:'Asia/Tokyo'});p.setDefaultTimeout(10000);
  try{
  await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
- const open=async(group,name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),section=side.getByRole('button',{name:group,exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();await side.getByRole('button',{name,exact:true}).click()};
+ const open=async(group,name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar');await openSidebarGroup(side,group);await side.getByRole('button',{name,exact:true}).click()};
  const geometry=async(label)=>{const g=await p.evaluate(()=>{const e=document.querySelector('.task-content');return {width:innerWidth,doc:document.documentElement.scrollWidth,client:e.clientWidth,scroll:e.scrollWidth}});assert.ok(g.doc<=g.width+1&&g.scroll<=g.client+1,JSON.stringify(g));console.log('V3_SECONDARY_LAYOUT',engine.name(),viewport.width,label);await p.screenshot({path:'/tmp/todo-v3-secondary-'+engine.name()+'-'+viewport.width+'-'+label+'.png'})};
  // Keep the existing exit animation measurable; simulate slow reads without
  // changing authoritative data. Both dialogs must abort on logical close.
  await p.emulateMedia({reducedMotion:'no-preference'});
  await p.addStyleTag({content:'.professional-form-dialog[data-state=closed]{animation-duration:450ms!important}'});
  assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),0);
- await open('规划视图','每日规划');const daily=p.getByRole('region',{name:'每日规划',exact:true});
+ await open(viewport.width<860?'规划视图':'视图','每日规划');const daily=p.getByRole('region',{name:'每日规划',exact:true});
  const smartButton=daily.getByRole('button',{name:'智能时间安排',exact:true}),weekButton=daily.getByRole('button',{name:'工作周与多日重排',exact:true});
  const date=daily.getByRole('textbox',{name:'规划日期',exact:true}),dateButton=daily.getByRole('button',{name:'规划日历选择器',exact:true});
  await date.waitFor();const initialDay=await date.inputValue();
@@ -350,7 +351,7 @@ test('展开流水后刷新当日总量，按住的更正入口保持位置且�
  for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
   await localWorkspace(async(p,engine)=>{
    if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-   const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+   const side=p.locator('.sidebar');await revealMore(side);const group=side.getByRole('button',{name:'业务模块',exact:true});
    if(await group.getAttribute('aria-expanded')==='false')await group.click();
    await side.getByRole('button',{name:'习惯',exact:true}).click();
    const habits=p.getByRole('region',{name:'习惯',exact:true});

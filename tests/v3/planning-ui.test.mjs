@@ -1,3 +1,4 @@
+import {openSidebarGroup} from './fixtures/sidebar.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,7 +120,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     console.log('V3_ACTIVITYWATCH_PRIVACY_UI_OK '+engine.name());
    }finally{await activityPage.close()}
 
-   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
+   await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();const month=page.getByRole('region',{name:'月历',exact:true});
    await month.getByLabel('规划日期').fill('2026-12-06');
    // Agenda shares the original calendar frame; placement persists via the fenced port.
    const agendaId=await page.evaluate(async()=>{const app=window.fixture.app,listId=crypto.randomUUID(),id=crypto.randomUUID();await app.execute({type:'list.create',id:listId,name:'Agenda test list'});await app.execute({type:'task.create',id,listId,title:'Agenda placement fixture',notes:'',priority:0});return id});
@@ -161,7 +162,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    const from=await event.boundingBox(),to=await target.boundingBox();assert.ok(from&&to);
    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(from.x+from.width/2+7,from.y+from.height/2,{steps:4});await page.mouse.move(to.x+to.width/2,to.y+Math.min(36,to.height/2),{steps:18});await page.mouse.up();
    try{await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-07',taskId)}catch(e){console.error('DRAG_DIAGNOSTIC',engine.name(),await page.evaluate(async id=>({row:await window.fixture.app.find(id),alerts:[...document.querySelectorAll('[role=alert]')].map(n=>n.textContent),events:[...document.querySelectorAll('[data-planning-event]')].map(e=>[e.dataset.planningEvent,e.className]),target:[...document.querySelectorAll('[data-date="2026-12-07"]')].map(e=>[e.tagName,e.className,e.getBoundingClientRect().toJSON()])}),taskId));throw e}
-   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'四象限',exact:true}).click();const matrix=page.getByRole('region',{name:'四象限',exact:true});await matrix.getByLabel('规划日期').fill('2026-12-07');
+   await expandSidebarSection(page,'视图');await page.locator('.sidebar').getByRole('button',{name:'四象限',exact:true}).click();const matrix=page.getByRole('region',{name:'四象限',exact:true});await matrix.getByLabel('规划日期').fill('2026-12-07');
    const card=matrix.locator('[data-board-task="'+taskId+'"]');await card.waitFor();await card.getByRole('combobox',{name:'象限 Calendar drag fixture',exact:true}).click();await page.getByRole('option',{name:'重要不紧急',exact:true}).click();
    await waitForState(page,async id=>{const row=await window.fixture.app.find(id);return row.priority===2&&row.start?.date==='2026-12-08'},taskId);
    const actual=await page.evaluate(id=>window.fixture.app.find(id),taskId);assert.deepEqual(actual.deadline,{kind:'date',date:'2026-12-09'});
@@ -249,13 +250,13 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    const saved=await page.evaluate(id=>window.fixture.app.find(id),taskId);
    assert.deepEqual(saved.start,before.start);assert.deepEqual(saved.deadline,before.deadline);assert.equal(saved.durationMinutes,before.durationMinutes);
    assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,pendingBeforeMoves+4);
-   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+   await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
    const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
    await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('todo-v3-ui:30000000-0000-4000-8000-000000000001:todo-calendar-layers-v1')).period),false);
    await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
-   await expandSidebarSection(page,'规划视图');await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+   await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
    await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();
    assert.equal(await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).isChecked(),false);
@@ -635,7 +636,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await cyclePage.goto('http://127.0.0.1:'+server.address().port+'/?cycle=1');
     await cyclePage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await cyclePage.evaluate(()=>window.fixtureError),undefined);
     await waitForState(cyclePage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),page=await a.modulePage('focus','2026-12-05');return old.status==='finished'&&page.running?.cycle?.phase==='break'});
-    await expandSidebarSection(cyclePage,'业务模块');await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await cyclePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const focusPanel=cyclePage.getByRole('region',{name:'专注',exact:true});await focusPanel.getByText('休息中',{exact:true}).waitFor();
     const state=await cyclePage.evaluate(async()=>{const a=window.fixture.app,p=await a.modulePage('focus','2026-12-05');return {pending:(await a.syncState()).pendingCount,running:p.running,old:await a.find(window.fixture.cycleId)}});
     assert.equal(state.pending,1);assert.equal(state.running.cycle.round,1);assert.equal(state.running.targetMinutes,1);assert.equal(Date.parse(state.old.endedAt)-Date.parse(state.old.startedAt),60000);
@@ -649,14 +650,14 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await waitForState(boundPage,async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId);return old?.status==='finished'&&old.habitCredit?.minutes===1});
     const saved=await boundPage.evaluate(async()=>{const a=window.fixture.app,old=await a.find(window.fixture.cycleId),checkin=await a.find(old.habitCredit.checkinId),p=await a.modulePage('focus',old.habitCredit.day);return {old,checkin,running:p.running,pending:(await a.syncState()).pendingCount}});
     assert.equal(saved.checkin.amount,1);assert.equal(saved.checkin.journal.entries[0].source,saved.old.id);assert.equal(saved.running.cycle.phase,'break');assert.deepEqual(saved.running.habitBinding,saved.old.habitBinding);assert.equal(saved.pending,1);
-    await expandSidebarSection(boundPage,'业务模块');await boundPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await boundPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     await boundPage.getByRole('region',{name:'专注',exact:true}).getByText('休息中',{exact:true}).waitFor();
     console.log('V3_FOCUS_CYCLE_HABIT_HOST_UI_OK '+engine.name());
    }finally{await boundPage.close()}
    const bindPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});bindPage.setDefaultTimeout(10000);
    try{
     await bindPage.goto('http://127.0.0.1:'+server.address().port+'/?bindCycle=1');await bindPage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await expandSidebarSection(bindPage,'业务模块');await bindPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await bindPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const panel=bindPage.getByRole('region',{name:'专注',exact:true});
     await panel.locator('.focus-card .shared-segment').getByText('连续番茄周期',{exact:true}).click();
     await panel.getByRole('button',{name:'绑定习惯后开始',exact:true}).click();
@@ -698,7 +699,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    try{
     await queuePage.goto('http://127.0.0.1:'+server.address().port+'/?queue=1');
     await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await expandSidebarSection(queuePage,'业务模块');await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Future fixture','Locked fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await queuePage.getByRole('option',{name:title,exact:true}).click();
@@ -711,7 +712,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await waitForState(queuePage,async()=>{const {app,queueTimerId,futureId}=window.fixture;return (await app.find(queueTimerId)).status==='finished'&&(await app.modulePage('focus','2026-12-05')).running?.taskId===futureId});
     assert.equal((await queuePage.evaluate(()=>window.fixture.app.syncState())).pendingCount,1);
     await queuePage.reload();await queuePage.waitForFunction(()=>window.fixture||window.fixtureError);
-    await expandSidebarSection(queuePage,'业务模块');await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await queuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const recovered=queuePage.getByRole('region',{name:'今日专注队列',exact:true});await recovered.locator('summary').click();
     await recovered.getByText('Future fixture',{exact:true}).waitFor();await recovered.getByText('Locked fixture',{exact:true}).waitFor();
     await recovered.getByText('当前计时尚未同步确认，暂不可原子切换任务。',{exact:true}).waitFor();
@@ -723,7 +724,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await autoQueuePage.goto('http://127.0.0.1:'+server.address().port+'/?autoQueue=1');
     await autoQueuePage.waitForFunction(()=>window.fixture||window.fixtureError);
     assert.equal(await autoQueuePage.evaluate(()=>window.fixtureError),undefined);
-    await expandSidebarSection(autoQueuePage,'业务模块');await autoQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await autoQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=autoQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await autoQueuePage.getByRole('option',{name:title,exact:true}).click();
@@ -754,9 +755,9 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await boundQueuePage.waitForFunction(()=>window.navigationWaiting);
     const sidebar=boundQueuePage.locator('.sidebar');
     assert.ok(await sidebar.getByText('正在读取导航…',{exact:true}).isVisible());
-    assert.equal(await sidebar.getByRole('button',{name:'业务模块',exact:true}).count(),0);
+    assert.equal(await sidebar.getByRole('button',{name:'专注',exact:true}).count(),0);
     await boundQueuePage.evaluate(()=>window.releaseNavigation());
-    await expandSidebarSection(boundQueuePage,'业务模块');await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await boundQueuePage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const queue=boundQueuePage.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
     for(const title of ['Calendar drag fixture','Future fixture']){
      await queue.getByRole('combobox',{name:'选择队列任务',exact:true}).click();await boundQueuePage.getByRole('option',{name:title,exact:true}).click();
@@ -818,7 +819,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    const recoveryPage=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});recoveryPage.setDefaultTimeout(10000);
    try{
     await recoveryPage.goto('http://127.0.0.1:'+server.address().port+'/?recovery=1');await recoveryPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await recoveryPage.evaluate(()=>window.fixtureError),undefined);
-    await expandSidebarSection(recoveryPage,'业务模块');await recoveryPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
+    await recoveryPage.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const history=recoveryPage.locator('.queue-history');await history.locator('summary').first().click();
     await history.getByText('连续会话历史 · 1 次',{exact:true}).waitFor();await history.locator('details.focus-history-day > summary').click();
     await history.getByRole('button',{name:'重新规划未完成专注',exact:true}).click();
@@ -844,12 +845,11 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
 
 
 async function expandSidebarSection(page,name){
- const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
- if(await button.getAttribute('aria-expanded')==='false')await button.click();
+ await openSidebarGroup(page.locator('.sidebar'),name);
 }
 
 test('a daily page switch cancels the obsolete read and ignores late failures',()=>localWorkspace(async(page,engine)=>{
- await expandSidebarSection(page,'规划视图');
+ await expandSidebarSection(page,'视图');
  await page.locator('.sidebar').getByRole('button',{name:'每日规划',exact:true}).click();
  const next=page.getByRole('button',{name:'下一时间范围',exact:true});
  await next.waitFor();
@@ -903,8 +903,7 @@ test('日历拒绝错版图层，复用同一版本的完整统计并取消旧�
    return result;
   };
  });
- await expandSidebarSection(page,'规划视图');
- await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
  const calendar=page.getByRole('region',{name:'月历',exact:true});
  await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
  await calendar.getByRole('checkbox',{name:'完成记录',exact:true}).check();
@@ -959,8 +958,7 @@ test('窄屏月历更新密集历史图层时保持网格、焦点和更多日�
   };
  });
  await page.getByRole('button',{name:'打开导航',exact:true}).click();
- await expandSidebarSection(page,'规划视图');
- await page.locator('.sidebar').getByRole('button',{name:'月历',exact:true}).click();
+ await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
  const calendar=page.getByRole('region',{name:'月历',exact:true});
  await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
  const surface=calendar.locator('.v3-calendar-surface');

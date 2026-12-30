@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ test('R5.8 P4 review partitions, action preview, stale cursors and independent b
  await p.goto('http://127.0.0.1:'+server.address().port+'/?r58-p4=1');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  await p.evaluate(async()=>{const app=window.fixture.app;for(const method of ['maintainStatisticsAggregate','maintainPartitions','maintainEvidence','maintainReviewReport']){let done=false;for(let i=0;i<300;i++)if(await app[method](32)){done=true;break}if(!done)throw Error(method+' not ready')}const probe=window.fixture.p4={full:app.reviewModel,summary:app.reviewReportSummary,page:app.reviewReportPage,status:app.indexMaintenanceStatus,fullCalls:0,ready:true,budget:false};app.reviewModel=(...a)=>{probe.fullCalls++;return probe.full(...a)}});
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
- const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
+ const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'业务模块',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
  await side.getByRole('button',{name:'统计',exact:true}).click();
  const stats=p.getByRole('region',{name:'统计',exact:true});await stats.getByRole('button',{name:'任务回顾',exact:true}).click();
  const review=p.getByRole('region',{name:'任务回顾',exact:true}),bounded=review.locator('[data-p4-review]');

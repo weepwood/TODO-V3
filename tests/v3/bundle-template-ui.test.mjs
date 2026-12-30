@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -60,6 +61,7 @@ test('R4 bundle template editor, preview, atomic instantiation and stale protect
     const open=async()=>{
      await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
+     await revealMore(p.locator('.sidebar'));
      await p.locator('.sidebar').getByRole('button',{name:'任务模板',exact:true}).click();
      const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'多任务组合模板'})});
      await panel.locator('summary').click();

@@ -9,7 +9,7 @@ import {useSortable,SortableContext,verticalListSortingStrategy,sortableKeyboard
 import {ChecklistRow} from '../../../components/ChecklistRow.jsx';
 import {EditableText,PropertyActionPopover} from '../../../components/EditableProperty.jsx';
 import {CheckInput} from '../../../design-system/Controls.jsx';
-import {ChevronDown,ChevronRight,Plus,X} from 'lucide-react';
+import {ChevronDown,ChevronRight,ListChecks,Plus,X} from 'lucide-react';
 import {canonical} from '../../../core/v3/contracts.ts';
 import type {ChecklistRow as CheckRow,TaskRow,EntityId,Cursor} from '../../../core/v3/contracts.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
@@ -19,6 +19,20 @@ import {checklistCapture} from './checklist-capture.ts';
 const Children=ChildTasks as unknown as ComponentType<Record<string,unknown>>,Timeline=ActivityTimeline as unknown as ComponentType<Record<string,unknown>>,Row=ChecklistRow as unknown as ComponentType<Record<string,unknown>>,Text=EditableText as unknown as ComponentType<Record<string,unknown>>,Check=CheckInput as unknown as ComponentType<Record<string,unknown>>;
 type ChildPage=Extract<Awaited<ReturnType<V3Application['taskChildrenPage']>>,{status:'ok'}>;
 type ActivityPage=Extract<Awaited<ReturnType<V3Application['taskActivityPage']>>,{status:'ok'}>;
+type Summary=NonNullable<Awaited<ReturnType<V3Application['taskDetail']>>>['checklistSummary'];
+
+// Only the detail reader can count beyond the visible checklist page.
+export function checklistLabel(summary:Summary){
+ return !summary?'检查项待读取':summary.total?summary.done+'/'+summary.total+' 检查项':'检查项';
+}
+export function ChecklistProgress({summary,heading}:{summary:Summary;heading:boolean}){
+ const label=checklistLabel(summary);
+ return <>
+  {heading&&<h3 className="v3-card-heading"><ListChecks size={16} aria-hidden="true"/>{label}</h3>}
+  {summary&&summary.total>0&&<progress className="v3-checklist-progress" aria-label="检查项进度" aria-valuetext={label} value={summary.done} max={summary.total}/>}
+ </>;
+}
+
 type StepMode='checklist'|'children';
 type StepProps={
  app:V3Application;task:TaskRow;version:Cursor;onOpen:(id:EntityId)=>void;
@@ -46,6 +60,7 @@ export function StepSection({app,task,version,onOpen,disabled,run,visible=true,c
  const Arrow=isChild?ChevronDown:ChevronRight;
  return <div className="inspector-steps">
   {children}
+  <section className="v3-inspector-card v3-child-tasks" data-detail-section="children" aria-label="独立子任务">
   <button type="button" className="inspector-child-toggle" aria-expanded={isChild} aria-controls={panelId}
    onClick={()=>choose(isChild?'checklist':'children')}>
    <Arrow size={14} aria-hidden="true"/>子任务
@@ -67,6 +82,7 @@ export function StepSection({app,task,version,onOpen,disabled,run,visible=true,c
      parent:{id:task.id,revision:task.revision}
     },version),()=>update(''))}/>}
   </div>
+  </section>
  </div>;
 }
 
@@ -170,7 +186,7 @@ export function ChecklistSection({contextual=false,app,task,rows,version,complet
  const move=(from:EntityId,to:EntityId)=>{if(canOrder)void run(async()=>{const c=await app.prepareChecklistOrder(task.id,from,to,version);if(c)await app.executeFromView(c,version)})};
  return <div className="inspector-checklist"><DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={()=>{fence.current={version,rows:structuredClone(rows)}}} onDragCancel={()=>{fence.current=null}} onDragEnd={({active,over})=>{const previous=fence.current;fence.current=null;if(previous&&over&&canOrder&&previous.version===version&&canonical(previous.rows)===canonical(rows))move(String(active.id) as EntityId,String(over.id) as EntityId)}}><SortableContext items={rows.map(r=>r.id)} strategy={verticalListSortingStrategy}>{rows.map((r,i)=>{
   const before=rows[i-1]?.id??previous,after=rows[i+1]?.id??following;
-  const body=<div className="check-item" data-done={r.done}><Check aria-label={'检查项 '+r.text} checked={r.done} disabled={disabled} onChange={(e:React.ChangeEvent<HTMLInputElement>)=>edit(r,{done:e.target.checked})}/>{disabled?<span className="inspector-check-text">{r.text}</span>:<Text value={r.text} label={'编辑检查项 '+r.text} onCommit={(text:string)=>edit(r,{text})}/>}
+  const body=<div className="check-item" data-done={r.done}><label className="v3-step-check"><Check aria-label={'检查项 '+r.text} checked={r.done} disabled={disabled} onChange={(e:React.ChangeEvent<HTMLInputElement>)=>edit(r,{done:e.target.checked})}/></label>{disabled?<span className="inspector-check-text">{r.text}</span>:<Text value={r.text} label={'编辑检查项 '+r.text} onCommit={(text:string)=>edit(r,{text})}/>}
     {!contextual&&<>{hasNeighbor&&<><button type="button" className="icon-button checklist-order" aria-label={'上移检查项 '+r.text} disabled={!canOrder||i===0&&!previous} onClick={()=>move(r.id,rows[i-1]?.id??previous!)}>↑</button><button type="button" className="icon-button checklist-order" aria-label={'下移检查项 '+r.text} disabled={!canOrder||i===rows.length-1&&!following} onClick={()=>move(r.id,rows[i+1]?.id??following!)}>↓</button></>}<button type="button" className="icon-button inspector-check-remove" aria-label={'删除检查项 '+r.text} disabled={disabled} onClick={()=>remove(r)}><X size={14}/></button></>}
    </div>;
   return contextual?<StepHandleRow key={r.id} row={r} sortable={canOrder} disabled={disabled}

@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -31,7 +32,7 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  await geometry('settings','.settings-sections');
  await category('外观与布局','appearance');await p.screenshot({path:'/tmp/todo-v3-preferences-'+engine.name()+'-'+viewport.width+'.png'});
  await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
- const openTool=async(name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar'),tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();await side.getByRole('button',{name,exact:true}).click()};
+ const openTool=async(name)=>{if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();const side=p.locator('.sidebar');await revealMore(side);const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();await side.getByRole('button',{name,exact:true}).click()};
  await openTool('目标管理');const goals=p.getByRole('region',{name:'目标管理',exact:true});const assertUniqueGoals=async()=>{await goals.locator('.goal-panel-standalone').waitFor();assert.equal(await goals.locator('.goal-panel-standalone').count(),1);assert.equal(await goals.locator('details').filter({has:p.getByText('项目关联目标',{exact:true})}).count(),1);assert.equal(await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).count(),1)};
  await assertUniqueGoals();await geometry('goals','.task-content');
  await goals.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();const numeric=goals.getByLabel('月度完成目标',{exact:true});

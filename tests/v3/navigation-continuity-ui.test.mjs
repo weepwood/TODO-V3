@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -19,19 +20,43 @@ test('V3 navigation indicators follow committed selection and fall back during l
     const side=p.locator('.sidebar'),rail=p.locator('.rail'),mobile=viewport.width<860;
     // The fixture creates the data session before the lazy workspace mounts.
     await p.locator('.task-body').first().waitFor();
-    const alignment=kind=>p.waitForFunction(kind=>{const root=document.querySelector(kind==='rail'?'.rail':'.sidebar');if(!root)return false;const i=root.querySelector('.navigation-indicator'),b=[...root.querySelectorAll(kind==='rail'?':scope > button[aria-pressed=true]':'button.nav-row[aria-current=page]')].find(b=>!b.closest('[inert],[hidden]')&&b.clientWidth);if(!b||!i||root.dataset.navigationReady!=='true')return false;const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();return kind==='rail'?Math.abs(a.x-r.x)<1&&Math.abs(a.y-r.y)<1&&Math.abs(a.width-r.width)<1&&Math.abs(a.height-r.height)<1:Math.abs(a.y+a.height/2-r.y-r.height/2)<1&&Math.abs(a.x-r.x-4)<1},kind);
-    const openSidebar=async()=>{if(mobile)await p.getByRole('button',{name:'打开导航',exact:true}).click();await alignment('sidebar')};
-    if(!mobile)await alignment('rail');await openSidebar();
+    const alignment=()=>p.waitForFunction(()=>{
+     const root=document.querySelector('.sidebar'),i=root?.querySelector('.navigation-indicator');
+     const b=[...root.querySelectorAll('button.nav-row[aria-current=page]')].find(b=>!b.closest('[inert],[hidden]')&&b.clientWidth);
+     if(!b||!i||root.dataset.navigationReady!=='true')return false;
+     const a=i.getBoundingClientRect(),r=b.getBoundingClientRect();
+     return Math.abs(a.y+a.height/2-r.y-r.height/2)<1&&Math.abs(a.x-r.x-4)<1;
+    });
+    const openSidebar=async()=>{if(mobile)await p.getByRole('button',{name:'打开导航',exact:true}).click();await alignment()};
+    await openSidebar();
     const order=await side.locator('.sidebar-section-toggle').allTextContents();
     assert.ok(order.indexOf('常用')===0&&order.indexOf('我的清单')===1&&order.indexOf('更多筛选')>1,JSON.stringify(order));
+    if(!mobile){
+     assert.equal(await rail.count(),0);
+     assert.deepEqual(await side.locator('.sidebar-sections > .sidebar-sort-section > .sidebar-section-heading button.sidebar-section-toggle').allTextContents(),['常用','我的清单','视图','更多']);
+     assert.deepEqual(await side.locator('#sidebar-section-filters .sidebar-row-label').allTextContents(),['收集箱','今天','日历','专注','习惯','所有任务']);
+     assert.equal(await side.locator('.global-search-trigger kbd').textContent(),'⌘K');
+     await p.waitForFunction(()=>document.querySelector('.sidebar [data-view-key=today] .sidebar-row-count').textContent!=='');
+     const counts=await side.locator('#sidebar-section-filters .sidebar-row-count').allTextContents();
+     assert.deepEqual(counts,['2','6','','','','11']);
+     assert.deepEqual(await side.locator('#sidebar-section-lists .sidebar-row-count').allTextContents(),['4','3','2']);
+     const dots=await side.locator('#sidebar-section-lists .sidebar-color-dot').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor));
+     assert.equal(new Set(dots).size,3);
+     const handle=side.getByRole('separator',{name:'调整清单栏宽度'});
+     assert.equal(await handle.getAttribute('aria-valuenow'),'252');
+     await handle.press('ArrowRight');
+     assert.equal(await handle.getAttribute('aria-valuenow'),'268');
+     await handle.press('ArrowLeft');
+     assert.equal(await handle.getAttribute('aria-valuenow'),'252');
+    }
     await side.getByRole('button',{name:'今天',exact:true}).click();
     await p.waitForFunction(()=>[...document.querySelectorAll('.sidebar button[aria-current=page]')].some(b=>b.textContent.includes('今天')));
-    if(mobile)await openSidebar();else await alignment('sidebar');
+    if(mobile)await openSidebar();else await alignment();
     const filters=side.getByRole('button',{name:'常用',exact:true});
     await filters.click();await p.waitForFunction(()=>document.querySelector('.sidebar').dataset.navigationReady===undefined);
-    await filters.click();await alignment('sidebar');
+    await filters.click();await alignment();
     // Keyboard reordering changes the active row geometry, not selection.
-    await side.getByRole('button',{name:'今天',exact:true}).press('Alt+ArrowDown');await alignment('sidebar');
+    await side.getByRole('button',{name:'今天',exact:true}).press('Alt+ArrowDown');await alignment();
     if(mobile){await side.getByRole('button',{name:'关闭导航',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.sidebar').dataset.navigationReady===undefined);await rail.getByRole('button',{name:'日历',exact:true}).click();await rail.getByRole('button',{name:'日历',exact:true}).waitFor();assert.equal(await rail.getByRole('button',{name:'日历',exact:true}).getAttribute('aria-pressed'),'true');
      const more=rail.getByRole('button',{name:'更多',exact:true});await more.click();
      await p.getByRole('dialog',{name:'工作空间'}).getByRole('button',{name:'统计',exact:true}).click();
@@ -39,23 +64,39 @@ test('V3 navigation indicators follow committed selection and fall back during l
      await p.waitForFunction(()=>{const b=document.querySelector('.mobile-nav button[aria-pressed=true]'),i=document.querySelector('.mobile-nav-indicator');return b?.textContent==='统计'&&Math.abs(b.getBoundingClientRect().x-i.getBoundingClientRect().x)<2});
     }
     else{
-     // Keep a single shared node while the destination changes rapidly.
-     await p.evaluate(()=>{const rail=document.querySelector('.rail');window.navProbe={indicator:rail.querySelector('.navigation-indicator')};rail.querySelector('button[aria-label="日历"]').click()});
-     await p.waitForFunction(()=>{const r=document.querySelector('.rail'),i=r.querySelector('.navigation-indicator'),b=r.querySelector('button[aria-pressed=true]');return i===window.navProbe.indicator&&Math.abs(i.getBoundingClientRect().y-b.getBoundingClientRect().y)>1});
-     await p.evaluate(()=>document.querySelector('.rail button[aria-label="专注"]').click());await alignment('rail');
-     const more=rail.getByRole('button',{name:'更多工作台',exact:true});
-     await more.focus();await more.press('Enter');await p.getByRole('menuitem',{name:'统计',exact:true}).waitFor();
-     await p.keyboard.press('Escape');await p.getByRole('menu').waitFor({state:'hidden'});await p.waitForFunction(()=>document.activeElement===document.querySelector('.rail button[aria-label="更多工作台"]'));
-     await more.press('Enter');await p.getByRole('menuitem',{name:'统计',exact:true}).click();await alignment('rail');
-     assert.equal(await more.locator('span').textContent(),'统计');
+     // A module switch and a list switch must move the same marker.
+     await side.evaluate(el=>{window.navProbe={indicator:el.querySelector('.navigation-indicator')};el.querySelector('[data-view-key="planning:month"]').click()});
+     await p.waitForFunction(()=>{
+      const i=document.querySelector('.sidebar .navigation-indicator'),b=document.querySelector('.sidebar [data-view-key="planning:month"][aria-current=page]');
+      return b&&i===window.navProbe.indicator&&Math.abs(i.getBoundingClientRect().y-b.getBoundingClientRect().y)>1;
+     });
+     await side.getByRole('button',{name:'专注',exact:true}).click();
+     await side.locator('[data-view-key="module:focus"][aria-current=page]').waitFor();await alignment();
+     const more=side.getByRole('button',{name:'更多',exact:true});
+     await more.press('Enter');
+     const business=side.getByRole('button',{name:'业务模块',exact:true});
+     await business.focus();await p.keyboard.press('Escape');
+     await business.waitFor({state:'hidden'});
+     assert.equal(await more.evaluate(el=>el===document.activeElement),true);
+     await more.press('Enter');await business.click();
+     await side.getByRole('button',{name:'统计',exact:true}).click();
+     await side.locator('[data-view-key="module:stats"][aria-current=page]').waitFor();
+     await alignment();
      const range=p.getByRole('combobox',{name:'统计区间',exact:true});await range.focus();await range.press('Enter');await p.getByRole('option',{name:'近 30 天',exact:true}).waitFor();
      await p.keyboard.press('Escape');await p.getByRole('listbox').waitFor({state:'hidden'});await p.waitForFunction(()=>document.activeElement===document.querySelector('[role=combobox][aria-label="统计区间"]'));
 
-     assert.equal(await p.evaluate(()=>document.querySelector('.rail .navigation-indicator')===window.navProbe.indicator),true);
-     await p.emulateMedia({reducedMotion:'reduce'});assert.equal(await rail.locator('.navigation-indicator').evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
-     await rail.getByRole('button',{name:'任务',exact:true}).click();await alignment('rail');await alignment('sidebar');
+     assert.equal(await p.evaluate(()=>document.querySelector('.sidebar .navigation-indicator')===window.navProbe.indicator),true);
+     await p.emulateMedia({reducedMotion:'reduce'});assert.equal(await side.locator('.navigation-indicator').evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
+     await side.getByRole('button',{name:'任务',exact:true}).click();await side.locator('[data-view-key=today][aria-current=page]').waitFor();await alignment();
      await p.getByRole('button',{name:'隐藏清单栏',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.sidebar').dataset.navigationReady===undefined);
-     await p.getByRole('button',{name:'显示清单栏',exact:true}).click();await alignment('sidebar');
+     const toolbar=p.locator('.toolbar');
+     await toolbar.getByRole('button',{name:'全局搜索',exact:true}).click();
+     await p.getByRole('dialog',{name:'命令面板',exact:true}).waitFor();
+     await p.keyboard.press('Escape');
+     await p.getByRole('dialog',{name:'命令面板',exact:true}).waitFor({state:'hidden'});
+     await toolbar.getByRole('button',{name:'设置',exact:true}).waitFor();
+     await p.getByRole('button',{name:'显示清单栏',exact:true}).click();await alignment();
+     assert.equal(await toolbar.locator('.global-search-trigger,.v3-settings-entry').count(),0);
     }
     const g=await p.evaluate(()=>({doc:document.documentElement.scrollWidth,w:innerWidth}));assert.ok(g.doc<=g.w+1);
     console.log('V3_NAVIGATION_CONTINUITY_OK',engine.name(),viewport.width);
@@ -65,6 +106,7 @@ test('V3 navigation indicators follow committed selection and fall back during l
 });
 
 test('侧栏展开中滚动到末项，焦点和按下的位置保持一致',()=>localWorkspace(async(page,engine)=>{
+ await revealMore(page.locator('.sidebar'));
  const toggle=page.locator('.sidebar').getByRole('button',{name:'工作台工具',exact:true});
  const result=await toggle.evaluate(async button=>{
   const section=document.getElementById(button.getAttribute('aria-controls'));

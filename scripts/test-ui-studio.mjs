@@ -78,9 +78,9 @@ for(const engine of [chromium,webkit]){
   await capture('settings');await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});
   const side=p.locator('.sidebar');
   await side.getByRole('button',{name:'今天',exact:true}).click();await p.locator('.task-body').filter({hasText:'整理今天的任务'}).first().waitFor();await capture('tasks');
-  for(const section of ['规划视图','业务模块']){const b=side.getByRole('button',{name:section,exact:true});if(await b.getAttribute('aria-expanded')==='false')await b.click()}
+  for(const section of ['更多','业务模块']){const b=side.getByRole('button',{name:section,exact:true});if(await b.getAttribute('aria-expanded')==='false')await b.click()}
   for(const [name,key,selector] of [['月历','calendar','.v3-calendar-header'],['看板','board','.board-task-card'],['四象限','matrix','.board-column'],['统计','statistics','.stat-card'],['专注','focus','.timer-ring'],['习惯','habit','.habit-row']]){
-   await side.getByRole('button',{name,exact:true}).click();await p.getByRole('region',{name,exact:true}).locator(selector).first().waitFor();await capture(key);
+   await side.getByRole('button',{name:name==='月历'?'日历':name,exact:true}).click();await p.getByRole('region',{name,exact:true}).locator(selector).first().waitFor();await capture(key);
   }
   assert.deepEqual(errors,[]);await context.close();
  }finally{await browser.close()}

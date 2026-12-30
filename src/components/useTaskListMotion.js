@@ -25,19 +25,19 @@ function geometryChanged(a,b){
 }
 // An exiting row is a decorative, noninteractive shell, not a cloned task.
 // It has no task IDs, buttons, form fields, DOM text, or accessibility actions.
-function exitVisual(host,p,offset,opacity){
+function exitVisual(host,p,offset,opacity,completed){
  if(!p.title||!visible(host,p,offset))return null;
  const base=host.getBoundingClientRect(),layer=document.createElement('div'),visual=document.createElement('div');
  layer.setAttribute('aria-hidden','true');layer.inert=true;layer.className='task-list-exit-layer';
  Object.assign(layer.style,{left:base.left+host.clientLeft+'px',top:base.top+host.clientTop+'px',width:host.clientWidth+'px',height:host.clientHeight+'px'});
- visual.className='task-list-exit-visual';visual.dataset.exitTitle=p.title;visual.dataset.exitCheck=p.check||'';
+ visual.className='task-list-exit-visual';visual.dataset.exitTitle=p.title;visual.dataset.exitCheck=completed?'✓':p.check||'';
  const x=p.x-host.scrollLeft,y=p.y-host.scrollTop+offset;
  const style=getComputedStyle(host);
- Object.assign(visual.style,{left:x+'px',top:y+'px',width:p.w+'px',height:p.h+'px',color:style.color,fontSize:style.fontSize,fontFamily:style.fontFamily,borderColor:style.getPropertyValue('--line'),backgroundColor:style.getPropertyValue('--bg')});
+ Object.assign(visual.style,{left:x+'px',top:y+'px',width:p.w+'px',height:p.h+'px',color:style.color,fontSize:style.fontSize,fontFamily:style.fontFamily,borderColor:style.getPropertyValue('--line'),backgroundColor:style.getPropertyValue(completed?'--card':'--bg')});
  layer.append(visual);document.body.append(layer);
  try{const animation=visual.animate([{opacity,translate:'0 0px'},{opacity:0,translate:'0 -5px'}],{duration:taskListMotion.exit,easing:motion.ease,fill:'both'});return {layer,visual,animation,y}}catch{layer.remove();return null}
 }
-export function useTaskListMotion(container,{scope,order,enabled,layoutKey,visibleIds}){
+export function useTaskListMotion(container,{scope,order,enabled,layoutKey,visibleIds,completedExit}){
  const previous=useRef(null),running=useRef(new Map()),exits=useRef(new Map());
  const stopRows=()=>{for(const {animation} of running.current.values()){animation.onfinish=null;animation.cancel()}running.current.clear()};
  const removeExit=id=>{const item=exits.current.get(id);if(!item)return;exits.current.delete(id);item.animation.onfinish=null;item.animation.cancel();item.layer.remove()};
@@ -64,7 +64,9 @@ export function useTaskListMotion(container,{scope,order,enabled,layoutKey,visib
   // Large group changes still reflow the remaining rows, without a pile of ghosts.
   if(removed.length<=taskListMotion.maxExits)for(const [id,p] of removed){
    if(exits.current.size>=taskListMotion.maxExits)break;
-   const state=offsets.get(id),item=exitVisual(host,p,state?.offset||0,state?.opacity??1);
+   // A pending row can leave Today for many reasons. Paint a check only
+   // after a successful local completion, never on a delete or reschedule.
+   const state=offsets.get(id),item=exitVisual(host,p,state?.offset||0,state?.opacity??1,completedExit?.current===id);
    if(item){exits.current.set(id,item);item.animation.onfinish=()=>{if(exits.current.get(id)===item)removeExit(id)}}
   }
   for(const [id,p] of next.positions){

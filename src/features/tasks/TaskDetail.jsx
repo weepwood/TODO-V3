@@ -77,8 +77,8 @@ export function TaskGroupProperty({group,groups,locked=false,disabled=false,onCh
  const value=g=><GroupValue group={g}/>;
  return <EditableProperty label="分组" value={value(group)} readOnly={locked}><div className="property-inline-actions"><SearchSelect aria-label={controlLabel} value={group?.id||''} disabled={disabled} onValueChange={onChange}><SelectOption value="" searchText="未分组">{value(null)}</SelectOption>{groups.map(g=><SelectOption key={g.id} value={g.id} searchText={g.name}>{value(g)}</SelectOption>)}</SearchSelect>{onCreate&&<button type="button" className="icon-button group-inline-action" aria-label="新建分组" title="新建分组" disabled={disabled} onClick={onCreate}><Plus size={14}/></button>}{group&&onRename&&<button type="button" className="icon-button group-inline-action" aria-label="重命名当前分组" title="重命名当前分组" disabled={disabled} onClick={onRename}><Pencil size={14}/></button>}</div></EditableProperty>;
 }
-export function TaskProgressProperty({task,summary,locked=false,editable,onChange}){
- return <EditableProperty label="任务进度" value={<ProgressValue task={task} summary={summary}/>} readOnly={locked}><TaskProgressEditor task={task} summary={summary} editable={editable} onChange={onChange}/></EditableProperty>;
+export function TaskProgressProperty({task,summary,locked=false,editable,onChange,label="任务进度"}){
+ return <EditableProperty label={label} value={<ProgressValue task={task} summary={summary}/>} readOnly={locked}><TaskProgressEditor task={task} summary={summary} editable={editable} onChange={onChange}/></EditableProperty>;
 }
 export function TaskStatusProperty({status,selected,options,locked=false,disabled=false,onChange}){
  return <EditableProperty label="状态" value={selected?<CustomStatus row={selected}/>:<StatusValue status={status}/>} readOnly={locked}><SmartSelect aria-label="状态" value={selected?.id??status} disabled={disabled} onValueChange={onChange}>{options.map(r=><SelectOption key={r.id} value={r.id}><CustomStatus row={r}/></SelectOption>)}</SmartSelect></EditableProperty>;

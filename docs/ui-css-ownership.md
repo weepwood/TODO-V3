@@ -26,6 +26,26 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U3 · 详情栏卡片化（2026-12-30）
+
+- `features/tasks/v3/styles/inspector.css` 负责 `.v3-inspector` 的固定状态栏、标题勾选、属性键值行、备注、检查项进度条、子任务、专注、附件及子页卡面。原版 `.detail-section-card` 和 Studio `.v3-inspector-card` 共用 U1 的 `--card`、`--line`、`--radius-surface` 和 `--inspector-gap`。移除原先压平卡片和裁掉属性标签的 V3 规则。玻璃面板底色继续归 Glisse，拖动中的卡片使用共享拖动反馈。
+- `detail-sections.css` 保留共享编辑器、原版排序、折叠及拖柄定位。`task-shell.css` 的详情顶栏间距和原版摘要兼容规则保留。容器窄至 280px 时，为步进和多操作控件留出整行。兼容窄屏与粗指针使用 `--control-touch-height`，复选框通过关联标签扩展点击区域。强制颜色使用系统勾选色、焦点轮廓和原生进度条。未改独立手机、公共控件、导入清单与 CSS 门槛，未新增 `!important`。
+- `npm run check:ui-css` 覆盖 53 个文件，完整重复 / 同值 / 冲突为 **0 / 0 / 46**。Vite 和演示夹具的样式顺序仍有差异。按 [U3 复跑清单](ui-u3.md) 分别核对两种入口的计算样式、键盘及触控。
+
+## U2 · 任务行与列表（2026-12-30）
+
+- `features/tasks/v3/styles/task-shell.css` 管理专属任务画布的真实按钮与视觉圆圈。按 `--task-hit`、`--task-disc` 分开命中和绘制，`--task-title-start` 供分组、分隔线和录入对齐使用。兼容窄屏仍用原双轨及无元数据回退，宽屏粗指针单独留出拖柄位。仅在 V3 宿主内给挂到 body 的退场层复用圆圈。删除已由画布接管的经典材质实线表单、纸面组和选中内阴影覆盖。
+- `features/tasks/v3/styles/editorial-task-canvas.css` 管理 Studio 页头以及两套桌面外观共用的今天概览、虚线录入、分组卡片、选中、按钮显隐、桌面副行和徽标。宽窄判断使用工作区容器和真实指针能力。继续保留 `selection-detail.css` 的行高、留白、虚拟行和标记基础，`desktop-list-interaction.css` 的精细指针拖柄定位，以及 `focus-appearance.css` 的键盘轮廓。业务页与独立手机不匹配画布选择器。
+- 独立手机仅调整 `features/mobile/v3/phone.css` 里已完成圆圈的填充、描边与勾色。共享优先级、颜色、动效和字体均取自既有令牌。未更换导入清单、引入新依赖或添加 `!important`。
+- 本批 `npm run check:ui-css` 统计 53 个文件，完整重复 / 同值 / 冲突 **0 / 0 / 46**，与 U1 持平。门槛文件未变。应用与 esbuild 夹具的加载次序仍有差别，实际计算样式及拖放命中待按 [U2 复跑清单](ui-u2.md) 复核。
+
+## U1 · 双端令牌与单侧栏（2026-12-30）
+
+- `design-system/tokens.css` 统一主题、状态与优先级，提供 `--card`、`--accent-soft`、`--radius-badge`、`--font-task-title`、`--font-badge` 及标题字重。经典材质的表面别名在含 `.v3-workspace` 或 `.phone-app` 的文档根生效，Portal 同源。删除 Studio 蓝色二次覆写、独立圆角与密度高度表，保留其控件字重、字号、局部间距和可选材质。控制高度统一 32/36/40px，任务操作槽仍为 28/32/36px，待 U2 与行几何一起验收。
+- `styles.css`、`product-ui.css`、`workbench.css`、V3 `task-shell.css` 与 `phone.css` 分别将旧描边、窄屏伪元素、圆点、桌面及手机勾选映射至 `--priority-low/medium/high`。保留勾选形状与原拖放命中区。手机只接色彩。普通表面取消投影，`--v3-paper-shadow` 保留零尺寸透明值以兼容叠加边线与焦点环的阴影列表。原生与玻璃材质继续拥有其装饰。
+- `shell-design.css` 管桌面三列及折叠，负列号从详情端定位，兼容入口仍为四列。`features/tasks/v3/styles/foundation.css` 管共享页标题，`editorial-task-canvas.css` 取消标题额外减 3px 并处理任务页工具栏外壳。`navigation-motion.css`、`workspace-controls.css` 清除 V3 桌面模块栏专属规则。`design-system/glisse-theme.css` 将玻璃导航选中层接入单侧栏。设置色板六项栅格由 `components/settings-layout.css` 管理。
+- **审计外**的 `layouts/desktop-workbench.css` 负责桌面品牌、搜索、侧栏标题与计数、底部账号及工具、焦点、工具栏和侧栏动效，独立于未改动的 `layouts/sidebar-sort.css` 拖动与折叠规则。仅在桌面覆盖 `design-system/disclosure.css` 时长。旧的暗色模块栏样式已移除。未调整清单、审计脚本或门槛。详见 [U1 改动与验证](ui-u1.md)。
+
 ## 九批计划批次 7 · 任务行与选择状态
 
 ### 入口与级联

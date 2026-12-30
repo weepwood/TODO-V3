@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ test('R4 project goal create, association, version fence and reopen in real Inde
     const open=async()=>{
      await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'工作台工具',exact:true});
+     const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'工作台工具',exact:true});
      if(await section.getAttribute('aria-expanded')==='false')await section.click();
      await side.getByRole('button',{name:'目标管理',exact:true}).click();
      const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'项目关联目标'})});
@@ -172,7 +173,7 @@ test('R4 project goal create, association, version fence and reopen in real Inde
 test('项目目标按原词重试任务搜索，输入变化与关闭草稿均中止旧请求',()=>localWorkspace(async(p,engine)=>{
  const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
  async function open(p){
-  const side=p.locator('.sidebar'),section=button(side,'工作台工具');
+  const side=p.locator('.sidebar');await revealMore(side);const section=button(side,'工作台工具');
   if(await section.getAttribute('aria-expanded')==='false')await section.click();
   await button(side,'目标管理').click();
   const panel=p.locator('details.review-section').filter({has:p.locator('summary').filter({hasText:'项目关联目标'})});

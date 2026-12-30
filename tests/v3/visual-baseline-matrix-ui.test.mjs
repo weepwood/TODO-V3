@@ -44,7 +44,7 @@ async function navigate(page,name,group){
  const side=page.locator('.sidebar');
  if(page.viewportSize().width===390)await button(page,'打开导航').click();
  if(group&&await button(side,group).getAttribute('aria-expanded')==='false')await button(side,group).click();
- await button(side,name).click();
+ await button(side,name==='月历'&&page.viewportSize().width>860?'日历':name).click();
  await heading(page,name).waitFor();
 }
 
@@ -61,11 +61,45 @@ async function openDetail(page){
  const detail=page.locator('.details');
  assert.equal(await by(detail,'textbox','任务标题').inputValue(),task);
  await by(detail,'textbox','备注').waitFor();
+ await page.waitForFunction(()=>document.querySelector('.v3-detail-quick [aria-label="提醒"]:enabled'));
+ assert.equal(await detail.locator('.detail-header [role=status]').textContent(),'已保存到本机');
+ const checklist=by(detail,'region','检查项');
+ await heading(checklist,'1/3 检查项').waitFor();
+ const progress=by(checklist,'progressbar','检查项进度');
+ assert.deepEqual(await progress.evaluate(el=>[el.value,el.max,el.getAttribute('aria-valuetext')]),[1,3,'1/3 检查项']);
+ await by(detail,'region','独立子任务').waitFor();
+ await by(detail,'region','任务专注').waitFor();
+ const cards=await detail.evaluate(el=>{
+  const probe=document.createElement('span');
+  probe.style.cssText='color:var(--line);background-color:var(--card)';
+  el.append(probe);
+  const {color:edge,backgroundColor:fill}=getComputedStyle(probe);
+  probe.remove();
+  const items=[...el.querySelectorAll('.v3-document-home .v3-inspector-card')].map(card=>{
+   const s=getComputedStyle(card);
+   return {id:card.dataset.detailSection||'footer',edge:s.borderTopColor,fill:s.backgroundColor,radius:s.borderRadius,
+    width:s.borderTopWidth,style:s.borderTopStyle,shadow:s.boxShadow,overflow:card.scrollWidth-card.clientWidth};
+  });
+  const luminance=color=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+   .map(v=>v/255<=.04045?v/255/12.92:((v/255+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const contrast=(selector,background)=>{
+   const a=luminance(getComputedStyle(el.querySelector(selector)).color),b=luminance(background);
+   return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  };
+  return {items,edge,fill,contrast:[contrast('.property-label',fill),contrast('.v3-card-heading',fill),
+   contrast('.v3-focus-heading button',fill),contrast('.v3-save-message [role=status]',getComputedStyle(el).backgroundColor)]};
+ });
+ assert.ok(cards.contrast.every(value=>value>=4.5),JSON.stringify(cards.contrast));
+ assert.deepEqual(cards.items.map(i=>i.id),['properties','notes','checklist','children','focus','footer']);
+ for(const card of cards.items){
+  assert.deepEqual([card.radius,card.width,card.style,card.shadow,card.edge,card.fill],['16px','1px','solid','none',cards.edge,cards.fill],card.id);
+  assert.ok(card.overflow<=1,JSON.stringify(card));
+ }
  return detail;
 }
 
 async function calendar(page){
- await navigate(page,'月历','规划视图');
+ await navigate(page,'月历',page.viewportSize().width===390?'规划视图':undefined);
  const month=by(page,'region','月历');
  await month.locator('.calendar-main [data-date="2026-12-16"]').waitFor();
  return {content:heading(month,'月历'),control:button(month,'新建事件')};
@@ -83,12 +117,18 @@ async function openSettings(page){
 const desktop={
  async today(page){
   await navigate(page,'今天');
+  const summary=page.locator('dl[aria-label="今天概览"]');
+  await summary.waitFor();
+  assert.deepEqual(await summary.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
   const target=row(page,'整理今天的任务');
   return {content:target.locator('.task-title-text'),control:target};
  },
  async 'list-selected'(page){
   const detail=await openDetail(page);
   const selected=page.locator('.task-row.selected .task-title-text').filter({hasText:task});
+  await page.locator('.task-row.selected .task-row-meta').getByText('1/3 检查项',{exact:true}).waitFor();
+  assert.equal(await page.locator('.task-row.selected').getByText(/子任务/).count(),0);
   return {content:selected,control:button(detail,'关闭详情')};
  },
  async 'detail-long-notes'(page){
@@ -110,13 +150,13 @@ const desktop={
  },
  calendar,
  async 'daily-plan'(page){
-  await navigate(page,'每日规划','规划视图');
+  await navigate(page,'每日规划','视图');
   const daily=by(page,'region','每日规划');
   await daily.locator('.v3-day[aria-label="2026-12-16"]').waitFor();
   return {content:heading(daily,'每日规划'),control:button(daily,'智能时间安排')};
  },
  async habits(page){
-  await button(page.locator('.rail'),'习惯').click();
+  await button(page.locator('.sidebar'),'习惯').click();
   const habit=page.locator('.habit-row').filter({hasText:'每日阅读'});
   return {content:habit,control:button(page,'新建习惯')};
  },
@@ -277,8 +317,9 @@ async function inspect(page,{surface,theme,phone,viewport},{content,control,auto
  }
  await settle(page);
  const metrics=await page.evaluate(()=>{
-  const root=document.documentElement;
+  const root=document.documentElement,style=getComputedStyle(document.querySelector('.phone-app,.v3-workspace'));
   return {
+   palette:['--bg','--panel','--accent','--accent-soft','--priority-medium'].map(k=>style.getPropertyValue(k).trim()),
    viewport:{width:innerWidth,height:innerHeight},scrollWidth:root.scrollWidth,overflow:root.scrollWidth-innerWidth,
    theme:root.dataset.theme,profile:root.dataset.visualProfile,material:root.dataset.material,
    accent:root.dataset.accent,density:root.dataset.density,font:root.dataset.font,
@@ -292,7 +333,8 @@ async function inspect(page,{surface,theme,phone,viewport},{content,control,auto
  assert.equal(metrics.theme,theme);
  assert.equal(metrics.profile,'studio');
  assert.equal(metrics.material,'classic');
- assert.equal(metrics.accent,'blue');
+ assert.equal(metrics.accent,'coral');
+ assert.deepEqual(metrics.palette,theme==='dark'?['#1c1b1e','#232124','#d83b21','#3f2623','#f6b94b']:['#fff','#faf9f7','#ce341c','#fff0eb','#996000']);
  assert.equal(metrics.density,'regular');
  assert.equal(metrics.font,'normal');
  assert.equal(metrics.reducedMotion,true);

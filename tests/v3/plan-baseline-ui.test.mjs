@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {shiftCivilClock} from './fixtures/shift-civil-clock.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
@@ -41,7 +42,7 @@ test('R3 daily baseline freeze, plan changes, reload and historical review in re
      // publication cannot race a pointer click or invalidate the report.
      await waitForState(p,async()=> (await window.fixture.app.indexMaintenanceStatus()).every(Boolean),undefined,{timeout:12000});
      if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
+     const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'业务模块',exact:true});
      if(await section.getAttribute('aria-expanded')==='false')await section.click();
      await side.getByRole('button',{name:'统计',exact:true}).click();
      const stats=p.getByRole('region',{name:'统计',exact:true});

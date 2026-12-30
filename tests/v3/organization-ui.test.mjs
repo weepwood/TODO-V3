@@ -139,7 +139,7 @@ test('清单六项默认属性可重开，分组失效后单独解除并按清�
   await page.getByRole('alert').filter({hasText:'默认分组已失效'}).waitFor();
   assert.equal(await input.inputValue(),'修复后录入');assert.ok(await input.isEditable());
   assert.deepEqual(await readList(page,listId),before);
-  await button(page.locator('.rail'),'设置').click();
+  await button(page.locator('.sidebar'),'设置').click();
  }
  await openDefaults();
  await choose(page,settings,'配置清单','工作项目');

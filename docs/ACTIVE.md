@@ -1,5 +1,25 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · UI 改版 U3「详情栏卡片化」
+
+- 基于 `cc87d7c`，结构、断言审计和复跑命令见 [U3 验收记录](ui-u3.md)。Studio 详情按属性、备注、检查项、独立子任务、专注和附件分组。固定栏分别显示本机保存状态与同版工作区待同步数。检查项只使用详情全量汇总。专注复用原工作台和绑定，计时须显式开始。原版保留八区顺序、折叠与拖柄。
+- 沙箱 Node v22.14.0 合成验收通过。typecheck、contracts、普通 parity、check:ui-css、独立目录 Web build 退出 0。相关单测 **176/176**（含 U3 **8/8**），local **349/349**。CSS **0/0/46**。71 个 JS 含 `sw.js` 逐文件 gzip **1,220,379 B**，较 U2 增加 1,032 B，距上限余 3,791 B。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：core 全绿（unit **911/911**、local 349/349、r7-local 60/60、scale 9/9、date 2/2、series-epoch3 6/6、build 通过）；浏览器 browser1–3 全套通过（中途服务重启丢失 WebKit 系统库，补齐后整组重跑剩余文件；template-presence、organization、backup-gates 首轮超时/下载断言隔离复跑均通过，按时序不稳定登记）；r7-browser 仅既有 backup-restore records 29≠28 一项失败，非本批回归。80 张截图矩阵通过，与 U2 Chromium 40 张逐张哈希比对：30 张一致，详情三场景 6 张为预期卡片化差异，另 4 张（daily-plan/settings-overlay/mobile-add/mobile-today）为时段相关非确定性差异。未验 PostgreSQL、真实云、原生端或真机。parity 仍为 **0/15 complete、15 partial、0 blocked**，正式发布保持 NO-GO。
+
+## 2026-12-30 · UI 改版 U2「任务行与列表」
+
+- 基于 `c3665a1`，实现与复跑清单见 [U2 验收记录](ui-u2.md)。V3 共用任务行改用优先级圆勾、分组卡片、标题下副行、右侧徽标和选中竖条，快速录入用虚线卡片。检查项与独立子任务分开表述。独立手机仅调整已完成勾选色。
+- 未筛选的今天页复用 U1 侧栏同版本的有界读取，待办包含逾期计划，时长按预计分钟求和，逾期按计划日早于今天计。续页显示已确认下界，无可靠数字时省略。不显示完成率。
+- 管理者沙箱外验收（Node v22.14.0、合成数据）：串行 core 全绿（typecheck/contracts/parity 退出 0，unit **903/903**、local **349/349**、r7-local **60/60**、scale 9/9、date 2/2、series-epoch3 6/6、build 通过）；浏览器 browser1–3 + r7-browser 双引擎 177 项通过、5 项失败，其中 running-recovery、focus-habit-binding、secondary-workspaces 三文件同因窄屏抽屉「专注/习惯」核心入口与业务模块重复（U1 遗留），管理者修复去重后隔离复跑全过（3/3、1/1、2/2，navigation-continuity 7/7 无回归）；r7 backup-restore-browser 1 项失败（records 29≠28）为既有失败、非 U2 回归，仍在。80 张截图矩阵通过（修复后 Chromium 40/40 复跑一致，WebKit 因服务重启丢失系统库未能复跑修复后矩阵）。check:ui-css **0/0/46** 不回退；71 个 JS 含 `sw.js` 逐文件 gzip **1,219,347 B**（较 U1 +665，距上限 1,224,170 余 4,823）。
+- 未验证：PostgreSQL 集成、真实云、原生端、真机；parity 仍为 **0/15 complete、15 partial、0 blocked**，正式发布仍为 NO-GO。
+
+## 2026-12-30 · UI 改版 U1「C 方向令牌与外壳」
+
+- Star 选定风格 C「Todoist 活力清单风」。令牌与外壳见 [ui-u1.md](ui-u1.md)：白底、朱橙品牌 `#CE341C`（白字对比度 5.08∶1）、危险深红与品牌色分离、中优先级对比度修复至 5.21∶1、字体阶梯拉开、卡片 16/控件 10 圆角；默认强调色改为朱橙，已存偏好不覆盖，双主题/六强调色/密度/字号/Studio 保留；手机根接同一令牌、布局留 U6。
+- 外壳：取消 52px 模块栏，单侧栏 252px（品牌+搜索、常用、我的清单彩点+计数、视图、更多收纳低频入口、底部账号/同步/设置）；panel-layout 去除 52px 扣减，键盘导航合并为单一焦点顺序；窄屏抽屉与桌面共用核心入口。侧栏计数为同一工作区版本一页有界读取（上限 200），续页时显示下界 ≥N，不作完成率分母。
+- 管理者沙箱外验收：串行 core 全绿（typecheck/contracts/parity 退出 0，unit **895/895**、local **349/349**、r7-local **60/60**、scale 9/9、date 2/2、series-epoch3 6/6、build 通过）；浏览器 browser1–3 + r7-browser 双引擎首轮 176 项通过、5 项失败，其中 phone-commands（搜索触发器移入侧栏头，更新选择器）、inspector-targets（详情行顶对齐）、planning（窄屏核心入口）、organization（计数徽标拦截行操作）修复后隔离复跑全过；r7 backup-restore-browser 1 项失败（records 29≠28）在基线 HEAD `afb42d8` 同样复现，为既有失败、非 U1 回归。80 张截图矩阵通过，与批次 2 基线逐张比对 80/80 变化，均为令牌/外壳预期改版。check:ui-css **0/0/46** 不回退；JS gzip **1,218,682 B**（+810，距上限 1,224,170 余 5,488）。
+- 未验证：PostgreSQL 集成、真实云、原生端、真机；parity 仍 0/15 complete、正式发布 NO-GO。U2 进展见上文。
+
 ## 2026-12-30 · 批次 17「逐模块补证据 · templates」
 
 - 基线 `b622359`。对照[模板与快速录入清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)，逐项核对证据 **7 → 28** 个文件。原 2 条混合缺口拆为 **11** 条。仅改 templates 的 remaining 与 evidence，其他 14 个模块、顶层字段及门禁规则未改，templates 保持 **partial**。

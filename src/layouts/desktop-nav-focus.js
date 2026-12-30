@@ -5,7 +5,7 @@ export function moveDesktopFocus(event){
  if(event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey||
     !['ArrowUp','ArrowDown','Home','End'].includes(key)||!host.contains(target)||
     !host.closest('.v3-shell:not(.compact-mobile)'))return;
- const selector=host.classList.contains('rail')?':scope > button':'.nav-row,.sidebar-section-toggle';
+ const selector='button:not([tabindex="-1"])';
  const buttons=Array.from(host.querySelectorAll(selector)).filter(button=>
   !button.disabled&&!button.closest('[inert],[aria-hidden="true"]')&&button.getClientRects().length);
  const index=buttons.indexOf(target);

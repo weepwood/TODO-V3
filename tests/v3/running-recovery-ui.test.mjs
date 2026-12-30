@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
@@ -20,7 +21,7 @@ test('R3 running queue interruption and editing remaining confirmed plan',async(
     await p.goto('http://127.0.0.1:'+server.address().port+'/?r3-recovery=ended');
     await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-    const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
+    const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'业务模块',exact:true});
     if(await section.getAttribute('aria-expanded')==='false')await section.click();
     await side.getByRole('button',{name:'专注',exact:true}).click();
     const queue=p.getByRole('region',{name:'今日专注队列',exact:true});await queue.locator('summary').click();
@@ -95,7 +96,7 @@ test('R3 running queue interruption and editing remaining confirmed plan',async(
     await r.goto('http://127.0.0.1:'+server.address().port+'/?r3-recovery=running');
     await r.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await r.evaluate(()=>window.fixtureError),undefined);
     if(viewport.width<860)await r.getByRole('button',{name:'打开导航',exact:true}).click();
-    const side=r.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
+    const side=r.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'业务模块',exact:true});
     if(await section.getAttribute('aria-expanded')==='false')await section.click();
     await side.getByRole('button',{name:'专注',exact:true}).click();
     r.once('dialog',d=>d.accept());await r.getByRole('button',{name:'保存并调整剩余队列',exact:true}).click();
@@ -115,6 +116,7 @@ test('专注队列同步两个标签页，冲突时保留新内容并阻止旧�
  const names=['散步与运动','购买日常用品'];
  async function show(page){
   const side=page.locator('.sidebar');
+  await revealMore(side);
   const group=button(side,'业务模块');
   if(await group.getAttribute('aria-expanded')==='false')await group.click();
   await button(side,'专注').click();
@@ -197,7 +199,7 @@ test('专注队列同步两个标签页，冲突时保留新内容并阻止旧�
 
 test('长下拉列表滚动不回弹，滚轮、键盘和指针仍能操作专注候选',()=>localWorkspace(async(page,engine)=>{
  const find=(node,role,name)=>node.getByRole(role,{name,exact:true});
- const side=page.locator('.sidebar'),group=find(side,'button','业务模块');
+ const side=page.locator('.sidebar');await revealMore(side);const group=find(side,'button','业务模块');
  if(await group.getAttribute('aria-expanded')==='false')await group.click();
  await find(side,'button','专注').click();
  const queue=find(page,'region','今日专注队列');

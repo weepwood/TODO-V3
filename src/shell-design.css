@@ -12,7 +12,7 @@
  --shell-rail-surface:color-mix(in srgb,var(--panel) 82%,var(--text) 2%,var(--bg));
  --shell-header:54px;
  --shell-content-gap:clamp(22px,3vw,40px);
- --shell-title:clamp(25px,2.3vw,32px);
+ --shell-title:var(--font-page-title);
  --shell-label:12px;
 }
 :is(.v2,.v3-shell) .rail{background:var(--shell-rail-surface)}
@@ -63,16 +63,17 @@
  :is(.v2,.v3-shell).compact-mobile .mobile-nav-indicator{transition:transform var(--motion-selection) var(--motion-ease)}
 }
 
-/* Stable four-track shell on resizable desktop widths. Grid interpolates from
+/* Stable desktop tracks on resizable desktop widths. Grid interpolates from
    its current value on rapid toggles. Dragging a handle stays synchronous. */
 @media(min-width:861px){
- .app:is(.v2,.v3-shell):not(.compact-mobile){--shell-side-track:var(--user-sidebar,228px);--shell-detail-track:0px;grid-template-columns:var(--shell-rail) var(--shell-side-track) minmax(0,1fr) var(--shell-detail-track)}
+ .app:is(.v2,.v3-shell):not(.compact-mobile){--shell-side-track:var(--user-sidebar,252px);--shell-detail-track:0px;grid-template-columns:var(--shell-side-track) minmax(0,1fr) var(--shell-detail-track)}
+ .app.v2:not(.compact-mobile){grid-template-columns:var(--shell-rail) var(--shell-side-track) minmax(0,1fr) var(--shell-detail-track)}
  .app:is(.v2,.v3-shell):not(.compact-mobile)[data-detail-visible=true]{--shell-detail-track:var(--user-detail,350px)}
  .app:is(.v2,.v3-shell):not(.compact-mobile)[data-sidebar-hidden=true]{--shell-side-track:0px}
- .app:is(.v2,.v3-shell):not(.compact-mobile)>.workspace{grid-column:3;min-width:0}
- .app:is(.v2,.v3-shell):not(.compact-mobile)>.sidebar{grid-column:2;min-width:0;overflow-x:hidden}
+ .app:is(.v2,.v3-shell):not(.compact-mobile)>.workspace{grid-column:-3;min-width:0}
+ .app:is(.v2,.v3-shell):not(.compact-mobile)>.sidebar{grid-column:-4;min-width:0;overflow-x:hidden}
  .app:is(.v2,.v3-shell):not(.compact-mobile)[data-sidebar-hidden=true]>.sidebar{display:flex;visibility:hidden;pointer-events:none;padding-inline:0;border:0}
- .app:is(.v2,.v3-shell):not(.compact-mobile)>.details{grid-column:4;min-width:0;width:100%;overflow:hidden}
+ .app:is(.v2,.v3-shell):not(.compact-mobile)>.details{grid-column:-2;min-width:0;width:100%;overflow:hidden}
 }
 /* Intermediate desktop widths retain a usable center column without
    overwriting the saved wide-screen panel sizes. */

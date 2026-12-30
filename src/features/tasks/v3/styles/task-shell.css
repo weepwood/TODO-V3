@@ -33,7 +33,7 @@
 :root[data-visual-profile=studio] .v3-shell .task-content[data-workspace-module=tasks]{padding-block-start:var(--workspace-task-top)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:0;padding:0;margin:0 0 16px;min-width:0}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .workspace-title{min-width:0}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:var(--font-page-weight);letter-spacing:-.025em;overflow-wrap:anywhere}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:var(--workspace-heading-meta-gap)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:var(--toolbar-gap)}
 .v3-shell .v3-view-tool[data-active=true]{background:var(--active);color:var(--accent-text)}
@@ -55,14 +55,6 @@
 .v3-shell .task-content[data-workspace-module=tasks] .task-row{border-radius:var(--task-list-radius)}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row-meta{gap:var(--task-list-meta-gap)}
 .v3-shell .task-content[data-workspace-module=tasks] .task-row .task-title-text{font-size:var(--task-list-title-size)}
-/* Group captions use the existing disclosure button, with a quiet inline
-   count rather than a second filled badge on every group. */
-:root[data-visual-profile=studio] .v3-shell .task-group{margin-bottom:var(--task-group-gap)}
-:root[data-visual-profile=studio] .v3-shell .task-content[data-workspace-module=tasks] .list-caption{margin-block:0 var(--space-1);padding:0}
-:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse{gap:var(--task-group-label-gap);padding-inline:var(--task-group-label-inset);font-weight:600}
-:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse>span{flex:0 1 auto}
-:root[data-visual-profile=studio] .v3-shell .task-group .group-collapse>small{margin-inline-start:0;padding:0;background:transparent;font-weight:400;flex:none}
-
 .v3-shell .workspace>.v3-statusbar{display:flex;align-items:center;gap:12px;min-height:28px;padding:4px 14px;font-size:11px;color:var(--muted);border-top:1px solid var(--line);background:var(--bg);min-width:0}
 .v3-shell .v3-statusbar>span:first-child{flex:none}
 .v3-shell .v3-status-notice{margin-inline-start:auto;min-width:0;overflow-wrap:anywhere}
@@ -121,8 +113,7 @@
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta{
  grid-column:2;grid-row:2;max-width:none;min-width:0;justify-content:flex-start;flex-wrap:wrap;row-gap:4px;white-space:normal
 }
-/* JSX metadata contains a whitespace separator even when there are no fields.
-   In that case keep selection and drag in the single compact row, without
+/* With no metadata, keep selection and drag in the single compact row, without
    losing their independent 44px controls or shrinking the title to zero. */
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]:not(:has(>.task-row-meta>*)){
  display:flex;gap:4px
@@ -139,79 +130,74 @@
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-row-meta>:is(.muted.small,.task-date,.task-warning,.advanced-column-value){max-width:100%;overflow-wrap:anywhere;white-space:normal}
 .v3-shell.compact-mobile .task-content[data-workspace-module=tasks] .task-row[data-row-id]::after{inset-inline:50px 2px}
 
-/* A manual-sort grip lives in the gutter, not over the task's click target.
-   Only the grip consumes touch dragging; swiping the title still scrolls. */
-:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle{
- display:flex;pointer-events:auto;opacity:1;color:var(--muted);border-radius:var(--radius-control)
+/* Keep the grip reachable in the outer gutter. On wide touch screens it
+   gets its own slot inside the row instead (see editorial-task-canvas). */
+.v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle{
+ display:flex;pointer-events:auto;color:var(--muted);border-radius:var(--radius-control)
 }
-:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:is(:hover,:focus-visible,[aria-pressed=true]){
- color:var(--accent-text);background:var(--active)
+.v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:is(:hover,:focus-visible,[aria-pressed=true]){
+ color:var(--accent-text);background:var(--accent-soft)
 }
-:root[data-visual-profile=studio] .v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:focus-visible{
+.v3-shell.v3-workspace .task-content[data-workspace-module=tasks] .task-row[data-row-id]>:is(.task-check,.drag-handle,.multi-toggle,.task-more):focus-visible{
  outline:2px solid var(--accent);outline-offset:-2px
 }
-:root[data-visual-profile=studio] .v3-shell.v3-workspace:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:focus-visible:not([aria-pressed=true])::after{
+.v3-shell.v3-workspace:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.drag-handle:focus-visible:not([aria-pressed=true])::after{
  content:attr(title);position:absolute;left:100%;bottom:100%;
  white-space:nowrap;font-size:var(--font-caption);padding:4px 8px;border-radius:var(--radius-control);
  color:var(--text);background:var(--bg);box-shadow:0 0 0 1px var(--line);pointer-events:none
 }
 
-/* Desktop: enlarge the actual button, not a pseudo hit overlay. The 16px
-   visual indicator and the adjacent row-body click remain independent. */
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{
- width:32px;height:32px;min-width:32px;min-height:32px;position:relative;
- border:0;background:transparent;isolation:isolate;--task-check-ring:var(--muted)
+/* The real button retains the full square target, including its corners.
+   Only the painted circle changes size on press. */
+.v3-shell .task-content[data-workspace-module=tasks]{
+ --task-hit:var(--space-8);--task-disc:20px;--task-inset:var(--space-1);--task-gap:6px;
+ --task-title-start:calc(var(--task-inset) + var(--task-hit) + var(--task-gap))
 }
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check::before{
- content:"";position:absolute;inset:8px;border:1.5px solid var(--task-check-ring);border-radius:5px;z-index:-1;pointer-events:none
+@media(max-width:860px),(any-pointer:coarse){
+ .v3-shell .task-content[data-workspace-module=tasks]{--task-hit:var(--control-touch-height);--task-disc:22px}
 }
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:#5c91d4}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:#d0a04c}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:#db6874}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled){--task-check-ring:var(--accent)}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled):hover::before{background:var(--active)}
+@media(max-width:860px){
+ .v3-shell .task-content[data-workspace-module=tasks]{--task-inset:2px;--task-gap:var(--space-1)}
+}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check{
+ width:var(--task-hit);height:var(--task-hit);min-width:var(--task-hit);min-height:var(--task-hit);
+ position:relative;isolation:isolate;border:0;border-radius:var(--radius-small);background:transparent;
+ --task-check-ring:var(--muted);font-size:var(--font-task-title);font-weight:var(--font-page-weight)
+}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check::before{
+ content:"";position:absolute;inset:calc((var(--task-hit) - var(--task-disc)) / 2);
+ box-sizing:border-box;border:2px solid var(--task-check-ring);border-radius:50%;z-index:-1;pointer-events:none;
+ transition:transform var(--motion-fast) var(--motion-ease),background-color var(--motion-selection) var(--motion-ease),border-color var(--motion-selection) var(--motion-ease)
+}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:var(--priority-low)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:var(--priority-medium)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:var(--priority-high)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]{
+ --task-check-ring:var(--accent);color:var(--accent-contrast)
+}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]::before{background:var(--accent)}
+:root:has(.v3-workspace) .task-list-exit-visual::before{width:20px;height:20px;box-sizing:border-box;border-radius:50%}
+:root:has(.v3-workspace) .task-list-exit-visual[data-exit-check="✓"]::before{opacity:1;background:var(--accent);border-color:var(--accent);color:var(--accent-contrast)}
+.v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=false]:enabled:not([aria-disabled=true]):hover::before{
+ background:color-mix(in srgb,var(--task-check-ring) 12%,transparent)
+}
 @media(prefers-reduced-motion:no-preference){
- .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:not(:disabled){transform:none}
- .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:not(:disabled)::before{transform:scale(.9)}
+ .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:enabled{transform:none}
+ .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:enabled:not([aria-disabled=true])::before{transform:scale(.88)}
+}
+@media(forced-colors:active){
+ .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]{color:HighlightText}
+ .v3-shell .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check[aria-pressed=true]::before{background:Highlight;border-color:Highlight}
 }
 
-/* Separate navigation, the paper work area and its tools by surface,
-   not by more containers. No changes to row/drag/indicator measurements. */
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail{
+/* Classic surfaces. Desktop navigation belongs to layouts/desktop-workbench.css. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell.compact-mobile .rail{
  background:var(--v3-editor);
  border-color:var(--v3-paper-line);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail .brand-icon{
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-brand-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .navigation-indicator-rail{
- background:var(--bg);
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail>button.active .rail-label{
- font-weight:650;
 }
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar{
  background:var(--panel);
  border-color:var(--v3-paper-line);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .brand strong{
- font-size:var(--font-section);
- letter-spacing:-.025em;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .nav-row[data-view-key].active{
- color:var(--accent-text);
- background:var(--bg);
- box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .nav-row.active .sidebar-row-label{
- font-weight:600;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .sidebar-section-toggle{
- color:var(--muted);
- letter-spacing:.035em;
 }
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .workspace>.toolbar{
  background:var(--bg);
@@ -229,43 +215,6 @@
  color:var(--muted);
  font-variant-numeric:tabular-nums;
 }
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-capture-toolbar>.quick-add{
- background:var(--bg);
- border-color:var(--line);
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-capture-toolbar>.quick-add>svg{
- color:var(--accent);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-capture-toolbar>.quick-add:focus-within{
- border-color:var(--accent);
- box-shadow:var(--v3-ring),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group:not(.drop-active){
- background:var(--bg);
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group>.list-caption{
- border-radius:var(--radius-surface) var(--radius-surface) 0 0;
- background:color-mix(in srgb,var(--panel) 48%,transparent);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group>.list-caption:has(.group-collapse[aria-expanded=false]){
- border-radius:var(--radius-surface);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group .group-collapse>span{
- color:var(--text);
- font-weight:600;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group .group-collapse>small{
- color:var(--muted);
- font-variant-numeric:tabular-nums;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group .task-row.selected{
- background:var(--active);
- box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent);
-}
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .task-group .task-row:not(.selected):not(.checked):focus-within{
  background:var(--v3-tint);
 }
@@ -278,21 +227,6 @@
  }
  :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace):not(.compact-mobile) .task-content[data-workspace-module=tasks]>.heading[data-task-heading=true]{
   margin-bottom:var(--space-6);
- }
- :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace):not(.compact-mobile) .task-capture-toolbar{
-  margin-bottom:var(--space-4);
- }
- :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace):not(.compact-mobile) .task-capture-toolbar>.quick-add{
-  min-height:52px;
-  padding-inline:var(--space-4) var(--space-2);
- }
- :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace):not(.compact-mobile) .task-group{
-  padding:var(--space-1);
-  margin-block-end:var(--space-4);
- }
- :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace):not(.compact-mobile) .task-group>.list-caption{
-  border-radius:calc(var(--radius-surface) - var(--space-1));
-  padding-inline:var(--space-2);
  }
 }
 @media(prefers-reduced-motion:no-preference){

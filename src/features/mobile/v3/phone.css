@@ -2,7 +2,7 @@
 .phone-app{
  --phone-measure:560px;
  --phone-gutter:20px;
- --phone-soft:color-mix(in srgb,var(--accent) 8%,var(--bg));
+ --phone-soft:var(--accent-soft);
  --phone-rule:color-mix(in srgb,var(--line) 75%,var(--bg));
  --phone-sub:color-mix(in srgb,var(--muted) 86%,var(--text));
  height:100dvh;min-height:0;background:var(--panel);color:var(--text);
@@ -57,12 +57,12 @@
  --check-ink:var(--muted);
 }
 .phone-task+.phone-task::before{content:'';position:absolute;top:0;left:44px;right:8px;height:1px;background:var(--phone-rule)}
-.phone-task[data-priority="1"]{--check-ink:var(--accent)}
-.phone-task[data-priority="2"]{--check-ink:color-mix(in srgb,var(--warning),#faac35 38%)}
-.phone-task[data-priority="3"]{--check-ink:var(--danger)}
+.phone-task[data-priority="1"]{--check-ink:var(--priority-low)}
+.phone-task[data-priority="2"]{--check-ink:var(--priority-medium)}
+.phone-task[data-priority="3"]{--check-ink:var(--priority-high)}
 .phone-check{width:44px;display:grid;justify-content:center;align-content:start;padding-top:15px;border-radius:10px}
 .phone-check span{width:22px;height:22px;display:grid;place-items:center;border:2px solid var(--check-ink);border-radius:50%}
-.phone-task[data-done=true] .phone-check span{background:var(--success);color:var(--bg);border-color:var(--success)}
+.phone-task[data-done=true] .phone-check span{background:var(--accent);color:var(--accent-contrast);border-color:var(--accent)}
 .phone-task[data-done=true] .phone-title{color:var(--phone-sub);text-decoration:line-through;text-decoration-color:var(--muted)}
 .phone-open{display:flex;flex:1;min-width:0;text-align:left;align-items:flex-start;gap:10px;padding:14px 8px 13px 0;border-radius:8px}
 .phone-copy{display:flex;flex-direction:column;align-items:flex-start;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere}

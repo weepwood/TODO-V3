@@ -10,8 +10,10 @@ export function VirtualTaskList({items,render,rowHeight=48,focusRequest,scrollSt
 export function WorkspaceHeading({title,headingRef,today,query='',summary,isTasks=true,actions}){
  return <div className="heading" data-task-heading={isTasks||undefined} data-task-search={isTasks&&!!query.trim()||undefined} data-task-actions={isTasks&&!!actions||undefined}><div className="workspace-title"><h1 ref={headingRef} tabIndex={-1}>{title}</h1>{query&&<p className="search-query-summary" title={query}>{query}</p>}<p className="muted">{new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',weekday:'long'}).format(new Date(today+'T12:00:00'))}{summary}</p></div>{actions&&<div className="view-toolbar">{actions}</div>}</div>
 }
-export function TaskCaptureBar({draft,onDraft,onSubmit,inputRef,compact,disabled,inputDisabled=false,maxLength,onKeyDown,placeholder,submitLabel='添加',menu,onCompositionStart,onCompositionEnd,describedBy}){
- return <div className="task-capture-toolbar"><form className="quick-add" onSubmit={onSubmit}><Plus size={20}/><input ref={inputRef} disabled={inputDisabled} maxLength={maxLength} value={draft} onChange={e=>onDraft(e.target.value)} onKeyDown={onKeyDown} onCompositionStart={onCompositionStart} onCompositionEnd={onCompositionEnd} aria-describedby={describedBy} placeholder={placeholder??(compact?"添加任务…":"添加任务，例如：阅读 明天 09:00 !2")} aria-label="新任务名称"/><button type="submit" disabled={disabled}>{submitLabel}</button></form>{menu}</div>
+export function TaskCaptureBar({draft,onDraft,onSubmit,inputRef,compact,disabled,inputDisabled=false,maxLength,onKeyDown,placeholder,submitLabel='添加',hint=false,menu,onCompositionStart,onCompositionEnd,describedBy}){
+ return <div className="task-capture-toolbar"><form className="quick-add" onSubmit={onSubmit}><Plus size={20}/><input ref={inputRef} disabled={inputDisabled} maxLength={maxLength} value={draft} onChange={e=>onDraft(e.target.value)} onKeyDown={onKeyDown} onCompositionStart={onCompositionStart} onCompositionEnd={onCompositionEnd} aria-describedby={describedBy} placeholder={placeholder??(compact?"添加任务…":"添加任务，例如：阅读 明天 09:00 !2")} aria-label="新任务名称"/><button type="submit" disabled={disabled}>{submitLabel}</button>
+  {hint&&<kbd title="按 Enter 创建并继续添加">Enter</kbd>}
+ </form>{menu}</div>
 }
 // A group container and its child row overlap geometrically. Pointer drops
 // onto a row must resolve that row rather than accidentally append to the
