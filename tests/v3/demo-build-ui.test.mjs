@@ -44,7 +44,8 @@ async function verifyCalendarHeaders(region,name,expectedDate){
   const read=token=>{probe.style.backgroundColor='var('+token+')';return getComputedStyle(probe).backgroundColor};
   const result={date:el.dataset.date,chosen:el.classList.contains('todo-selected-day'),
    color:getComputedStyle(el).backgroundColor,base:getComputedStyle(frame).backgroundColor,
-   normal:read('--v3-editor'),active:read('--active')};
+   normal:read('--v3-editor'),active:read('--active'),today:el.getAttribute('aria-current')==='date',
+   shadow:getComputedStyle(el).boxShadow,accent:read('--accent')};
   probe.remove();
   return result;
  }));
@@ -57,9 +58,15 @@ async function verifyCalendarHeaders(region,name,expectedDate){
   assert.notEqual(c.normal,'rgba(0, 0, 0, 0)');
   assert.equal(c.color,c.chosen?c.active:c.normal);
   assert.notEqual(c.color,c.base);
+  if(c.today&&name==='周历'){
+   assert.ok(c.shadow.includes('inset')&&c.shadow.includes('-3px')&&c.shadow.includes(c.accent),JSON.stringify(c));
+  }
  }
  if(expectedDate){
-  if(name==='周历')assert.equal(selected[0].date,expectedDate);
+  if(name==='周历'){
+   assert.equal(selected[0].date,expectedDate);
+   assert.deepEqual(colors.filter(c=>c.today).map(c=>c.date),[expectedDate]);
+  }
   else assert.deepEqual(await region.locator('.v3-calendar-day.todo-selected-day').evaluateAll(days=>days.map(d=>d.dataset.date)),[expectedDate]);
  }
 }

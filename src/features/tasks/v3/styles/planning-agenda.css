@@ -14,6 +14,15 @@
 
 /* Agenda placement uses the original compact drag handle and manual fallback. */
 .v3-shell .v3-agenda-drag{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;min-height:var(--control-height);padding:0;color:var(--muted);cursor:grab;touch-action:none}
+/* FullCalendar appends only its floating copy to body. */
+body>.v3-agenda-drag{
+ border-radius:var(--radius-control);
+ background:var(--accent-soft);
+ color:var(--accent-text);
+ box-shadow:var(--calendar-popover-shadow);
+ outline:2px solid var(--accent);
+ outline-offset:-2px;
+}
 .v3-shell .v3-agenda-drag:active{cursor:grabbing}
 .v3-shell .v3-agenda-drag:disabled{cursor:default;opacity:.45}
 @media(pointer:coarse){.v3-shell .calendar-agenda .v3-agenda-drag{width:44px;min-height:44px}}

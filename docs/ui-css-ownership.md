@@ -26,6 +26,12 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U4 · 日历（2026-12-30）
+
+- `features/tasks/v3/styles/planning.css` 管理月历、周历的选项行、图层复选框、显示预览、事件与图例、今日和选中态、周时间刻度、全天分隔、更多日程、年历及当日日程。沿用原网格的吸顶、无裁切外框和列表高度更新时序。未改同文件的规划、看板或四象限规则。
+- `PropertyActionPopover` 的定位、视口碰撞和回焦由共享组件负责。`.property-popover.v3-calendar-options` 在 Portal 中按两列排布，沿用共享可用高度与滚动，层级 49 低于显示配置遮罩 50 和对话框 51。FullCalendar 7 的 `popoverClass` 和 `eventClass` 给挂在 body 的浮层和事件镜像保留作用域。使用公开 hook、`aria-current=date` 和 `--fc-event-color`，不引用库生成的压缩类名。保留共享 `calendar-productivity.css` 的标题行数、事件密度和未知月份底纹。
+- `features/tasks/v3/styles/planning-agenda.css` 单独拥有 `body>.v3-agenda-drag` 的浮动拖柄外观。原位置、尺寸和触摸监听不变。未新增样式导入、依赖或 `!important`，未改审计阈值。53 个文件的完整重复 / 同值 / 冲突为 **0 / 0 / 46**。应用与演示夹具加载次序不同，两种入口的计算样式按 [U4 复跑清单](ui-u4.md) 核对。
+
 ## U3 · 详情栏卡片化（2026-12-30）
 
 - `features/tasks/v3/styles/inspector.css` 负责 `.v3-inspector` 的固定状态栏、标题勾选、属性键值行、备注、检查项进度条、子任务、专注、附件及子页卡面。原版 `.detail-section-card` 和 Studio `.v3-inspector-card` 共用 U1 的 `--card`、`--line`、`--radius-surface` 和 `--inspector-gap`。移除原先压平卡片和裁掉属性标签的 V3 规则。玻璃面板底色继续归 Glisse，拖动中的卡片使用共享拖动反馈。

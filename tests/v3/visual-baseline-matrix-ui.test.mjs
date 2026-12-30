@@ -101,7 +101,42 @@ async function openDetail(page){
 async function calendar(page){
  await navigate(page,'月历',page.viewportSize().width===390?'规划视图':undefined);
  const month=by(page,'region','月历');
- await month.locator('.calendar-main [data-date="2026-12-16"]').waitFor();
+ const today=month.locator('.v3-calendar-day[data-date="2026-12-16"][aria-current=date]');
+ await today.waitFor();
+ const options=button(month,'日历选项');
+ assert.equal(await options.getAttribute('aria-expanded'),'false');
+ assert.equal(await options.getAttribute('aria-haspopup'),'dialog');
+ assert.equal(await month.locator('.v3-calendar-actions button').count(),2);
+ // Use a named task outside today's overflow stack, even at the smallest width.
+ const event=month.locator('.workspace-event-task').filter({hasText:'整理统计模块测试结果'});
+ await event.waitFor();
+ const paint=await event.evaluate(el=>{
+  // Resolve color-mix() through a canvas so rgb() and color(srgb ...) use
+  // identical sRGB units in both engines.
+  const ctx=document.createElement('canvas').getContext('2d');
+  const luminance=color=>{
+   ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+   const pixel=ctx.getImageData(0,0,1,1).data;
+   if(pixel[3]!==255)throw Error('Expected an opaque event color');
+   return [...pixel].slice(0,3).map(n=>n/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+    .reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+  };
+  const s=getComputedStyle(el),day=getComputedStyle(el.closest('.v3-calendar-surface').querySelector('.v3-calendar-day[aria-current=date]'));
+  const probe=document.createElement('span');probe.style.cssText='color:var(--accent);background:var(--fc-event-color)';
+  el.append(probe);
+  const {color:accent,backgroundColor:stripe}=getComputedStyle(probe);
+  probe.remove();
+  const a=luminance(getComputedStyle(el.querySelector('.calendar-all-day-title')).color),b=luminance(s.backgroundColor);
+  return {accent,stripe,outline:[day.outlineWidth,day.outlineStyle,day.outlineColor],
+   edge:[s.borderInlineStartWidth,s.borderInlineStartStyle,s.borderInlineStartColor],opacity:s.opacity,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+ });
+ assert.deepEqual(paint.outline,['2px','solid',paint.accent]);
+ assert.deepEqual(paint.edge,['3px','solid',paint.stripe]);
+ assert.ok(paint.contrast>=4.5&&paint.opacity==='1',JSON.stringify(paint));
+ if(page.viewportSize().width>860){
+  const dot=button(page.locator('.sidebar'),'工作项目').locator('.sidebar-color-dot');
+  assert.equal(paint.stripe,await dot.evaluate(el=>getComputedStyle(el).backgroundColor));
+ }
  return {content:heading(month,'月历'),control:button(month,'新建事件')};
 }
 

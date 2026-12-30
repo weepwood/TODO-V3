@@ -6,7 +6,7 @@ import {Segmented,CheckInput} from '../design-system/Controls.jsx';
 import {SmartSelect,SelectOption} from './SmartSelect.jsx';
 import {CALENDAR_LAYER_COLORS,CALENDAR_LIST_COLORS,CALENDAR_EVENT_LIMITS,normalizeCalendarDisplay} from '../core/calendar-display.js';
 
-export function CalendarDisplaySettings({value,available,compact,onSave}){
+export function CalendarDisplaySettings({value,available,compact,onSave,listColors=CALENDAR_LIST_COLORS}){
  const [draft,setDraft]=useState(null),[shown,setShown]=useState(false),[error,setError]=useState(''),trigger=useRef(null);const presence=useDialogPresence(shown);
  const open=()=>{setDraft(normalizeCalendarDisplay(value));setError('');setShown(true)};
  const close=()=>setShown(false);
@@ -20,7 +20,7 @@ export function CalendarDisplaySettings({value,available,compact,onSave}){
  <div className="calendar-display-field"><strong>事件标题</strong><Segmented label="日历事件标题" value={draft.titleMode} onValueChange={titleMode=>patch({titleMode})} options={[{value:'single',label:'单行省略'},{value:'wrap',label:'最多两行'}]}/><small>仅调整全天事件；定时事件保持原布局。</small></div>
  <label className="custom-field-choice"><CheckInput checked={draft.legend} onChange={e=>patch({legend:e.target.checked})}/>显示图层图例</label>
  <div className="calendar-display-field"><strong>图层颜色</strong><small>默认沿用清单或原图层颜色；覆盖仅影响日历，不改变清单配色。</small>
- <div className="calendar-color-list">{available.map(([key,label])=><div className="calendar-color-row" key={key}><label><input type="color" aria-label={label+'颜色'} value={draft.colors[key]||CALENDAR_LAYER_COLORS[key]} onChange={e=>color(key,e.target.value)}/><span>{label}<small>{draft.colors[key]|| (CALENDAR_LIST_COLORS.has(key)?'跟随清单':'默认颜色')}</small></span></label><button className="secondary compact" type="button" disabled={!draft.colors[key]} aria-label={'恢复'+label+'默认颜色'} onClick={()=>color(key,null)}>恢复默认</button></div>)}</div></div>
+ <div className="calendar-color-list">{available.map(([key,label])=><div className="calendar-color-row" key={key}><label><input type="color" aria-label={label+'颜色'} value={draft.colors[key]||CALENDAR_LAYER_COLORS[key]} onChange={e=>color(key,e.target.value)}/><span>{label}<small>{draft.colors[key]|| (listColors.has(key)?'跟随清单':'默认颜色')}</small></span></label><button className="secondary compact" type="button" disabled={!draft.colors[key]} aria-label={'恢复'+label+'默认颜色'} onClick={()=>color(key,null)}>恢复默认</button></div>)}</div></div>
  <div className="calendar-display-preview" data-calendar-density={draft.density} data-calendar-title={draft.titleMode} aria-label="事件显示预览"><small>显示预览</small>{[['task','项目任务 · 计划安排'],['completed','完成 · 整理项目文档'],['habit','习惯 · 阅读'],['focus','专注 25 分钟 · 技术学习']].map(([key,label])=><div key={key} className="calendar-preview-event" style={{'--preview-color':draft.colors[key]||CALENDAR_LAYER_COLORS[key]}}>{label}</div>)}</div>
  {error&&<p role="alert">{error}</p>}
  <div className="dialog-actions"><button className="secondary" type="button" onClick={()=>{setDraft(normalizeCalendarDisplay(null));setError('')}}>恢复全部默认</button><button className="secondary" type="button" onClick={close}>取消</button><button className="primary" type="button" onClick={()=>{if(onSave(draft))close();else setError('保存失败，原配置未改变。')}}>保存显示配置</button></div>

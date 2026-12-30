@@ -2,14 +2,16 @@ import {planningDays,dayProjector} from '../../../core/v3/planning.ts';
 import {useCalendarRead} from './useCalendarRead.ts';
 import {useAgendaPlacement} from './useAgendaPlacement.ts';
 import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {ChevronDown} from 'lucide-react';
+import {PropertyActionPopover} from '../../../components/EditableProperty.jsx';
 import {CalendarYear} from '../../../components/CalendarYear.jsx';
 import {CalendarPage} from '../../workspaces/CalendarSurface.jsx';
 import {PlanningAgenda} from './PlanningAgenda.tsx';
-import type {ComponentType} from 'react';
+import type {ComponentType,CSSProperties} from 'react';
 import {useCompactLayout} from '../../../components/useCompactLayout.js';
 import {CalendarGrid} from '../../../components/CalendarGrid.jsx';
 import {CalendarDisplaySettings,CalendarLayerLegend,CalendarLayerOptions} from '../../../components/CalendarDisplaySettings.jsx';
-import {readCalendarDisplay,normalizeCalendarDisplay,applyCalendarDisplay,CALENDAR_DISPLAY_KEY,calendarLegendItems,CALENDAR_LAYER_COLORS} from '../../../core/calendar-display.js';
+import {readCalendarDisplay,normalizeCalendarDisplay,applyCalendarDisplay,CALENDAR_DISPLAY_KEY,calendarLegendItems,calendarTaskColors,CALENDAR_LAYER_COLORS} from '../../../core/calendar-display.js';
 import {readCalendarLayers,saveCalendarLayers} from '../../../core/calendar-layer-preferences.js';
 import {calendarFacts,calendarGestureCommand,calendarFactLayer,extraCalendarLayers} from '../../../core/v3/calendar-view.ts';
 import type {CalendarFact,CalendarGesture,CalendarLayer,ExtraCalendarLayer} from '../../../core/v3/calendar-view.ts';
@@ -26,11 +28,13 @@ const OriginalGrid=CalendarGrid as unknown as ComponentType<Record<string,unknow
 const Settings=CalendarDisplaySettings as unknown as ComponentType<Record<string,unknown>>;
 const LayerOptions=CalendarLayerOptions as unknown as ComponentType<Record<string,unknown>>;
 const Legend=CalendarLayerLegend as unknown as ComponentType<Record<string,unknown>>;
+const listColors=new Set(['task']);
 const day=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy,partial,run,onOpen,onEvent,onDay,preferences,lists,listId}:{app:V3Application;mode:'month'|'week';anchor:string;zone:string;version:Cursor;rows:TaskRow[];events:CalendarRow[];busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;onEvent:(row:CalendarRow)=>void;onDay:(d:string)=>void;preferences:UiPreferences;lists:ListRow[];listId:EntityId|null}){
+export function CalendarWorkspace({app,mode,anchor,zone,version,rows,owners,events,busy,partial,run,onOpen,onEvent,onDay,preferences,lists,listId}:{app:V3Application;mode:'month'|'week';anchor:string;zone:string;version:Cursor;rows:TaskRow[];owners:ListRow[];events:CalendarRow[];busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;onEvent:(row:CalendarRow)=>void;onDay:(d:string)=>void;preferences:UiPreferences;lists:ListRow[];listId:EntityId|null}){
  const compact=useCompactLayout();
  const ref=useRef<{getApi:()=>CalendarApi}|null>(null);
- const [layersOpen,setLayersOpen]=useState(false),[agendaOpen,setAgendaOpen]=useState(false),[yearView,setYearView]=useState(false),[year,setYear]=useState(()=>Math.min(9997,Number(anchor.slice(0,4))));
+ const [optionsOpen,setOptionsOpen]=useState(false),[layersOpen,setLayersOpen]=useState(true),layersId=useId();
+ const [agendaOpen,setAgendaOpen]=useState(false),[yearView,setYearView]=useState(false),[year,setYear]=useState(()=>Math.min(9997,Number(anchor.slice(0,4))));
  const [dayListOpen,setDayListOpen]=useState(false),dayListId=useId();
  const [display,setDisplay]=useState(()=>readCalendarDisplay(preferences));
  const [layers,setLayers]=useState(()=>readCalendarLayers(preferences)),[layerError,setLayerError]=useState('');
@@ -48,7 +52,13 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
 
  const changeLayer=(key:string,value:boolean)=>{const next=saveCalendarLayers(preferences,layers,key,value);if(next){setLayers(next);setLayerError('')}else setLayerError('图层设置保存失败，原配置未改变')};
  const facts=useMemo(()=>calendarFacts(rows,events,version,zone),[rows,events,version,zone]);
- const presented=useMemo(()=>[...facts,...(currentExtra?.facts??[])].filter(f=>layers[calendarFactLayer(f)]).map(f=>applyCalendarDisplay({...f,color:CALENDAR_LAYER_COLORS[calendarFactLayer(f)],contrastColor:'var(--text)',editable:!busy&&f.editable,startEditable:!busy&&f.startEditable,durationEditable:!busy&&f.durationEditable},display)),[facts,currentExtra,layers,busy,display]);
+ const taskColors=useMemo(()=>calendarTaskColors(rows,owners),[rows,owners]);
+ const presented=useMemo(()=>[...facts,...(currentExtra?.facts??[])]
+  .filter(f=>layers[calendarFactLayer(f)])
+  .map(f=>applyCalendarDisplay({
+   ...f,color:CALENDAR_LAYER_COLORS[calendarFactLayer(f)],contrastColor:'var(--text)',
+   editable:!busy&&f.editable,startEditable:!busy&&f.startEditable,durationEditable:!busy&&f.durationEditable
+  },display,taskColors)),[facts,currentExtra,layers,busy,display,taskColors]);
  // Match FullCalendar's local display dates and exclusive ends; do not fetch
  // or imply completeness beyond the currently presented layers and batch.
  const dayFacts=useMemo(()=>presented.filter(f=>{
@@ -71,16 +81,40 @@ export function CalendarWorkspace({app,mode,anchor,zone,version,rows,events,busy
   const target={date:day(start),time:allDay?'':start.toTimeString().slice(0,5),minutes:end&&!allDay?Math.round((end.getTime()-start.getTime())/60000):null,allDay};
   void run(async()=>{const c=calendarGestureCommand(row,expected,version,zone,operation,target);if(c)await app.executeFromView(c,version)});
  };
+ const layerAlert=layerError&&<p role="alert" className="task-warning">{layerError}</p>;
  const main=<>
-  <div className="calendar-productivity-controls"><button type="button" className="secondary compact" aria-pressed={yearView} disabled={busy} onClick={()=>{placement.clear();if(!yearView)setYear(Math.min(9997,Number(anchor.slice(0,4))));setYearView(v=>!v)}}>{yearView?"返回"+(mode==='month'?"月历":"周历"):"年度日历"}</button><button type="button" className="secondary compact" aria-pressed={agendaOpen} disabled={yearView} onClick={()=>setAgendaOpen(v=>!v)}>{agendaOpen?"隐藏任务栏":"显示任务栏"}</button><button type="button" className="secondary compact" aria-expanded={layersOpen} onClick={()=>setLayersOpen(v=>!v)}>日历图层</button>{layersOpen&&<LayerOptions className="v3-calendar-layer-options" available={available} layers={layers} onChange={changeLayer}/>}<Settings value={display} available={available} compact={compact} onSave={(value:unknown)=>{const next=normalizeCalendarDisplay(value);try{preferences.setItem(CALENDAR_DISPLAY_KEY,JSON.stringify(next))}catch{return false}setDisplay(next);return true}}/></div>
-  {!yearView&&<div className="v3-calendar-day-picker"><button type="button" className="secondary" aria-expanded={dayListOpen} aria-controls={dayListOpen?dayListId:undefined} onClick={()=>setDayListOpen(v=>!v)}>{dayListOpen?'收起当日日程':'查看当日日程'} · {anchor.slice(5)}</button>
-   {dayListOpen&&<section id={dayListId} aria-label="当日日程" className="v3-calendar-day-list">
+  <div className="v3-calendar-actions">
+   <PropertyActionPopover label="日历选项" className="v3-calendar-options" open={optionsOpen} onOpenChange={setOptionsOpen}
+    trigger={<button type="button" className="secondary compact">日历选项<ChevronDown size={14} aria-hidden="true"/></button>}>
+    <button type="button" className="secondary" aria-pressed={yearView} disabled={busy} onClick={()=>{
+     placement.clear();if(!yearView)setYear(Math.min(9997,Number(anchor.slice(0,4))));
+     setYearView(v=>!v);setOptionsOpen(false);
+    }}>{yearView?(mode==='month'?'返回月历':'返回周历'):'年度日历'}</button>
+    <button type="button" className="secondary" aria-pressed={agendaOpen} disabled={yearView} onClick={()=>{setAgendaOpen(v=>!v);setOptionsOpen(false)}}>{agendaOpen?'隐藏任务栏':'显示任务栏'}</button>
+    <button type="button" className="ghost" aria-expanded={layersOpen} aria-controls={layersOpen?layersId:undefined} onClick={()=>setLayersOpen(v=>!v)}>日历图层<ChevronDown size={14} aria-hidden="true"/></button>
+    {layersOpen&&<div id={layersId}><LayerOptions className="v3-calendar-layer-options" available={available} layers={layers} onChange={changeLayer}/></div>}
+    {layerAlert}
+    <Settings value={display} available={available} listColors={listColors} compact={compact} onSave={(value:unknown)=>{
+     const next=normalizeCalendarDisplay(value);
+     try{preferences.setItem(CALENDAR_DISPLAY_KEY,JSON.stringify(next))}catch{return false}
+     setDisplay(next);return true;
+    }}/>
+   </PropertyActionPopover>
+   {!yearView&&<button type="button" className="ghost v3-calendar-day-picker" aria-current={anchor===today?'date':undefined} aria-expanded={dayListOpen} aria-controls={dayListOpen?dayListId:undefined} onClick={()=>setDayListOpen(v=>!v)}>{dayListOpen?'收起当日日程':'查看当日日程'} · {anchor.slice(5)}</button>}
+  </div>
+  {!yearView&&dayListOpen&&<section id={dayListId} aria-label="当日日程" className="v3-calendar-day-list">
     <p className="muted small">{anchor} · 当前图层与批次 · {dayFacts.length} 项{partial||!!incomplete?.length||!!error||extra.length>0&&!currentExtra?'（可能不完整）':''}</p>
-    {dayFacts.length?<ul>{dayFacts.map(f=>{const p=f.extendedProps,actionable=!!(p.ownerId||p.deadlineFor||p.eventId);return <li key={f.id}>{actionable?<button type="button" className="v3-calendar-day-entry" data-day-event={f.id} disabled={busy} onClick={()=>openFact(p)}><small>{factTime(f)}</small><span>{f.title}</span></button>:<div className="v3-calendar-day-entry"><small>{factTime(f)}</small><span>{f.title}</span></div>}</li>})}</ul>:<p className="muted small">当前已读取的日程为空</p>}
-   </section>}
-  </div>}
-  {layerError&&<p role="alert" className="task-warning">{layerError}</p>}
-  {display.legend&&<Legend items={calendarLegendItems(available,layers,{},display).map((item:{key:string;label:string;color:string;followsList:boolean})=>({...item,followsList:false}))}/>}
+    {dayFacts.length?<ul>{dayFacts.map(f=>{
+     const p=f.extendedProps,entry=<><small>{factTime(f)}</small><span>{f.title}</span></>;
+     return <li key={f.id} style={{'--day-event-color':f.color} as CSSProperties}>
+      {p.ownerId||p.deadlineFor||p.eventId
+       ?<button type="button" className="v3-calendar-day-entry" data-day-event={f.id} disabled={busy} onClick={()=>openFact(p)}>{entry}</button>
+       :<div className="v3-calendar-day-entry">{entry}</div>}
+     </li>;
+    })}</ul>:<p className="muted small">当前已读取的日程为空</p>}
+  </section>}
+  {!optionsOpen&&layerAlert}
+  {display.legend&&<Legend items={calendarLegendItems(available,layers,{},display,listColors)}/>}
   {!yearView&&partial&&<p role="status" className="muted">当前批次 · 日期网格可能还有未加载的任务或事件。</p>}
   {error?<p role="alert" className="task-warning">{error} <button type="button" className="text-link" onClick={retry}>重新读取</button></p>:!busy&&(yearView?!currentYear:extra.length>0&&!currentExtra)&&<p role="status" className="muted">正在读取{yearView?'年度统计':'补充图层'}…</p>}
   {!!currentYear?.unknownMonths.length&&<p role="status" className="muted">{currentYear.unknownMonths.length} 个月统计未完整，斜纹日期不表示无日程；可返回月历查看具体记录。</p>}
