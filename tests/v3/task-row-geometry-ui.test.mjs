@@ -17,6 +17,7 @@ for(const engine of [chromium,webkit]){
  const b=await engine.launch();
  try{
  await verifyKeyboardCompletion(b,'http://127.0.0.1:'+server.address().port+'/');
+ await verifyWideTouch(b,'http://127.0.0.1:'+server.address().port+'/?ui=desktop');
  for(const width of [390,1440]){
  const p=await b.newPage({viewport:{width,height:width===390?844:1000},timezoneId:'Asia/Tokyo',hasTouch:width===390,isMobile:width===390,deviceScaleFactor:1});
  p.setDefaultTimeout(10000);await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);await p.locator('.task-body').first().waitFor();
@@ -38,11 +39,18 @@ for(const engine of [chromium,webkit]){
  if(!body)return null;
  const a=r(body),c=r(check),m=r(meta),t=r(title),o=r(more);
  const s=getComputedStyle(check,'::before'),hit=(x,y)=>{const n=document.elementFromPoint(x,y);return n===check||check.contains(n)};
- return {title:title.textContent,body:a.width,titleWidth:t.width,bodyHeight:a.height,titleHeight:t.height,bodyScroll:body.scrollWidth,bodyClient:body.clientWidth,metaBelow:m.height===0||m.top>=a.bottom-1,check:[c.width,c.height],indicator:[parseFloat(s.width),parseFloat(s.height),s.inset],hit:[[-1,-1],[-1,1],[1,-1],[1,1],[0,0]].map(([x,y])=>hit(c.x+c.width/2+x*(c.width/2-2),c.y+c.height/2+y*(c.height/2-2))),visible:c.bottom<=el.closest('.task-content').getBoundingClientRect().bottom&&c.top>=el.closest('.task-content').getBoundingClientRect().top,bodyDisjoint:a.left>=c.right-.1&&a.right<=o.left+.1,bodyHit:(()=>{const n=document.elementFromPoint(a.x+a.width/2,a.y+a.height/2);return n===body||body.contains(n)})(),rowHeight:r(el).height,docWidth:document.documentElement.scrollWidth};
+ return {title:title.textContent,body:a.width,titleWidth:t.width,bodyHeight:a.height,titleHeight:t.height,bodyScroll:body.scrollWidth,bodyClient:body.clientWidth,metaBelow:m.height===0||m.top>=a.bottom-1,check:[c.width,c.height],indicator:[parseFloat(s.width),parseFloat(s.height),s.inset,s.borderRadius],subline:m.height===0||Math.abs(m.left-a.left)<1,hit:[[-1,-1],[-1,1],[1,-1],[1,1],[0,0]].map(([x,y])=>hit(c.x+c.width/2+x*(c.width/2-2),c.y+c.height/2+y*(c.height/2-2))),visible:c.bottom<=el.closest('.task-content').getBoundingClientRect().bottom&&c.top>=el.closest('.task-content').getBoundingClientRect().top,bodyDisjoint:a.left>=c.right-.1&&a.right<=o.left+.1,bodyHit:(()=>{const n=document.elementFromPoint(a.x+a.width/2,a.y+a.height/2);return n===body||body.contains(n)})(),rowHeight:r(el).height,docWidth:document.documentElement.scrollWidth};
  })).then(x=>x.filter(Boolean));
  console.log('V3_ROW_GEOMETRY_OK',engine.name(),width,theme,view);
  assert.ok(data.length>=4);
- for(const d of data){assert.ok(d.body>=(width===390?200:350),JSON.stringify(d));assert.ok(d.bodyScroll<=d.bodyClient+1,JSON.stringify(d));assert.equal(d.docWidth,width);assert.deepEqual(d.check,width===390?[44,44]:[32,32]);assert.ok(d.bodyDisjoint);if(width===390)assert.ok(d.metaBelow);else {assert.equal(d.indicator[2],'8px');assert.equal(d.indicator[0],14);assert.equal(d.indicator[1],14);}if(d.visible)assert.ok(d.hit.every(Boolean),JSON.stringify(d));}
+ for(const d of data){
+  assert.ok(d.body>=(width===390?200:350),JSON.stringify(d));
+  assert.ok(d.bodyScroll<=d.bodyClient+1,JSON.stringify(d));assert.equal(d.docWidth,width);
+  assert.deepEqual(d.check,width===390?[44,44]:[32,32]);assert.ok(d.bodyDisjoint);
+  assert.ok(d.metaBelow&&d.subline,JSON.stringify(d));
+  assert.deepEqual(d.indicator,width===390?[22,22,'11px','50%']:[20,20,'6px','50%']);
+  if(d.visible)assert.ok(d.hit.every(Boolean),JSON.stringify(d));
+ }
  results.push({engine:engine.name(),width,theme,view,data});
  }
  }
@@ -72,6 +80,21 @@ assert.equal(results.length,16);
 
  }finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+async function verifyWideTouch(browser,url){
+ const page=await browser.newPage({viewport:{width:1024,height:900},hasTouch:true,reducedMotion:'reduce'});
+ try{
+  await page.goto(url);
+  const row=page.locator('.task-row').filter({hasText:'整理今天的任务'});
+  await row.locator('.drag-handle').waitFor();
+  const targets=await row.evaluate(row=>['.drag-handle','.task-check','.task-body','.task-date-direct','.task-more'].map(selector=>{
+   const el=row.querySelector(selector),r=el.getBoundingClientRect();
+   return {selector,w:r.width,h:r.height,opacity:getComputedStyle(el).opacity,
+    hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))};
+  }));
+  assert.ok(targets.every(t=>t.w>=44&&t.h>=44&&t.hit&&t.opacity==='1'),JSON.stringify(targets));
+ }finally{await page.close()}
+}
 
 async function verifyKeyboardCompletion(browser,url) {
  const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:'reduce'});
@@ -167,3 +190,54 @@ test('task bodies and completion buttons retain their own hit targets throughout
  await page.waitForFunction(()=>[...document.querySelectorAll('.task-row[data-row-id]')]
   .every(row=>!row.getAnimations().some(a=>a.effect.getKeyframes()[0]?.translate)));
 },{viewport:{width:390,height:844},reducedMotion:'no-preference'}));
+
+test('Today shares its counts with the sidebar and keeps row metadata and completion feedback distinct',()=>localWorkspace(async page=>{
+ const side=page.locator('.sidebar');
+ await side.getByRole('button',{name:'今天',exact:true}).click();
+ const summary=page.locator('dl[aria-label="今天概览"]');
+ await summary.waitFor();
+ assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
+ assert.equal(await summary.locator('progress,svg,[role=progressbar]').count(),0);
+ const row=page.locator('.task-row').filter({hasText:'检查 V3 索引性能'});
+ const meta=row.locator('.task-row-meta[data-row-layout=desktop]');
+ await meta.getByText('1/3 检查项',{exact:true}).waitFor();
+ assert.equal(await meta.locator('.task-list-name').innerText(),'工作项目');
+ assert.equal(await meta.locator('.task-date').innerText(),'今天');
+ assert.equal(await meta.locator('.task-list-dot').isVisible(),true);
+ assert.equal(await row.locator('.task-body').getByText(/检查项|子任务/).count(),0);
+ await row.locator('.task-row-badges').getByText(/^截止 /).waitFor();
+ await page.getByRole('button',{name:'分组、排序与顺序',exact:true}).click();
+ await page.getByRole('menuitem',{name:'显示字段',exact:true}).click();
+ const duration=page.getByRole('menuitemcheckbox',{name:'预计时长',exact:true});
+ assert.equal(await duration.getAttribute('aria-checked'),'false');
+ await duration.click();
+ await page.keyboard.press('Escape');
+ await row.locator('.task-row-badges').getByText('60 分钟',{exact:true}).waitFor();
+ const late=page.locator('.task-row').filter({hasText:'制定本周计划'});
+ await late.locator('.task-row-badges').getByText('逾期',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'隐藏清单栏',exact:true}).click();
+ await page.getByRole('button',{name:'显示清单栏',exact:true}).waitFor();
+ await late.locator('.task-check').click();
+ await summary.getByText('5',{exact:true}).waitFor();
+ assert.deepEqual(await summary.locator('dd').allTextContents(),['5','210 分钟','0']);
+ await page.getByRole('button',{name:'显示清单栏',exact:true}).click();
+ await side.getByRole('button',{name:'工作项目',exact:true}).click();
+ await page.getByRole('heading',{name:'工作项目',exact:true}).waitFor();
+ assert.equal(await summary.count(),0);
+ const completed=page.locator('.task-row.historical').filter({hasText:'完成数据层回归测试'});
+ await completed.locator('.task-check[aria-pressed=true]').waitFor();
+ const palette=el=>{
+  const probe=document.createElement('span');el.append(probe);
+  const color=token=>{probe.style.color='var(--'+token+')';return getComputedStyle(probe).color};
+  const s=getComputedStyle(el,'::before');
+  const result={border:s.borderTopColor,fill:s.backgroundColor,ink:getComputedStyle(el).color,
+   ring:color(el.getAttribute('aria-pressed')==='true'?'accent':'priority-high'),
+   contrast:color('accent-contrast'),motion:s.transitionDuration};
+  probe.remove();return result;
+ };
+ const pending=await row.locator('.task-check').evaluate(palette);
+ assert.equal(pending.border,pending.ring);
+ assert.ok(pending.motion.split(',').every(ms=>parseFloat(ms)===0));
+ const checked=await completed.locator('.task-check').evaluate(palette);
+ assert.equal(checked.border,checked.ring);assert.equal(checked.fill,checked.ring);assert.equal(checked.ink,checked.contrast);
+}));

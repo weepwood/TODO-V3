@@ -83,12 +83,18 @@ async function openSettings(page){
 const desktop={
  async today(page){
   await navigate(page,'今天');
+  const summary=page.locator('dl[aria-label="今天概览"]');
+  await summary.waitFor();
+  assert.deepEqual(await summary.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
   const target=row(page,'整理今天的任务');
   return {content:target.locator('.task-title-text'),control:target};
  },
  async 'list-selected'(page){
   const detail=await openDetail(page);
   const selected=page.locator('.task-row.selected .task-title-text').filter({hasText:task});
+  await page.locator('.task-row.selected .task-row-meta').getByText('1/3 检查项',{exact:true}).waitFor();
+  assert.equal(await page.locator('.task-row.selected').getByText(/子任务/).count(),0);
   return {content:selected,control:button(detail,'关闭详情')};
  },
  async 'detail-long-notes'(page){

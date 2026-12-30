@@ -2005,7 +2005,8 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await syncUi();
     await page.getByRole('button',{name:'Original row fixture',exact:true}).click();
     const firstRow=page.locator('[data-row-id="'+rowFixture.first+'"]'),secondRow=page.locator('[data-row-id="'+rowFixture.second+'"]');
-    await firstRow.getByText('0/1 子任务',{exact:true}).waitFor();
+    await firstRow.locator('.task-row-meta').getByText('0/1 检查项',{exact:true}).waitFor();
+    assert.equal(await firstRow.getByText(/子任务/).count(),0);
     await firstRow.locator('.task-body').press('F2');
     const inline=page.getByRole('textbox',{name:'行内任务标题',exact:true});
     await inline.fill('Original row edited');await inline.press('Enter');

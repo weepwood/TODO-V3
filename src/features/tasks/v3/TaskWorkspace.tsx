@@ -3,7 +3,7 @@ import {readSidebar} from './sidebar-preferences.ts';
 import {PAGE_SIZE,paletteTaskPage,resolvePaletteHit,workspaceRequest} from './workspace-request.ts';
 import {EditCatalog} from './EditCatalog.tsx';
 import {planCatalogEdit,type CatalogDialog,type CatalogInput} from './catalog-edit.ts';
-import {TaskEditorialCapture,TaskEditorialHeader} from './TaskEditorialHeader.tsx';
+import {TaskEditorialCapture,TaskEditorialHeader,TodayOverview} from './TaskEditorialHeader.tsx';
 import {useStudioProfile} from '../../../design-system/useStudioProfile.js';
 import {SharedAction as Button} from '../../../components/TypedControls.ts';
 import {V3Select as SharedSelect,V3Option as Option} from '../../../components/TypedSelect.ts';
@@ -480,11 +480,13 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   setRowDialog({task,kind,version:snapshot.viewVersion});
  };
  const setInlineId=(id:EntityId|null)=>setInlineBase(id===null?null:activePage?.rows.find(r=>r.id===id)??null);
+ const completedExit=useRef<EntityId|null>(null);
  const updateRow=async(t:TaskRow,c:Command,origin?:HTMLButtonElement)=>{
   if(busy||reading||readError||selected===t.id&&draftDirty.current){setError('请先保存草稿或等待当前操作完成');return false}
   const index=origin?displayed.filter(r=>r.status==='pending').findIndex(r=>r.id===t.id):-1;
   return run(()=>execute(c),()=>{
    setInlineId(null);
+   if(c.type==='task.complete')completedExit.current=t.id;
    if(origin&&index>=0)completionFocus.current={app,query:requestedQuery,tokens:requestedTokens,origin,id:t.id,index};
   });
  };
@@ -560,7 +562,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
    if(command)void run(()=>app.executeFromView(command,fence.version));
   }catch(e){setError(message(e))}
  };
- useTaskListMotion(contentRef,{scope:canonical([query,tokens.at(-1)??null,listLayout.group,folded]),order:canonical(rowIds),enabled:!!activePage&&activeTasks&&!sortingRows,layoutKey:compact?'compact':'desktop',visibleIds:rowIds});
+ useTaskListMotion(contentRef,{scope:canonical([query,tokens.at(-1)??null,listLayout.group,folded]),order:canonical(rowIds),enabled:!!activePage&&activeTasks&&!sortingRows,layoutKey:compact?'compact':'desktop',visibleIds:rowIds,completedExit});
+ useLayoutEffect(()=>{completedExit.current=null},[app,snapshot?.viewVersion,readError]);
  const trash=snapshot?.query?.kind==='trash';
  const navigate=(key:string,date?:string,createSmart=false)=>{
   if(gate.current)return false;
@@ -687,7 +690,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  },[onRailTool,shortcuts]);
  const settingsAction=onSettings??(onRailTool?()=>onRailTool('settings'):undefined);
  const sidebarVisible=!compact&&!sidebarPrefs.hidden;
- const counts=useSidebarCounts(app,sidebarVisible&&!readError?snapshot?.viewVersion:undefined);
+ const todayView=activeTasks&&query?.kind==='browse'&&query.view==='today'&&!filtered&&query.day===captureDay&&query.timeZone===goalZone;
+ const counts=useSidebarCounts(app,(sidebarVisible||todayView)&&!readError?snapshot?.viewVersion:undefined,goalZone);
  const navArgs={directSettings:!!settingsAction,continuous:true,modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():key==='settings'?settingsAction?.():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
  const folders=(snapshot?.folders??[]).filter((r):r is CatalogRow=>r.kind==='folder'),tags=(snapshot?.tags??[]).filter((r):r is CatalogRow=>r.kind==='tag');
  const rowTagMap=useMemo(()=>new Map((snapshot?.rowTags??[]).map(t=>[t.id,t])),[snapshot?.rowTags]);
@@ -697,7 +701,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const nav=(key:string,label:string,Icon:NavIcon,_color?:string,iconList?:ListRow,items?:NavAction[],actionLabel?:string)=>{
   const active=activeTasks&&(key==='trash'?!!trash:key.startsWith('tag:')?query?.kind==='browse'&&query.tagId===key.slice(4):key.startsWith('smart:')?query?.kind==='smart'&&query.id===key.slice(6):query?.kind==='browse'&&query.view===key&&!filtered||snapshot?.selectedList?.id===key);
   const activate=()=>{if(key==='trash')choose({kind:'trash'});else if(key==='history'){setMobileNav(false);setHistoryOpen(v=>!v);setHistoryAfter(undefined)}else if(key==='conflicts'){setMobileNav(false);setConflictOpen(v=>!v)}else if(key.startsWith('tag:')){const tag=tags.find(t=>t.id===key.slice(4));if(tag)choose({...browseQuery('all'),tagId:tag.id})}else if(key.startsWith('smart:')){const row=snapshot?.sidebarSmart.find(r=>r.id===key.slice(6));if(row&&!row.archived){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}else if(views.some(([v])=>v===key))choose(browseQuery(key as TaskView));else{const list=snapshot?.lists.find(l=>l.id===key);if(list)choose({kind:'list',listId:list.id})}};
-  const count=iconList||key==='all'||key==='today'?counts?.(key):undefined;
+  const count=sidebarVisible&&(iconList||key==='all'||key==='today')?counts?.(key):undefined;
   const inbox=!!iconList&&isInbox(iconList);
   const displayList=iconList&&!compact&&inbox&&!iconList.icon?{...iconList,icon:'icon:inbox'}:iconList;
   return <SidebarRow key={key} count={count} viewKey={key} label={label} icon={Icon}
@@ -752,7 +756,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   moreFilters:views.filter(([k],i)=>i>=3||k==='upcoming').map(([key,label])=>[key,label,viewIcons[key]]),
   extraSections:[
    {id:'planning',title:'规划视图',content:<>{(Object.keys(planningNames) as PlanningMode[]).filter(k=>compact||k==='week'||k==='timeline').map(planRow)}</>},
-   {id:'business',title:'业务模块',content:<>{(Object.keys(moduleNames) as ModuleKind[]).filter(k=>k!=='template'&&(compact||k!=='focus'&&k!=='habit')).map(k=>routeRow('module:'+k,moduleNames[k],moduleIcons[k]))}</>},
+   {id:'business',title:'业务模块',content:<>{(Object.keys(moduleNames) as ModuleKind[]).filter(k=>k!=='template'&&k!=='focus'&&k!=='habit').map(k=>routeRow('module:'+k,moduleNames[k],moduleIcons[k]))}</>},
    {id:'tools',title:'工作台工具',content:<><SidebarRow viewKey="organization" label="跨清单组织任务" icon={FolderInput} active={!!organizationDialog} disabled={busy||reading||!!readError} onClick={openOrganization}/>{routeRow('workflow','自动化工作台',Workflow)}{routeRow('goals','目标管理',Target)}{routeRow('report','任务回顾',ChartNoAxesCombined)}{routeRow('activity','活动分析',ChartNoAxesCombined)}</>}
   ],
   footer:compact?template:<>
@@ -839,7 +843,7 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
         setFilterOpen(false);
         filterTrigger.current?.focus({preventScroll:true});
       }} aria-label="搜索任务" maxLength={200} value={search} onValueChange={setSearch} placeholder={query?.kind==="search"?"标题、备注、标签或清单":"标题或备注"}/>{query?.kind!=='search'&&<SharedSelect aria-label="优先级筛选" value={priority===null?'':String(priority)} onValueChange={value=>setPriority(value===''?null:priorityFromInput(value))}><Option value="">所有优先级</Option>{['无优先级','低优先级','中优先级','高优先级'].map((n,i)=><Option key={i} value={String(i)}>{n}</Option>)}</SharedSelect>}<Button type="submit" disabled={busy||reading}>搜索</Button>{query?.kind==='browse'&&<Button type="button" disabled={busy||reading||!!readError||!!draftDirty.current||!!inlineId} onClick={openSaveSearch}>保存当前筛选为智能清单</Button>}{query?.kind==='browse'&&query.tagId&&<small>已按标签筛选</small>}{filtered&&<Button type="button" disabled={busy} onClick={()=>{setSearch('');setPriority(null);choose(query?.kind==='browse'&&query.listId?{kind:'list',listId:query.listId}:browseQuery(query?.kind==='browse'?query.view:'all'))}}>清除筛选</Button>}</form>;
- const captureBar=captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>{compositionRef.current=true;setCaptureComposing(true)}} onCompositionEnd={()=>{compositionRef.current=false;setCaptureComposing(false)}} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError||!!captureRetry} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||captureConflict||!captureRetry&&!!intent?.error} placeholder={snapshot?.selectedList?(studioTools?'添加任务':'添加任务，例如：阅读 明天 09:00 !2'):'添加任务到 '+captureList?.name+'…'} submitLabel={captureConflict?'录入冲突':captureRetry?'重试创建':'创建任务'} menu={undefined}/>
+ const captureBar=captureList&&!trash&&query?.kind!=='smart'&&!(query?.kind==='browse'&&query.view==='completed')&&<><SharedCapture draft={title} hint={!compact&&!title&&!captureRetry} onDraft={captureDraft} onSubmit={addTask} inputRef={captureInput} onKeyDown={captureKeyDown} onCompositionStart={()=>{compositionRef.current=true;setCaptureComposing(true)}} onCompositionEnd={()=>{compositionRef.current=false;setCaptureComposing(false)}} describedBy={preview?'v3-capture-preview':undefined} compact={compact} inputDisabled={busy||reading||!!readError||!!captureRetry} maxLength={1000} disabled={busy||reading||!!readError||!title.trim()||captureComposing||captureConflict||!captureRetry&&!!intent?.error} placeholder={snapshot?.selectedList?(studioTools?'添加任务':'添加任务，例如：阅读 明天 09:00 !2'):'添加任务到 '+captureList?.name+'…'} submitLabel={captureConflict?'录入冲突':captureRetry?'重试创建':'创建任务'} menu={undefined}/>
     <CapturePreview preview={preview} literal={literal} id="v3-capture-preview" disabled={busy||reading||!!captureRetry} onToggle={()=>{setLiteralCapture(literal?null:title);captureInput.current?.focus({preventScroll:true})}}/>
     {captureRetry&&<p role="status">{captureConflict?'本次请求已保留。':'本次请求已保留，重试不会重复创建。'}<button type="button" className="text-link" disabled={busy} onClick={()=>{if(window.confirm('放弃本次请求？若此前已保存，放弃不会删除任务。')){setCaptureRetry(undefined);captureDraft('');setError('')}}}>放弃本次请求</button></p>}</>;
  const toolbarTitle=activeTasks?(trash?'回收站':heading):route.title;
@@ -878,7 +882,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
      countLabel={activePage?(allLoaded?'':'本页 ')+displayed.length+' 项':undefined}
      actions={headingActions} filters={filterForm}/>:<SharedHeading title={trash?'回收站':heading} today={localDay()} query={query?.kind==='search'?query.text:''} summary={(activePage?' · '+(allLoaded?'':'本页 ')+displayed.length+' 项':'')+(!studioTools&&activeFilter&&!filterOpen?' · 已筛选':'')} actions={headingActions}/>}
     {!studioTools&&filterForm}
-    {!studioPicking&&(studioTools&&captureBar?<TaskEditorialCapture>{captureBar}</TaskEditorialCapture>:captureBar)}
+    {todayView&&counts&&<TodayOverview count={counts}/>}
+    {!studioPicking&&captureBar&&<TaskEditorialCapture>{captureBar}</TaskEditorialCapture>}
     {snapshot&&query?.kind==='browse'&&query.view==='today'&&!filtered&&<NextActionPanel app={app} version={snapshot.viewVersion} day={query.day} zone={query.timeZone} disabled={busy||reading||!!readError||viewChanging||!!inlineId} onOpen={id=>open(id)} onRelease={task=>{if(draftDirty.current||inlineId){setError('请先保存或放弃任务草稿');return}void run(()=>execute({type:'task.patch',id:task.id,baseRevision:task.revision,patch:{executionHold:null}}),()=>setNotice('已恢复执行'))}} undoTitle={scheduleUndo?.app===app?scheduleUndo.receipt.before.title:undefined} onUndo={undoSchedule} onSchedule={scheduleFromRow}/>}
     {sectionListId&&sectionError&&<p role="status">分组目录未完整读取：{sectionError}。跨分组拖拽暂不可用。</p>}
     {activePage&&!allLoaded&&<p className="v3-page-hint muted small">分页浏览 · 完整排序需加载全部任务</p>}

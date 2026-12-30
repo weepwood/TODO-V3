@@ -53,19 +53,29 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
     const geometry=await workbench.evaluate(host=>{
      const group=host.querySelector('.task-group'),section=group?.querySelector('.list-caption'),row=group?.querySelector('.task-row'),h=host.querySelector('h1');
      const style=node=>getComputedStyle(node);
+     const capture=host.querySelector('.v3-editorial-capture'),probe=document.createElement('span');
+     probe.style.position='absolute';host.append(probe);
+     const color=name=>{probe.style.color='var(--'+name+')';return style(probe).color};
+     const card=color('card'),line=color('line');probe.remove();
      return {group:style(group).boxShadow,groupFill:style(group).backgroundColor,headerFill:style(section).backgroundColor,
+      card,line,groupBorder:[style(group).borderLeftWidth,style(group).borderLeftStyle,style(group).borderLeftColor,style(group).borderRadius],
+      captureFill:style(capture).backgroundColor,captureShadow:style(capture).boxShadow,
       radius:style(section).borderTopLeftRadius,firstRowY:row.getBoundingClientRect().top,titleY:h.getBoundingClientRect().top,
       groupLabelX:section.querySelector('.group-collapse>span').getBoundingClientRect().left,
       titleX:row.querySelector('.task-title-text').getBoundingClientRect().left,
       captureX:host.querySelector('.quick-add input').getBoundingClientRect().left,
-      captureBorder:style(host.querySelector('.v3-editorial-capture')).borderInlineStartWidth};
+      captureBorder:[style(capture).borderInlineStartWidth,style(capture).borderInlineStartStyle,style(capture).borderInlineStartColor,style(capture).borderRadius]};
     });
     assert.equal(geometry.group,'none',JSON.stringify(geometry));
-    assert.equal(geometry.groupFill,'rgba(0, 0, 0, 0)',JSON.stringify(geometry));
+    assert.equal(geometry.groupFill,geometry.card,JSON.stringify(geometry));
+    assert.deepEqual(geometry.groupBorder,['1px','solid',geometry.line,'16px']);
     assert.equal(geometry.headerFill,'rgba(0, 0, 0, 0)',JSON.stringify(geometry));
     assert.equal(geometry.radius,'0px');
     assert.ok(Math.abs(geometry.groupLabelX-geometry.titleX)<=8,JSON.stringify({width,geometry}));
-    assert.equal(geometry.captureBorder,'0px');
+    assert.deepEqual(geometry.captureBorder,['1px','dashed',geometry.line,'16px']);
+    assert.equal(geometry.captureFill,geometry.card);
+    assert.equal(geometry.captureShadow,'none');
+    if(width>860)assert.equal(await workbench.locator('.quick-add kbd').innerText(),'Enter');
     assert.ok(Math.abs(geometry.captureX-geometry.titleX)<=2,JSON.stringify({width,geometry}));
     assert.ok(geometry.firstRowY-geometry.titleY<190,JSON.stringify({width,geometry}));
     if(width<860){

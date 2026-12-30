@@ -72,11 +72,20 @@ test('Studio grip: pointer target, keyboard cancel and fenced reorder',async()=>
     await groupPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
     const handle=groupPage.getByRole('button',{name:'拖动 Calendar drag fixture',exact:true});await handle.waitFor();
     await groupPage.waitForTimeout(250);
+    if(width>860){
+     const rest=await handle.evaluate(el=>[getComputedStyle(el).opacity,getComputedStyle(el.closest('.task-row').querySelector('.task-more')).opacity]);
+     assert.deepEqual(rest,['0','0']);
+     await handle.hover();
+     await groupPage.waitForFunction(el=>[el,el.closest('.task-row').querySelector('.task-more')].every(n=>getComputedStyle(n).opacity==='1'),await handle.elementHandle());
+    }
     const geo=await handle.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.left,w:r.width,h:r.height,opacity:getComputedStyle(el).opacity,hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),overflow:el.closest('.task-content').scrollWidth-el.closest('.task-content').clientWidth}});
     console.log(engine.name(),width,JSON.stringify(geo));
     assert.ok(geo.hit&&Number(geo.opacity)>.5&&geo.overflow<=1&&(width>860||geo.w>=44&&geo.h>=44),JSON.stringify({width,geo}));
     if(width>860){
-     await handle.focus();await groupPage.keyboard.press('Space');await groupPage.waitForTimeout(80);
+     assert.equal(geo.w,21);
+     await groupPage.mouse.move(0,0);await groupPage.keyboard.press('Tab');await handle.focus();
+     await groupPage.waitForFunction(el=>document.activeElement===el&&el.matches(':focus-visible')&&getComputedStyle(el).opacity==='1'&&getComputedStyle(el).outlineStyle!=='none',await handle.elementHandle());
+     await groupPage.keyboard.press('Space');await groupPage.waitForTimeout(80);
      assert.equal(await handle.getAttribute('aria-pressed'),'true');await groupPage.keyboard.press('ArrowDown');await groupPage.keyboard.press('Escape');
      await groupPage.waitForTimeout(120);assert.equal(await groupPage.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),0);
     }

@@ -17,8 +17,8 @@ export function listIcon(list:{id?:string;icon?:unknown}|null|undefined):string{
 const validColor=(value:unknown):value is string=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
 export function listColor(list:{color?:unknown}|null|undefined):string{return validColor(list?.color)?list.color:'#778396'}
 
-// Only the navigation dot needs a generated color. Preserve explicit grays
-// and the legacy fallback for task metadata and the appearance editor.
+// Navigation and desktop task dots use the same stable fallback. Keep the
+// stored color (including an explicit gray) and appearance editor unchanged.
 const sidebarPalette=['#3978cb','#8b54cf','#168870','#c66b13','#c04b82','#148699','#6561cf','#7c8b25'];
 export function sidebarColor(list:{id?:string;color?:unknown}):string{
  if(validColor(list.color))return list.color;

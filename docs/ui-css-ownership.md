@@ -26,6 +26,13 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U2 · 任务行与列表（2026-12-30）
+
+- `features/tasks/v3/styles/task-shell.css` 管理专属任务画布的真实按钮与视觉圆圈。按 `--task-hit`、`--task-disc` 分开命中和绘制，`--task-title-start` 供分组、分隔线和录入对齐使用。兼容窄屏仍用原双轨及无元数据回退，宽屏粗指针单独留出拖柄位。仅在 V3 宿主内给挂到 body 的退场层复用圆圈。删除已由画布接管的经典材质实线表单、纸面组和选中内阴影覆盖。
+- `features/tasks/v3/styles/editorial-task-canvas.css` 管理 Studio 页头以及两套桌面外观共用的今天概览、虚线录入、分组卡片、选中、按钮显隐、桌面副行和徽标。宽窄判断使用工作区容器和真实指针能力。继续保留 `selection-detail.css` 的行高、留白、虚拟行和标记基础，`desktop-list-interaction.css` 的精细指针拖柄定位，以及 `focus-appearance.css` 的键盘轮廓。业务页与独立手机不匹配画布选择器。
+- 独立手机仅调整 `features/mobile/v3/phone.css` 里已完成圆圈的填充、描边与勾色。共享优先级、颜色、动效和字体均取自既有令牌。未更换导入清单、引入新依赖或添加 `!important`。
+- 本批 `npm run check:ui-css` 统计 53 个文件，完整重复 / 同值 / 冲突 **0 / 0 / 46**，与 U1 持平。门槛文件未变。应用与 esbuild 夹具的加载次序仍有差别，实际计算样式及拖放命中待按 [U2 复跑清单](ui-u2.md) 复核。
+
 ## U1 · 双端令牌与单侧栏（2026-12-30）
 
 - `design-system/tokens.css` 统一主题、状态与优先级，提供 `--card`、`--accent-soft`、`--radius-badge`、`--font-task-title`、`--font-badge` 及标题字重。经典材质的表面别名在含 `.v3-workspace` 或 `.phone-app` 的文档根生效，Portal 同源。删除 Studio 蓝色二次覆写、独立圆角与密度高度表，保留其控件字重、字号、局部间距和可选材质。控制高度统一 32/36/40px，任务操作槽仍为 28/32/36px，待 U2 与行几何一起验收。
