@@ -104,7 +104,7 @@ export function validateBackupRecord(section:BackupSection,r:BackupRecord,source
  case 'goals':if(r.key===PROJECT_GOAL_HISTORY_KEY)validateProjectGoalHistory(v);else validateProjectGoals(v);break;
  case 'bundles':validateBundles(v);break;
  case 'workflow':validateWorkflowState(v);break;
- case 'workflow-run':validateWorkflowJournal(v);break;
+ case 'workflow-run':validateWorkflowJournal(v,r.key);break;
  case 'baseline':validateBaseline(v);if(r.key!=='plan-baseline:'+v.date)throw Error('baseline identity mismatch');break;
  case 'project-archive':validateProjectArchive(v);if(r.key!=='project-archive:'+v.id)throw Error('archive identity mismatch');break;
  case 'baseline-count':if(typeof v!=='number'||!Number.isSafeInteger(v)||v<0)throw Error('invalid baseline count');break;

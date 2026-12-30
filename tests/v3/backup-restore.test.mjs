@@ -36,6 +36,7 @@ const rows=[list,{...base('folder',11),name:'Folder'},tag,{...base('section',13)
  {...base('smart-list',28),name:'Smart',filter:{view:'all',text:'',priority:null,listId:list.id,tagId:tag.id},archived:false},
  ...['task-tombstone','checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone','section-tombstone'].map((k,i)=>base(k,30+i))];
 const goal={id:id(40),period:'2026-12',title:'Goal',listIds:[list.id],taskIds:[task.id],completed:2,focusMinutes:90};
+const legacyRule={id:id(41),name:'Legacy rule',list:list.id,tag:tag.id,condition:'unscheduled',action:'today',enabled:true};
 const lease={run:work=>work(async()=>{})}; // isolated fixture: no other writers
 const external={preferences:()=>backupPreferences(k=>k==='theme'?'dark':k==='todo-v3-focus-cycle-v1'?'{"focusMinutes":25}':null),attachmentMetadata:async function*(){yield {key:attachment.id,kind:'attachment',payload:attachment}}};
 const chunks=async function*(b,size=37){for(let i=0;i<b.length;i+=size)yield b.subarray(i,i+size)};
@@ -45,7 +46,7 @@ async function sourceFile(store){
  const repo=createV3Repository(store,source);
  await repo.bootstrap({workspaceId:w,cursor:'7',rows});
  await repo.saveProjectGoal(goal.id,goal,await repo.catalogVersion(),at);
- await repo.saveWorkflow([],await repo.catalogVersion());
+ await repo.saveWorkflow([legacyRule],await repo.catalogVersion());
  const op=await repo.execute(id(50),{type:'task.edit',id:task.id,baseRevision:'3',patch:{title:'Rejected intent'}},at);
  await repo.receiveReceipt({workspaceId:w,deviceId:source.deviceId,generation:'1',operationId:op.operationId,status:'conflict',cursor:'7',reason:'revision-conflict',entityRevision:null});
  await repo.discardRejected();
@@ -73,6 +74,7 @@ test('V3 settings content archive contains all visible kinds but only offers eli
   }
   assert.deepEqual(full.filter(r=>r.section==='goals').map(r=>r.key),['project-goals','project-goals:history']);
   assert.equal(JSON.stringify(image).includes(goal.id),false);
+  assert.equal(JSON.stringify(image).includes(legacyRule.id),false);
   assert.deepEqual(Object.keys(image).sort(),['cursor','pendingCount','rows','viewVersion','workspaceId']);
   assert.equal(image.pendingCount,1);
   assert.deepEqual(image.rows.map(r=>r.kind).sort(),Object.keys(backupEntityKinds).sort());
@@ -119,6 +121,9 @@ test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings
   // a fake transport; it may pull/ack, but cannot replay a source operation.
   const runtime={transact(_s,mode,fn){assert.equal(mode,'readonly');return store.transact(generation(key),mode,t=>fn({get:k=>t.get('runtime:'+k),scan:async(p,n,a)=>(await t.scan('runtime:'+p,n,a===undefined?undefined:'runtime:'+a)).map(([k,v])=>[k.slice(8),v]),put:()=>{throw Error('readonly')},remove:()=>{throw Error('readonly')}}))}};
   const repo=createV3Repository(runtime,root.identity);let pushes=0,pulls=0,acks=0;
+  const workflow=await repo.workflowWorkspace();
+  assert.deepEqual(workflow.state,{rules:[legacyRule],auto:false,lastRun:'',snapshot:'none',snapshotAt:'21:00'});
+  assert.deepEqual(workflow.logs,[]);
   const sync=createSyncEngine(repo,{async push(){pushes++;throw Error('unexpected replay')},async pull(cursor){pulls++;return {status:'ok',head:cursor,commits:[]}},async ack(){acks++},async bootstrap(){throw Error('unexpected bootstrap')}});
   await sync.sync();assert.equal(pushes,0);assert.equal(pulls,1);assert.equal(acks,1);
   assert.deepEqual(await image(store),old);assert.equal((await recovery.list()).roots.length,1);await assert.rejects(recovery.cleanup(key),/cannot clean published/);

@@ -260,15 +260,36 @@
     },
     {
       "id": "automation", "name": "自动化规则和执行记录", "status": "partial",
-      "sources": ["src/components/WorkflowRules.jsx","src/core/workflow-rules.ts"],
+      "sources": ["src/components/WorkflowRules.jsx","src/core/workflow-rules.ts","src/features/tasks/v3/WorkflowWorkspace.tsx","src/core/v3/workflow.ts","src/services/v3/repository.ts"],
       "remaining": [
-        "补齐条件与状态动作、访客事件和定时触发、自动回顾快照",
-        "本机执行记录仍缺跨设备同步与冲突处理，规则执行和撤销待原生端回归。"
+        "本地仍缺 capacity-tight 条件，尚未按 09:00–18:00 的任务和日历占用判断连续空位。",
+        "同一任务的状态与日期或优先级尚不能在一次规则执行中原子修改和撤销。",
+        "清单使用自定义默认状态时无法用内置 todo 原样往返，仍跳过该清单的状态动作。",
+        "本机访客尚未接入创建任务、属性变更、前置完成后依赖全部解除的事件触发及防重入、去重。",
+        "daily 和 time 仅手动执行，仍缺应用打开期间按日或到时自动执行与按规则记录当日回执。",
+        "仍缺每天、每周日或每月最后一天按指定时间自动保存执行前的回顾快照、去重和满容量不覆盖。",
+        "本机规则配置、执行与撤销记录仍缺跨设备同步和冲突处理。",
+        "规则执行与撤销仍待原生端真机回归。"
       ],
       "evidence": [
+        "tests/v3-workspace-route.test.ts",
+        "tests/v3/phone-commands-ui.test.mjs",
+        "tests/v3-application-submission.test.js",
+        "tests/v3-workflow.test.js",
         "tests/v3/local.test.mjs",
         "tests/v3/preferences-goals-workflow-ui.test.mjs",
-        "tests/v3/backup-r704.test.mjs"
+        "tests/v3/pg-integration.test.mjs",
+        "tests/v3/backup-r704.test.mjs",
+        "tests/v3/backup-restore.test.mjs",
+        "tests/v3/isolated-merge-r705.test.mjs",
+        "tests/review-automation.test.js",
+        "tests/feature-forward.test.js",
+        "tests/feature-deepen.test.js",
+        "tests/task-status.test.js",
+        "tests/workflow-center.test.js",
+        "tests/workspace-mutations.test.js",
+        "tests/quality-closeout.test.js",
+        "tests/transaction-types.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },

@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import {createIsolatedRecovery} from '../../src/services/v3/backup-restore.ts';
 import {createIsolatedOverwrite} from '../../src/services/v3/isolated-overwrite.ts';
 import {backupHeader,exportBackup} from '../../src/services/v3/backup-codec.ts';
-import {inspectFullBackup} from '../../src/services/v3/backup-export.ts';
+import {exportLocalBackup,inspectFullBackup} from '../../src/services/v3/backup-export.ts';
+import {createV3Repository} from '../../src/services/v3/repository.ts';
 import {createBackupValidationStage} from '../../src/services/v3/backup-validation.ts';
 import {mergeEntityId,remapMergeRow} from '../../src/services/v3/merge-mapping.ts';
 import {entityReferences} from '../../src/core/v3/task-domain.ts';
@@ -127,6 +128,64 @@ test('project goal history merge keeps the base FIFO, remaps retired links and s
   assert.deepEqual((await snapshot(reopened)).history,model.history);
   assert.deepEqual((await all(reopened.records('goals')))[1].payload,base);
   assert.deepEqual(Buffer.concat((await all(reopened.records('merge-frame'))).map(r=>Buffer.from(r.payload.base64,'base64'))),incoming);
+ }finally{store.destroy()}
+});
+
+test('workflow stage full backup and isolated merge preserve base config, archive journals and never replay either source',async()=>{
+ const store=sqliteFixture();
+ try{
+  const recovery=createIsolatedRecovery(store),manager=createIsolatedOverwrite(store);
+  const empty=async function*(){};
+  async function makeFile(identity,name){
+   const {workspaceId}=identity,repo=createV3Repository(store,identity);
+   const task={...tasks[0],workspaceId};
+   await repo.bootstrap({workspaceId,cursor:'0',rows:[{...list,workspaceId},task]});
+   const rules=[{id:id(410),name,list:list.id,condition:'todo',action:'doing',trigger:'manual',enabled:true}];
+   await repo.saveWorkflow(rules,await repo.catalogVersion());
+   const run=await repo.executeWorkflow(rules,'2026-12-05','UTC',await repo.catalogVersion(),id(411),at);
+   await repo.receiveReceipt({...identity,operationId:run.operationId,status:'accepted',cursor:'1',entityRevision:'2',reason:null});
+   await repo.receiveCommit({workspaceId,from:'0',to:'1',changes:[await repo.find(task.id)]});
+   await repo.undoWorkflow(run.operationId,await repo.catalogVersion(),id(412),at);
+   const out=[],stage=createBackupValidationStage(store,crypto.randomUUID());
+   try{
+    await exportLocalBackup(store,identity,{run:work=>work(async()=>{})},{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,
+     async b=>out.push(Buffer.from(b)),undefined,{stage,readAttachment:async()=>{throw Error('unexpected attachment')}});
+   }finally{await stage.clear()}
+   const file=Buffer.concat(out),records=frames(file).filter(r=>r.type==='record');
+   const journal=records.find(r=>r.section==='workflow-run');
+   assert.equal(journal.key,'workflow-run:0000000000000000001');
+   assert.equal(journal.payload.operation.command.value,'doing');
+   assert.equal(journal.payload.undo.operation.command.value,'todo');
+   assert.equal(journal.payload.changes[0].listRevision,list.revision);
+   assert.deepEqual(records.find(r=>r.section==='workflow').payload.rules,rules);
+   return {file,rules,journal:journal.payload};
+  }
+  const base=await makeFile(source,'Base'),incoming=await makeFile({...source,workspaceId:id(413),deviceId:id(414)},'Incoming');
+  await assert.rejects(reencode(base.file,r=>r.section==='workflow-run'?{...r,key:'workflow-run:0000000000000000002'}:r),/workflow.*mismatch/);
+  await assert.rejects(reencode(base.file,r=>{
+   if(r.section==='workflow-run')r.payload.changes[0].before='done';
+   return r;
+  }),/workflow/);
+  const check=async (key,workspace,merged)=>{
+   assert.deepEqual((await all(workspace.records('workflow'))).map(r=>r.payload.rules),[base.rules]);
+   assert.deepEqual((await all(workspace.records('workflow-run'))).map(r=>r.payload),[base.journal]);
+   await store.transact(generation(key),'readonly',async t=>{
+    assert.deepEqual(JSON.parse(await t.get('runtime:workflow-config')).rules,base.rules);
+    assert.deepEqual(await t.scan('runtime:workflow-run:'),[]);
+   });
+   if(merged)assert.deepEqual(Buffer.concat((await all(workspace.records('merge-frame'))).map(r=>Buffer.from(r.payload.base64,'base64'))),incoming.file);
+   assert.equal(await workspace.nextPush(),null);
+   assert.equal((await workspace.syncState()).pendingCount,0);
+  };
+  const key=await recovery.reserve();await recovery.restore(key,chunks(base.file));
+  await check(key,await recovery.open(key),false);
+  const slot=await manager.create(key),initial=await manager.open(slot);
+  const merged=await manager.merge(slot,initial.slot.version,chunks(incoming.file),at);
+  assert.equal(merged.report.outcome,'applied');
+  await check(merged.slot.active,merged.workspace,true);
+  const backup=await capture(recovery,merged.slot.active),again=await recovery.reserve();
+  await recovery.restore(again,chunks(backup.file));
+  await check(again,await recovery.open(again),true);
  }finally{store.destroy()}
 });
 

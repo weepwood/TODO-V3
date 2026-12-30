@@ -71,6 +71,8 @@ test('R7-04 real repository logical export round trip and conflict evidence, all
   assert.equal(info.sections.find(s=>s.section==='visible').count,rows.length);
   assert.equal(info.sections.find(s=>s.section==='conflict').count,1);assert.equal(info.sections.find(s=>s.section==='pending').count,1);
   assert.equal(info.sections.find(s=>s.section==='prediction').count,2);
+  assert.deepEqual(actual.get('workflow-config'),emptyWorkflow());
+  assert.equal(info.sections.find(s=>s.section==='workflow').count,1);
   assert.deepEqual(actual.get('project-goals'),[goal]);assert.deepEqual(extras.at(-1).payload,attachment);
   const lines=file.toString().split('\n'),footer=JSON.parse(lines.at(-2));
   assert.equal(footer.sha256,createHash('sha256').update(lines.slice(0,-2).join('\n')+'\n').digest('hex'));

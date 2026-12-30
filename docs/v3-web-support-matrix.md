@@ -1,8 +1,8 @@
 # TODO V3 独立 Web 支持矩阵
 
-2026-12-30 · 批次 14「逐模块补证据 · goals」 · 核对基线 `c9b520d`（批次 13）
+2026-12-30 · 批次 15「逐模块补证据 · automation」 · 核对基线 `c6bd474`（批次 14）
 
-**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 14 在沙箱内仅对目标相关浏览器文件做语法检查。浏览器固定范围合并隔离复跑后 173/173 属于批次 9，SmartSelect 收尾复验属于批次 10，最近一次 80 张截图矩阵复验属于批次 13，详见[批次记录](ACTIVE.md)。
+**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 15 在沙箱内仅对相关浏览器文件做语法检查。浏览器固定范围合并隔离复跑后 173/173 属于批次 9，SmartSelect 收尾复验属于批次 10，最近一次 80 张截图矩阵复验属于批次 14，详见[批次记录](ACTIVE.md)。
 
 ## 三种界面的视觉覆盖
 
@@ -34,9 +34,58 @@
 | 7 · 任务行 CSS 收敛 | 共享任务行、选择状态与 V3 编辑画布样式归位。完整重复、同值、冲突组由 0/1/53 降至 0/0/46，阈值不变。 | 计数是静态分组，不能据此推断缺陷数。拖柄用例首轮时序失败，隔离复跑通过。 | [样式归属](ui-css-ownership.md) · [任务行几何](../tests/v3/task-row-geometry-ui.test.mjs) · [拖柄](../tests/v3/task-grip-ui.test.mjs) · [长按选择与点按完成](../tests/v3/check-hold-ui.test.mjs) |
 | 8 · 项目归档查询拆分 | [独立读取模块](../src/services/v3/project-archive-reader.ts)负责记录键、目录扫描、排序和单条读取。按 4 条分页，核对 50/51 条边界及错误顺序。 | 目录仍限 50 条，写入事务、存储格式、同步协议和外部 API 不变。 | [本地边界](../tests/v3/local.test.mjs) · [项目归档](../tests/v3/project-archive-ui.test.mjs) · [项目目标](../tests/v3/project-goals-ui.test.mjs) · [多标签](../tests/v3/multitab-ui.test.mjs) |
 
+## 批次 15 · 自动化规则和执行记录
+
+[automation](v3-ui-parity.json) 保持 **partial**。证据 **3 → 18** 个测试文件，原 2 条缺口拆为本地 6 项、跨设备 1 项和原生回归 1 项。桌面与窄屏兼容通过[工作区适配器](../src/features/tasks/v3/WorkflowWorkspace.tsx)复用[规则工作台](../src/components/WorkflowRules.jsx)。本批浏览器交互待管理者复验。
+
+| 分类与范围 | 已有行为与证据 | 尚缺的能力或验收 |
+| --- | --- | --- |
+| a · 入口与保存 | [路由](../tests/v3-workspace-route.test.ts)核对工作台标题和加载器，[窄屏工具菜单](../tests/v3/phone-commands-ui.test.mjs)检查入口。[提交时固定规则](../tests/v3-application-submission.test.js)保证等待期间改草稿不影响已提交内容。[编辑器](../tests/v3/preferences-goals-workflow-ui.test.mjs)覆盖折叠、未保存离开确认与重进。 | 窄屏沿用桌面工作区，不能据此认定独立手机 Web 已有相同工作台。 |
+| a · 手动执行与撤销 | [本机事务](../tests/v3/local.test.mjs)核对清单、标签、依赖、日期与优先级，拒绝过期预览、危险改期、超过 50 项及未确认写入。执行和撤销各有回执状态，最多保留 30 次，优先保留未决记录。[已有集成场景](../tests/v3/pg-integration.test.mjs)检查两任务执行、确认、撤销及重开。 | PostgreSQL 集成未运行。操作回执用于确认任务变更，不能代替定时触发的当日回执。 |
+| a · 原版行为对照 | [规则预览](../tests/review-automation.test.js)检查普通待办、幂等和过期预览，[截止筛选](../tests/feature-forward.test.js)与[冲突诊断](../tests/feature-deepen.test.js)检查截止日和优先顺序。[自定义状态](../tests/task-status.test.js)、[日期锁定](../tests/quality-closeout.test.js)、[执行记录格式](../tests/transaction-types.test.js)分别检查跳过状态动作、拒绝撤销和非法标记。 | [事件、定时回执与周期快照](../tests/workflow-center.test.js)和[编辑时开关](../tests/workspace-mutations.test.js)均为原版语义对照。这些原版单测不证明 V3 已接入自动触发。 |
+| b · 内置状态 | [规则引擎](../src/core/v3/workflow.ts)支持 **11 个条件、8 个动作**。缺省阶段按待处理匹配，进行中匹配 `doing`，主条件和第二条件均可用。各规则读取变更前的状态，首条命中规则即使无需变更也占用该字段。[单测](../tests/v3-workflow.test.js)覆盖组合条件、顺序、诊断和正逆命令。[工作区事务](../src/services/v3/repository.ts)复用 `task.stage`，不同任务可与 `task.patch` 同批提交。 | 显式绑定自定义状态的任务只跳过状态动作，其他动作仍按条件处理。清单设有自定义默认状态时，内置 `todo` 选项被替换，无法原样撤销，双向状态动作均跳过。同一任务需同时改状态和日期或优先级时整批拒绝。日期与优先级仍可合并。 |
+| b · 兼容、备份与隔离合并 | 旧 `workflow-config` 与旧日志继续可读，`workflow-run:` 的新 `stage` 变更记录前后状态及清单版本。写入时核对配置与记录，损坏拒绝覆盖。[登记和导出](../tests/v3/backup-r704.test.mjs)沿用 `workflow` 与 `workflow-run` 分区。[隔离恢复](../tests/v3/backup-restore.test.mjs)保留旧规则，内容归档只含可见实体。[合并与二次备份](../tests/v3/isolated-merge-r705.test.mjs)核对同 ID 规则、来源原文、损坏记录与零重放。 | 完整恢复仅把基底规则投影到只读副本，执行和撤销日志只作来源证据。合并时来件规则和日志留在原始备份帧中，不覆盖基底、不加入运行队列。 |
+| b · 其余本地缺口 | `daily`、`time` 和 `manual` 均可手动预览执行。保留 `auto=false`、`snapshot='none'`。 | 另缺 09:00–18:00 连续空位条件，访客创建、变更及前置完成事件的作用域、去重与防递归，应用打开期间的按日或到时执行和回执，日、周、月期末回顾的保存时间、去重和满容量不覆盖。 |
+| c · 说明和反馈 | [工作台](../src/components/WorkflowRules.jsx)说明仅手动执行、时间不作为手动筛选条件、规则和日志仅存本机。预览和日志显示中文状态，诊断存在时不再同时显示「未发现当前配置或撤销异常」。 | 浏览器用例覆盖待处理且无日期的合成任务、待同步确认和撤销禁用。未承诺系统后台执行。 |
+| d · 外部边界 | 任务变更使用已有同步命令。执行及撤销前要求任务和相关清单均已确认，撤销还须匹配执行后的任务版本、状态及原清单版本。 | 规则、执行与撤销记录缺跨设备同步和冲突处理。真实云、跨设备与原生端真机执行和撤销均未验收。 |
+
+<details>
+<summary>复跑批次 15 沙箱专项（Bash，Node v22.14.0）</summary>
+
+使用隔离合成数据。相关单测 **63/63**（含 7 条新单测），自动化 local 专项 **8/8** 包含在完整 local **345/345** 内。完整 r7-local 12 个文件 **58/58**，含新增的状态日志合并测试 **1/1**。相关浏览器文件和 PostgreSQL 集成文件只查语法。
+
+```bash
+export PATH="$HOME/workspace/tools/node22/bin:$PATH" TMPDIR="$PWD/.todo-v3-tmp.local" LANG=C.UTF-8
+mkdir -p "$TMPDIR"
+node --import=tsx --test --experimental-test-isolation=none tests/{v3-workflow,v3-application-submission,workflow-center,review-automation,feature-deepen,feature-forward,quality-closeout,task-status,transaction-types,workspace-mutations}.test.js tests/v3-workspace-route.test.ts
+node --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^V3 workflow' tests/v3/local.test.mjs
+node --import=tsx --test --experimental-test-isolation=none tests/v3/local.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^workflow stage' tests/v3/isolated-merge-r705.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none tests/v3/{feature-recovery-r7,backup-r704,backup-gates,backup-capacity,backup-restore,conflict-resolution-r704,conflict-decision-r704,isolated-overwrite-r705,isolated-merge-r705,backup-encryption,complex-conflict-review,disaster-recovery}.test.mjs
+for f in tests/v3/{preferences-goals-workflow-ui,phone-commands-ui,pg-integration,visual-baseline-matrix-ui,visual-consistency-ui}.test.mjs; do node --check "$f" || exit 1; done
+```
+
+串行单测按文件为 **171/173**。收尾后按以下方式逐文件核对用例，合计 **871/874**。夏令时 1 项、发布配置和原生隔离拒绝 2 项在沙箱中收到 `spawnSync … EPERM`。无跳过、无取消。
+
+```bash
+TODO_WEB_FREEZE_SERIAL=1 npm test
+for f in tests/*.test.js tests/*.test.ts; do
+  NODE_OPTIONS=--import=tsx node --test --experimental-test-isolation=none "$f"
+done
+```
+
+管理者在沙箱外按[批次 1 环境](v3-web-baseline-7814a24.md#环境前置清单)配置 Chromium 和 WebKit，再复验工作台、窄屏工具入口、双主题 80 张截图矩阵、视觉一致性与串行 core。以下命令不启动 PostgreSQL 集成环境。
+
+```bash
+node --test --test-concurrency=1 tests/v3/{preferences-goals-workflow-ui,phone-commands-ui,visual-baseline-matrix-ui,visual-consistency-ui}.test.mjs
+TODO_WEB_FREEZE_LOG_DIR="$(mktemp -d "$TMPDIR/core.XXXXXX")" sh tests/v3/check-web-freeze.sh core serial
+```
+
+</details>
+
 ## 批次 14 · 目标、历史版本与独立导出
 
-[goals](v3-ui-parity.json) 保持 **partial**。桌面与窄屏兼容共用[目标管理](../src/features/workspaces/GoalWorkspace.jsx)，展开「项目关联目标」可查看历史或导出。下表中的浏览器用例均待管理者复验。
+[goals](v3-ui-parity.json) 保持 **partial**。桌面与窄屏兼容共用[目标管理](../src/features/workspaces/GoalWorkspace.jsx)，展开「项目关联目标」可查看历史或导出。批次 14 管理者在沙箱外复验相关浏览器用例 4/4、截图矩阵与视觉一致性 2/2，串行 core 退出 0。
 
 | 范围 | 已有行为与证据 | 尚缺的能力或验收 |
 | --- | --- | --- |
@@ -137,7 +186,7 @@ node --import=tsx --test --experimental-test-isolation=none --test-name-pattern=
 
 批次 1 的 scale 首轮因临时盘写满失败，更换 `TMPDIR` 后分轮通过。批次 8 构建通过，项目归档、项目目标和多标签的双引擎专项合计 8/8。
 
-**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。[批次 9 复核](v3-web-baseline-7814a24.md#core规模复验与包体)的 JS gzip 为 1,227,284 B，批次 11 回落至 1,213,860 B，批次 12 为 1,214,079 B，批次 13 为 1,214,164 B。批次 14 沙箱构建的 71 个 JS 合计 **1,215,291 B**，增加 **1,127 B**，距上限还有 **8,879 B**。dist 共 4,427,738 B，待管理者在沙箱外复核。
+**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。[批次 9 复核](v3-web-baseline-7814a24.md#core规模复验与包体)的 JS gzip 为 1,227,284 B，批次 11 回落至 1,213,860 B，批次 12 为 1,214,079 B，批次 13 为 1,214,164 B。批次 14 管理者复核为 1,215,291 B。批次 15 沙箱构建的 71 个 JS 合计 **1,216,187 B**，增加 **896 B**，距上限还有 **7,983 B**。dist 共 4,429,899 B，待管理者在沙箱外复核。
 
 ## 未验收范围与发布门禁
 

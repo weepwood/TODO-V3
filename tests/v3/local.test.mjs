@@ -1418,8 +1418,8 @@ test('V3 workflow rules use bounded real task facts and reject unsupported or am
   const preview=await repo.previewWorkflow(rules,today,zone,version);
   assert.equal(preview.matched,1);assert.equal(preview.blocked,null);assert.equal(preview.changes[0].id,waiting.id);assert.equal(preview.changes[0].after.start.date,'2026-12-06');assert.deepEqual(preview.changes[0].after.deadline,waiting.deadline);assert.equal(preview.changes[0].after.durationMinutes,35);assert.match(preview.issues[0].reason,/冲突/);
   await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(903),at),/先保存/);
-  await assert.rejects(repo.saveWorkflow([rule(907,{condition:'doing'})],version),/unsupported V3/);
-  await assert.rejects(repo.saveWorkflow([rule(907,{action:'doing'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{condition:'capacity-tight'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{action:'done'})],version),/unsupported V3/);
   await assert.rejects(repo.saveWorkflow([rule(907,{trigger:'created'})],version),/unsupported V3/);
   const mixed=await repo.previewWorkflow([...rules,rule(909,{action:'high'})],today,zone,version);
   assert.equal(mixed.blocked,null);assert.equal(mixed.changes[0].kind,'combined');
@@ -1435,6 +1435,100 @@ test('V3 workflow rules use bounded real task facts and reject unsupported or am
   assert.equal((await repo.workflowWorkspace()).logs.length,0);
  }finally{store.destroy()}
 });
+
+const stageRule={id:id(930),name:'Start',list:list.id,condition:'todo',action:'doing',enabled:true,trigger:'manual'};
+test('V3 workflow stages and patches different tasks atomically, then undoes both stages exactly after restart',()=>use(async(repo,store)=>{
+ const other={...list,id:id(931),name:'Other'},running={...task,id:id(932),stage:'doing'},separate={...task,id:id(933),listId:other.id};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[running,other,separate]});
+ const rules=[stageRule,{...stageRule,id:id(934),condition:'doing',action:'todo',name:'Reset'},
+  {...stageRule,id:id(935),list:other.id,action:'high',name:'Raise'}];
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const v=await repo.catalogVersion(),readTasks=()=>Promise.all([task,running,separate].map(r=>repo.find(r.id)));
+ const execute=()=>repo.executeWorkflow(rules,'2026-12-05','UTC',v,op(930),at);
+ store.failNext();await assert.rejects(execute(),/injected/);
+ assert.deepEqual(await readTasks(),[task,running,separate]);assert.equal((await repo.workflowWorkspace()).logs.length,0);
+ const run=await execute(),after=await readTasks();
+ assert.equal(run.command.type,'transaction.apply');
+ assert.deepEqual(run.command.commands.map(c=>c.type).sort(),['task.patch','task.stage','task.stage']);
+ assert.deepEqual(after[0],{...task,revision:'2',stage:'doing'});
+ assert.deepEqual(after[1],{...task,id:running.id,revision:'2'});
+ assert.deepEqual(after[2],{...separate,revision:'2',priority:3});
+ store.close();store.reopen();
+ let model=await repo.workflowWorkspace();
+ assert.equal(model.logs[0].trigger,'manual');assert.equal(model.logs[0].canUndo,false);
+ assert.deepEqual(model.logs[0].changes.find(c=>c.id===running.id),{id:running.id,title:running.title,before:{stage:'doing'},after:{stage:'todo'}});
+ await repo.receiveReceipt(ack(run,'2','2'));
+ await assert.rejects(repo.undoWorkflow(run.operationId,await repo.catalogVersion(),op(931),at),/不能安全撤销/);
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:after});
+ model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,true);
+ const undo=await repo.undoWorkflow(run.operationId,model.viewVersion,op(931),at),restored=await readTasks();
+ assert.deepEqual(restored,[task,running,separate].map(r=>({...r,revision:'3'})));
+ await repo.receiveReceipt(ack(undo,'3','3'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:restored});
+ assert.equal((await repo.workflowWorkspace()).logs[0].undone,true);
+ assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 workflow diagnoses custom stages and refuses same-task mixed writes for the entire run',()=>use(async repo=>{
+ const custom={id:'custom:'+id(936),name:'Review',stage:'doing',color:'#6784da'};
+ const configured={...list,revision:'2',statusConfig:{rows:[custom],defaultId:null}};
+ const bound={...task,id:id(937),stage:'doing',customStage:{listId:list.id,id:custom.id}};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configured,bound]});
+ const rules=[{...stageRule,condition:'any'},{...stageRule,id:id(938),condition:'any',action:'high'}];
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const v=await repo.catalogVersion(),preview=await repo.previewWorkflow(rules,'2026-12-05','UTC',v);
+ assert.match(preview.issues.find(i=>i.taskId===bound.id).reason,/自定义状态/);
+ assert.match(preview.blocked,/同一任务.*状态/);
+ await assert.rejects(repo.executeWorkflow(rules,'2026-12-05','UTC',v,op(932),at),/同一任务.*状态/);
+ assert.deepEqual(await repo.find(bound.id),bound);assert.deepEqual(await repo.find(task.id),task);
+ assert.equal((await repo.status()).pending.length,0);assert.deepEqual((await repo.workflowWorkspace()).logs,[]);
+ const reset={...stageRule,condition:'doing',action:'todo'};
+ const result=await repo.previewWorkflow([reset],'2026-12-05','UTC',v);
+ assert.equal(result.matched,0);assert.match(result.issues[0].reason,/自定义状态/);
+}));
+
+test('V3 workflow stage checks the confirmed list revision on preview, execution and undo',()=>use(async repo=>{
+ const rules=[stageRule],day='2026-12-05';
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const before=await repo.catalogVersion();
+ const custom={id:'custom:'+id(940),name:'Review',stage:'doing',color:'#6784da'};
+ const configure=await repo.execute(op(940),await repo.statusMigration(list.id,{rows:[custom],defaultId:null},before),at);
+ const pending=await repo.catalogVersion();
+ assert.match((await repo.previewWorkflow(rules,day,'UTC',pending)).blocked,/尚未确认/);
+ await assert.rejects(repo.executeWorkflow(rules,day,'UTC',pending,op(941),at),/尚未确认/);
+ const configured=await repo.find(list.id);
+ await repo.receiveReceipt(ack(configure,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configured]});
+ await assert.rejects(repo.executeWorkflow(rules,day,'UTC',before,op(941),at),/view-changed/);
+ const run=await repo.executeWorkflow(rules,day,'UTC',await repo.catalogVersion(),op(941),at);
+ assert.deepEqual(run.command,{type:'task.stage',id:task.id,baseRevision:'1',listRevision:'2',value:'doing'});
+ const row=await repo.find(task.id);
+ await repo.receiveReceipt(ack(run,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[row]});
+ assert.equal((await repo.workflowWorkspace()).logs[0].canUndo,true);
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...configured,revision:'3',name:'Renamed'}]});
+ const model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,false);
+ await assert.rejects(repo.undoWorkflow(run.operationId,model.viewVersion,op(942),at),/不能安全撤销/);
+ assert.deepEqual(await repo.find(task.id),row);assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 workflow preserves legacy config, rejects damaged config or stage journals and never overwrites them',()=>use(async(repo,store)=>{
+ const namespace=canonical([w,d,'1']),put=(k,v)=>store.transact(namespace,'readwrite',t=>t.put(k,canonical(v)));
+ const old={rules:[{id:id(942),name:'Old',list:'all',condition:'any',action:'today',enabled:true}],auto:false,lastRun:'',snapshot:'none',snapshotAt:'21:00'};
+ await put('workflow-config',old);assert.deepEqual((await repo.workflowWorkspace()).state,old);
+ const rules=[stageRule];await repo.saveWorkflow(rules,await repo.catalogVersion());
+ assert.deepEqual((await repo.workflowWorkspace()).state,{...old,rules});assert.equal((await repo.status()).pending.length,0);
+ const run=await repo.executeWorkflow(rules,'2026-12-05','UTC',await repo.catalogVersion(),op(943),at);
+ await repo.receiveReceipt(ack(run,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[await repo.find(task.id)]});
+ const [[key,raw]]=await store.transact(namespace,'readonly',t=>t.scan('workflow-run:')),journal=JSON.parse(raw),v=await repo.catalogVersion();
+ for(const [k,bad] of [['workflow-config',{...old,auto:true}],[key,{...journal,changes:[{...journal.changes[0],listRevision:'7'}]}]]){
+  await put(k,bad);
+  await assert.rejects(repo.workflowWorkspace(),/workflow/);
+  await assert.rejects(repo.saveWorkflow([],v),/workflow/);
+  await assert.rejects(repo.undoWorkflow(run.operationId,v,op(944),at),/workflow/);
+  assert.equal(await store.transact(namespace,'readonly',t=>t.get(k)),canonical(bad));
+  assert.equal(await repo.catalogVersion(),v);assert.equal((await repo.status()).pending.length,0);
+  await put(k,k===key?journal:{...old,rules});
+ }
+ assert.equal((await repo.workflowWorkspace()).logs[0].canUndo,true);
+}));
 
 test('V3 workflow journal and atomic mixed task operations survive failure and restart; undo requires confirmed unchanged tasks',async()=>{
  const store=sqliteFixture();

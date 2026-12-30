@@ -694,17 +694,11 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  async function workflowRecords(t:RecordTransaction){
   const records=await t.scan('workflow-run:',WORKFLOW_RUN_LIMIT+1);
   if(records.length>WORKFLOW_RUN_LIMIT)throw Error('invalid workflow journal capacity');
-  return records.map(([k,raw])=>{const r:unknown=JSON.parse(raw);validateWorkflowJournal(r);if(k!=='workflow-run:'+r.sequence.padStart(19,'0'))throw Error('workflow journal sequence mismatch');return {k,r}});
+  return records.map(([k,raw])=>{const r:unknown=JSON.parse(raw);validateWorkflowJournal(r,k);return {k,r}});
  }
  async function workflowUndoAllowed(t:RecordTransaction,r:WorkflowJournal){
   if(r.undo||await workflowOutcome(t,r.operation,r.sequence)!=='confirmed')return false;
-  for(const c of r.changes){
-   const row=await get<EntityRow>(t,key('view:',c.id)),confirmed=await get<EntityRow>(t,key('confirmed:',c.id));
-   if(!row||!confirmed||row.kind!=='task'||confirmed.kind!=='task')return false;
-   validateRow(row,space);validateRow(confirmed,space);
-   if(!workflowCanUndo(c,row)||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',c.id))!==undefined||await t.get(key('batch-lock:',c.id))!==undefined)return false;
-  }
-  return true;
+  return workflowInputsConfirmed(t,r.changes,true);
  }
  const workflowWorkspace=()=>read(async(t):Promise<WorkflowWorkspace>=>{
   const m=await meta(t),state=await workflowState(t);
@@ -724,7 +718,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   const copy=structuredClone(rules);validateWorkflowRules(copy);counter(expectedVersion,'cursor');
   return write(async t=>{
    const m=await meta(t);if(m.viewVersion!==expectedVersion)throw Error('view-changed');
-   await workflowState(t);
+   await workflowState(t);await workflowRecords(t);
    for(const r of copy){
     for(const [id,kind] of [[r.list==='all'?null:r.list,'list'],[r.tag||null,'tag']] as const){
      if(id===null)continue;const row=await get<EntityRow>(t,key('view:',id));validateRow(row,space);if(row.kind!==kind)throw Error('invalid workflow reference');
@@ -734,10 +728,19 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });
  };
- async function workflowInputsConfirmed(t:RecordTransaction,changes:WorkflowPreview['changes']){
+ async function workflowConfirmedRow(t:RecordTransaction,id:EntityId){
+  const row=await get<EntityRow>(t,key('view:',id)),confirmed=await get<EntityRow>(t,key('confirmed:',id));
+  if(!row||!confirmed||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',id))!==undefined||await t.get(key('batch-lock:',id))!==undefined)return null;
+  validateRow(row,space);return row;
+ }
+ async function workflowInputsConfirmed(t:RecordTransaction,changes:WorkflowPreview['changes'],undo=false){
   for(const c of changes){
-   const row=await get<EntityRow>(t,key('view:',c.id)),confirmed=await get<EntityRow>(t,key('confirmed:',c.id));
-   if(!row||!confirmed||row.kind!=='task'||confirmed.kind!=='task'||canonical(row)!==canonical(confirmed)||await t.get(key('tail:',c.id))!==undefined||await t.get(key('batch-lock:',c.id))!==undefined)return false;
+   const row=await workflowConfirmedRow(t,c.id);
+   if(row?.kind!=='task'||(undo?!workflowCanUndo(c,row):row.revision!==c.baseRevision))return false;
+   if(c.kind==='stage'){
+    const list=await workflowConfirmedRow(t,row.listId);
+    if(list?.kind!=='list'||list.revision!==c.listRevision||list.statusConfig?.defaultId||row.customStage||(row.stage??'todo')!==(undo?c.after:c.before))return false;
+   }
   }
   return true;
  }
@@ -746,13 +749,13 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   for(const prefix of ['view-kind:list:','view-kind:tag:','view-active:']){
    for await(const row of reportRows(prefix,expectedVersion)){
     signal?.throwIfAborted();
-    if(row.kind==='list')aggregate.list(row.id);else if(row.kind==='tag')aggregate.tag(row.id);else if(row.kind==='task')aggregate.task(row);else throw Error('unexpected workflow fact');
+    if(row.kind==='list')aggregate.list(row);else if(row.kind==='tag')aggregate.tag(row.id);else if(row.kind==='task')aggregate.task(row);else throw Error('unexpected workflow fact');
    }
   }
   signal?.throwIfAborted();const preview=aggregate.result(expectedVersion);
   await read(async t=>{
    if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
-   if(!preview.blocked&&!await workflowInputsConfirmed(t,preview.changes))preview.blocked='规则涉及尚未确认的任务，请先同步';
+   if(!preview.blocked&&!await workflowInputsConfirmed(t,preview.changes))preview.blocked='规则涉及尚未确认的任务或清单，请先同步';
   });
   signal?.throwIfAborted();return preview;
  }
@@ -769,7 +772,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
    const saved=await workflowState(t);if(canonical(saved.rules)!==canonical(copy))throw Error('请先保存当前规则');
    // No predecessor and no pending participant. Every inverse refers to
    // exact confirmed revisions, not a speculative chain.
-   if(!await workflowInputsConfirmed(t,preview.changes))throw Error('规则涉及尚未确认的任务，请先同步');
+   if(!await workflowInputsConfirmed(t,preview.changes))throw Error('规则涉及尚未确认的任务或清单，请先同步');
    const records=await workflowRecords(t);
    if(records.length===WORKFLOW_RUN_LIMIT){
     // Retain all unresolved evidence. The ordinary operation journal is
@@ -793,6 +796,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   uuid(runId,'operation');counter(expectedVersion,'cursor');
   return write(async t=>{
    if((await meta(t)).viewVersion!==expectedVersion)throw Error('view-changed');
+   await workflowState(t);
    const entry=(await workflowRecords(t)).find(({r})=>r.operation.operationId===runId);
    if(!entry||!await workflowUndoAllowed(t,entry.r))throw Error('执行记录未确认、已撤销或任务已变化，不能安全撤销');
    const operation=await stage(t,operationId,workflowCommand(entry.r.changes,true),at,'application',expectedVersion),m=await meta(t);
