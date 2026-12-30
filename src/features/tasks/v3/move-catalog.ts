@@ -2,7 +2,7 @@ import type {CatalogRow,Cursor,EntityId,ListRow} from '../../../core/v3/contract
 import type {V3Application} from '../../../services/v3/web-session.ts';
 
 type Source=Pick<V3Application,'listCatalog'|'catalogVersion'>;
-type Directory={list:ListRow;tag:CatalogRow&{kind:'tag'};section:CatalogRow&{kind:'section'}};
+type Directory={list:ListRow;folder:CatalogRow&{kind:'folder'};tag:CatalogRow&{kind:'tag'};section:CatalogRow&{kind:'section'}};
 
 async function readRows<K extends keyof Directory>(app:Source,kind:K,signal?:AbortSignal){
  const result:Directory[K][]=[];
@@ -38,6 +38,12 @@ export async function readTaskTags(app:Source,version:Cursor,signal?:AbortSignal
  const tags=await readRows(app,'tag',signal);
  await verify(app,version,signal);
  return tags;
+}
+
+export async function readMoveFolders(app:Source,version:Cursor,signal?:AbortSignal){
+ const folders=await readRows(app,'folder',signal);
+ await verify(app,version,signal);
+ return folders;
 }
 
 export async function readSearchCatalog(app:Source,version:Cursor,signal?:AbortSignal){

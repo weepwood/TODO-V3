@@ -531,12 +531,16 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
  }
  // Bundle definitions are local, while instantiated tasks are ordinary
  // synced entities in one existing transaction. Never split an instance.
- const bundleTemplates=async(t:RecordTransaction)=>{const rows=await get<unknown>(t,'bundle-templates')??[];validateBundles(rows);return rows};
+ const bundleTemplates=async(t:RecordTransaction)=>{
+  const stored=await get<unknown>(t,'bundle-templates');
+  const rows=stored===undefined?[]:stored;
+  validateBundles(rows);return rows;
+ };
  async function bundleTemplateModel(version:Cursor){
   counter(version,'cursor');return read(async t=>{const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');
    const rows=await bundleTemplates(t),tags:Record<string,string|null>={};
    for(const id of new Set(rows.flatMap(b=>b.nodes.flatMap(n=>n.tagIds)))){const r=await get<EntityRow>(t,key('view:',id));if(r){validateRow(r,space);tags[id]=r.kind==='tag'?r.name:null}else tags[id]=null}
-   return {viewVersion:version,rows,tags};
+   return {workspaceId:space,viewVersion:version,rows,tags};
   });
  }
  async function saveBundleTemplate(id:EntityId,value:BundleTemplate|null,version:Cursor){
@@ -544,7 +548,7 @@ export function createV3Repository(store:RecordStore,source:Identity,policy:{pro
   return write(async t=>{
    const m=await meta(t);if(m.viewVersion!==version)throw Error('view-changed');const rows=await bundleTemplates(t);
    if(!copy&&!rows.some(r=>r.id===id))throw Error('组合模板不存在');
-   if(copy)for(const ref of new Set(copy.nodes.flatMap(n=>n.tagIds))){const r=await get<EntityRow>(t,key('view:',ref));validateRow(r,space);if(r.kind!=='tag')throw Error('标签不可用')}
+   if(copy)for(const ref of new Set(copy.nodes.flatMap(n=>n.tagIds))){const r=await get<EntityRow>(t,key('view:',ref));if(!r||r.kind!=='tag')throw Error('标签不可用，请移除失效标签后再保存');validateRow(r,space)}
    const next=copy?[...rows.filter(r=>r.id!==id),copy]:rows.filter(r=>r.id!==id);validateBundles(next);
    await put(t,'bundle-templates',next);m.viewVersion=nextCounter(m.viewVersion,'cursor');await put(t,'meta',m);
   });

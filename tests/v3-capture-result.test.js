@@ -142,3 +142,40 @@ test('首次版本过期可重新确认，默认值变化后重试不会重建�
  assert.equal(attempts[0].command.type,'transaction.apply');
  assert.deepEqual(attempts[1],attempts[0]);
 });
+
+test('默认分组不存在时首次明确拒绝可修正，保留草稿重提仅写入一个任务',async t=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),prefs=memoryPreferences();
+ const app=await openV3Application(store,scope,{bootstrap:async()=>({workspaceId:scope.workspaceId,cursor:'0',rows:[list]})},()=>at);
+ t.after(async()=>{await app.dispose();store.destroy()});
+ const version=await app.catalogVersion(),sectionId='40000000-0000-4000-8000-000000000002';
+ for(const reminderTime of ['', '12:30']){
+  saveCaptureDefaults(prefs,list.id,{sectionId,reminderTime,duration:75});
+  const result=await submitCaptureRequest(app,draft,intent(prefs),version);
+  assert.equal(result.kind,'retryable');assert.equal(result.reason,'section-not-found');
+  assert.match(result.message,/默认分组.*任务默认属性/);
+  assert.equal(await app.catalogVersion(),version);
+  assert.equal(await repo.nextPush(),null);
+ }
+ saveCaptureDefaults(prefs,list.id,{sectionId:null,reminderTime:'12:30',duration:75});
+ const result=await submitCaptureRequest(app,draft,intent(prefs),version);
+ assert.equal(result.kind,'saved');
+ const [created]=await app.listTasks(list.id);
+ assert.equal(created.id,result.id);assert.equal(created.sectionId,null);assert.equal(created.durationMinutes,75);
+ assert.equal((await app.listChildren(created.id,'reminder')).length,1);
+ assert.equal((await app.syncState()).pendingCount,1);
+});
+
+test('已保留请求重试遇到分组错误仍须核对原操作，不能改用新身份',async()=>{
+ const prefs=memoryPreferences(),attempts=[];
+ saveCaptureDefaults(prefs,list.id,{sectionId:'40000000-0000-4000-8000-000000000002'});
+ const app={
+  async capture(...args){attempts.push(args);throw Error(attempts.length===1?'offline':'section-not-found')},
+  async captureStatus(){return null}
+ };
+ const first=await submitCaptureRequest(app,draft,intent(prefs));
+ assert.equal(first.kind,'unknown');
+ saveCaptureDefaults(prefs,list.id,null);
+ const second=await submitCaptureRequest(app,draft,first);
+ assert.equal(second.kind,'unknown');assert.deepEqual(second.pending,first.pending);
+ assert.deepEqual(attempts,[attempts[0],attempts[0]]);
+});

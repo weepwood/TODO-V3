@@ -235,14 +235,43 @@ test('R7-05 merge fault matrix retains complete old or complete merged root',asy
  }
 });
 
-async function simpleBackup(workspace,device,rows){
+async function simpleBackup(workspace,device,rows,bundles){
  const out=[],header=backupHeader({workspaceId:workspace,deviceId:device,generation:'1'},crypto.randomUUID(),at,'full-local-v1');
  await exportBackup(header,async function*(s){
   if(s==='metadata')yield {key:'meta',kind:'metadata',payload:{format:5,cursor:'0',sequence:'0',viewVersion:'1',pendingCount:0}};
+  if(s==='bundles'&&bundles)yield {key:'bundle-templates',kind:'bundles',payload:bundles};
   if(s==='confirmed'||s==='visible')for(const row of [...rows].sort((a,b)=>a.id.localeCompare(b.id)))yield {key:(s==='confirmed'?'confirmed:':'view:')+row.id,kind:row.kind,payload:row};
  },async b=>out.push(Buffer.from(b)),async()=>{});
  return Buffer.concat(out);
 }
+test('组合模板隔离合并保留基底定义和来件原文，二次备份不重放，失效标签拒绝恢复',async()=>{
+ const store=sqliteFixture();
+ try{
+  const recovery=createIsolatedRecovery(store),manager=createIsolatedOverwrite(store);
+  const tag=workspaceId=>({kind:'tag',workspaceId,id:id(720),revision:'1',name:'模板标签'});
+  const node={key:id(721),title:'准备',notes:'',priority:2,durationMinutes:30,points:0,dayOffset:0,deadlineOffset:null,parent:null,dependencies:[],checklist:[],tagIds:[id(720)]};
+  const base={id:id(722),name:'原定义',nodes:[node,{...node,key:id(723),title:'检查',dependencies:[node.key]}]};
+  const original=await simpleBackup(id(724),id(725),[tag(id(724))],[base]);
+  const incoming=await simpleBackup(id(726),id(727),[tag(id(726))],[{...base,name:'同 ID 来件'}]);
+  const invalid=await simpleBackup(id(728),id(729),[],[base]),failed=await recovery.reserve();
+  await assert.rejects(recovery.restore(failed,chunks(invalid)),/backup reference bundles.*missing tag/);
+  assert.equal(await recovery.open(failed),null);
+  const key=await recovery.reserve();await recovery.restore(key,chunks(original));
+  const slot=await manager.create(key),initial=await manager.open(slot);
+  const merged=await manager.merge(slot,initial.slot.version,chunks(incoming),at);
+  assert.equal(merged.report.outcome,'applied');
+  const check=async(key,workspace)=>{
+   assert.deepEqual((await all(workspace.records('bundles'))).map(r=>r.payload),[[base]]);
+   assert.deepEqual(await store.transact(generation(key),'readonly',async t=>JSON.parse(await t.get('runtime:bundle-templates'))),[base]);
+   assert.deepEqual(Buffer.concat((await all(workspace.records('merge-frame'))).map(r=>Buffer.from(r.payload.base64,'base64'))),incoming);
+   assert.equal((await workspace.syncState()).pendingCount,0);assert.equal(await workspace.nextPush(),null);
+  };
+  await check(merged.slot.active,merged.workspace);
+  const backup=await capture(recovery,merged.slot.active),again=await recovery.reserve();
+  await recovery.restore(again,chunks(backup.file));await check(again,await recovery.open(again));
+ }finally{store.destroy()}
+});
+
 test('R7-05 mapped ID collision quarantines complete source; unrelated same original ID remains separate',async()=>{
  const store=sqliteFixture();try{
   const recovery=createIsolatedRecovery(store),manager=createIsolatedOverwrite(store);

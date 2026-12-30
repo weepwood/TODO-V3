@@ -63,3 +63,4 @@ tests/v3/checklist-capture-ui.test.mjs
 tests/v3/detail-lifecycle-ui.test.mjs
 tests/v3/detail-save-ui.test.mjs
 tests/v3/palette-selection-ui.test.mjs
+tests/v3/organization-ui.test.mjs
