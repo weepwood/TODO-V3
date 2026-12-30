@@ -2800,6 +2800,45 @@ test('section drag preserves identity and relations, supports empty destinations
  const moved=await repo.find(peer.id);assert.equal(moved.sectionId,b.id);assert.deepEqual(moved.plan,peer.plan);assert.deepEqual(await repo.find(done.id),done);
 }));
 
+test('organization moves a list beyond the sidebar folder page and back through the original versioned command',()=>use(async(repo,store)=>{
+ const {readMoveFolders}=await import('../../src/features/tasks/v3/move-catalog.ts');
+ const {planCatalogEdit}=await import('../../src/features/tasks/v3/catalog-edit.ts');
+ const folders=Array.from({length:101},(_,n)=>({kind:'folder',id:id(15310+n),workspaceId:w,revision:'1',name:'Folder '+n}));
+ const target=folders[100],styled={...list,revision:'2',color:'#6784da',icon:'emoji:📚'};
+ const tag={kind:'tag',id:id(15420),workspaceId:w,revision:'1',name:'Tag'};
+ const tagged={...task,revision:'2',tagIds:[tag.id],notes:'Preserve'};
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[...folders,styled,tag,tagged]});
+ const app=await openV3Application(store,scope,{},()=>at);
+ const move=(row,version,folder)=>planCatalogEdit({kind:'list',mode:'move',row,version},{name:row.name,folder,firstTask:''});
+ try{
+  const before=await app.taskWorkspace({kind:'list',listId:list.id});
+  assert.equal(before.folders.length,100);assert.ok(!before.folders.some(r=>r.id===target.id));
+  const choices=await readMoveFolders(app,before.viewVersion);
+  assert.deepEqual(choices,folders);
+  const edit=move(before.selectedList,before.viewVersion,choices.at(-1).id);
+  const submit=()=>app.executeFromView(edit.commands[0],edit.version,op(15311));
+  for(const folderId of [tag.id,id(15999)]){
+   await assert.rejects(app.executeFromView({...edit.commands[0],folderId},edit.version),/folder-not-found/);
+  }
+  store.failNext();await assert.rejects(submit(),/injected/);
+  assert.equal(await repo.nextPush(),null);assert.deepEqual(await app.find(list.id),styled);
+  const request=await submit(),moved={...styled,folderId:target.id,revision:'3'};
+  assert.deepEqual(await app.find(list.id),moved);
+  await assert.rejects(app.executeFromView(edit.commands[0],edit.version),/view-changed/);
+  assert.equal((await app.syncState()).pendingCount,1);
+  await repo.receiveReceipt(ack(request,'2','3'));
+  await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[moved]});
+  const after=await app.taskWorkspace({kind:'list',listId:list.id});
+  assert.deepEqual(after.folders.find(r=>r.id===target.id),target);
+  const undo=move(after.selectedList,after.viewVersion,null);
+  await app.executeFromView(undo.commands[0],undo.version,op(15312));
+ }finally{await app.dispose()}
+ store.close();store.reopen();
+ assert.deepEqual(await repo.find(list.id),{...styled,revision:'4'});
+ assert.deepEqual(await repo.find(task.id),tagged);assert.deepEqual(await repo.find(tag.id),tag);
+ assert.deepEqual(await repo.find(target.id),target);
+}));
+
 test('list appearance is revision fenced, palette validated, resettable and persisted with original task data',()=>use(async(repo,store)=>{
  const {validListAppearance,validateRow}=await import('../../src/core/v3/contracts.ts');
  const {LIST_SYMBOLS,LIST_EMOJIS}=await import('../../src/core/list-appearance.ts');
@@ -2912,6 +2951,47 @@ test('section migration refuses oversized membership and incoming concurrent mem
  const rows=[list,task,section,first,incoming,...Array.from({length:99},(_,i)=>({...first,id:id(15700+i)}))];
  await repo.bootstrap({workspaceId:w,cursor:'3',rows});
  await assert.rejects(repo.sectionMigration(section.id,await repo.catalogVersion()),/100个任务/);
+}));
+
+test('organization recovers a retired default section explicitly, without losing trash, task relations or other defaults',()=>use(async(repo,store)=>{
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const {saveCaptureDefaults,readCaptureDefaults,captureTaskCommand}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const prefs=memoryPreferences(),section={kind:'section',id:id(15801),workspaceId:w,revision:'1',listId:list.id,name:'Retire'};
+ const tag={kind:'tag',id:id(15802),workspaceId:w,revision:'1',name:'Tag'};
+ const removed={...task,id:id(15803),sectionId:section.id,status:'deleted',deletedAt:at,notes:'Keep me',tagIds:[tag.id],dependsOn:[task.id]};
+ const defaults={duration:45,priority:3,points:7,date:'tomorrow',reminderTime:'12:30',sectionId:section.id};
+ const create=()=>captureTaskCommand(prefs,list.id,'2026-12-05',id(15804),'New',()=>id(15805),Date.parse(at));
+ await repo.bootstrap({workspaceId:w,cursor:'1',rows:[list,task,section,tag,removed]});
+ saveCaptureDefaults(prefs,list.id,defaults);
+ const preview=await repo.sectionMigration(section.id,await repo.catalogVersion());
+ assert.deepEqual(preview.counts,{pending:0,completed:0,deleted:1});
+ const request=await repo.execute(op(15801),preview.command,at);
+ const tomb={kind:'section-tombstone',workspaceId:w,id:section.id,revision:'2'};
+ const migrated={...removed,revision:'2',sectionId:null};
+ await repo.receiveReceipt(ack(request,'2','2'));
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[tomb,migrated]});
+ store.close();store.reopen();
+ assert.deepEqual(await repo.listTrash(),[migrated]);
+ assert.deepEqual(readCaptureDefaults(prefs)[list.id],defaults);
+ const version=await repo.catalogVersion();
+ await assert.rejects(repo.execute(op(15802),create(),at),/section-not-found/);
+ assert.equal(await repo.catalogVersion(),version);assert.equal(await repo.nextPush(),null);
+ for(const n of [15804,15805])assert.equal(await repo.find(id(n)),undefined);
+ const opened=readCaptureDefaults(prefs);
+ saveCaptureDefaults(prefs,list.id,{...opened[list.id],sectionId:null},opened);
+ const command=create();
+ assert.equal(command.type,'transaction.apply');
+ assert.deepEqual(command.commands[0].initial,{durationMinutes:45,points:7,startDate:'2026-12-06'});
+ await repo.execute(op(15803),command,at);
+ const fresh=await repo.find(id(15804)),reminder=await repo.find(id(15805));
+ assert.equal(fresh.sectionId,null);assert.equal(fresh.priority,3);assert.equal(reminder.taskId,fresh.id);
+ assert.equal(reminder.when.timestamp,new Date('2026-12-06T12:30').toISOString());
+ await repo.execute(op(15804),{type:'task.restore',id:removed.id,baseRevision:'2'},at);
+ store.close();store.reopen();
+ assert.deepEqual(await repo.listTrash(),[]);
+ assert.deepEqual(await repo.find(removed.id),{...migrated,revision:'3',status:'pending',deletedAt:null});
+ assert.deepEqual(await repo.find(section.id),tomb);assert.deepEqual(await repo.find(task.id),task);
+ assert.deepEqual(await repo.find(tag.id),tag);assert.deepEqual(await repo.find(fresh.id),fresh);
 }));
 
 test('statistics forecast includes old sessions of recent completed tasks and preserves true paused end, excludes break',()=>use(async repo=>{

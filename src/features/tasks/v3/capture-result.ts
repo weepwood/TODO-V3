@@ -7,7 +7,7 @@ type Draft={title:string;listId:EntityId;literal:boolean;tagId?:EntityId;priorit
 type Pending={app:CapturePort;key:string;request:ReturnType<typeof makeCaptureRequest>};
 export type CaptureIssue={kind:'unknown'|'conflict'|'mismatch';pending:Pending;message:string;detail?:string};
 export type CaptureSubmission=ReturnType<typeof captureIntent>|CaptureIssue;
-type CaptureResult={kind:'saved';id:EntityId}|{kind:'retryable';message:string}|CaptureIssue;
+type CaptureResult={kind:'saved';id:EntityId}|{kind:'retryable';reason:'view-changed'|'section-not-found';message:string}|CaptureIssue;
 
 // Compare only the user's input. Recomputing the intent on retry could move a
 // relative date or allocate a second reminder after defaults have changed.
@@ -32,8 +32,14 @@ export async function submitCaptureRequest(app:CapturePort,draft:Draft,source:Ca
   if(!retry)return saved;
  }catch(error){
   if(error instanceof Error&&error.message==='operation identity already used')return mismatch;
-  if(!retry&&error instanceof Error&&error.message==='view-changed'){
-   return {kind:'retryable',message:'本机内容已变化，请核对清单后重新添加。'};
+  if(!retry&&error instanceof Error){
+   if(error.message==='view-changed')return {kind:'retryable',reason:error.message,message:'本机内容已变化，请核对清单后重新添加。'};
+   // A rejected initial task (with or without a reminder) staged nothing.
+   // An earlier attempt with a lost acknowledgement still needs its identity.
+   const task=command.type==='transaction.apply'?command.commands[0]:command;
+   if(error.message==='section-not-found'&&task.type==='task.create'&&task.initial?.sectionId){
+    return {kind:'retryable',reason:error.message,message:'默认分组已失效，请在桌面设置的「任务默认属性」中重新选择分组后再添加。'};
+   }
   }
   if(!retry)return unknown(error);
   failure=unknown(error);

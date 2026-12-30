@@ -130,6 +130,40 @@ test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings
   console.log('R704_RESTORE_RICH',JSON.stringify({sourceRecords:checked,visible,confirmed,kindCount:new Set(rows.map(r=>r.kind)).size,indexes:12,attachmentBytes:content.length,pushes,pulls,acks,sourceUnchanged:true}));
  }finally{store.destroy()}
 });
+test('organization full backup rejects a retired default section and restores the repaired preference and catalog intact',async()=>{
+ const {saveCaptureDefaults,readCaptureDefaults,TASK_DEFAULTS_KEY}=await import('../../src/features/tasks/v3/task-defaults.ts');
+ const {memoryPreferences}=await import('../../src/features/tasks/v3/ui-preferences.ts');
+ const prefs=memoryPreferences(),store=sqliteFixture();
+ try{
+  const repo=createV3Repository(store,source),retired=base('section-tombstone',35);
+  const catalog=[{...list,icon:'emoji:📚',color:'#6784da'},{...base('folder',11),name:'Folder',color:'#4d9a79'},
+   {...tag,color:'#d45b5b'},{...base('section',13),listId:list.id,name:'Section'},task,retired];
+  await repo.bootstrap({workspaceId:w,cursor:'1',rows:catalog});
+  const saved={duration:90,priority:2,points:5,date:'today',reminderTime:'12:30',sectionId:retired.id};
+  const opened=saveCaptureDefaults(prefs,list.id,saved);
+  const initial=await image(store);
+  const backup=async()=>{
+   const stage=createBackupValidationStage(store,id(99)),output=[];
+   try{
+    await exportLocalBackup(store,source,lease,{preferences:()=>backupPreferences(prefs.getItem),attachmentMetadata:async function*(){}},
+     id(91),at,async b=>output.push(Buffer.from(b)),undefined,{stage,readAttachment:async()=>{throw Error('unexpected attachment')}});
+    return Buffer.concat(output);
+   }finally{await stage.clear()}
+  };
+  await assert.rejects(backup(),/default section unavailable/);
+  assert.deepEqual(readCaptureDefaults(prefs)[list.id],saved);
+  const repaired={...saved,sectionId:task.sectionId};
+  saveCaptureDefaults(prefs,list.id,repaired,opened);
+  const file=await backup(),recovery=createIsolatedRecovery(store),key=await recovery.reserve();
+  const root=await recovery.restore(key,chunks(file));
+  store.close();store.reopen();
+  const copy=await createIsolatedRecovery(store).open(key);
+  assert.deepEqual(JSON.parse(await copy.preference(TASK_DEFAULTS_KEY)),{[list.id]:repaired});
+  for(const row of catalog)assert.deepEqual(await copy.find(row.id),{...row,workspaceId:root.identity.workspaceId});
+  assert.equal(await copy.nextPush(),null);assert.deepEqual(await image(store),initial);
+ }finally{store.destroy()}
+});
+
 test('project goal history survives full restore with retired links and remains optional in legacy backups',async()=>{
  const store=sqliteFixture();
  try{

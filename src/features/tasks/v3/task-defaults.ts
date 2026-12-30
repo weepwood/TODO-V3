@@ -11,13 +11,40 @@ export function normalizeCaptureDefaults(value:unknown):CaptureDefaults{
  const v=(value&&typeof value==='object'?value:{}) as Record<string,unknown>;
  return {duration:typeof v.duration==='number'&&Number.isInteger(v.duration)&&v.duration>=1&&v.duration<=1440?v.duration:30,priority:v.priority===1||v.priority===2||v.priority===3?v.priority:0,points:pointsValue(v.points)?v.points:0,date:v.date==='today'||v.date==='tomorrow'?v.date:'none',...(typeof v.sectionId==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v.sectionId)?{sectionId:uuid(v.sectionId,'entity')}:{}),...(typeof v.reminderTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v.reminderTime)?{reminderTime:v.reminderTime}:{})};
 }
-export function readCaptureDefaults(storage:UiPreferences):Record<string,CaptureDefaults>{
+function storedDefaults(storage:UiPreferences):Record<string,unknown>{
+ const raw=storage.getItem(TASK_DEFAULTS_KEY);
+ if(raw===null)return {};
+ let value:unknown;
+ try{value=JSON.parse(raw)}catch{value=null}
+ if(!value||typeof value!=='object'||Array.isArray(value))throw Error('清单默认属性损坏，未覆盖原设置');
+ return value as Record<string,unknown>;
+}
+function normalizedDefaults(stored:Record<string,unknown>){
  const rows:Record<string,CaptureDefaults>=Object.create(null);
- try{const v=JSON.parse(storage.getItem(TASK_DEFAULTS_KEY)??'{}');if(!v||typeof v!=='object'||Array.isArray(v))return rows;for(const [key,value] of Object.entries(v).slice(0,10000)){try{uuid(key,'entity');rows[key]=normalizeCaptureDefaults(value)}catch{}}}catch{}
+ for(const [key,value] of Object.entries(stored).slice(0,10000)){
+  try{uuid(key,'entity');rows[key]=normalizeCaptureDefaults(value)}catch{}
+ }
  return rows;
 }
-export function saveCaptureDefaults(storage:UiPreferences,listId:EntityId,value:unknown){
- uuid(listId,'entity');const rows=readCaptureDefaults(storage);if(value===null)delete rows[listId];else{if(!rows[listId]&&Object.keys(rows).length>=10000)throw Error('清单默认设置超过10000项');rows[listId]=normalizeCaptureDefaults(value)}storage.setItem(TASK_DEFAULTS_KEY,JSON.stringify(rows));return rows;
+export function readCaptureDefaults(storage:UiPreferences):Record<string,CaptureDefaults>{
+ try{return normalizedDefaults(storedDefaults(storage))}catch{return Object.create(null)}
+}
+export function saveCaptureDefaults(storage:UiPreferences,listId:EntityId,value:unknown,expected?:Record<string,CaptureDefaults>){
+ uuid(listId,'entity');
+ // Never write back the truncated, normalized view used by capture.
+ const stored=storedDefaults(storage),count=Object.keys(stored).length;
+ if(count>10000||count===10000&&value!==null&&!Object.hasOwn(stored,listId))throw Error('清单默认设置超过10000项');
+ const rows=normalizedDefaults(stored);
+ if(expected&&canonical(expected[listId]??null)!==canonical(rows[listId]??null))throw Error('默认属性已变化，请重新读取后核对');
+ if(value===null){
+  delete stored[listId];delete rows[listId];
+ }else{
+  const next=normalizeCaptureDefaults(value),old=stored[listId];
+  // Clear optional fields explicitly while retaining unknown extension fields.
+  stored[listId]={...(old&&typeof old==='object'&&!Array.isArray(old)?old:{}),...next,sectionId:next.sectionId,reminderTime:next.reminderTime};
+  rows[listId]=next;
+ }
+ storage.setItem(TASK_DEFAULTS_KEY,JSON.stringify(stored));return rows;
 }
 export function captureDefaultFields(storage:UiPreferences,listId:EntityId,today:string):{priority:Priority;initial?:TaskInitial}{
  const v=readCaptureDefaults(storage)[listId];if(!v)return {priority:0};
