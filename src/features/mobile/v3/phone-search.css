@@ -1,28 +1,28 @@
-.phone-search-panel{flex:none;padding:14px var(--phone-gutter) 0}
-.phone-search{display:flex;align-items:center;gap:10px}
+.phone-search-panel{flex:none;padding:var(--space-3) var(--phone-gutter) 0}
+.phone-search{display:flex;align-items:center;gap:var(--space-2)}
 .phone-search>button{flex:none;font-weight:550;color:var(--accent-text)}
 .phone-search-input{
- display:flex;align-items:center;flex:1;min-width:0;min-height:46px;padding-left:12px;
- border-radius:12px;background:var(--panel);color:var(--phone-sub);
+ display:flex;align-items:center;flex:1;min-width:0;min-height:46px;padding-left:var(--space-3);
+ border-radius:var(--radius-control);background:var(--panel);color:var(--phone-sub);
 }
 .phone-search-input svg{flex:none}
 .phone-search-input input{
  flex:1;min-width:0;width:100%;height:46px;background:transparent;color:var(--text);
- padding:0 8px;appearance:none;outline:0;
+ padding:0 var(--space-2);appearance:none;outline:0;
 }
 .phone-search-input input::-webkit-search-cancel-button{appearance:none}
-.phone-search-input button{display:grid;place-items:center;color:var(--phone-sub);border-radius:10px}
+.phone-search-input button{display:grid;place-items:center;color:var(--phone-sub);border-radius:var(--radius-control)}
 .phone-search-options{
- display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+ display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;
  min-height:50px;border-bottom:1px solid var(--phone-rule);
 }
-.phone-search-options [role=group]{display:flex;align-items:stretch;gap:12px}
+.phone-search-options [role=group]{display:flex;align-items:stretch;gap:var(--space-3)}
 .phone-search-options button{
  padding-inline:2px;color:var(--phone-sub);position:relative;min-height:50px;
 }
 .phone-search-options button[aria-pressed=true]{font-weight:600;color:var(--accent-text)}
 .phone-search-options button[aria-pressed=true]::after{
- content:"";position:absolute;inset:auto 6px 0;height:2px;background:currentColor;border-radius:2px;
+ content:"";position:absolute;inset:auto 6px 0;height:2px;background:currentColor;border-radius:var(--radius-badge);
 }
 .phone-search-options label{
  display:flex;position:relative;align-items:center;min-width:0;color:var(--phone-sub);
@@ -32,17 +32,17 @@
 .phone-search-options label svg:last-child{left:auto;right:0}
 .phone-search-options select{
  appearance:none;-webkit-appearance:none;border:0;color:inherit;background:transparent;
- padding:0 20px;min-width:0;max-width:100%;text-align:end;
+ padding:0 var(--space-4);min-width:0;max-width:100%;text-align:end;
 }
-.phone-search-panel+.phone-scroll .phone-group{margin-top:18px}
+.phone-search-panel+.phone-scroll .phone-group{margin-top:var(--space-4)}
 .phone-filter-open{
- display:flex;align-items:center;gap:5px;color:var(--accent-text);
- padding-inline:8px;font-size:15px;border-radius:9px;
+ display:flex;align-items:center;gap:var(--space-1);color:var(--accent-text);
+ padding-inline:var(--space-2);font-size:var(--phone-label);border-radius:var(--radius-control);
 }
-.phone-filter-chips{display:flex;align-items:center;gap:8px;padding-top:8px}
+.phone-filter-chips{display:flex;align-items:center;gap:var(--space-2);padding-top:var(--space-2)}
 .phone-filter-chips button{
- min-width:44px;max-width:100%;display:flex;gap:6px;align-items:center;justify-content:space-between;
- padding:6px 9px;background:var(--phone-soft);color:var(--accent-text);border-radius:10px;font-size:14px;
+ min-width:var(--phone-touch);max-width:100%;display:flex;gap:var(--space-2);align-items:center;justify-content:space-between;
+ padding:var(--space-2) var(--space-2);background:var(--phone-soft);color:var(--accent-text);border-radius:var(--radius-control);font-size:var(--font-body);
 }
 .phone-filter-chips span,.phone-filter-switch span{
  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -50,15 +50,15 @@
 .phone-filter-chips svg{flex:none}
 .phone-detail.phone-filters .phone-bar button:first-child{margin-left:0}
 .phone-filter-switch{
- display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-inline:var(--phone-gutter);
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);padding-inline:var(--phone-gutter);
  border-bottom:1px solid var(--phone-rule);
 }
 .phone-filter-switch button{
- padding-block:12px;min-width:0;text-align:start;
- font-size:14px;color:var(--phone-sub);border-bottom:2px solid transparent;
+ padding-block:var(--space-3);min-width:0;text-align:start;
+ font-size:var(--font-body);color:var(--phone-sub);border-bottom:2px solid transparent;
 }
-.phone-filter-switch span{display:block;font-size:16px;color:var(--text);font-weight:550}
+.phone-filter-switch span{display:block;font-size:var(--phone-body);color:var(--text);font-weight:550}
 .phone-filter-switch [aria-pressed=true]{color:var(--accent-text);border-color:currentColor}
 .phone-filter-switch [aria-pressed=true] span{color:inherit}
-.phone-filters .phone-editor{padding-top:10px}
+.phone-filters .phone-editor{padding-top:var(--space-2)}
 .phone-filter-chips button:not(:only-child){max-width:calc(50% - 4px)}

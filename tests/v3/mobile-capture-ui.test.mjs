@@ -13,6 +13,22 @@ const openPicker=async p=>{
  await listButton(p).tap();await field(p,'搜索清单').waitFor();
 };
 
+test('手机键盘快速添加后进入详情，关闭后回到原添加按钮',()=>localWorkspace(async p=>{
+ const add=button(p,'添加任务');
+ await settled(p);await add.focus();await add.press('Enter');
+ await p.waitForFunction(()=>document.activeElement?.ariaLabel==='任务名称');
+ const input=field(p,'任务名称'),title='键盘快速添加测试';
+ await input.fill(title);
+ await input.press('Enter');
+ const detail=p.getByRole('dialog',{name:'任务详情'});
+ await field(detail,'任务标题').waitFor();await settled(p);
+ assert.equal(await field(detail,'任务标题').inputValue(),title);
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('.phone-detail [data-initial-focus]'));
+ await p.keyboard.press('Escape');await hideDialog(p);
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('.phone-add'));
+ assert.equal(await button(p,'查看「'+title+'」').count(),1);
+},phone));
+
 test('手机录入选择百份以外的清单，返回不丢名称、手动日期和优先级',()=>localWorkspace(async p=>{
  const dest=await manyLists(p);await settled(p);
  await button(p,'添加任务').tap();

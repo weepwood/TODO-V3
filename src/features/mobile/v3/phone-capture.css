@@ -1,12 +1,12 @@
 .phone-capture-date,.phone-capture-tag{
- display:flex;align-items:center;gap:8px;width:100%;min-height:48px;
- font-size:15px;color:var(--phone-sub);border-top:1px solid var(--phone-rule);
- padding:6px 0;flex:none;
+ display:flex;align-items:center;gap:var(--space-2);width:100%;min-height:48px;
+ font-size:var(--phone-label);color:var(--phone-sub);border-top:1px solid var(--phone-rule);
+ padding:var(--space-2) 0;flex:none;
 }
-.phone-choices+.phone-capture-date,.phone-choices+.phone-capture-tag{margin-top:12px}
+.phone-choices+.phone-capture-date,.phone-choices+.phone-capture-tag{margin-top:var(--space-3)}
 .phone-capture-date input{
- min-width:0;min-height:44px;max-width:70%;margin-left:auto;text-align:end;
- color:var(--accent-text);background:var(--panel);border-radius:10px;padding:0 10px;
+ min-width:0;min-height:var(--phone-touch);max-width:70%;margin-left:auto;text-align:end;
+ color:var(--accent-text);background:var(--panel);border-radius:var(--radius-control);padding:0 var(--space-2);
 }
 .phone-capture-tag svg,.phone-capture-tag span{flex:none}
 .phone-capture-tag strong{font-weight:500;min-width:0;overflow-wrap:anywhere;margin-left:auto;text-align:end}

@@ -42,6 +42,7 @@
     "src/features/mobile/v3/PhoneSearch.tsx",
     "src/features/mobile/v3/PhoneSearchFilters.tsx",
     "src/features/mobile/v3/PhoneSettings.tsx",
+    "src/features/mobile/v3/PhoneSubtasks.tsx",
     "src/features/mobile/v3/PhoneTags.tsx"
   ],
   "studioLeafReview": {

@@ -26,6 +26,12 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U6 独立手机 Web
+
+- `features/mobile/v3/phone.css` 在 `.phone-app` 内派生手机字号、留白、触控和渐变端点。色彩、字号阶梯、密度、圆角和动效仍由 `design-system/tokens.css` 提供。手机文件负责独立标题栏、今天概览、分组、圆勾、清单副行、日期和时长、完成通知、底栏、安全区、详情与录入卡片、横屏和可访问性降级。清单目录卡面限于 `.phone-scroll>main>.phone-menu`，避免影响手机设置与选择器。
+- 同目录 `phone-checklist.css` 负责检查项编辑，`phone-capture.css` 管自选日期与标签，`phone-advance.css`、`phone-move.css`、`phone-tags.css`、`phone-reminders.css` 管详情子页。日历、搜索、习惯、专注的局部布局归 `phone-calendar.css`、`phone-search.css`、`phone-habit.css`、`phone-focus.css`。日历七列保留至少 44px 的日期按钮。手机 `phone-settings.css` 只接令牌。
+- 桌面与兼容窄屏、共享设置弹窗、菜单、日历图层与公共样式导入顺序不变。无新增 CSS 文件、依赖、字体或 `!important`。审计 53 个文件，完整重复 / 同值 / 冲突 **0 / 0 / 46**，阈值不变。实机与浏览器复核见 [U6 清单](ui-u6.md)。
+
 ## U5 每日规划、看板与四象限
 
 - `design-system/tokens.css` 复用 U1 的卡面、边线、字号、密度、间距和优先级色，补齐两种视觉偏好的列头与栅格令牌。四个 `--planning-quadrant-*` 仅为象限小圆点配色。`--planning-block-radius` 负责每日时间块与移动预览，短块使用小圆角。

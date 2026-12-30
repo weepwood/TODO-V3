@@ -75,38 +75,42 @@ export default function PhoneCapture({app,preferences,lists,initialList,today,da
     <button type="submit" aria-label={conflict?'添加冲突':retry?'重试添加':'确认添加'} className="phone-send"
      disabled={busy||conflict||(!retry&&(invalidDay||!intent||!!intent.error))}>{conflict?'冲突':retry?'重试':<ArrowUp size={22}/>}</button>
    </header>
-   <textarea ref={input} rows={1} data-initial-focus aria-label="任务名称" enterKeyHint="done" placeholder="准备做什么？" value={title} maxLength={2000}
-    disabled={locked} autoComplete="off"
-    onCompositionStart={()=>{composing.current=true;setComposingText(true)}}
-    onCompositionEnd={()=>{composing.current=false;setComposingText(false)}}
-    onKeyDown={e=>{
-     if(e.key!=='Enter')return;
-     if(e.nativeEvent.isComposing||e.keyCode===229||composing.current)return;
-     e.preventDefault();void submit();
-    }}
-    onChange={event=>{setTitle(event.target.value.replace(/[\r\n]+/g,' '));setLiteral(false);setError('')}}/>
-   {title.trim()&&!valid&&<p role="alert">请检查任务名称，最多 1000 个字符。</p>}
-   {preview&&<div className="phone-recognized">
-    <div role="status">{literal?'按原文添加':invalidDay?'请选择日期后核对识别结果':preview.error||[preview.parsed.title,preview.parsed.date,preview.parsed.time,
-     preview.parsed.priority?priorityNames[preview.parsed.priority]:'',preview.parsed.points===undefined?'':preview.parsed.points+' 积分',
-     preview.reminder?'含默认提醒':''].filter(Boolean).join(' · ')}</div>
-    <button type="button" disabled={locked} onClick={()=>setLiteral(!literal)}>{literal?'恢复识别':'保留原文'}</button>
-   </div>}
-   <div className="phone-choices">
-    {searchable?<button type="button" aria-label="选择所在清单" aria-description={choice.name}
-     disabled={locked||composingText} onClick={pick}>
-     <List size={18}/><span>{choice.name}</span>
-    </button>:<label><List size={18}/><select aria-label="所在清单" value={list} disabled={locked}
-     onChange={e=>{const next=lists.find(l=>l.id===e.target.value);if(next)setList(next)}}>
-     {lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
-    </select></label>}
-    <CapturePlanChoice plan={plan} preview={preview} literal={literal} locked={locked} defaultDate={defaults.initial?.startDate}/>
-    <label><Flag size={17}/><select aria-label="优先级" value={parsedPriority||(priority??'')} disabled={locked||!!parsedPriority}
-     onChange={e=>setPriority(e.target.value===''?undefined:priorityFromInput(e.target.value))}>
-     <option value="">{defaults.priority?priorityNames[defaults.priority]:'优先级'}</option>{priorityNames.map((name,i)=><option key={i} value={i}>{name}</option>)}
-    </select></label>
+   <div className="phone-card phone-entry">
+    <textarea ref={input} rows={1} data-initial-focus aria-label="任务名称" enterKeyHint="done" placeholder="准备做什么？" value={title} maxLength={2000}
+     disabled={locked} autoComplete="off"
+     onCompositionStart={()=>{composing.current=true;setComposingText(true)}}
+     onCompositionEnd={()=>{composing.current=false;setComposingText(false)}}
+     onKeyDown={e=>{
+      if(e.key!=='Enter')return;
+      if(e.nativeEvent.isComposing||e.keyCode===229||composing.current)return;
+      e.preventDefault();void submit();
+     }}
+     onChange={event=>{setTitle(event.target.value.replace(/[\r\n]+/g,' '));setLiteral(false);setError('')}}/>
+    {title.trim()&&!valid&&<p role="alert">请检查任务名称，最多 1000 个字符。</p>}
+    {preview&&<div className="phone-recognized">
+     <div role="status">{literal?'按原文添加':invalidDay?'请选择日期后核对识别结果':preview.error||[preview.parsed.title,preview.parsed.date,preview.parsed.time,
+      preview.parsed.priority?priorityNames[preview.parsed.priority]:'',preview.parsed.points===undefined?'':preview.parsed.points+' 积分',
+      preview.reminder?'含默认提醒':''].filter(Boolean).join(' · ')}</div>
+     <button type="button" disabled={locked} onClick={()=>setLiteral(!literal)}>{literal?'恢复识别':'保留原文'}</button>
+    </div>}
    </div>
-   <CapturePlanDetails plan={plan} locked={locked} explicit={explicitDay}/>
+   <div className="phone-card">
+    <div className="phone-choices">
+     {searchable?<button type="button" aria-label="选择所在清单" aria-description={choice.name}
+      disabled={locked||composingText} onClick={pick}>
+      <List size={18}/><span>{choice.name}</span>
+     </button>:<label><List size={18}/><select aria-label="所在清单" value={list} disabled={locked}
+      onChange={e=>{const next=lists.find(l=>l.id===e.target.value);if(next)setList(next)}}>
+      {lists.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
+     </select></label>}
+     <CapturePlanChoice plan={plan} preview={preview} literal={literal} locked={locked} defaultDate={defaults.initial?.startDate}/>
+     <label><Flag size={17}/><select aria-label="优先级" value={parsedPriority||(priority??'')} disabled={locked||!!parsedPriority}
+      onChange={e=>setPriority(e.target.value===''?undefined:priorityFromInput(e.target.value))}>
+      <option value="">{defaults.priority?priorityNames[defaults.priority]:'优先级'}</option>{priorityNames.map((name,i)=><option key={i} value={i}>{name}</option>)}
+     </select></label>
+    </div>
+    <CapturePlanDetails plan={plan} locked={locked} explicit={explicitDay}/>
+   </div>
    {error&&<p role="alert">{error}</p>}
   </form>
  </PhoneDialog>;

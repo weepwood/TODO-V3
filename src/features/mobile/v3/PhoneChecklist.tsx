@@ -77,7 +77,8 @@ export function PhoneChecklist({app,stepDirty,initial,pending,onPending,text,onT
   }catch(error){
    const reason=error instanceof Error?error.message:'';
    if(reason==='batch participant locked')fail('该检查项属于尚未同步确认的批量操作。请在确认后重新读取。');
-   else if(reason==='检查清单超出10000项安全读取预算'||reason.startsWith('检查项排序空间已耗尽'))fail(reason);
+   else if(reason==='检查清单超出10000项安全读取预算')fail('检查清单超过 10000 项，暂时无法添加。请先精简清单。');
+   else if(reason.startsWith('检查项排序空间已耗尽'))fail('无法在末尾添加检查项，请先在桌面端调整顺序。');
    else fail('检查清单可能已变化。请重新读取后核对，输入仍保留。');
    return;
   }
@@ -102,7 +103,7 @@ export function PhoneChecklist({app,stepDirty,initial,pending,onPending,text,onT
   void write();
  };
  const next=page.nextChecklist;
- return <section className="phone-checklist" aria-label="检查清单" aria-busy={pending}>
+ return <section className="phone-card phone-checklist" aria-label="检查清单" aria-busy={pending}>
   <button type="button" ref={top} className="phone-section-title" aria-expanded={expanded} onClick={()=>expand(!expanded)} disabled={pending||!!editing}>
    <strong>检查清单</strong>
    <span>{summary?summary.done+' / '+summary.total:'第 '+anchors.length+' 页'}</span>

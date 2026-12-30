@@ -235,7 +235,11 @@ const narrow={
 const mobile={
  async today(page){
   await heading(page,'今天').waitFor();
-  await page.getByText('6 项待办',{exact:true}).waitFor();
+  const summary=page.locator('.phone-summary[aria-label="今天概览"]');
+  await summary.waitFor();
+  assert.deepEqual(await summary.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
+  await phoneTask(page).getByText('1/3 检查项',{exact:true}).waitFor();
   return {content:phoneTask(page).locator('.phone-title'),control:button(page,'添加任务')};
  },
  async add(page){
@@ -259,6 +263,8 @@ const mobile={
   assert.equal(await field(page,'任务标题').inputValue(),task);
   const panel=by(page,'region','检查清单');
   await panel.getByText('1 / 3',{exact:true}).waitFor();
+  assert.equal(await button(page,'子任务').getAttribute('aria-expanded'),'false');
+  await page.locator('.phone-save-state').getByText('已存于本机',{exact:true}).waitFor();
   const step=by(panel,'checkbox','验证索引一致性');
   await step.scrollIntoViewIfNeeded();
   return {content:step.getByText('验证索引一致性',{exact:true}),control:step};
@@ -306,6 +312,7 @@ const mobile={
   },{task,timezoneId});
   await button(page,'保存').tap();
   const error=page.getByRole('alert').filter({hasText:'这项任务已在其他地方修改'});
+  await page.locator('.phone-save-state').getByText('请核对修改',{exact:true}).waitFor();
   await error.scrollIntoViewIfNeeded();
   assert.equal(await notes.inputValue(),draft);
   return {content:error,control:button(error,'读取新版')};
