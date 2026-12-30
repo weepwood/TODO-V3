@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import {createIsolatedRecovery} from '../../src/services/v3/backup-restore.ts';
 import {createIsolatedOverwrite} from '../../src/services/v3/isolated-overwrite.ts';
 import {backupHeader,exportBackup} from '../../src/services/v3/backup-codec.ts';
-import {inspectFullBackup} from '../../src/services/v3/backup-export.ts';
+import {exportLocalBackup,inspectFullBackup} from '../../src/services/v3/backup-export.ts';
+import {createV3Repository} from '../../src/services/v3/repository.ts';
 import {createBackupValidationStage} from '../../src/services/v3/backup-validation.ts';
 import {mergeEntityId,remapMergeRow} from '../../src/services/v3/merge-mapping.ts';
 import {entityReferences} from '../../src/core/v3/task-domain.ts';
@@ -55,6 +56,8 @@ async function verifyMerged(workspace,p,sameIdentity=true){
  const goal=mergeEntityId(source.workspaceId,h.source.workspaceId,p.rich.goal.id);
  const m=await workspace.projectGoalModel('2026-12','2026-12-06',Intl.DateTimeFormat().resolvedOptions().timeZone,workspace.root.restoredVersion);
  assert.ok(m.rows.some(x=>x.goal.id===goal&&x.goal.taskIds.every(i=>mappedIds.has(i))));
+ const [created]=input.find(r=>r.key==='project-goals:history').payload;
+ assert.deepEqual(m.history,[{at:created.at,action:'create',goal:m.rows.find(x=>x.goal.id===goal).goal}]);
  assert.equal(await workspace.preference('theme'),null); // preserve target settings, archive source theme
  assert.deepEqual((await workspace.decisions.detail(p.oldState.id)).audit,p.oldState.audit);
  assert.deepEqual(await workspace.indexMaintenanceStatus(),Array(12).fill(true));assert.equal((await workspace.syncState()).pendingCount,0);assert.equal(await workspace.nextPush(),null);
@@ -90,6 +93,102 @@ test('R7-05 merge all 25 entity kinds with stable IDs, attachment, goal, duplica
   console.log('R705_MERGE',JSON.stringify({kinds:25,imported:25,existing:7,total:32,goals:1,attachmentHash:true,duplicate:2,rootUnchangedOnDuplicate:true,sourceArchiveBytes:p.rich.file.length,secondaryRecords:out.info.count,overwriteRollback:true,nestedMergeRejected:true,indexes:12,replay:0}));
  }finally{store.destroy()}
 });
+test('project goal history merge keeps the base FIFO, remaps retired links and survives secondary capture',async()=>{
+ const store=sqliteFixture();
+ try{
+  const rich=await richSource(store),recovery=createIsolatedRecovery(store),manager=createIsolatedOverwrite(store);
+  const retired={...rich.goal,id:id(301),listIds:[id(302)],taskIds:[id(303)]};
+  const base=Array.from({length:99},(_,i)=>({at,action:'update',goal:{...retired,completed:i+1}}));
+  const out=[];
+  await exportBackup(backupHeader(source,id(305),at,'full-local-v1'),async function*(s){
+   if(s==='metadata')yield {key:'meta',kind:s,payload:{format:5,cursor:'0',sequence:'0',viewVersion:'100',pendingCount:0}};
+   if(s==='goals'){
+    yield {key:'project-goals',kind:s,payload:[]};
+    yield {key:'project-goals:history',kind:s,payload:base};
+   }
+  },async b=>out.push(Buffer.from(b)),async()=>{});
+  const key=await recovery.reserve();await recovery.restore(key,chunks(Buffer.concat(out)));
+  const slot=await manager.create(key),initial=await manager.open(slot);
+  const incoming=await reencode(rich.file,r=>r.key==='project-goals:history'?{...r,payload:[{at,action:'delete',goal:retired},...r.payload]}:r);
+  const merged=await manager.merge(slot,initial.slot.version,chunks(incoming),at);
+  assert.equal(merged.report.outcome,'applied');assert.equal(merged.report.goals,1);
+  const origin=frames(rich.file)[0].source.workspaceId,map=ref=>mergeEntityId(source.workspaceId,origin,ref);
+  const snapshot=async workspace=>workspace.projectGoalModel('2026-12','2026-12-06','UTC',workspace.root.restoredVersion);
+  const model=await snapshot(merged.workspace);
+  await store.transact(generation(merged.slot.active),'readonly',async t=>{
+   assert.deepEqual(JSON.parse(await t.get('source:merge-goals')),model.allGoals);
+   assert.deepEqual(JSON.parse(await t.get('source:merge-goal-history')),model.history);
+  });
+  assert.equal(model.history.length,100);assert.deepEqual(model.history.slice(0,98),base.slice(1));
+  assert.deepEqual(model.history[98],{at,action:'delete',goal:{...retired,id:map(retired.id),listIds:retired.listIds.map(map),taskIds:retired.taskIds.map(map)}});
+  assert.deepEqual(model.history[99].goal,model.rows[0].goal);
+  const backup=await capture(recovery,merged.slot.active),again=await recovery.reserve();
+  await recovery.restore(again,chunks(backup.file));
+  const reopened=await recovery.open(again);
+  assert.deepEqual((await snapshot(reopened)).history,model.history);
+  assert.deepEqual((await all(reopened.records('goals')))[1].payload,base);
+  assert.deepEqual(Buffer.concat((await all(reopened.records('merge-frame'))).map(r=>Buffer.from(r.payload.base64,'base64'))),incoming);
+ }finally{store.destroy()}
+});
+
+test('workflow stage full backup and isolated merge preserve base config, archive journals and never replay either source',async()=>{
+ const store=sqliteFixture();
+ try{
+  const recovery=createIsolatedRecovery(store),manager=createIsolatedOverwrite(store);
+  const empty=async function*(){};
+  async function makeFile(identity,name){
+   const {workspaceId}=identity,repo=createV3Repository(store,identity);
+   const task={...tasks[0],workspaceId};
+   await repo.bootstrap({workspaceId,cursor:'0',rows:[{...list,workspaceId},task]});
+   const rules=[{id:id(410),name,list:list.id,condition:'todo',action:'doing',trigger:'manual',enabled:true}];
+   await repo.saveWorkflow(rules,await repo.catalogVersion());
+   const run=await repo.executeWorkflow(rules,'2026-12-05','UTC',await repo.catalogVersion(),id(411),at);
+   await repo.receiveReceipt({...identity,operationId:run.operationId,status:'accepted',cursor:'1',entityRevision:'2',reason:null});
+   await repo.receiveCommit({workspaceId,from:'0',to:'1',changes:[await repo.find(task.id)]});
+   await repo.undoWorkflow(run.operationId,await repo.catalogVersion(),id(412),at);
+   const out=[],stage=createBackupValidationStage(store,crypto.randomUUID());
+   try{
+    await exportLocalBackup(store,identity,{run:work=>work(async()=>{})},{preferences:empty,attachmentMetadata:empty},crypto.randomUUID(),at,
+     async b=>out.push(Buffer.from(b)),undefined,{stage,readAttachment:async()=>{throw Error('unexpected attachment')}});
+   }finally{await stage.clear()}
+   const file=Buffer.concat(out),records=frames(file).filter(r=>r.type==='record');
+   const journal=records.find(r=>r.section==='workflow-run');
+   assert.equal(journal.key,'workflow-run:0000000000000000001');
+   assert.equal(journal.payload.operation.command.value,'doing');
+   assert.equal(journal.payload.undo.operation.command.value,'todo');
+   assert.equal(journal.payload.changes[0].listRevision,list.revision);
+   assert.deepEqual(records.find(r=>r.section==='workflow').payload.rules,rules);
+   return {file,rules,journal:journal.payload};
+  }
+  const base=await makeFile(source,'Base'),incoming=await makeFile({...source,workspaceId:id(413),deviceId:id(414)},'Incoming');
+  await assert.rejects(reencode(base.file,r=>r.section==='workflow-run'?{...r,key:'workflow-run:0000000000000000002'}:r),/workflow.*mismatch/);
+  await assert.rejects(reencode(base.file,r=>{
+   if(r.section==='workflow-run')r.payload.changes[0].before='done';
+   return r;
+  }),/workflow/);
+  const check=async (key,workspace,merged)=>{
+   assert.deepEqual((await all(workspace.records('workflow'))).map(r=>r.payload.rules),[base.rules]);
+   assert.deepEqual((await all(workspace.records('workflow-run'))).map(r=>r.payload),[base.journal]);
+   await store.transact(generation(key),'readonly',async t=>{
+    assert.deepEqual(JSON.parse(await t.get('runtime:workflow-config')).rules,base.rules);
+    assert.deepEqual(await t.scan('runtime:workflow-run:'),[]);
+   });
+   if(merged)assert.deepEqual(Buffer.concat((await all(workspace.records('merge-frame'))).map(r=>Buffer.from(r.payload.base64,'base64'))),incoming.file);
+   assert.equal(await workspace.nextPush(),null);
+   assert.equal((await workspace.syncState()).pendingCount,0);
+  };
+  const key=await recovery.reserve();await recovery.restore(key,chunks(base.file));
+  await check(key,await recovery.open(key),false);
+  const slot=await manager.create(key),initial=await manager.open(slot);
+  const merged=await manager.merge(slot,initial.slot.version,chunks(incoming.file),at);
+  assert.equal(merged.report.outcome,'applied');
+  await check(merged.slot.active,merged.workspace,true);
+  const backup=await capture(recovery,merged.slot.active),again=await recovery.reserve();
+  await recovery.restore(again,chunks(backup.file));
+  await check(again,await recovery.open(again),true);
+ }finally{store.destroy()}
+});
+
 test('R7-05 changed source lineage retains immutable conflict evidence and independent ignored audit',async()=>{
  const store=sqliteFixture();try{
   const p=await prepare(store),initial=await p.manager.open(p.slot);

@@ -1,8 +1,8 @@
 import {inspectBackup} from './backup-codec.ts';
 import {mergeDigest,mergeFingerprint,remapMergeRow,remapMergeGoal} from './merge-mapping.ts';
 import type {MergeManifest,MergeResolution,MergeReport} from '../../core/v3/merge-mapping.ts';
-import {validateProjectGoals} from '../../core/v3/project-goals.ts';
-import type {ProjectGoal} from '../../core/v3/project-goals.ts';
+import {PROJECT_GOAL_HISTORY_KEY,PROJECT_GOAL_HISTORY_LIMIT,validateProjectGoalHistory,validateProjectGoals} from '../../core/v3/project-goals.ts';
+import type {ProjectGoal,ProjectGoalVersion} from '../../core/v3/project-goals.ts';
 import {complexReview,validateComplexReviewAudit} from '../../core/v3/complex-conflict-review.ts';
 import {calculateDecision} from './isolated-conflict-decision.ts';
 import type {LocalAudit} from './isolated-conflict-decision.ts';
@@ -134,7 +134,9 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
    if(name==='todo-v3-task-defaults-v1'){if(!v||typeof v!=='object'||Array.isArray(v))fail('preferences',key,'invalid defaults');for(const [id,settings] of Object.entries(v)){if((await live(uuid(id,'entity')))?.kind!=='list')fail('preferences',key,'default list unavailable '+id);const section=(settings as {sectionId?:string}|null)?.sectionId;if(section){const r=await live(uuid(section,'entity'));if(r?.kind!=='section'||r.listId!==id)fail('preferences',key,'default section unavailable '+section)}}}
    if(name==='todo-v3-list-layout-v1'){if(!v||typeof v!=='object'||Array.isArray(v))fail('preferences',key,'invalid layouts');for(const k of Object.keys(v)){const m=/^(list|tag|smart):(.+)$/.exec(k);if(m){const kind=m[1]==='smart'?'smart-list':m[1];if((await live(uuid(m[2],'entity')))?.kind!==kind)fail('preferences',key,'layout scope unavailable '+m[2])}}}
   }
-  for await(const [key,goals] of scan<{id:string;listIds:string[];taskIds:string[]}[]>('goals:')){
+  for await(const [key,goals] of scan<unknown>('goals:')){
+   if(key==='goals:'+PROJECT_GOAL_HISTORY_KEY){validateProjectGoalHistory(goals);continue}
+   validateProjectGoals(goals);
    for(const g of goals)for(const [ids,kind] of [[g.listIds,'list'],[g.taskIds,'task']] as const)for(const id of ids){const r=await live(id);if(r?.kind!==kind)fail('goals',key,'missing or retired '+g.id+' -> '+id)}
   }
   for await(const [key,bundles] of scan<{nodes:{tagIds:string[]}[]}[]>('bundles:'))for(const b of bundles)for(const n of b.nodes)for(const id of n.tagIds)if((await live(id))?.kind!=='tag')fail('bundles',key,'missing tag '+id);
@@ -276,6 +278,7 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   // The nested store is temporary and shares the enclosing staging fence.
   let sequence=0;
   let goals=await get<ProjectGoal[]>('goals:project-goals')??[];
+  let history=await get<ProjectGoalVersion[]>('goals:'+PROJECT_GOAL_HISTORY_KEY);
   const lineage=new Map<string,string>([[source.workspaceId,'base:'+source.workspaceId]]),fingerprints=new Set<string>();
   const events=new Set<string>();
   for await(const [,m] of scan<MergeManifest>('merge-manifest:')){
@@ -308,7 +311,8 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
      if(batchBytes>=512*1024)await flush();
     },undefined,async h=>{if(h.profile==='merged-local-v1'||h.profile==='logical-metadata-v1')throw Error('nested merged or partial source unsupported');await flush();await inner.verify(h.source)});
     if(result.header.profile==='logical-metadata-v1'||result.header.profile==='merged-local-v1'||result.header.source.workspaceId!==m.sourceWorkspace||result.sha256!==m.sha256||result.count!==m.records||mergeFingerprint(result.header.source,result.sections)!==m.fingerprint)throw Error('merge source identity or checksum mismatch');
-    let reason:string|null=lineage.has(m.sourceWorkspace)?'source-lineage-already-present':null,against:string|null=lineage.get(m.sourceWorkspace)??null,entities=0,importedGoals:ProjectGoal[]=[];
+    let reason:string|null=lineage.has(m.sourceWorkspace)?'source-lineage-already-present':null,against:string|null=lineage.get(m.sourceWorkspace)??null,entities=0;
+    let importedGoals:ProjectGoal[]=[],importedHistory:ProjectGoalVersion[]=[];
     // The source is valid in isolation. Stable mapping is injective within
     // the candidate; check all collisions before copying any proposed row.
     let hasAttachments=false;
@@ -321,7 +325,11 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
       await put('merge-proposed:'+r.id,r);
       if(business)await put('merge-proposed-business:'+business,r.id);
      }
-     for await(const r of inner.records('goals'))importedGoals.push(...(r.payload as ProjectGoal[]).map(g=>remapMergeGoal(g,source.workspaceId,m.sourceWorkspace)));
+     const remap=(goal:ProjectGoal)=>remapMergeGoal(goal,source.workspaceId,m.sourceWorkspace);
+     for await(const {key,payload} of inner.records('goals')){
+      if(key===PROJECT_GOAL_HISTORY_KEY)importedHistory=(payload as ProjectGoalVersion[]).map(v=>({...v,goal:remap(v.goal)}));
+      else importedGoals=(payload as ProjectGoal[]).map(remap);
+     }
      if(!reason)try{validateProjectGoals([...goals,...importedGoals])}catch{reason='goal-limit-or-identity-collision';against='project-goals'}
     }
     if(!reason){
@@ -340,6 +348,9 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
        await put('merge-attachment-binary:'+mapped.id+':'+key.split(':').at(-1),{...v,attachmentId:mapped.id});
       }
      }
+     // Append only applied sources in manifest order. Archived source bytes
+     // retain every version even when the runtime FIFO reaches its limit.
+     if(importedHistory.length)history=[...(history??[]),...importedHistory].slice(-PROJECT_GOAL_HISTORY_LIMIT);
      goals=[...goals,...importedGoals];lineage.set(m.sourceWorkspace,'source:'+m.fingerprint);
     }
     // The immutable manifest + source bytes are the conflict evidence.
@@ -360,11 +371,23 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
   }
   for await(const [,f] of scan<{fingerprint:string}>('merge-frame:'))if(!fingerprints.has(f.fingerprint))throw Error('orphan merge frame');
   for await(const [,r] of scan<MergeResolution>('merge-resolution:'))if(!fingerprints.has(r.fingerprint))throw Error('orphan merge resolution');
-  if(sequence)await put('merge-goals',goals);
+  if(sequence){
+   await put('merge-goals',goals);
+   if(history!==undefined)await put('merge-goal-history',history);
+  }
  }
  async function* mergedRows(){for await(const [,r] of scan<EntityRow>('merge-row:'))yield r}
  async function* attachmentRecords(id:string){yield* scan<Chunk>('attachment-binary:'+id+':')}
  async function mergedGoals(){return get<ProjectGoal[]>('merge-goals')}
+ async function mergedGoalRecords(){
+  const goals=await mergedGoals();
+  if(goals===undefined)return;
+  const history=await get<unknown>('merge-goal-history');
+  validateProjectGoals(goals);
+  if(history===undefined)return {'project-goals':goals};
+  validateProjectGoalHistory(history);
+  return {'project-goals':goals,[PROJECT_GOAL_HISTORY_KEY]:history};
+ }
  async function* mergeReports(){for await(const [,r] of scan<MergeReport>('merge-report:'))yield r}
  async function* projectedRows(){
   let after:string|undefined;
@@ -381,6 +404,6 @@ export function createBackupValidationStage(store:RecordStore,stageId:string){
  // Bounded atomic batches: interruption rolls back the current batch;
  // an explicit retry resumes at the first remaining key, never a stale cursor.
  async function clear(){for(;;){const n=await store.transact(scope,'readwrite',async t=>{const rows=await t.scan('',16);for(const [k] of rows)await t.remove(k);return rows.length});if(!n)return}}
- return {stage,stageBatch,records,manifests,verify,projectedRows,mergedRows,mergedGoals,mergeReports,attachmentRecords,clear};
+ return {stage,stageBatch,records,manifests,verify,projectedRows,mergedRows,mergedGoals,mergedGoalRecords,mergeReports,attachmentRecords,clear};
 }
 export type BackupValidationStage=ReturnType<typeof createBackupValidationStage>;

@@ -1,8 +1,8 @@
 # TODO V3 独立 Web 支持矩阵
 
-2026-12-30 · 批次 13「逐模块补证据 · settings」 · 核对基线 `d25f8e9`（批次 12）
+2026-12-30 · 批次 15「逐模块补证据 · automation」 · 核对基线 `c6bd474`（批次 14）
 
-**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 13 在沙箱内只对设置相关浏览器文件做语法检查。浏览器固定范围合并隔离复跑后 173/173 属于批次 9，SmartSelect 收尾复验属于批次 10，最近一次 80 张截图矩阵复验属于批次 12，详见[批次记录](ACTIVE.md)。
+**仅支持隔离合成数据下的 Web 候选验收。正式发布 NO-GO。** 下表以实际挂载的工作区区分入口。批次 15 在沙箱内仅对相关浏览器文件做语法检查。浏览器固定范围合并隔离复跑后 173/173 属于批次 9，SmartSelect 收尾复验属于批次 10，最近一次 80 张截图矩阵复验属于批次 14，详见[批次记录](ACTIVE.md)。
 
 ## 三种界面的视觉覆盖
 
@@ -33,6 +33,98 @@
 | 6、12 · 搜索定位与返回 | `Mod+K`、`Mod+F` 打开命令面板。浏览视图可将已应用的筛选保存为智能清单。当前页展开命中分组，跨页按所属清单或已完成视图逐页定位，核对版本与任务指纹。桌面端滚动聚焦目标行，关闭详情后按有效游标恢复筛选、页码、阅读位置和焦点。 | 每页 50 行，累计最多检查 10000 项。预算不足一页或未找到时在目标视图首页打开详情。过期游标保留条件，舍弃旧页滚动值。全局搜索条件保存与完整筛选、历史检索、大规模性能及跨平台连续性仍待补证。 | [请求与版本](../tests/workspace-request.test.js) · [命令面板与快捷键](../tests/v3/palette-selection-ui.test.mjs) · [导航返回](../tests/v3/navigation-continuity-ui.test.mjs) · [清单跨页](../tests/v3/r705-tail-ui.test.mjs) · [保存筛选](../tests/v3/planning-ui.test.mjs) · [详情切换](../tests/v3/detail-lifecycle-ui.test.mjs) · [手机搜索](../tests/v3/mobile-search-ui.test.mjs) |
 | 7 · 任务行 CSS 收敛 | 共享任务行、选择状态与 V3 编辑画布样式归位。完整重复、同值、冲突组由 0/1/53 降至 0/0/46，阈值不变。 | 计数是静态分组，不能据此推断缺陷数。拖柄用例首轮时序失败，隔离复跑通过。 | [样式归属](ui-css-ownership.md) · [任务行几何](../tests/v3/task-row-geometry-ui.test.mjs) · [拖柄](../tests/v3/task-grip-ui.test.mjs) · [长按选择与点按完成](../tests/v3/check-hold-ui.test.mjs) |
 | 8 · 项目归档查询拆分 | [独立读取模块](../src/services/v3/project-archive-reader.ts)负责记录键、目录扫描、排序和单条读取。按 4 条分页，核对 50/51 条边界及错误顺序。 | 目录仍限 50 条，写入事务、存储格式、同步协议和外部 API 不变。 | [本地边界](../tests/v3/local.test.mjs) · [项目归档](../tests/v3/project-archive-ui.test.mjs) · [项目目标](../tests/v3/project-goals-ui.test.mjs) · [多标签](../tests/v3/multitab-ui.test.mjs) |
+
+## 批次 15 · 自动化规则和执行记录
+
+[automation](v3-ui-parity.json) 保持 **partial**。证据 **3 → 18** 个测试文件，原 2 条缺口拆为本地 6 项、跨设备 1 项和原生回归 1 项。桌面与窄屏兼容通过[工作区适配器](../src/features/tasks/v3/WorkflowWorkspace.tsx)复用[规则工作台](../src/components/WorkflowRules.jsx)。本批浏览器交互待管理者复验。
+
+| 分类与范围 | 已有行为与证据 | 尚缺的能力或验收 |
+| --- | --- | --- |
+| a · 入口与保存 | [路由](../tests/v3-workspace-route.test.ts)核对工作台标题和加载器，[窄屏工具菜单](../tests/v3/phone-commands-ui.test.mjs)检查入口。[提交时固定规则](../tests/v3-application-submission.test.js)保证等待期间改草稿不影响已提交内容。[编辑器](../tests/v3/preferences-goals-workflow-ui.test.mjs)覆盖折叠、未保存离开确认与重进。 | 窄屏沿用桌面工作区，不能据此认定独立手机 Web 已有相同工作台。 |
+| a · 手动执行与撤销 | [本机事务](../tests/v3/local.test.mjs)核对清单、标签、依赖、日期与优先级，拒绝过期预览、危险改期、超过 50 项及未确认写入。执行和撤销各有回执状态，最多保留 30 次，优先保留未决记录。[已有集成场景](../tests/v3/pg-integration.test.mjs)检查两任务执行、确认、撤销及重开。 | PostgreSQL 集成未运行。操作回执用于确认任务变更，不能代替定时触发的当日回执。 |
+| a · 原版行为对照 | [规则预览](../tests/review-automation.test.js)检查普通待办、幂等和过期预览，[截止筛选](../tests/feature-forward.test.js)与[冲突诊断](../tests/feature-deepen.test.js)检查截止日和优先顺序。[自定义状态](../tests/task-status.test.js)、[日期锁定](../tests/quality-closeout.test.js)、[执行记录格式](../tests/transaction-types.test.js)分别检查跳过状态动作、拒绝撤销和非法标记。 | [事件、定时回执与周期快照](../tests/workflow-center.test.js)和[编辑时开关](../tests/workspace-mutations.test.js)均为原版语义对照。这些原版单测不证明 V3 已接入自动触发。 |
+| b · 内置状态 | [规则引擎](../src/core/v3/workflow.ts)支持 **11 个条件、8 个动作**。缺省阶段按待处理匹配，进行中匹配 `doing`，主条件和第二条件均可用。各规则读取变更前的状态，首条命中规则即使无需变更也占用该字段。[单测](../tests/v3-workflow.test.js)覆盖组合条件、顺序、诊断和正逆命令。[工作区事务](../src/services/v3/repository.ts)复用 `task.stage`，不同任务可与 `task.patch` 同批提交。 | 显式绑定自定义状态的任务只跳过状态动作，其他动作仍按条件处理。清单设有自定义默认状态时，内置 `todo` 选项被替换，无法原样撤销，双向状态动作均跳过。同一任务需同时改状态和日期或优先级时整批拒绝。日期与优先级仍可合并。 |
+| b · 兼容、备份与隔离合并 | 旧 `workflow-config` 与旧日志继续可读，`workflow-run:` 的新 `stage` 变更记录前后状态及清单版本。写入时核对配置与记录，损坏拒绝覆盖。[登记和导出](../tests/v3/backup-r704.test.mjs)沿用 `workflow` 与 `workflow-run` 分区。[隔离恢复](../tests/v3/backup-restore.test.mjs)保留旧规则，内容归档只含可见实体。[合并与二次备份](../tests/v3/isolated-merge-r705.test.mjs)核对同 ID 规则、来源原文、损坏记录与零重放。 | 完整恢复仅把基底规则投影到只读副本，执行和撤销日志只作来源证据。合并时来件规则和日志留在原始备份帧中，不覆盖基底、不加入运行队列。 |
+| b · 其余本地缺口 | `daily`、`time` 和 `manual` 均可手动预览执行。保留 `auto=false`、`snapshot='none'`。 | 另缺 09:00–18:00 连续空位条件，访客创建、变更及前置完成事件的作用域、去重与防递归，应用打开期间的按日或到时执行和回执，日、周、月期末回顾的保存时间、去重和满容量不覆盖。 |
+| c · 说明和反馈 | [工作台](../src/components/WorkflowRules.jsx)说明仅手动执行、时间不作为手动筛选条件、规则和日志仅存本机。预览和日志显示中文状态，诊断存在时不再同时显示「未发现当前配置或撤销异常」。 | 浏览器用例覆盖待处理且无日期的合成任务、待同步确认和撤销禁用。未承诺系统后台执行。 |
+| d · 外部边界 | 任务变更使用已有同步命令。执行及撤销前要求任务和相关清单均已确认，撤销还须匹配执行后的任务版本、状态及原清单版本。 | 规则、执行与撤销记录缺跨设备同步和冲突处理。真实云、跨设备与原生端真机执行和撤销均未验收。 |
+
+<details>
+<summary>复跑批次 15 沙箱专项（Bash，Node v22.14.0）</summary>
+
+使用隔离合成数据。相关单测 **63/63**（含 7 条新单测），自动化 local 专项 **8/8** 包含在完整 local **345/345** 内。完整 r7-local 12 个文件 **58/58**，含新增的状态日志合并测试 **1/1**。相关浏览器文件和 PostgreSQL 集成文件只查语法。
+
+```bash
+export PATH="$HOME/workspace/tools/node22/bin:$PATH" TMPDIR="$PWD/.todo-v3-tmp.local" LANG=C.UTF-8
+mkdir -p "$TMPDIR"
+node --import=tsx --test --experimental-test-isolation=none tests/{v3-workflow,v3-application-submission,workflow-center,review-automation,feature-deepen,feature-forward,quality-closeout,task-status,transaction-types,workspace-mutations}.test.js tests/v3-workspace-route.test.ts
+node --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^V3 workflow' tests/v3/local.test.mjs
+node --import=tsx --test --experimental-test-isolation=none tests/v3/local.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^workflow stage' tests/v3/isolated-merge-r705.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none tests/v3/{feature-recovery-r7,backup-r704,backup-gates,backup-capacity,backup-restore,conflict-resolution-r704,conflict-decision-r704,isolated-overwrite-r705,isolated-merge-r705,backup-encryption,complex-conflict-review,disaster-recovery}.test.mjs
+for f in tests/v3/{preferences-goals-workflow-ui,phone-commands-ui,pg-integration,visual-baseline-matrix-ui,visual-consistency-ui}.test.mjs; do node --check "$f" || exit 1; done
+```
+
+串行单测按文件为 **171/173**。收尾后按以下方式逐文件核对用例，合计 **871/874**。夏令时 1 项、发布配置和原生隔离拒绝 2 项在沙箱中收到 `spawnSync … EPERM`。无跳过、无取消。
+
+```bash
+TODO_WEB_FREEZE_SERIAL=1 npm test
+for f in tests/*.test.js tests/*.test.ts; do
+  NODE_OPTIONS=--import=tsx node --test --experimental-test-isolation=none "$f"
+done
+```
+
+管理者在沙箱外按[批次 1 环境](v3-web-baseline-7814a24.md#环境前置清单)配置 Chromium 和 WebKit，再复验工作台、窄屏工具入口、双主题 80 张截图矩阵、视觉一致性与串行 core。以下命令不启动 PostgreSQL 集成环境。
+
+```bash
+node --test --test-concurrency=1 tests/v3/{preferences-goals-workflow-ui,phone-commands-ui,visual-baseline-matrix-ui,visual-consistency-ui}.test.mjs
+TODO_WEB_FREEZE_LOG_DIR="$(mktemp -d "$TMPDIR/core.XXXXXX")" sh tests/v3/check-web-freeze.sh core serial
+```
+
+</details>
+
+## 批次 14 · 目标、历史版本与独立导出
+
+[goals](v3-ui-parity.json) 保持 **partial**。桌面与窄屏兼容共用[目标管理](../src/features/workspaces/GoalWorkspace.jsx)，展开「项目关联目标」可查看历史或导出。批次 14 管理者在沙箱外复验相关浏览器用例 4/4、截图矩阵与视觉一致性 2/2，串行 core 退出 0。
+
+| 范围 | 已有行为与证据 | 尚缺的能力或验收 |
+| --- | --- | --- |
+| 通用与周期目标 | [通用版本](../tests/v15-insights.test.js)按保存日生效，同日保留多个版本。[周期设置](../tests/feature-forward.test.js)按月或年保存，[历史对比](../tests/feature-deepen.test.js)按截止日计算。[冻结单测](../tests/feature-freeze.test.js)与[本地进展](../tests/v3/local.test.mjs)核对已结束周期、完整期末和重复冻结不覆盖。[已有集成场景](../tests/v3/pg-integration.test.mjs)包含闰年二月冻结。 | 冻结保存操作当时可见的目标与实际值。原生端回归待验，沙箱未运行 PostgreSQL 集成场景。 |
+| 原有「导出目标」 | [周期面板](../src/features/workspaces/PeriodGoals.jsx)下载 `todo-goals.json`，包含 `periodGoals`、`periodSnapshots` 和通用目标 `versions`。[编辑和下载](../tests/v3/preferences-goals-workflow-ui.test.mjs)以合成周期数据及实际保存的通用版本核对三个字段。[空状态](../tests/v3/review-goal-polish-ui.test.mjs)覆盖设置入口。 | 本批只补证据。双引擎下载内容待验。 |
+| 本机项目目标历史 | [提交时固定输入](../tests/v3-application-submission.test.js)，[工作区事务](../tests/v3/local.test.mjs)同时写入当前配置、`project-goals:history` 和视图版本。跨周期按写入顺序保留最近 100 条。记录创建、更新后的配置与删除前的配置。恢复按原 ID 新建或更新，校验版本及全部关联，再写一条历史。 | 只保存目标设置与关联 ID，进度仍按现有任务和专注重新统计。缺失旧历史时从空列表开始。关联失效时拒绝恢复。项目目标和历史未接入跨设备同步。 |
+| 新增「导出项目目标」 | [项目面板](../src/features/tasks/v3/ProjectGoals.tsx)下载明文 `todo-v3-project-goals.json`。[格式单测](../tests/v3-project-goals.test.js)核对 `format=todo-v3-project-goals`、`version=1`、`exportedAt`、全部周期的 `goals` 与 `history`，拒绝损坏载荷。[项目目标交互](../tests/v3/project-goals-ui.test.mjs)覆盖删除后恢复、失效关联和下载内容。 | 独立 JSON 尚无导入入口。列表恢复使用本机历史，整库恢复使用完整备份。双引擎交互与原生端回归待验。 |
+| 备份、隔离恢复与合并 | [登记与导出](../tests/v3/backup-r704.test.mjs)沿用 `goals` 分区。[当前关联](../tests/v3/backup-gates.test.mjs)仍校验引用。[完整恢复](../tests/v3/backup-restore.test.mjs)保留历史，允许历史引用已删除清单或任务，兼容无历史的旧备份。[隔离覆盖](../tests/v3/isolated-overwrite-r705.test.mjs)核对保护副本。[合并](../tests/v3/isolated-merge-r705.test.mjs)只追加成功应用来源的历史，按清单顺序映射 ID，运行副本仍限 100 条，二次备份保留原始来源。 | [内容归档](../tests/v3/feature-recovery-r7.test.mjs)不含项目目标或历史。完整恢复与合并限隔离演练，不代表正式数据已验收。 |
+
+<details>
+<summary>复跑批次 14 沙箱专项（Bash，Node v22.14.0）</summary>
+
+使用隔离合成数据。相关单测 **38/38**，完整 local **341/341**，r7-local 12 个文件分段合计 **57/57**。服务重启前原日志有 40 项明确通过，缺少最终汇总。补跑其余 **17/17**，按用例名核对无重复。R7 专项 **12/12** 和完整 `backup-restore` **6/6** 均包含在 r7-local 内。浏览器文件仅做语法检查。
+
+```bash
+export PATH="$HOME/workspace/tools/node22/bin:$PATH" TMPDIR="$PWD/.todo-v3-tmp.local/b14" LANG=C.UTF-8
+mkdir -p "$TMPDIR"
+node --import=tsx --test --experimental-test-isolation=none tests/{v3-project-goals,v3-application-submission,feature-forward,feature-freeze,feature-deepen,v15-insights}.test.js
+node --import=tsx --test --experimental-test-isolation=none tests/v3/local.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none tests/v3/backup-restore.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none --test-name-pattern='project goal history|R7-04 restore isolated generation|R7-05 merge all|V3 settings content|real repository logical export|rehashed invalid|rich 25-kind overwrite|changed source lineage|rich content export|registry exhaustively|cleanup markers' tests/v3/{feature-recovery-r7,backup-restore,backup-r704,backup-gates,isolated-merge-r705,isolated-overwrite-r705}.test.mjs
+node --expose-gc --import=tsx --test --experimental-test-isolation=none tests/v3/{feature-recovery-r7,backup-r704,backup-gates,backup-capacity,backup-restore,conflict-resolution-r704,conflict-decision-r704,isolated-overwrite-r705,isolated-merge-r705,backup-encryption,complex-conflict-review,disaster-recovery}.test.mjs
+for f in tests/v3/{project-goals-ui,preferences-goals-workflow-ui,review-goal-polish-ui,pg-integration}.test.mjs; do node --check "$f" || exit 1; done
+```
+
+本次中断后使用以下命令补跑未有逐项结果的 17 项。完整复跑时无需重复执行。
+
+```bash
+node --expose-gc --import=tsx --test --experimental-test-isolation=none --test-name-pattern='^(R7-01 legacy protocol|R7-05 |R7-06 |R706 |project goal history merge)' tests/v3/{feature-recovery-r7,isolated-merge-r705,isolated-overwrite-r705}.test.mjs
+```
+
+管理者沙箱外复跑 Chromium / WebKit、双主题截图矩阵及串行 core。下列命令不启动 PostgreSQL 集成环境。
+
+```bash
+node --test --test-concurrency=1 tests/v3/{project-goals-ui,preferences-goals-workflow-ui,review-goal-polish-ui,visual-baseline-matrix-ui,visual-consistency-ui}.test.mjs
+TODO_WEB_FREEZE_LOG_DIR="$(mktemp -d "$TMPDIR/core.XXXXXX")" sh tests/v3/check-web-freeze.sh core serial
+```
+
+</details>
 
 ## 批次 13 · 设置、备份与导入导出
 
@@ -94,7 +186,7 @@ node --import=tsx --test --experimental-test-isolation=none --test-name-pattern=
 
 批次 1 的 scale 首轮因临时盘写满失败，更换 `TMPDIR` 后分轮通过。批次 8 构建通过，项目归档、项目目标和多标签的双引擎专项合计 8/8。
 
-**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。[批次 9 复核](v3-web-baseline-7814a24.md#core规模复验与包体)的 JS gzip 为 1,227,284 B，批次 11 回落至 1,213,860 B，批次 12 为 1,214,079 B。本批沙箱构建的 71 个 JS 合计 **1,214,164 B**，增加 **85 B**，低于基线 **10,006 B**。dist 共 4,424,819 B，待管理者在沙箱外复核。
+**包体预算不放宽。** [批次 1 构建与包体](v3-web-baseline-7814a24.md#构建与包体)的比较值为 **dist 4459505 B**（全部文件原始字节）和 **JS gzip 1224170 B**（Node v22.14.0 的 `node:zlib.gzipSync` 默认参数对每个 JS 分别压缩再求和，含 `sw.js`）。[批次 9 复核](v3-web-baseline-7814a24.md#core规模复验与包体)的 JS gzip 为 1,227,284 B，批次 11 回落至 1,213,860 B，批次 12 为 1,214,079 B，批次 13 为 1,214,164 B。批次 14 管理者复核为 1,215,291 B。批次 15 沙箱构建的 71 个 JS 合计 **1,216,187 B**，增加 **896 B**，距上限还有 **7,983 B**。dist 共 4,429,899 B，待管理者在沙箱外复核。
 
 ## 未验收范围与发布门禁
 

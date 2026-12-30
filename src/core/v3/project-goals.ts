@@ -1,10 +1,13 @@
-import {exact,uuid,validText,focusActiveMs} from './contracts.ts';
+import {exact,instant,uuid,validText,focusActiveMs} from './contracts.ts';
 import type {EntityId,TaskRow,FocusRow} from './contracts.ts';
 import {civilDay} from './recurrence.ts';
 import {dayProjector} from './planning.ts';
 
 export const PROJECT_GOAL_LIMIT=100,PROJECT_GOAL_PERIOD_LIMIT=20,PROJECT_GOAL_LINK_LIMIT=30;
+export const PROJECT_GOAL_HISTORY_KEY='project-goals:history',PROJECT_GOAL_HISTORY_LIMIT=100;
 export type ProjectGoal={id:EntityId;period:string;title:string;listIds:EntityId[];taskIds:EntityId[];completed:number;focusMinutes:number};
+export type ProjectGoalVersion={at:string;action:'create'|'update'|'delete';goal:ProjectGoal};
+export type ProjectGoalExport={format:'todo-v3-project-goals';version:1;exportedAt:string;goals:ProjectGoal[];history:ProjectGoalVersion[]};
 export function validGoalPeriod(period:unknown):period is string{
  return typeof period==='string'&&(/^\d{4}$/.test(period)&&civilDay(period+'-01-01')||/^\d{4}-\d{2}$/.test(period)&&civilDay(period+'-01'));
 }
@@ -20,6 +23,24 @@ export function validateProjectGoals(rows:unknown):asserts rows is ProjectGoal[]
  if(!Array.isArray(rows)||rows.length>PROJECT_GOAL_LIMIT)throw Error('项目目标配置超过上限');
  const ids=new Set(),periods=new Map<string,number>();
  for(const row of rows){validateProjectGoal(row);if(ids.has(row.id))throw Error('重复目标');ids.add(row.id);const n=(periods.get(row.period)??0)+1;if(n>PROJECT_GOAL_PERIOD_LIMIT)throw Error('每个周期最多20个项目目标');periods.set(row.period,n)}
+}
+export function validateProjectGoalHistory(value:unknown):asserts value is ProjectGoalVersion[]{
+ if(!Array.isArray(value)||value.length>PROJECT_GOAL_HISTORY_LIMIT)throw Error('项目目标历史记录无效或超过上限');
+ for(const entry of value){
+  if(!exact(entry,['at','action','goal'])||!instant(entry.at)||typeof entry.action!=='string'||!['create','update','delete'].includes(entry.action))throw Error('项目目标历史版本无效');
+  // Versions can repeat an ID and keep links to since-deleted entities.
+  validateProjectGoal(entry.goal);
+ }
+}
+export function validateProjectGoalExport(value:unknown):asserts value is ProjectGoalExport{
+ if(!exact(value,['format','version','exportedAt','goals','history'])||value.format!=='todo-v3-project-goals'||value.version!==1||!instant(value.exportedAt))throw Error('项目目标导出格式无效');
+ validateProjectGoals(value.goals);
+ validateProjectGoalHistory(value.history);
+}
+export function buildProjectGoalExport(goals:ProjectGoal[],history:ProjectGoalVersion[],exportedAt:string):ProjectGoalExport{
+ const data={format:'todo-v3-project-goals',version:1,exportedAt,goals,history};
+ validateProjectGoalExport(data);
+ return structuredClone(data);
 }
 export function projectGoalAccumulator(goals:ProjectGoal[],cutoff:string,zone:string){
  validateProjectGoals(goals);if(goals.length>PROJECT_GOAL_PERIOD_LIMIT||!civilDay(cutoff)||goals.some(g=>!cutoff.startsWith(g.period)||g.period!==goals[0].period))throw Error('项目目标周期不匹配');

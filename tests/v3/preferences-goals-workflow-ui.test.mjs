@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -43,8 +44,31 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  assert.equal(await goals.getByRole('progressbar',{name:'年度完成任务目标进度',exact:true}).getAttribute('max'),'365');
  const stored=await p.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.endsWith(':todo-review-goal-history-v1'));return JSON.parse(localStorage.getItem(key)).at(-1).goals});
  assert.deepEqual(stored,{completed:42,focusMinutes:0,yearCompleted:365,yearFocusMinutes:0});
+ // The existing general/period export reads the current account's saved values.
+ const expected=await p.evaluate(()=>{
+  const key=Object.keys(localStorage).find(k=>k.endsWith(':todo-review-goal-history-v1'));
+  const target={completed:8,focusMinutes:90},periodGoals={'2024-02':target};
+  const periodSnapshots={'2024-02':{target,end:'2024-02-29',capturedAt:'2024-03-01T00:00:00.000Z',actual:{completed:7,focusMinutes:60}}};
+  localStorage.setItem(key.replace('todo-review-goal-history-v1','todo-period-goals-v1'),JSON.stringify(periodGoals));
+  localStorage.setItem(key.replace('todo-review-goal-history-v1','todo-period-snapshots-v1'),JSON.stringify(periodSnapshots));
+  return {periodGoals,periodSnapshots,versions:JSON.parse(localStorage.getItem(key))};
+ });
+ const [download]=await Promise.all([p.waitForEvent('download'),goals.getByRole('button',{name:'导出目标',exact:true}).click()]);
+ assert.equal(download.suggestedFilename(),'todo-goals.json');
+ assert.deepEqual(JSON.parse(await readFile(await download.path(),'utf8')),expected);
  await openTool('自动化工作台');const workflow=p.getByRole('region',{name:'任务工作流自动化',exact:true});
  await workflow.getByRole('button',{name:'添加规则',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Fixture rule');
+ const pick=async(label,name)=>{
+  await workflow.getByRole('combobox',{name:label,exact:true}).click();
+  await p.getByRole('option',{name,exact:true}).click();
+ };
+ await pick('触发条件 1','待处理');
+ await pick('第二条件 1','没有日期');
+ await pick('规则操作 1','设为进行中');
+ await workflow.getByRole('button',{name:'执行预览',exact:true}).click();
+ await workflow.getByRole('heading',{name:'执行预览 · 1 项',exact:true}).waitFor();
+ assert.ok(await workflow.getByRole('button',{name:'执行规则',exact:true}).isDisabled());
+ await workflow.getByRole('button',{name:'规则编排',exact:true}).click();
  await workflow.getByRole('button',{name:'保存规则',exact:true}).click();await workflow.getByText('规则已保存',{exact:true}).waitFor();await geometry('workflow','.task-content');
  await workflow.getByRole('button',{name:'折叠规则 1',exact:true}).click();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).isVisible(),false);
  await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();await workflow.getByLabel('规则名称 1',{exact:true}).fill('Unsaved fixture draft');
@@ -54,8 +78,24 @@ test('V3 settings categories, goal editing and compact workflow cards',async()=>
  const side=p.locator('.sidebar');if(viewport.width<860&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();
  await side.getByRole('button',{name:'目标管理',exact:true}).click();await progress.waitFor();await assertUniqueGoals();await openTool('自动化工作台');
  await workflow.getByRole('button',{name:'展开规则 1',exact:true}).waitFor();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).isVisible(),false);
+ assert.match(await workflow.locator('.workflow-condition-flow').textContent(),/待处理.*且.*没有日期.*进行中/);
  await workflow.getByRole('button',{name:'展开规则 1',exact:true}).click();assert.equal(await workflow.getByLabel('规则名称 1',{exact:true}).inputValue(),'Fixture rule');
  await workflow.getByRole('button',{name:'执行预览',exact:true}).click();await workflow.getByRole('heading',{name:/执行预览/}).waitFor();
+ await workflow.getByRole('heading',{name:'执行预览 · 1 项',exact:true}).waitFor();
+ await workflow.getByText('整理阅读资料',{exact:true}).waitFor();
+ await workflow.getByText('状态 → 进行中',{exact:true}).waitFor();
+ p.once('dialog',d=>d.accept());
+ await workflow.getByRole('button',{name:'执行规则',exact:true}).click();
+ await workflow.getByRole('button',{name:'执行记录',exact:true}).click();
+ await workflow.getByText('手动执行 · 1 项',{exact:true}).waitFor();
+ await workflow.getByText(/ · 待同步确认/).waitFor();
+ assert.ok(await workflow.getByRole('button',{name:'撤销',exact:true}).isDisabled());
+ await workflow.getByText('查看变更',{exact:true}).click();
+ assert.match(await workflow.locator('.workflow-change').textContent(),/整理阅读资料.*任务状态.*待处理.*进行中/);
+ const log=await p.evaluate(async()=> (await window.fixture.app.workflowWorkspace()).logs[0]);
+ assert.equal(log.state,'pending');assert.equal(log.canUndo,false);
+ assert.deepEqual(log.changes[0].before,{stage:'todo'});assert.deepEqual(log.changes[0].after,{stage:'doing'});
+ await geometry('workflow-log','.task-content');
  console.log('V3_PREFERENCES_GOALS_WORKFLOW_OK',engine.name(),viewport.width);
  await p.evaluate(()=>window.fixture.close());
  }finally{await p.close()}

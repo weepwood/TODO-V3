@@ -140,6 +140,7 @@ test('保存目标和项目基线时固定任务选择和里程碑日期',async 
  const baseline=await archiving;
  const actual=await repo.projectGoalModel(expected.period,day,zone,await repo.catalogVersion());
  assert.deepEqual(actual.rows[0].goal,expected);
+ assert.deepEqual(actual.history,[{at,action:'create',goal:expected}]);
  assert.deepEqual(baseline.marks,[{taskId:id(2),date:day}]);
 });
 

@@ -36,6 +36,7 @@ const rows=[list,{...base('folder',11),name:'Folder'},tag,{...base('section',13)
  {...base('smart-list',28),name:'Smart',filter:{view:'all',text:'',priority:null,listId:list.id,tagId:tag.id},archived:false},
  ...['task-tombstone','checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone','section-tombstone'].map((k,i)=>base(k,30+i))];
 const goal={id:id(40),period:'2026-12',title:'Goal',listIds:[list.id],taskIds:[task.id],completed:2,focusMinutes:90};
+const legacyRule={id:id(41),name:'Legacy rule',list:list.id,tag:tag.id,condition:'unscheduled',action:'today',enabled:true};
 const lease={run:work=>work(async()=>{})}; // isolated fixture: no other writers
 const external={preferences:()=>backupPreferences(k=>k==='theme'?'dark':k==='todo-v3-focus-cycle-v1'?'{"focusMinutes":25}':null),attachmentMetadata:async function*(){yield {key:attachment.id,kind:'attachment',payload:attachment}}};
 const chunks=async function*(b,size=37){for(let i=0;i<b.length;i+=size)yield b.subarray(i,i+size)};
@@ -44,8 +45,8 @@ const generation=id=>'backup-restore-generation:'+id;
 async function sourceFile(store){
  const repo=createV3Repository(store,source);
  await repo.bootstrap({workspaceId:w,cursor:'7',rows});
- await repo.saveProjectGoal(goal.id,goal,await repo.catalogVersion());
- await repo.saveWorkflow([],await repo.catalogVersion());
+ await repo.saveProjectGoal(goal.id,goal,await repo.catalogVersion(),at);
+ await repo.saveWorkflow([legacyRule],await repo.catalogVersion());
  const op=await repo.execute(id(50),{type:'task.edit',id:task.id,baseRevision:'3',patch:{title:'Rejected intent'}},at);
  await repo.receiveReceipt({workspaceId:w,deviceId:source.deviceId,generation:'1',operationId:op.operationId,status:'conflict',cursor:'7',reason:'revision-conflict',entityRevision:null});
  await repo.discardRejected();
@@ -71,6 +72,9 @@ test('V3 settings content archive contains all visible kinds but only offers eli
   for(const section of ['attachment-binary','preferences','goals','workflow','pending','conflict']){
    assert.ok(full.some(r=>r.section===section),section);
   }
+  assert.deepEqual(full.filter(r=>r.section==='goals').map(r=>r.key),['project-goals','project-goals:history']);
+  assert.equal(JSON.stringify(image).includes(goal.id),false);
+  assert.equal(JSON.stringify(image).includes(legacyRule.id),false);
   assert.deepEqual(Object.keys(image).sort(),['cursor','pendingCount','rows','viewVersion','workspaceId']);
   assert.equal(image.pendingCount,1);
   assert.deepEqual(image.rows.map(r=>r.kind).sort(),Object.keys(backupEntityKinds).sort());
@@ -101,9 +105,11 @@ test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings
   }
   assert.equal(checked,info.count);assert.equal(visible,25);assert.equal(confirmed,25);
   assert.equal(await opened.preference('theme'),'dark');assert.equal(await opened.preference('todo-v3-detail-save-mode'),null);
-  assert.deepEqual(await all(opened.records('goals')),[{key:'project-goals',kind:'goals',payload:[goal]}]);
+  const history=[{at,action:'create',goal}];
+  assert.deepEqual(await all(opened.records('goals')),[{key:'project-goals',kind:'goals',payload:[goal]},{key:'project-goals:history',kind:'goals',payload:history}]);
   const restoredGoal=await opened.projectGoalModel('2026-12','2026-12-06',Intl.DateTimeFormat().resolvedOptions().timeZone,'1');
   assert.ok(restoredGoal.rows.some(r=>r.goal.id===goal.id));
+  assert.deepEqual(restoredGoal.history,history);
   const content=Buffer.concat((await all(opened.attachment(attachment.id))).map(Buffer.from));
   assert.equal(createHash('sha256').update(content).digest('hex'),attachment.sha256);
   assert.deepEqual(content,Buffer.from('proof'));
@@ -115,12 +121,40 @@ test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings
   // a fake transport; it may pull/ack, but cannot replay a source operation.
   const runtime={transact(_s,mode,fn){assert.equal(mode,'readonly');return store.transact(generation(key),mode,t=>fn({get:k=>t.get('runtime:'+k),scan:async(p,n,a)=>(await t.scan('runtime:'+p,n,a===undefined?undefined:'runtime:'+a)).map(([k,v])=>[k.slice(8),v]),put:()=>{throw Error('readonly')},remove:()=>{throw Error('readonly')}}))}};
   const repo=createV3Repository(runtime,root.identity);let pushes=0,pulls=0,acks=0;
+  const workflow=await repo.workflowWorkspace();
+  assert.deepEqual(workflow.state,{rules:[legacyRule],auto:false,lastRun:'',snapshot:'none',snapshotAt:'21:00'});
+  assert.deepEqual(workflow.logs,[]);
   const sync=createSyncEngine(repo,{async push(){pushes++;throw Error('unexpected replay')},async pull(cursor){pulls++;return {status:'ok',head:cursor,commits:[]}},async ack(){acks++},async bootstrap(){throw Error('unexpected bootstrap')}});
   await sync.sync();assert.equal(pushes,0);assert.equal(pulls,1);assert.equal(acks,1);
   assert.deepEqual(await image(store),old);assert.equal((await recovery.list()).roots.length,1);await assert.rejects(recovery.cleanup(key),/cannot clean published/);
   console.log('R704_RESTORE_RICH',JSON.stringify({sourceRecords:checked,visible,confirmed,kindCount:new Set(rows.map(r=>r.kind)).size,indexes:12,attachmentBytes:content.length,pushes,pulls,acks,sourceUnchanged:true}));
  }finally{store.destroy()}
 });
+test('project goal history survives full restore with retired links and remains optional in legacy backups',async()=>{
+ const store=sqliteFixture();
+ try{
+  const {file}=await sourceFile(store),records=await inspectOriginal(file),recovery=createIsolatedRecovery(store);
+  const retired={...goal,id:id(71),listIds:[id(72)],taskIds:[id(30)]}; // absent list, task tombstone
+  const history=[{at,action:'create',goal},{at,action:'create',goal:retired},{at,action:'delete',goal:retired}];
+  for(const legacy of [false,true]){
+   const output=[];
+   await exportBackup(backupHeader(source,id(95),at,'full-local-v1'),async function*(section){
+    for(const {key,kind,payload} of records.filter(r=>r.section===section)){
+     if(key==='project-goals:history'){
+      if(!legacy)yield {key,kind,payload:history};
+     }else yield {key,kind,payload};
+    }
+   },async b=>output.push(Buffer.from(b)),async()=>{});
+   const key=await recovery.reserve();
+   await recovery.restore(key,chunks(Buffer.concat(output),65536));
+   const opened=await recovery.open(key),model=await opened.projectGoalModel(goal.period,'2026-12-06','UTC','1');
+   assert.deepEqual(model.allGoals,[goal]);assert.deepEqual(model.history,legacy?[]:history);
+   assert.equal((await all(opened.records('goals'))).length,legacy?1:2);
+   assert.equal(await opened.nextPush(),null);
+  }
+ }finally{store.destroy()}
+});
+
 test('R7-04 interruption, corrupt segment, valid-hash invalid graph, quota, before/within/after root publication',async()=>{
  const store=sqliteFixture();try{
   const {file}=await sourceFile(store),old=await image(store),recovery=createIsolatedRecovery(store);

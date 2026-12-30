@@ -1418,8 +1418,8 @@ test('V3 workflow rules use bounded real task facts and reject unsupported or am
   const preview=await repo.previewWorkflow(rules,today,zone,version);
   assert.equal(preview.matched,1);assert.equal(preview.blocked,null);assert.equal(preview.changes[0].id,waiting.id);assert.equal(preview.changes[0].after.start.date,'2026-12-06');assert.deepEqual(preview.changes[0].after.deadline,waiting.deadline);assert.equal(preview.changes[0].after.durationMinutes,35);assert.match(preview.issues[0].reason,/冲突/);
   await assert.rejects(repo.executeWorkflow(rules,today,zone,version,op(903),at),/先保存/);
-  await assert.rejects(repo.saveWorkflow([rule(907,{condition:'doing'})],version),/unsupported V3/);
-  await assert.rejects(repo.saveWorkflow([rule(907,{action:'doing'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{condition:'capacity-tight'})],version),/unsupported V3/);
+  await assert.rejects(repo.saveWorkflow([rule(907,{action:'done'})],version),/unsupported V3/);
   await assert.rejects(repo.saveWorkflow([rule(907,{trigger:'created'})],version),/unsupported V3/);
   const mixed=await repo.previewWorkflow([...rules,rule(909,{action:'high'})],today,zone,version);
   assert.equal(mixed.blocked,null);assert.equal(mixed.changes[0].kind,'combined');
@@ -1435,6 +1435,100 @@ test('V3 workflow rules use bounded real task facts and reject unsupported or am
   assert.equal((await repo.workflowWorkspace()).logs.length,0);
  }finally{store.destroy()}
 });
+
+const stageRule={id:id(930),name:'Start',list:list.id,condition:'todo',action:'doing',enabled:true,trigger:'manual'};
+test('V3 workflow stages and patches different tasks atomically, then undoes both stages exactly after restart',()=>use(async(repo,store)=>{
+ const other={...list,id:id(931),name:'Other'},running={...task,id:id(932),stage:'doing'},separate={...task,id:id(933),listId:other.id};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[running,other,separate]});
+ const rules=[stageRule,{...stageRule,id:id(934),condition:'doing',action:'todo',name:'Reset'},
+  {...stageRule,id:id(935),list:other.id,action:'high',name:'Raise'}];
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const v=await repo.catalogVersion(),readTasks=()=>Promise.all([task,running,separate].map(r=>repo.find(r.id)));
+ const execute=()=>repo.executeWorkflow(rules,'2026-12-05','UTC',v,op(930),at);
+ store.failNext();await assert.rejects(execute(),/injected/);
+ assert.deepEqual(await readTasks(),[task,running,separate]);assert.equal((await repo.workflowWorkspace()).logs.length,0);
+ const run=await execute(),after=await readTasks();
+ assert.equal(run.command.type,'transaction.apply');
+ assert.deepEqual(run.command.commands.map(c=>c.type).sort(),['task.patch','task.stage','task.stage']);
+ assert.deepEqual(after[0],{...task,revision:'2',stage:'doing'});
+ assert.deepEqual(after[1],{...task,id:running.id,revision:'2'});
+ assert.deepEqual(after[2],{...separate,revision:'2',priority:3});
+ store.close();store.reopen();
+ let model=await repo.workflowWorkspace();
+ assert.equal(model.logs[0].trigger,'manual');assert.equal(model.logs[0].canUndo,false);
+ assert.deepEqual(model.logs[0].changes.find(c=>c.id===running.id),{id:running.id,title:running.title,before:{stage:'doing'},after:{stage:'todo'}});
+ await repo.receiveReceipt(ack(run,'2','2'));
+ await assert.rejects(repo.undoWorkflow(run.operationId,await repo.catalogVersion(),op(931),at),/不能安全撤销/);
+ await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:after});
+ model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,true);
+ const undo=await repo.undoWorkflow(run.operationId,model.viewVersion,op(931),at),restored=await readTasks();
+ assert.deepEqual(restored,[task,running,separate].map(r=>({...r,revision:'3'})));
+ await repo.receiveReceipt(ack(undo,'3','3'));await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:restored});
+ assert.equal((await repo.workflowWorkspace()).logs[0].undone,true);
+ assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 workflow diagnoses custom stages and refuses same-task mixed writes for the entire run',()=>use(async repo=>{
+ const custom={id:'custom:'+id(936),name:'Review',stage:'doing',color:'#6784da'};
+ const configured={...list,revision:'2',statusConfig:{rows:[custom],defaultId:null}};
+ const bound={...task,id:id(937),stage:'doing',customStage:{listId:list.id,id:custom.id}};
+ await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configured,bound]});
+ const rules=[{...stageRule,condition:'any'},{...stageRule,id:id(938),condition:'any',action:'high'}];
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const v=await repo.catalogVersion(),preview=await repo.previewWorkflow(rules,'2026-12-05','UTC',v);
+ assert.match(preview.issues.find(i=>i.taskId===bound.id).reason,/自定义状态/);
+ assert.match(preview.blocked,/同一任务.*状态/);
+ await assert.rejects(repo.executeWorkflow(rules,'2026-12-05','UTC',v,op(932),at),/同一任务.*状态/);
+ assert.deepEqual(await repo.find(bound.id),bound);assert.deepEqual(await repo.find(task.id),task);
+ assert.equal((await repo.status()).pending.length,0);assert.deepEqual((await repo.workflowWorkspace()).logs,[]);
+ const reset={...stageRule,condition:'doing',action:'todo'};
+ const result=await repo.previewWorkflow([reset],'2026-12-05','UTC',v);
+ assert.equal(result.matched,0);assert.match(result.issues[0].reason,/自定义状态/);
+}));
+
+test('V3 workflow stage checks the confirmed list revision on preview, execution and undo',()=>use(async repo=>{
+ const rules=[stageRule],day='2026-12-05';
+ await repo.saveWorkflow(rules,await repo.catalogVersion());
+ const before=await repo.catalogVersion();
+ const custom={id:'custom:'+id(940),name:'Review',stage:'doing',color:'#6784da'};
+ const configure=await repo.execute(op(940),await repo.statusMigration(list.id,{rows:[custom],defaultId:null},before),at);
+ const pending=await repo.catalogVersion();
+ assert.match((await repo.previewWorkflow(rules,day,'UTC',pending)).blocked,/尚未确认/);
+ await assert.rejects(repo.executeWorkflow(rules,day,'UTC',pending,op(941),at),/尚未确认/);
+ const configured=await repo.find(list.id);
+ await repo.receiveReceipt(ack(configure,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[configured]});
+ await assert.rejects(repo.executeWorkflow(rules,day,'UTC',before,op(941),at),/view-changed/);
+ const run=await repo.executeWorkflow(rules,day,'UTC',await repo.catalogVersion(),op(941),at);
+ assert.deepEqual(run.command,{type:'task.stage',id:task.id,baseRevision:'1',listRevision:'2',value:'doing'});
+ const row=await repo.find(task.id);
+ await repo.receiveReceipt(ack(run,'2','2'));await repo.receiveCommit({workspaceId:w,from:'1',to:'2',changes:[row]});
+ assert.equal((await repo.workflowWorkspace()).logs[0].canUndo,true);
+ await repo.receiveCommit({workspaceId:w,from:'2',to:'3',changes:[{...configured,revision:'3',name:'Renamed'}]});
+ const model=await repo.workflowWorkspace();assert.equal(model.logs[0].canUndo,false);
+ await assert.rejects(repo.undoWorkflow(run.operationId,model.viewVersion,op(942),at),/不能安全撤销/);
+ assert.deepEqual(await repo.find(task.id),row);assert.equal((await repo.status()).pending.length,0);
+}));
+
+test('V3 workflow preserves legacy config, rejects damaged config or stage journals and never overwrites them',()=>use(async(repo,store)=>{
+ const namespace=canonical([w,d,'1']),put=(k,v)=>store.transact(namespace,'readwrite',t=>t.put(k,canonical(v)));
+ const old={rules:[{id:id(942),name:'Old',list:'all',condition:'any',action:'today',enabled:true}],auto:false,lastRun:'',snapshot:'none',snapshotAt:'21:00'};
+ await put('workflow-config',old);assert.deepEqual((await repo.workflowWorkspace()).state,old);
+ const rules=[stageRule];await repo.saveWorkflow(rules,await repo.catalogVersion());
+ assert.deepEqual((await repo.workflowWorkspace()).state,{...old,rules});assert.equal((await repo.status()).pending.length,0);
+ const run=await repo.executeWorkflow(rules,'2026-12-05','UTC',await repo.catalogVersion(),op(943),at);
+ await repo.receiveReceipt(ack(run,'1','2'));await repo.receiveCommit({workspaceId:w,from:'0',to:'1',changes:[await repo.find(task.id)]});
+ const [[key,raw]]=await store.transact(namespace,'readonly',t=>t.scan('workflow-run:')),journal=JSON.parse(raw),v=await repo.catalogVersion();
+ for(const [k,bad] of [['workflow-config',{...old,auto:true}],[key,{...journal,changes:[{...journal.changes[0],listRevision:'7'}]}]]){
+  await put(k,bad);
+  await assert.rejects(repo.workflowWorkspace(),/workflow/);
+  await assert.rejects(repo.saveWorkflow([],v),/workflow/);
+  await assert.rejects(repo.undoWorkflow(run.operationId,v,op(944),at),/workflow/);
+  assert.equal(await store.transact(namespace,'readonly',t=>t.get(k)),canonical(bad));
+  assert.equal(await repo.catalogVersion(),v);assert.equal((await repo.status()).pending.length,0);
+  await put(k,k===key?journal:{...old,rules});
+ }
+ assert.equal((await repo.workflowWorkspace()).logs[0].canUndo,true);
+}));
 
 test('V3 workflow journal and atomic mixed task operations survive failure and restart; undo requires confirmed unchanged tasks',async()=>{
  const store=sqliteFixture();
@@ -4806,6 +4900,100 @@ test('R4 project goals union list and explicit task membership, fence edits and 
   assert.equal((await reopened.find(a.id)).status,'completed');
  }finally{store.destroy()}
 });
+
+const projectGoal={id:id(30821),period:'2026-12',title:'本月',listIds:[list.id],taskIds:[task.id],completed:2,focusMinutes:30};
+const projectModel=async repo=>repo.projectGoalModel(projectGoal.period,'2026-12-09','UTC',await repo.catalogVersion());
+test('project goal history is atomic with the view fence, survives reopen and restores a deleted goal',()=>use(async(repo,store)=>{
+ const g=projectGoal,updated={...g,title:'调整',completed:9},v=await repo.catalogVersion();
+ const read=()=>store.transact(canonical([w,d,'1']),'readonly',t=>t.scan('project-goals'));
+ assert.deepEqual((await projectModel(repo)).history,[]);
+ store.failNext();await assert.rejects(repo.saveProjectGoal(g.id,g,v,at),/injected/);
+ assert.deepEqual(await read(),[]);assert.equal(await repo.catalogVersion(),v);
+ await repo.saveProjectGoal(g.id,g,v,at);
+ const next=await repo.catalogVersion(),before=await read();
+ await assert.rejects(repo.saveProjectGoal(g.id,updated,v,at),/view-changed/);
+ await assert.rejects(repo.saveProjectGoal(g.id,null,v,at),/view-changed/);
+ for(const value of [updated,null]){
+  store.failNext();await assert.rejects(repo.saveProjectGoal(g.id,value,next,at),/injected/);
+  assert.deepEqual(await read(),before);assert.equal(await repo.catalogVersion(),next);
+ }
+ await repo.saveProjectGoal(g.id,updated,next,at);
+ const edited=await repo.catalogVersion();
+ await repo.saveProjectGoal(g.id,null,edited,at);
+ store.close();store.reopen();const reopened=createV3Repository(store,scope),deleted=await projectModel(reopened);
+ const versions=[{at,action:'create',goal:g},{at,action:'update',goal:updated},{at,action:'delete',goal:updated}];
+ assert.deepEqual(deleted.history,versions);assert.deepEqual(deleted.allGoals,[]);assert.deepEqual(deleted.rows,[]);
+ await assert.rejects(reopened.saveProjectGoal(g.id,deleted.history[2].goal,edited,at,true),/view-changed/);
+ await reopened.saveProjectGoal(g.id,deleted.history[2].goal,deleted.viewVersion,at,true);
+ const restored=await projectModel(reopened);
+ assert.deepEqual(restored.rows[0].goal,updated);
+ assert.deepEqual(restored.history,[...versions,{at,action:'create',goal:updated}]);
+ await reopened.saveProjectGoal(g.id,restored.history[0].goal,restored.viewVersion,at,true);
+ const reverted=await projectModel(reopened);
+ assert.deepEqual(reverted.allGoals,[g]);assert.deepEqual(reverted.history.at(-1),{at,action:'update',goal:g});
+ assert.equal(reverted.pendingCount,0);assert.equal(await reopened.nextPush(),null);
+}));
+
+test('project goal history keeps the last 100 writes FIFO across periods without sharing workspace state',()=>use(async(repo,store)=>{
+ const year={...projectGoal,id:id(30822),period:'2026',title:'年度'};
+ await repo.saveProjectGoal(year.id,year,await repo.catalogVersion(),at);
+ for(let i=1;i<=99;i++)await repo.saveProjectGoal(projectGoal.id,{...projectGoal,completed:i},await repo.catalogVersion(),at);
+ const full=await projectModel(repo);
+ assert.equal(full.history.length,100);assert.deepEqual(full.history[0].goal,year);
+ assert.equal(full.rows.length,1);assert.deepEqual(full.allGoals,[year,{...projectGoal,completed:99}]);
+ await repo.saveProjectGoal(projectGoal.id,null,full.viewVersion,at);
+ const after=await projectModel(repo);
+ assert.deepEqual(after.history,[...full.history.slice(1),{at,action:'delete',goal:full.allGoals[1]}]);
+ assert.deepEqual(after.allGoals,[year]);assert.equal(after.rows.length,0);
+ await repo.bootstrap(initial);
+ assert.deepEqual((await projectModel(repo)).history,after.history);
+ const other=createV3Repository(store,{...scope,workspaceId:id(30823)});
+ await other.bootstrap({workspaceId:id(30823),cursor:'0',rows:[]});
+ const isolated=await projectModel(other);
+ assert.deepEqual(isolated.history,[]);assert.deepEqual(isolated.allGoals,[]);
+}));
+
+test('project goal history rejects corrupt persisted records on reads and writes, including null and over-limit data',()=>use(async(repo,store)=>{
+ const v=await repo.catalogVersion(),entry={at,action:'create',goal:projectGoal},key='project-goals:history';
+ const local=(mode,fn)=>store.transact(canonical([w,d,'1']),mode,fn);
+ for(const history of [null,{},Array(101).fill(entry),[{...entry,action:'bad'}],[entry,{...entry,goal:{...projectGoal,period:'2026-13'}}]]){
+  await local('readwrite',t=>t.put(key,canonical(history)));
+  await assert.rejects(projectModel(repo),/项目目标/);
+  await assert.rejects(repo.saveProjectGoal(projectGoal.id,projectGoal,v,at),/项目目标/);
+  assert.equal(await repo.catalogVersion(),v);
+  assert.deepEqual(await local('readonly',t=>t.scan('project-goals')),[[key,canonical(history)]]);
+ }
+}));
+
+test('project goal history alone prevents fresh bootstrap and old workspaces need no migration',async()=>{
+ const store=sqliteFixture(),repo=createV3Repository(store,scope),namespace=canonical([w,d,'1']);
+ try{
+  await store.transact(namespace,'readwrite',t=>t.put('project-goals:history','[]'));
+  await assert.rejects(repo.bootstrap(initial),/incomplete local workspace/);
+  await store.transact(namespace,'readwrite',t=>t.remove('project-goals:history'));
+  await repo.bootstrap(initial);
+  await store.transact(namespace,'readwrite',t=>t.put('project-goals',canonical([projectGoal])));
+  const old=await projectModel(repo);assert.deepEqual(old.history,[]);assert.deepEqual(old.allGoals,[projectGoal]);
+  await repo.saveProjectGoal(projectGoal.id,null,old.viewVersion,at);
+  assert.deepEqual((await projectModel(repo)).history,[{at,action:'delete',goal:projectGoal}]);
+ }finally{store.destroy()}
+});
+
+test('project goal history restore rechecks unavailable links even when they remain on the current goal',()=>use(async(repo)=>{
+ const g=projectGoal;
+ await repo.saveProjectGoal(g.id,g,await repo.catalogVersion(),at);
+ await repo.execute(op(30824),{type:'task.delete',id:task.id,baseRevision:task.revision},at);
+ const before=await projectModel(repo);
+ assert.equal(before.labels[task.id],null);
+ await assert.rejects(repo.saveProjectGoal(g.id,before.history[0].goal,before.viewVersion,at,true),/目标关联已不可用/);
+ assert.deepEqual(await projectModel(repo),before);
+ await repo.saveProjectGoal(g.id,null,before.viewVersion,at);
+ const deleted=await projectModel(repo);
+ for(const value of [deleted.history.at(-1).goal,{...g,listIds:[id(30825)],taskIds:[]}]){
+  await assert.rejects(repo.saveProjectGoal(g.id,value,deleted.viewVersion,at,true),/目标关联已不可用/);
+ }
+ assert.deepEqual(await projectModel(repo),deleted);
+}));
 
 test('R4 bundle template preview expands relative dates and variables, creates one atomic fresh graph and preserves definitions',async()=>{
  const {validateBundle,bundlePreview,bundleCommand}=await import('../../src/core/v3/bundle-template.ts');
