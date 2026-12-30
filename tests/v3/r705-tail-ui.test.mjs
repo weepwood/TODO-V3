@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -30,7 +31,7 @@ test('R7-05 cross-page search and finite undo feedback',async()=>{
     await p.evaluate(async()=>{const {app,target}=window.fixture;const row=await app.find(target);await app.execute({type:'task.edit',id:target,baseRevision:row.revision,patch:{title:'已确认编辑'}});await app.sync()});
     assert.equal(await p.evaluate(async()=>(await window.fixture.app.syncState()).pendingCount),0);
     if(width===390)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-    const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'历史记录',exact:true});
+    const side=p.locator('.sidebar');await revealMore(side);const group=side.getByRole('button',{name:'历史记录',exact:true});
     if(await group.getAttribute('aria-expanded')==='false')await group.click();
     await side.getByRole('button',{name:'操作历史',exact:true}).click();
     const history=p.getByRole('dialog',{name:'操作历史',exact:true}),undo=history.getByRole('button',{name:'撤销编辑',exact:true});

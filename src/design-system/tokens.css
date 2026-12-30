@@ -1,7 +1,34 @@
-/* Theme base: original colors preserved, single ownership. */
-:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;color-scheme:light;--bg:#fff;--panel:#f7f8fa;--detail:#fcfcfd;--text:#252b36;--muted:#606c7c;--line:#e0e4ea;--hover:#eef0f4;--active:#e7edfc;--accent:#4667c2;--accent-text:#355fc1;--accent-contrast:#fff;--success:#216c55;--warning:#8b5c16;--chart-comparison:#8793a3;--danger:#ad3646;--shadow:0 15px 60px #202c4420}
-:root[data-theme=dark]{color-scheme:dark;--bg:#202126;--panel:#191b20;--detail:#23252b;--text:#ebedf2;--muted:#a0a8b6;--line:#353841;--hover:#30323a;--active:#2c3856;--accent:#7394ec;--accent-text:#a1b7fa;--accent-contrast:#141820;--success:#83d2b5;--warning:#e3b16a;--chart-comparison:#788597;--danger:#f18d95;--shadow:0 15px 60px #0005}
-@media(prefers-color-scheme:dark){:root[data-theme=system]{color-scheme:dark;--bg:#202126;--panel:#191b20;--detail:#23252b;--text:#ebedf2;--muted:#a0a8b6;--line:#353841;--hover:#30323a;--active:#2c3856;--accent:#7394ec;--accent-text:#a1b7fa;--accent-contrast:#141820;--success:#83d2b5;--warning:#e3b16a;--chart-comparison:#788597;--danger:#f18d95;--shadow:0 15px 60px #0005}}
+/* C · shared by .v3-workspace, .phone-app and body-mounted portals.
+   Keep the button fill separate from accent ink, particularly in the dark. */
+:root{
+ font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ font-size:14px;color-scheme:light;
+ --bg:#fff;--panel:#faf9f7;--card:#fff;--detail:#fcfbfa;
+ --text:#242120;--muted:#696361;--line:#e9e5e2;--hover:#f1eeeb;
+ --accent:#ce341c;--accent-text:#ad2a15;--accent-contrast:#fff;--active:#fff0eb;
+ --accent-soft:var(--active);
+ --danger:#961432;--success:#147351;--warning:#885400;--chart-comparison:#8793a3;
+ --priority-high:#b12976;--priority-medium:#996000;--priority-low:#2365b8;
+ --shadow:0 12px 32px rgb(20 24 32 / .12);
+}
+:root[data-theme=dark]{
+ color-scheme:dark;
+ --bg:#1c1b1e;--panel:#232124;--card:#29272b;--detail:#252327;
+ --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#343034;
+ --accent:#d83b21;--accent-text:#ff997d;--active:#3f2623;
+ --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
+ --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
+ --shadow:0 12px 32px rgb(0 0 0 / .36);
+}
+@media(prefers-color-scheme:dark){:root[data-theme=system]{
+ color-scheme:dark;
+ --bg:#1c1b1e;--panel:#232124;--card:#29272b;--detail:#252327;
+ --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#343034;
+ --accent:#d83b21;--accent-text:#ff997d;--active:#3f2623;
+ --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
+ --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
+ --shadow:0 12px 32px rgb(0 0 0 / .36);
+}}
 /* Shared semantic tokens. Theme palette is owned by this file. */
 :root{
  --space-1:4px;
@@ -9,8 +36,9 @@
  --space-3:12px;
  --space-4:16px;
  --space-6:24px;
- --radius-control:8px;
- --radius-surface:12px;
+ --radius-control:10px;
+ --radius-badge:999px;
+ --radius-surface:16px;
  --control-height:36px;
  --icon-control:16px;
  --icon-caption:14px;
@@ -26,7 +54,7 @@
  --compound-touch-height:50px;
  --control-font:12px;
  --numeric-font:14px;
- --popup-radius:10px;
+ --popup-radius:var(--radius-large);
  --popup-z-menu:70;
  --popup-z-side:1100;
  --popup-z-control:1200;
@@ -56,16 +84,33 @@
  --surface-radius:var(--radius-surface);
  --surface-padding:var(--space-4);
  --surface-gap:var(--space-3);
- --surface-shadow:0 1px 2px #1820330a;
+ --surface-shadow:none;
  --control-border:1px solid var(--line);
  --action-surface:var(--hover);
  --action-hover:color-mix(in srgb,var(--hover) 93%,var(--text) 7%);
  --quiet-separator:color-mix(in srgb,var(--line) 65%,transparent);
 }
-:root[data-theme=dark]{--surface-shadow:0 1px 2px #0003}
-@media(prefers-color-scheme:dark){:root[data-theme=system]{--surface-shadow:0 1px 2px #0003}}
 
-:root{--space-8:32px;--radius-small:6px;--radius-large:16px;--motion-fast:120ms;--motion-popup:180ms;--motion-layout:240ms;--motion-selection:200ms;--motion-exit:140ms;--motion-ease:cubic-bezier(.2,.75,.25,1);--font-caption:11px;--font-body:13px;--font-heading:14px;--font-page-title:18px;--font-metric:24px;--font-section:16px;--priority-low:#5276d6;--priority-medium:#bb842e;--priority-high:#c64b53}
+:root{
+ --space-8:32px;--radius-small:6px;--radius-large:16px;
+ --motion-fast:120ms;--motion-popup:180ms;--motion-layout:200ms;--motion-selection:180ms;
+ --motion-exit:140ms;--motion-return:200ms;--motion-ease:ease-out;--motion-spring:var(--motion-ease);
+ --font-page-title:27px;--font-page-weight:700;
+ --font-section:13px;--font-section-weight:650;--font-task-title:14.5px;
+ --font-body:13.5px;--font-caption:12px;--font-badge:11.5px;
+ --font-heading:14px;--font-metric:24px;
+}
+:root[data-font=small]{
+ --font-page-title:25px;--font-section:12px;--font-task-title:13px;
+ --font-body:12.5px;--font-caption:11px;--font-badge:11px;
+}
+:root[data-font=large]{
+ --font-page-title:29px;--font-section:15px;--font-task-title:16px;
+ --font-body:15px;--font-caption:13px;--font-badge:12.5px;
+}
+@media(prefers-reduced-motion:reduce){
+ :root{--motion-fast:0ms;--motion-popup:0ms;--motion-layout:0ms;--motion-selection:0ms;--motion-exit:0ms;--motion-return:0ms}
+}
 
 /* Density and type scale apply to real controls. Gallery may scope the same
    tokens without writing appearance preferences or changing the app root. */
@@ -89,24 +134,28 @@
 :root[data-font=large],.component-gallery[data-preview-font=large]{--control-font:14px;--numeric-font:16px}
 
 /* V1.4 common surface and quiet secondary text. */
-:root{--surface-subtle:color-mix(in srgb,var(--panel) 77%,var(--bg));--surface-border:1px solid color-mix(in srgb,var(--line) 75%,transparent);--surface-heading-size:14px;--surface-heading-weight:650}
+:root{--surface-subtle:color-mix(in srgb,var(--panel) 77%,var(--bg));--surface-border:1px solid color-mix(in srgb,var(--line) 75%,transparent);--surface-heading-size:var(--font-section);--surface-heading-weight:var(--font-section-weight)}
 
-:root{--motion-return:220ms;--motion-spring:cubic-bezier(.18,.85,.3,1)}
 
 /* Accent palettes share a theme-appropriate foreground. */
+:root[data-accent=blue]{--accent:#4667c2;--accent-text:#355fc1;--active:#e7edfc}
 :root[data-accent=teal]{--accent:#087f80;--accent-text:#086c70;--active:#dff3f1}
 :root[data-accent=violet]{--accent:#8056c4;--accent-text:#6942ad;--active:#eee7fa}
 :root[data-accent=rose]{--accent:#b84b76;--accent-text:#a13a63;--active:#fae6ee}
 :root[data-accent=slate]{--accent:#536575;--accent-text:#42576b;--active:#e8edf1}
+:root[data-theme=dark]:is([data-accent=blue],[data-accent=teal],[data-accent=violet],[data-accent=rose],[data-accent=slate]){--accent-contrast:#141820}
+:root[data-theme=dark][data-accent=blue]{--accent:#7394ec;--accent-text:#a1b7fa;--active:#2c3856}
 :root[data-theme=dark][data-accent=teal]{--accent:#5bc4c0;--accent-text:#9cddd8;--active:#254a48}
 :root[data-theme=dark][data-accent=violet]{--accent:#ac8fe5;--accent-text:#d2bbfb;--active:#41345c}
 :root[data-theme=dark][data-accent=rose]{--accent:#dc86aa;--accent-text:#f5b9d0;--active:#583447}
 :root[data-theme=dark][data-accent=slate]{--accent:#9bb2c6;--accent-text:#c1d2e3;--active:#344653}
-@media(prefers-color-scheme:dark){:root[data-theme=system][data-accent=teal]{--accent:#5bc4c0;--accent-text:#9cddd8;--active:#254a48}:root[data-theme=system][data-accent=violet]{--accent:#ac8fe5;--accent-text:#d2bbfb;--active:#41345c}:root[data-theme=system][data-accent=rose]{--accent:#dc86aa;--accent-text:#f5b9d0;--active:#583447}:root[data-theme=system][data-accent=slate]{--accent:#9bb2c6;--accent-text:#c1d2e3;--active:#344653}}
+@media(prefers-color-scheme:dark){:root[data-theme=system]:is([data-accent=blue],[data-accent=teal],[data-accent=violet],[data-accent=rose],[data-accent=slate]){--accent-contrast:#141820}
+:root[data-theme=system][data-accent=blue]{--accent:#7394ec;--accent-text:#a1b7fa;--active:#2c3856}
+:root[data-theme=system][data-accent=teal]{--accent:#5bc4c0;--accent-text:#9cddd8;--active:#254a48}:root[data-theme=system][data-accent=violet]{--accent:#ac8fe5;--accent-text:#d2bbfb;--active:#41345c}:root[data-theme=system][data-accent=rose]{--accent:#dc86aa;--accent-text:#f5b9d0;--active:#583447}:root[data-theme=system][data-accent=slate]{--accent:#9bb2c6;--accent-text:#c1d2e3;--active:#344653}}
 
 
 /* TODO Studio: optional classic visual profile. Token ownership stays here.
-   The legacy profile and native/glass palettes remain unchanged. */
+   Profile-specific spacing stays independent of the common type and density scales. */
 :root{
  --control-padding-x:11px;
  --control-gap:6px;
@@ -116,9 +165,9 @@
  --input-hover-border:var(--line);
  --focus-halo:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent);
  --menu-shadow:var(--shadow);
- --nav-row-height:33px;
- --nav-row-radius:7px;
- --nav-row-font:13px;
+ --nav-row-height:var(--control-height);
+ --nav-row-radius:var(--radius-control);
+ --nav-row-font:var(--font-body);
  --nav-row-gap:9px;
  --nav-row-inset:14px;
  --task-row-gap:7px;
@@ -126,8 +175,8 @@
  --task-meta-gap:6px;
  --task-meta-max:58%;
  --task-separator:color-mix(in srgb,var(--line) 48%,transparent);
- --task-title-font:13px;
- --task-title-weight:500;
+ --task-title-font:var(--font-task-title);
+ --task-title-weight:550;
  --detail-title-size:20px;
  --detail-title-gap:18px;
  --detail-stack-gap:10px;
@@ -138,7 +187,7 @@
  --inspector-divider:color-mix(in srgb,var(--line) 72%,transparent);
  --task-list-radius:var(--radius-small);
  --task-list-meta-gap:6px;
- --task-list-title-size:var(--font-body);
+ --task-list-title-size:var(--font-task-title);
  --sidebar-row-min:31px;
  --detail-card-surface:var(--surface-subtle);
  --detail-card-border:var(--surface-border);
@@ -206,7 +255,7 @@
  --popup-item-padding-x:10px;
  --popup-item-height:var(--control-height);
  --popup-item-font:13px;
- --dialog-title-size:var(--font-page-title);
+ --dialog-title-size:18px;
  --dialog-title-weight:650;
  --dialog-section-gap:var(--space-3);
  --dialog-footer-inset:0px;
@@ -216,12 +265,6 @@
  --property-popover-padding:12px;
 }
 :root[data-visual-profile=studio]{
- --radius-control:6px;
- --radius-surface:10px;
- --radius-small:4px;
- --radius-large:12px;
- --popup-radius:8px;
- --control-height:32px;
  --control-padding-x:10px;
  --control-gap:6px;
  --control-font:13px;
@@ -231,10 +274,6 @@
  --input-border:var(--line);
  --input-hover-border:color-mix(in srgb,var(--line) 70%,var(--muted));
  --focus-halo:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent);
- --menu-shadow:0 4px 14px #18203314,0 1px 3px #1820330a;
- --nav-row-height:32px;
- --nav-row-radius:var(--radius-control);
- --nav-row-font:13px;
  --nav-row-gap:8px;
  --nav-row-inset:12px;
  --task-row-gap:8px;
@@ -242,7 +281,8 @@
  --task-group-label-gap:var(--space-2);
  --task-group-label-inset:12px;
  --task-meta-line-gap:var(--space-1);
- --task-action-size:var(--control-height);
+ /* Keep the measured task row at 28/32/36 until U2. */
+ --task-action-size:calc(var(--control-height) - 4px);
  --inspector-property-gap:var(--space-3);
  --inspector-property-label-inset:4px;
  --inspector-property-label-gap:var(--space-1);
@@ -250,7 +290,6 @@
  --task-meta-gap:8px;
  --task-meta-max:52%;
  --task-separator:color-mix(in srgb,var(--line) 32%,transparent);
- --task-title-weight:500;
  --detail-title-size:18px;
  --detail-title-gap:16px;
  --detail-stack-gap:12px;
@@ -355,37 +394,19 @@
  --property-padding:4px;
  --property-popover-shadow:var(--menu-shadow);
  --property-popover-padding:var(--space-3);
+ --switch-off:#87868a;
  --switch-width:36px;
  --switch-height:22px;
  --switch-thumb:18px;
  --switch-travel:14px;
- --motion-fast:140ms;
- --motion-popup:180ms;
- --motion-selection:180ms;
- --motion-exit:140ms;
 }
-:root[data-visual-profile=studio][data-density=compact],:root[data-visual-profile=studio] .component-gallery[data-preview-density=compact]{--control-height:28px}
-:root[data-visual-profile=studio][data-density=regular],:root[data-visual-profile=studio] .component-gallery[data-preview-density=regular]{--control-height:32px}
-:root[data-visual-profile=studio][data-density=relaxed],:root[data-visual-profile=studio] .component-gallery[data-preview-density=relaxed]{--control-height:36px}
 :root[data-visual-profile=studio][data-font=small],:root[data-visual-profile=studio] .component-gallery[data-preview-font=small]{--control-font:12px;--numeric-font:12px}
 :root[data-visual-profile=studio][data-font=normal],:root[data-visual-profile=studio] .component-gallery[data-preview-font=normal]{--control-font:13px;--numeric-font:13px}
 :root[data-visual-profile=studio][data-font=large],:root[data-visual-profile=studio] .component-gallery[data-preview-font=large]{--control-font:14px;--numeric-font:14px}
-:root[data-visual-profile=studio]:is([data-theme=light],:not([data-theme])){
- --panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d;
+:root[data-visual-profile=studio][data-theme=dark]{--input-border:#747078;--input-hover-border:#99939c}
+@media(prefers-color-scheme:dark){
+ :root[data-visual-profile=studio][data-theme=system]{--input-border:#747078;--input-hover-border:#99939c}
 }
-:root[data-visual-profile=studio][data-theme=dark]{
- --panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;--input-border:#686b75;--input-hover-border:#858995;--priority-low:#8ba6f4;--priority-medium:#e3b16a;--priority-high:#f18d95;
-}
-@media(prefers-color-scheme:light){:root[data-visual-profile=studio][data-theme=system]{--panel:#f7f7f8;--detail:#fafafa;--text:#25262b;--muted:#65666f;--line:#dedfe3;--hover:#f0f0f2;--switch-off:#92949d}}
-@media(prefers-color-scheme:dark){:root[data-visual-profile=studio][data-theme=system]{--panel:#191a1e;--bg:#202126;--detail:#232429;--text:#ededf0;--muted:#a4a7b0;--line:#3a3b43;--hover:#2e3036;--switch-off:#777a86;--menu-shadow:0 6px 18px #0005,0 1px 3px #0004;--input-border:#686b75;--input-hover-border:#858995;--priority-low:#8ba6f4;--priority-medium:#e3b16a;--priority-high:#f18d95}}
-
-/* Workspace density is independent of control density: preserve the list's measured row geometry. */
-:root[data-density=compact]{--nav-row-height:29px}
-:root[data-density=relaxed]{--nav-row-height:38px}
-:root[data-font=small]{--nav-row-font:12px;--task-title-font:12px}
-:root[data-font=large]{--nav-row-font:15px;--task-title-font:15px}
-:root[data-visual-profile=studio][data-density=compact]{--nav-row-height:28px}
-:root[data-visual-profile=studio][data-density=relaxed]{--nav-row-height:36px}
 
 /* Heatmap cells retain the same geometry as their legend on touch. */
 @media(max-width:860px),(pointer:coarse){:root[data-visual-profile=studio]{--analytics-heat-cell:12px}}
@@ -398,32 +419,19 @@
 
 /* V3's classic workspace shares its palette with its body-mounted menus.
    Exclude legacy entry points, galleries, glass and native materials. */
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])):has(.v3-workspace){
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])):has(.v3-workspace,.phone-app){
  --v3-paper-line:color-mix(in srgb,var(--line) 75%,transparent);
- --v3-paper-shadow:0 1px 2px color-mix(in srgb,var(--text) 4%,transparent),0 3px 10px color-mix(in srgb,var(--text) 2%,transparent);
+ /* Zero-length shadow keeps existing comma-separated edge and focus rings valid. */
+ --v3-paper-shadow:0 0 transparent;
  --v3-paper-edge:inset 0 0 0 1px var(--v3-paper-line);
- --v3-canvas:color-mix(in srgb,var(--panel) 46%,var(--bg));
+ --v3-canvas:var(--bg);
  --v3-editor:color-mix(in srgb,var(--panel) 70%,var(--bg));
  --v3-tint:color-mix(in srgb,var(--active) 56%,var(--bg));
  --v3-ring:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent);
- --v3-brand-shadow:0 2px 6px color-mix(in srgb,var(--accent) 18%,transparent);
  --analytics-metric-surface:var(--v3-tint);
  --analytics-metric-border:1px solid color-mix(in srgb,var(--accent) 13%,transparent);
  --planning-column-surface:var(--v3-editor);
  --calendar-header-surface:var(--v3-editor);
  --habit-card-border:1px solid var(--v3-paper-line);
  --settings-nav-gap:var(--space-1);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])):has(.v3-workspace):is([data-theme=light],:not([data-theme])){
- --panel:#eff2f8;--detail:#f8f9fc;--line:#dce1eb;--text:#202638;--muted:#596477;--hover:#e9edf5;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-theme=dark]:has(.v3-workspace){
- --bg:#202431;--panel:#161a25;--detail:#1b202d;--line:#394055;--text:#eef1fa;--muted:#abb6cb;--hover:#2c3345;--input-border:#747d93;
-}
-/* Only refine the default blue swatch; explicit user accent choices win. */
-:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-accent=blue][data-theme=light]:has(.v3-workspace){
- --accent:#515dc5;--accent-text:#3d4aaa;--active:#e3e8ff;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy]))[data-accent=blue][data-theme=dark]:has(.v3-workspace){
- --accent:#a4afff;--accent-text:#c4ccff;--active:#343d65;
 }

@@ -33,7 +33,7 @@
 :root[data-visual-profile=studio] .v3-shell .task-content[data-workspace-module=tasks]{padding-block-start:var(--workspace-task-top)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:0;padding:0;margin:0 0 16px;min-width:0}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .workspace-title{min-width:0}
-.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:650;letter-spacing:-.025em;overflow-wrap:anywhere}
+.v3-shell .task-content[data-workspace-module=tasks]>.heading h1{font-size:var(--v3-heading-size);line-height:1.25;font-weight:var(--font-page-weight);letter-spacing:-.025em;overflow-wrap:anywhere}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .muted{font-size:12px;margin-top:var(--workspace-heading-meta-gap)}
 .v3-shell .task-content[data-workspace-module=tasks]>.heading .view-toolbar{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:var(--toolbar-gap)}
 .v3-shell .v3-view-tool[data-active=true]{background:var(--active);color:var(--accent-text)}
@@ -165,9 +165,9 @@
 .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check::before{
  content:"";position:absolute;inset:8px;border:1.5px solid var(--task-check-ring);border-radius:5px;z-index:-1;pointer-events:none
 }
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:#5c91d4}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:#d0a04c}
-.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:#db6874}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p1{--task-check-ring:var(--priority-low)}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p2{--task-check-ring:var(--priority-medium)}
+.v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check.p3{--task-check-ring:var(--priority-high)}
 .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled){--task-check-ring:var(--accent)}
 .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id].historical>.task-check:not(:disabled):hover::before{background:var(--active)}
 @media(prefers-reduced-motion:no-preference){
@@ -175,43 +175,14 @@
  .v3-shell:not(.compact-mobile) .task-content[data-workspace-module=tasks] .task-row[data-row-id]>.task-check:active:not(:disabled)::before{transform:scale(.9)}
 }
 
-/* Separate navigation, the paper work area and its tools by surface,
-   not by more containers. No changes to row/drag/indicator measurements. */
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail{
+/* Classic surfaces. Desktop navigation belongs to layouts/desktop-workbench.css. */
+:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell.compact-mobile .rail{
  background:var(--v3-editor);
  border-color:var(--v3-paper-line);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail .brand-icon{
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-brand-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .navigation-indicator-rail{
- background:var(--bg);
- border-radius:var(--radius-surface);
- box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .rail>button.active .rail-label{
- font-weight:650;
 }
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar{
  background:var(--panel);
  border-color:var(--v3-paper-line);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .brand strong{
- font-size:var(--font-section);
- letter-spacing:-.025em;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .nav-row[data-view-key].active{
- color:var(--accent-text);
- background:var(--bg);
- box-shadow:var(--v3-paper-edge),var(--v3-paper-shadow);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .nav-row.active .sidebar-row-label{
- font-weight:600;
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .sidebar .sidebar-section-toggle{
- color:var(--muted);
- letter-spacing:.035em;
 }
 :root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .workspace>.toolbar{
  background:var(--bg);

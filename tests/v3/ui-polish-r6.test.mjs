@@ -1,3 +1,4 @@
+import {openSidebarGroup} from './fixtures/sidebar.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ test('R6 disclosure targets, compact dates and board status actions',async()=>{
  try{
  await p.goto('http://127.0.0.1:'+server.address().port+'/');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  const side=p.locator('.sidebar'),settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});
- const nav=async(name,section)=>{if(width===390&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();if(section){const s=side.getByRole('button',{name:section,exact:true});if(await s.getAttribute('aria-expanded')==='false')await s.click();}await side.getByRole('button',{name,exact:true}).click();await p.waitForTimeout(350)};
+ const nav=async(name,section)=>{if(width===390&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();if(section)await openSidebarGroup(side,section);await side.getByRole('button',{name,exact:true}).click();await p.waitForTimeout(350)};
  const click=(x,y)=>width===390?p.touchscreen.tap(x,y):p.mouse.click(x,y);
  for(const theme of ['light','dark']){
  if(theme==='dark'){await p.getByRole('button',{name:'设置',exact:true}).click();await settings.waitFor();await settings.getByRole('button',{name:'深色',exact:true}).click();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
@@ -49,7 +50,7 @@ test('R6 disclosure targets, compact dates and board status actions',async()=>{
  }
  await probe('当前计划及专注明细');await shot('review');
  await nav('目标管理','工作台工具');await probe('项目关联目标');await shot('goals');
- await nav('看板','规划视图');const board=p.getByRole('region',{name:'看板',exact:true});await board.locator('.board-grid').waitFor();
+ await nav('看板',width===390?'规划视图':'视图');const board=p.getByRole('region',{name:'看板',exact:true});await board.locator('.board-grid').waitFor();
  const card=board.locator('[data-lane-key=todo] [data-board-task]').filter({hasText:'整理今天的任务'}).first();await card.waitFor();
  const status=card.getByRole('combobox',{name:'状态 整理今天的任务',exact:true});assert.match(await status.innerText(),/移动状态/);assert.equal(await status.getAttribute('data-value'),'todo');
  const boardDates=await board.locator('[data-board-task]').evaluateAll(els=>Object.fromEntries(els.map(e=>[e.querySelector('strong')?.textContent,e.querySelector('.board-card-meta>span')?.textContent]).filter(([k,v])=>k&&v)));

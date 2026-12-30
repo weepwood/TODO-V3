@@ -18,17 +18,24 @@ test('V3 visible settings, stable detail geometry and aligned icon labels',async
  const settings=p.getByRole('button',{name:'设置',exact:true});await settings.waitFor();assert.equal(await settings.locator('span').textContent(),'设置');
  const align=async(selector,icon,label)=>{const g=await p.locator(selector).first().evaluate((el,{icon,label})=>{const a=el.querySelector(icon).getBoundingClientRect(),b=el.querySelector(label).getBoundingClientRect();return Math.abs(a.y+a.height/2-b.y-b.height/2)},{icon,label});assert.ok(g<=2,selector+': '+g)};
  assert.equal(await p.locator('.toolbar').getByRole('button',{name:'设置',exact:true}).count(),0);
- const rail=p.locator('.rail');assert.equal(await rail.getByRole('button',{name:'设置',exact:true}).count(),1);
+ const rail=p.locator(viewport.width<860?'.rail':'.sidebar');assert.equal(await rail.getByRole('button',{name:'设置',exact:true}).count(),1);
  const pos=await settings.boundingBox(),nav=await rail.boundingBox();
  assert.ok(viewport.width>=860?nav.y+nav.height-(pos.y+pos.height)<=32:Math.abs(nav.x+nav.width-pos.x-pos.width)<=12,JSON.stringify({pos,nav}));
  assert.ok(pos.height>=44);
  if(viewport.width>=860){
-  await rail.getByRole('button',{name:'更多工作台',exact:true}).click();
-  const menu=p.locator('.v3-workspace-menu');await menu.waitFor();
-  const rows=await menu.locator('.dropdown-item.menu-action').evaluateAll(nodes=>nodes.map(el=>{const i=el.querySelector('svg').getBoundingClientRect(),l=el.querySelector('.menu-action-label').getBoundingClientRect(),r=el.getBoundingClientRect();return {ix:i.x-r.x,lx:l.x-r.x,delta:Math.abs(i.y+i.height/2-l.y-l.height/2),gap:l.x-i.right,height:r.height}}));
-  assert.equal(rows.length,9);for(const r of rows){assert.ok(r.delta<=1&&r.gap>=8,JSON.stringify(r));assert.ok(Math.abs(r.ix-rows[0].ix)<=.5&&Math.abs(r.lx-rows[0].lx)<=.5&&Math.abs(r.height-rows[0].height)<=.5,JSON.stringify(rows))}
+  assert.equal(nav.width,252);
+  assert.equal(await p.locator('.rail').count(),0);
+  const more=rail.getByRole('button',{name:'更多',exact:true});
+  await more.click();
+  for(const name of ['规划视图','业务模块','工作台工具'])await rail.getByRole('button',{name,exact:true}).click();
+  const rows=await rail.locator('#sidebar-section-more .nav-row[data-view-key]:visible').evaluateAll(nodes=>nodes.map(el=>{
+   const i=el.querySelector('.sidebar-row-icon').getBoundingClientRect(),l=el.querySelector('.sidebar-row-label').getBoundingClientRect(),r=el.getBoundingClientRect();
+   return {key:el.dataset.viewKey,ix:i.x-r.x,lx:l.x-r.x,delta:Math.abs(i.y+i.height/2-l.y-l.height/2),gap:l.x-i.right,height:r.height};
+  }));
+  assert.deepEqual(rows.map(r=>r.key),['planning:week','planning:timeline','module:series','module:reward','module:redemption','module:calendar','module:stats','organization','workflow','goals','report','activity','module:template']);
+  for(const r of rows){assert.ok(r.delta<=1&&r.gap>=8,JSON.stringify(r));assert.ok(Math.abs(r.ix-rows[0].ix)<=.5&&Math.abs(r.lx-rows[0].lx)<=.5&&Math.abs(r.height-rows[0].height)<=.5,JSON.stringify(rows))}
   await p.screenshot({path:'/tmp/todo-v3-menu-alignment-'+engine.name()+'.png'});
-  await p.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  await p.keyboard.press('Escape');assert.equal(await more.getAttribute('aria-expanded'),'false');
  }else{
   const order=()=>rail.locator(':scope > button').evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label')));
   assert.deepEqual(await order(),['任务','日历','专注','习惯','更多','设置']);
@@ -65,7 +72,7 @@ test('V3 visible settings, stable detail geometry and aligned icon labels',async
   assert.deepEqual(await panel.boundingBox(),prior);
   await p.getByRole('button',{name:'关闭详情',exact:true}).click();await panel.waitFor({state:'hidden'});
  }
- await p.locator('.rail').getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('button',{name:'新建习惯',exact:true}).waitFor();await geometry();
+ await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('button',{name:'新建习惯',exact:true}).waitFor();await geometry();
  const habit=p.locator('.habit-row').first();await habit.waitFor();const before=await habit.boundingBox();
  await p.evaluate(()=>{const app=window.fixture.app,original=app.modulePage.bind(app);window.habitGate={original,requests:[]};app.modulePage=(...args)=>new Promise((resolve,reject)=>window.habitGate.requests.push(()=>original(...args).then(resolve,reject)))});
  const date=p.getByLabel('打卡日期',{exact:true});const value=await date.inputValue();const priorDay=new Date(value+'T00:00:00Z');priorDay.setUTCDate(priorDay.getUTCDate()-1);await date.fill(priorDay.toISOString().slice(0,10));

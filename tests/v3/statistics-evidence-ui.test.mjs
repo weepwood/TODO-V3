@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -20,7 +21,7 @@ test('R5.8 P3 evidence drill cursor invalidation and forecast degradation/recove
  await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  await p.evaluate(async()=>{const app=window.fixture.app;for(const method of ['maintainStatisticsAggregate','maintainListStatisticsAggregate','maintainPartitions','maintainEvidence']){let done=false;for(let i=0;i<200;i++)if(await app[method](32)){done=true;break}if(!done)throw Error(method+' not ready')}});
  if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
- const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
+ const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'业务模块',exact:true});
  if(await section.getAttribute('aria-expanded')==='false')await section.click();
  await side.getByRole('button',{name:'统计',exact:true}).click();
  const stats=p.getByRole('region',{name:'统计',exact:true}),tabs=stats.getByRole('group',{name:'统计视图',exact:true});
@@ -103,7 +104,7 @@ test('统计工作区合并索引通知并拒绝过期或跨清单的数据',()=
    return probe.mode==='bad-day'?{...model,today:'2000-01-01'}:model;
   };
  });
- const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+ const side=p.locator('.sidebar');await revealMore(side);const group=side.getByRole('button',{name:'业务模块',exact:true});
  if(await group.getAttribute('aria-expanded')==='false')await group.click();
  await side.getByRole('button',{name:'统计',exact:true}).click();
  const stats=p.getByRole('region',{name:'统计',exact:true}),tabs=stats.getByRole('group',{name:'统计视图',exact:true});
@@ -194,7 +195,7 @@ test('时长预测收起或离开概览会取消读取，未变化时保留输�
    return state.ready?read(...args):null;
   };
  });
- const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'业务模块',exact:true});
+ const side=p.locator('.sidebar');await revealMore(side);const group=side.getByRole('button',{name:'业务模块',exact:true});
  if(await group.getAttribute('aria-expanded')==='false')await group.click();
  await side.getByRole('button',{name:'统计',exact:true}).click();
  const stats=p.getByRole('region',{name:'统计',exact:true});

@@ -44,9 +44,9 @@
  :is(.v2,.v3-shell).compact-mobile .task-body{min-height:44px;justify-content:center}
  :is(.v2,.v3-shell).compact-mobile .task-check{width:44px;height:44px;min-width:44px;min-height:44px;position:relative;border:0;background:none!important;display:grid;place-items:center;isolation:isolate}
  :is(.v2,.v3-shell).compact-mobile .task-check::before{content:"";position:absolute;z-index:-1;inset:11px;border:1.5px solid var(--muted);border-radius:6px}
- :is(.v2,.v3-shell).compact-mobile .task-check.p1::before{border-color:#4388d8}
- :is(.v2,.v3-shell).compact-mobile .task-check.p2::before{border-color:#d39531}
- :is(.v2,.v3-shell).compact-mobile .task-check.p3::before{border-color:#d45b5b}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p1::before{border-color:var(--priority-low)}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p2::before{border-color:var(--priority-medium)}
+ :is(.v2,.v3-shell).compact-mobile .task-check.p3::before{border-color:var(--priority-high)}
  :is(.v2,.v3-shell).compact-mobile .details{top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));max-width:none}
  :is(.v2,.v3-shell).compact-mobile .detail-header{min-height:58px;padding:0 12px;font-size:16px}
  :is(.v2,.v3-shell).compact-mobile .detail-header .icon-button{width:44px;height:44px}

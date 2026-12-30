@@ -9,7 +9,7 @@ const timezoneId='Asia/Tokyo';
 const by=(root,role,name)=>root.getByRole(role,{name,exact:true});
 
 async function openSettings(page){
- await page.locator('.rail').getByRole('button',{name:'设置',exact:true}).click();
+ await page.locator('.sidebar').getByRole('button',{name:'设置',exact:true}).click();
  const dialog=by(page,'dialog','设置与数据管理');
  await by(dialog,'combobox','控件密度').waitFor();
  return dialog;
@@ -89,8 +89,7 @@ test('V3 SmartSelect 在弹窗内保留键盘焦点并逐层关闭',async()=>{
   await page.keyboard.press('Escape');
   await next.waitFor({state:'hidden'});
 
-  const side=page.locator('.sidebar'),group=by(side,'button','业务模块');
-  if(await group.getAttribute('aria-expanded')==='false')await group.click();
+  const side=page.locator('.sidebar');
   await by(side,'button','习惯').click();
   const habit=by(page,'region','习惯');
   await habit.locator('.habit-row').first().waitFor();

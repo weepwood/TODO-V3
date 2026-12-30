@@ -1,5 +1,4 @@
 import './desktop-workbench.css';
-import {useStudioProfile} from '../design-system/useStudioProfile.js';
 import {MobileTaskToolbar} from './mobile/MobileTaskToolbar';
 import {useRef} from 'react';
 import type {CSSProperties,ComponentType,ReactNode,ButtonHTMLAttributes} from 'react';
@@ -8,7 +7,7 @@ import {ActionButton,Menu} from '../ui.jsx';
 import {useGlisse} from '../design-system/glisse-runtime.jsx';
 
 type FrameProps={rootClass:string;style:CSSProperties;compact:boolean;sidebarHidden:boolean;detailVisible:boolean;selectionMode?:'true'|'false';mobileNav:boolean;closeNav:()=>void;backdrop?:ReactNode;navigation:ReactNode;sidebarContent:ReactNode;workspace:ReactNode;children?:ReactNode};
-// Original V2 shell DOM, without account or persistence logic.
+// V3 desktop has one navigation track. The compact dock and legacy rail are optional siblings.
 export function WorkspaceFrame({rootClass,style,compact,sidebarHidden,detailVisible,selectionMode,mobileNav,closeNav,backdrop,navigation,sidebarContent,workspace,children}:FrameProps){
  return <div className={rootClass} style={style} data-sidebar-hidden={!compact&&sidebarHidden||undefined} data-detail-visible={!compact&&detailVisible||undefined} data-selection-mode={selectionMode}>
   {backdrop}{navigation}
@@ -22,21 +21,21 @@ type ToolbarProps={surface?:'v3'|'legacy';quiet?:boolean;compact:boolean;sidebar
 type MenuItem={label:string;run?:()=>void;disabled?:boolean};
 const ToolbarMenu=Menu as ComponentType<{items:MenuItem[];trigger:ReactNode;onCloseAutoFocus:(e:Event)=>void}>;
 const Button=ActionButton as ComponentType<ButtonHTMLAttributes<HTMLButtonElement>&{variant?:string;compact?:boolean;icon?:typeof Plus}>;
-// Original V2 toolbar and interaction order. Unsupported data commands are
+// A collapsed desktop sidebar hands its tools to the toolbar. Unsupported commands are
 // disabled, never routed to a legacy writer or implemented as fake actions.
 export function WorkspaceToolbar({surface='legacy',quiet=false,compact,sidebarHidden,toggleSidebar,toggleMobileNav,title,module,quickAdd,history,detailVisible,detailClosing=false,toggleDetail,openSearch,searchDisabled=false,batchCapture,recoveryLink,extras}:ToolbarProps){
  const runtime=useGlisse(),Glass=(runtime.library as {Glass?:ComponentType<{className:string;variant:string;'aria-hidden':boolean;'data-glisse-refraction':string}>}|null)?.Glass;
  const captureMenuHandoff=useRef(false);
  const mobile=surface==='v3'&&compact;
- const desktop=useStudioProfile(surface==='v3'&&!compact);
- const search=<button className="icon-button global-search-trigger" title="全局搜索" aria-label="全局搜索" disabled={searchDisabled} onClick={openSearch}><Search size={18}/>{desktop&&<span aria-hidden="true">全局搜索</span>}</button>;
+ const desktop=surface==='v3'&&!compact;
+ const search=<button className="icon-button global-search-trigger" title="全局搜索" aria-label="全局搜索" disabled={searchDisabled} onClick={openSearch}><Search size={18}/></button>;
  return <header className="toolbar"  data-surface={mobile?'mobile':undefined}>
   {recoveryLink}{Glass&&<Glass className="todo-glass-layer" data-glisse-refraction="off" variant="regular" aria-hidden={true}/>}
   {mobile?<MobileTaskToolbar {...{toggleMobileNav,openSearch,searchDisabled,title,extras}}/>:<>
   <button className="icon-button mobile-menu" aria-label="打开导航" onClick={toggleMobileNav}><MenuIcon size={20}/></button>
   {!compact&&<button type="button" className="icon-button sidebar-toggle" aria-label={sidebarHidden?"显示清单栏":"隐藏清单栏"} aria-expanded={!sidebarHidden} onClick={toggleSidebar}>{sidebarHidden?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>}
   {!quiet&&<span className="breadcrumb"><span>工作空间</span><ChevronRight size={13}/><strong>{title}</strong></span>}{compact&&!quiet&&<span className="mobile-toolbar-title" aria-hidden="true">{title}</span>}
-  {desktop&&search}<div className="grow"/>
+  {desktop&&sidebarHidden&&search}<div className="grow"/>
   {module!=='tasks'&&quickAdd&&<Button variant="ghost" compact className="toolbar-add" icon={Plus} onClick={quickAdd}>新建任务</Button>}
   {compact?<ToolbarMenu onCloseAutoFocus={e=>{if(captureMenuHandoff.current){captureMenuHandoff.current=false;e.preventDefault();quickAdd?.()}}} trigger={<button type="button" className="icon-button" aria-label="工作台操作"><MoreHorizontal size={20}/></button>} items={[
    ...(quickAdd?[{label:'快速新建任务',run:()=>{captureMenuHandoff.current=true}}]:[]),

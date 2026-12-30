@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -18,7 +19,7 @@ test('R4 project delivery prediction and shared capacity read-only UI',async()=>
     await p.goto('http://127.0.0.1:'+server.address().port+'/');
     await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
     if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-    const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
+    const side=p.locator('.sidebar');await revealMore(side);const section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
     await side.getByRole('button',{name:'项目时间线',exact:true}).click();
     const timeline=p.getByRole('region',{name:'项目时间线',exact:true});
     const panel=timeline.locator('details').filter({has:p.locator('summary').filter({hasText:'工作容量与交付预测'})});

@@ -14,4 +14,15 @@ export function validListIcon(value:unknown):value is string{
  return /^(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?:[\u{E0020}-\u{E007F}]+)?$/u.test(glyph);
 }
 export function listIcon(list:{id?:string;icon?:unknown}|null|undefined):string{return validListIcon(list?.icon)&&list?.icon?list.icon:'icon:'+(list?.id==='inbox'?'inbox':'layers')}
-export function listColor(list:{color?:unknown}|null|undefined):string{return typeof list?.color==='string'&&/^#[0-9a-f]{6}$/i.test(list.color)?list.color:'#778396'}
+const validColor=(value:unknown):value is string=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
+export function listColor(list:{color?:unknown}|null|undefined):string{return validColor(list?.color)?list.color:'#778396'}
+
+// Only the navigation dot needs a generated color. Preserve explicit grays
+// and the legacy fallback for task metadata and the appearance editor.
+const sidebarPalette=['#3978cb','#8b54cf','#168870','#c66b13','#c04b82','#148699','#6561cf','#7c8b25'];
+export function sidebarColor(list:{id?:string;color?:unknown}):string{
+ if(validColor(list.color))return list.color;
+ let hash=0;
+ for(const char of list.id??'')hash=(Math.imul(hash,31)+char.charCodeAt(0))>>>0;
+ return sidebarPalette[hash%sidebarPalette.length];
+}

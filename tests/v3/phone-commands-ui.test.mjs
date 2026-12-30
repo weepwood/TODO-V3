@@ -31,7 +31,7 @@ test('V3 phone search and sheet keep a single command entry and restore focus',a
 
     await p.goto('http://127.0.0.1:'+server.address().port+'/');await ready();
     if(width>860){
-     const trigger=p.locator('header.toolbar .global-search-trigger');
+     const trigger=p.locator('.sidebar-head .global-search-trigger');
      await trigger.press('Enter');
      await p.waitForFunction(()=>document.activeElement.matches('.palette-search input'));
      await p.keyboard.press('Escape');

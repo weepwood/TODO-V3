@@ -4,6 +4,14 @@
 
 本页配合 [设计规范](../DESIGN.md)、[CSS 所有权](ui-css-ownership.md) 与[批次 1 实测环境](v3-web-baseline-7814a24.md)使用。保留 [R6 历史审查](ui-audit-r6.md) 和既有证据目录。视觉检查不更新 [parity 登记](v3-ui-parity.json)，原有 0/15 complete 和严格门禁 NO-GO 仍有效。
 
+## U1 复跑差异登记（待沙箱外验收）
+
+沿用 20 场景、双引擎、双主题和独立上下文。以改前矩阵为对照，按下面的类别逐张核对。尚未采集 U1 新图，不能沿用此前的通过结论。
+
+- 32 张桌面图预计出现单侧栏、主区起点、标题和工具栏变化。设置浮层需核对六色与键盘高亮。日历走侧栏「日历」，每日规划走「视图」，习惯在常用组。
+- 16 张兼容窄屏图保留原抽屉与底栏，检查配色、字号令牌、控件圆角与触控目标。32 张独立手机图只接受令牌变化，核对主区、强调色和优先级描边。
+- 所有截图继续检查正文溢出、焦点、内容与命中尺寸，并新增挂载根五项颜色断言。意外的内容缺失、剪裁、操作路径或命中变化需逐项排查。复跑清单见 [U1 验收记录](ui-u1.md)。
+
 ## 矩阵与操作路径
 
 [矩阵测试](../tests/v3/visual-baseline-matrix-ui.test.mjs)通过 [localWorkspace](../tests/v3/fixtures/local-workspace.mjs) 打包 [ui-demo](../tests/v3/fixtures/ui-demo.tsx)。每个场景、主题和引擎组合使用新的浏览器上下文与合成 IndexedDB。仅监听 `127.0.0.1` 随机端口，CSP 禁止外连。每个场景都在设置中选择浅色或深色。两个 390px 入口分别指定 `?ui=desktop` 和 `?ui=mobile`，并检查实际挂载的工作区。
@@ -20,8 +28,8 @@
 | desktop | list-selected | 打开工作项目，点“检查 V3 索引性能”，核对选中行和详情标题 |
 | desktop | detail-long-notes | 在该任务填写 12 行合成备注，等到已保存到本机，核对全文并回到开头 |
 | desktop | capture-preview | 在新任务输入框录入明天下午 3 点、优先级和积分，核对解析后的标题、日期时间和优先级 |
-| desktop、narrow | calendar | 从规划视图打开月历，等当日日期单元格出现 |
-| desktop | daily-plan | 从规划视图打开每日规划，等当日列表和智能时间安排按钮出现 |
+| desktop、narrow | calendar | 桌面点击日历，窄屏从规划视图打开月历，等当日日期单元格出现 |
+| desktop | daily-plan | 从视图打开每日规划，等当日列表和智能时间安排按钮出现 |
 | desktop | habits | 导航进入习惯，显示“每日阅读”和新建习惯入口 |
 | desktop | settings-overlay | 打开设置，通过键盘展开控件密度浮层，检查高亮选项可见与焦点 |
 | narrow | list | 打开导航进入工作项目，显示目标任务行 |
@@ -41,7 +49,7 @@
 ## 采集条件与断言
 
 - 在页面加载前固定本地时间为 2026-12-16 10:00（Asia/Tokyo），保留真实定时器。使用 zh-CN、DPR 1、减少动态效果。首轮复跑应使用批次 1 的 Playwright 1.65.1、Chromium 159.0.8154.6 和 WebKit 27.2，实际引擎版本随图登记。字体环境变化应单独记录。
-- 等待场景内容、可见忙碌状态结束、`document.fonts.ready` 和两个绘制帧。核对根节点的主题、Studio、经典材质、蓝色强调、标准字号与密度。这些是空白合成工作区的初值。共享 `useAppearance` 的兼容默认值为 legacy，[V3 宿主](../src/platform/v3/AuthenticatedHost.tsx)与合成入口均显式传入 studio。
+- 等待场景内容、可见忙碌状态结束、`document.fonts.ready` 和两个绘制帧。核对根节点的主题、Studio、经典材质、朱橙强调（U1 前为蓝色）、标准字号与密度。这些是空白合成工作区的初值。共享 `useAppearance` 的兼容默认值为 legacy，[V3 宿主](../src/platform/v3/AuthenticatedHost.tsx)与合成入口均显式传入 studio。
 - 正文要求 `document.documentElement.scrollWidth <= innerWidth + 1`。设置分类导航等局部滚动容器保留自身滚动，不抵扣正文溢出。每张记录关键内容和抽查控件的尺寸及可见交集，含任务行场景的标题可见宽度。
 - 通过 Tab 进入键盘输入状态，再聚焦指定控件。密度浮层检查当前高亮选项的焦点、`:focus-visible`、计算轮廓及中心命中。快速录入检查表单轮廓。手机每场景抽查表中主要控件的宽和高均至少 44 CSS px。该抽查不覆盖完整 Tab 顺序或全部辅助技术。
 - [视觉一致性](../tests/v3/visual-consistency-ui.test.mjs)保留三种材质、双主题、字号、密度和主按钮文字对比度 ≥ 4.5:1 检查，另存到 `$TMPDIR/todo-v3-consistency-*`。[任务行几何](../tests/v3/task-row-geometry-ui.test.mjs)继续检查标题与完成控件。[手机工作区](../tests/v3/mobile-workspace-ui.test.mjs)另含 320px、横屏、键盘及保存保护场景。专项结果不计入 80 张。

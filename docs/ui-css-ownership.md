@@ -26,6 +26,13 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U1 · 双端令牌与单侧栏（2026-12-30）
+
+- `design-system/tokens.css` 统一主题、状态与优先级，提供 `--card`、`--accent-soft`、`--radius-badge`、`--font-task-title`、`--font-badge` 及标题字重。经典材质的表面别名在含 `.v3-workspace` 或 `.phone-app` 的文档根生效，Portal 同源。删除 Studio 蓝色二次覆写、独立圆角与密度高度表，保留其控件字重、字号、局部间距和可选材质。控制高度统一 32/36/40px，任务操作槽仍为 28/32/36px，待 U2 与行几何一起验收。
+- `styles.css`、`product-ui.css`、`workbench.css`、V3 `task-shell.css` 与 `phone.css` 分别将旧描边、窄屏伪元素、圆点、桌面及手机勾选映射至 `--priority-low/medium/high`。保留勾选形状与原拖放命中区。手机只接色彩。普通表面取消投影，`--v3-paper-shadow` 保留零尺寸透明值以兼容叠加边线与焦点环的阴影列表。原生与玻璃材质继续拥有其装饰。
+- `shell-design.css` 管桌面三列及折叠，负列号从详情端定位，兼容入口仍为四列。`features/tasks/v3/styles/foundation.css` 管共享页标题，`editorial-task-canvas.css` 取消标题额外减 3px 并处理任务页工具栏外壳。`navigation-motion.css`、`workspace-controls.css` 清除 V3 桌面模块栏专属规则。`design-system/glisse-theme.css` 将玻璃导航选中层接入单侧栏。设置色板六项栅格由 `components/settings-layout.css` 管理。
+- **审计外**的 `layouts/desktop-workbench.css` 负责桌面品牌、搜索、侧栏标题与计数、底部账号及工具、焦点、工具栏和侧栏动效，独立于未改动的 `layouts/sidebar-sort.css` 拖动与折叠规则。仅在桌面覆盖 `design-system/disclosure.css` 时长。旧的暗色模块栏样式已移除。未调整清单、审计脚本或门槛。详见 [U1 改动与验证](ui-u1.md)。
+
 ## 九批计划批次 7 · 任务行与选择状态
 
 ### 入口与级联

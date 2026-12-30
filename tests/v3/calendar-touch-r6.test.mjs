@@ -1,3 +1,4 @@
+import {openSidebarGroup} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -22,7 +23,7 @@ test('R6 dense calendar coordinate audit',async()=>{
  try{
  await p.goto('http://127.0.0.1:'+server.address().port+'/?r64');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  const side=p.locator('.sidebar'),settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});
- const nav=async(name)=>{if(width===390&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();const s=side.getByRole('button',{name:'规划视图',exact:true});if(await s.getAttribute('aria-expanded')==='false')await s.click();await side.getByRole('button',{name,exact:true}).click();};
+ const nav=async(name)=>{if(width===390&&!(await side.isVisible()))await p.getByRole('button',{name:'打开导航',exact:true}).click();if(width===390||name==='周历')await openSidebarGroup(side,'规划视图');await side.getByRole('button',{name:name==='月历'&&width>860?'日历':name,exact:true}).click();};
  if(theme==='dark'){await p.getByRole('button',{name:'设置',exact:true}).click();await settings.waitFor();await settings.getByRole('button',{name:'深色',exact:true}).click();await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'});}
  const targetDate=await p.evaluate(()=>{const d=new Date();d.setDate(d.getDate()+3);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});
  const tap=async(x,y)=>width===390?p.touchscreen.tap(x,y):p.mouse.click(x,y);

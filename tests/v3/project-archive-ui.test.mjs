@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -7,7 +8,7 @@ async function open(p,beforeDisclosure){
  await p.waitForFunction(()=>window.fixture||window.fixtureError);
  assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  if(p.viewportSize().width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
- const side=p.locator('.sidebar'),group=side.getByRole('button',{name:'规划视图',exact:true});
+ const side=p.locator('.sidebar');await revealMore(side);const group=side.getByRole('button',{name:'规划视图',exact:true});
  if(await group.getAttribute('aria-expanded')==='false')await group.click();
  await side.getByRole('button',{name:'项目时间线',exact:true}).click();
  const timeline=p.getByRole('region',{name:'项目时间线',exact:true});

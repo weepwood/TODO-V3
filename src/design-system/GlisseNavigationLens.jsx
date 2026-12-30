@@ -4,7 +4,7 @@ import {advanceSpring} from './glisse-spring.js';
 
 // Decorative only; native buttons keep focus, roles and all click handlers.
 // No DOM sampling of task content, no continuously running idle animation.
-export function GlisseNavigationLens({activeKey}){
+export function GlisseNavigationLens({activeKey,sidebar=false}){
  const lens=useRef(null),motion=useRef(null);
  const {library,flat}=useGlisse(),Glass=library?.Glass;
  const [settled,setSettled]=useState(false);
@@ -31,8 +31,8 @@ export function GlisseNavigationLens({activeKey}){
    if(!settled)state.frame=requestAnimationFrame(step);else {state.last=0;setSettled(true)};
   };
   const measure=()=>{
-   const button=rail.querySelector(':scope > button.active');
-   if(!button){stop();delete rail.dataset.glisseLensReady;state.position=null;setSettled(false);return}
+   const button=sidebar?rail.querySelector('.nav-row[aria-current=page]'):rail.querySelector(':scope > button.active');
+   if(!button||button.closest('[inert],[hidden]')||!button.clientWidth){stop();delete rail.dataset.glisseLensReady;state.position=null;setSettled(false);return}
    const r=rail.getBoundingClientRect(),b=button.getBoundingClientRect();
    const target=[b.left-r.left-rail.clientLeft+rail.scrollLeft,b.top-r.top-rail.clientTop+rail.scrollTop,b.width,b.height];
    if(!state.position||reduced.matches){
@@ -50,8 +50,13 @@ export function GlisseNavigationLens({activeKey}){
   measure();
   const observer=new ResizeObserver(measure);observer.observe(rail);
   for(const button of rail.querySelectorAll(':scope > button'))observer.observe(button);
+  const changes=new MutationObserver(measure);
+  if(sidebar){
+   changes.observe(rail,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-current','inert','data-open']});
+   rail.addEventListener('todo-disclosure-settled',measure);
+  }
   reduced.addEventListener('change',measure);
-  return()=>{observer.disconnect();reduced.removeEventListener('change',measure);stop();delete rail.dataset.glisseLensReady};
- },[activeKey]);
+  return()=>{changes.disconnect();rail.removeEventListener('todo-disclosure-settled',measure);observer.disconnect();reduced.removeEventListener('change',measure);stop();delete rail.dataset.glisseLensReady};
+ },[activeKey,sidebar]);
  return <div ref={lens} className="todo-glisse-nav-lens" aria-hidden="true">{Glass&&!flat&&settled&&<Glass variant="clear" className="todo-glisse-nav-optic" aria-hidden="true"/>}</div>;
 }

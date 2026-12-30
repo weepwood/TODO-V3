@@ -31,7 +31,7 @@ import {TaskStatusSettings} from '../../../components/TaskStatusSettings.jsx';
 import type {StatusConfig} from '../../../core/v3/contracts.ts';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,Suspense} from 'react';
 import type {ComponentType,ReactNode,FormEvent} from 'react';
-import {ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,MoreHorizontal,FolderInput,GripVertical,ListChecks} from 'lucide-react';
+import {Bell,Settings,Search,UserRound,ListTodo,List,Trash2,Plus,RefreshCw,History,ChevronLeft,ChevronRight,Undo2,CalendarDays,CalendarRange,CalendarClock,ChartNoAxesGantt,Kanban,Grid2X2,Filter,Repeat,Timer,Gift,Receipt,CalendarPlus,Bookmark,AlertCircle,Sun,Clock,CheckCircle2,Target,ChartNoAxesCombined,Workflow,MoreHorizontal,FolderInput,GripVertical,ListChecks} from 'lucide-react';
 import {Menu} from '../../../ui.jsx';
 import {SharedDialog as Modal} from '../../../components/TypedDialog.ts';
 import {SidebarRow} from '../../../components/SidebarRow.jsx';
@@ -49,7 +49,7 @@ const WorkflowWorkspaceLoad=deferredWorkspace(()=>import('./WorkflowWorkspace.ts
 import {CommandPalette} from '../../../command-palette.jsx';
 import type {SearchHit,SearchScope} from '../../../core/v3/command-search.ts';
 import type {ReviewRange,ReviewModel} from '../../../core/v3/review.ts';
-import {DesktopNav} from '../../../layouts/DesktopNav.jsx';
+import {useSidebarCounts} from './sidebar-counts.ts';
 import {WorkspaceFrame,WorkspaceToolbar} from '../../../layouts/WorkspaceFrame.tsx';
 import {MobileNav} from '../../../layouts/mobile/MobileNav.jsx';
 import {WorkspaceSidebar} from '../../../layouts/WorkspaceSidebar.jsx';
@@ -686,6 +686,8 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
  },[onRailTool,shortcuts]);
  const settingsAction=onSettings??(onRailTool?()=>onRailTool('settings'):undefined);
+ const sidebarVisible=!compact&&!sidebarPrefs.hidden;
+ const counts=useSidebarCounts(app,sidebarVisible&&!readError?snapshot?.viewVersion:undefined);
  const navArgs={directSettings:!!settingsAction,continuous:true,modules:railModules,pinned:['tasks','planning:month','module:focus','module:habit'],module:railModule,onModule:navigate,onDialog:(key:'command'|'settings'|'notifications')=>key==='command'?showPalette():key==='settings'?settingsAction?.():onRailTool?.(key),tools:!!onRailTool,commandAvailable:true};
  const folders=(snapshot?.folders??[]).filter((r):r is CatalogRow=>r.kind==='folder'),tags=(snapshot?.tags??[]).filter((r):r is CatalogRow=>r.kind==='tag');
  const rowTagMap=useMemo(()=>new Map((snapshot?.rowTags??[]).map(t=>[t.id,t])),[snapshot?.rowTags]);
@@ -695,7 +697,11 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const nav=(key:string,label:string,Icon:NavIcon,_color?:string,iconList?:ListRow,items?:NavAction[],actionLabel?:string)=>{
   const active=activeTasks&&(key==='trash'?!!trash:key.startsWith('tag:')?query?.kind==='browse'&&query.tagId===key.slice(4):key.startsWith('smart:')?query?.kind==='smart'&&query.id===key.slice(6):query?.kind==='browse'&&query.view===key&&!filtered||snapshot?.selectedList?.id===key);
   const activate=()=>{if(key==='trash')choose({kind:'trash'});else if(key==='history'){setMobileNav(false);setHistoryOpen(v=>!v);setHistoryAfter(undefined)}else if(key==='conflicts'){setMobileNav(false);setConflictOpen(v=>!v)}else if(key.startsWith('tag:')){const tag=tags.find(t=>t.id===key.slice(4));if(tag)choose({...browseQuery('all'),tagId:tag.id})}else if(key.startsWith('smart:')){const row=snapshot?.sidebarSmart.find(r=>r.id===key.slice(6));if(row&&!row.archived){const {day,timeZone}=browseQuery();choose({kind:'smart',id:row.id,day,timeZone})}}else if(views.some(([v])=>v===key))choose(browseQuery(key as TaskView));else{const list=snapshot?.lists.find(l=>l.id===key);if(list)choose({kind:'list',listId:list.id})}};
-  return <SidebarRow key={key} viewKey={key} label={label} icon={Icon} iconList={iconList} color={_color} active={active} pressed={active} disabled={busy} onClick={activate} items={items} actionLabel={actionLabel}/>;
+  const count=iconList||key==='all'||key==='today'?counts?.(key):undefined;
+  const inbox=!!iconList&&isInbox(iconList);
+  const displayList=iconList&&!compact&&inbox&&!iconList.icon?{...iconList,icon:'icon:inbox'}:iconList;
+  return <SidebarRow key={key} count={count} viewKey={key} label={label} icon={Icon}
+   listDot={!compact&&!!iconList&&!inbox&&!iconList.icon} iconList={displayList} color={_color} active={active} pressed={active} disabled={busy} onClick={activate} items={items} actionLabel={actionLabel}/>;
  };
  const toggleFavorite=(id:string)=>{if(busy||sidebarPrefs.archived.includes(id))return;setSidebarPrefs(v=>({...v,favorites:v.favorites.includes(id)?v.favorites.filter(x=>x!==id):[...v.favorites,id].slice(-300)}))};
  const toggleArchive=(id:EntityId)=>{if(busy)return;const archived=sidebarPrefs.archived.includes(id);if(!archived&&activeTasks&&snapshot?.selectedList?.id===id&&!choose(browseQuery('all')))return;setSidebarPrefs(v=>({...v,archived:archived?v.archived.filter(x=>x!==id):[...v.archived,id].slice(-300)}))};
@@ -706,7 +712,33 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const listRow=(l:ListRow)=>nav(l.id,l.name,List,undefined,l,[{label:sidebarPrefs.favorites.includes(l.id)?'取消收藏':'收藏清单',run:()=>toggleFavorite(l.id),disabled:busy||sidebarPrefs.archived.includes(l.id)},{label:sidebarPrefs.archived.includes(l.id)?'恢复清单导航':'本机归档清单',run:()=>toggleArchive(l.id),disabled:busy},catalogAction('重命名清单','list','rename',l),catalogAction('清单外观','list','appearance',l),catalogAction('移动到文件夹','list','move',l)],'清单操作 '+l.name);
  const smartItems=(snapshot?.sidebarSmart??[]).filter(r=>!r.archived).map(r=>({id:'smart:'+r.id,label:r.name,render:()=>nav('smart:'+r.id,r.name,Filter)}));
  const listFooter=<><div className="v3-actions v3-catalog-pages">{catalogAnchors.length>1&&<Button disabled={busy} onClick={()=>setCatalogAnchors(a=>a.slice(0,-1))}>上页清单</Button>}{snapshot?.nextList&&<Button disabled={busy} onClick={()=>setCatalogAnchors(a=>[...a,snapshot.nextList!])}>下页清单</Button>}{folderAnchors.length>1&&<Button compact onClick={()=>setFolderAnchors(a=>a.slice(0,-1))}>上页文件夹</Button>}{snapshot?.nextFolder&&<Button compact onClick={()=>setFolderAnchors(a=>[...a,snapshot.nextFolder!])}>下页文件夹</Button>}</div></>;
+ const routeRow=(key:string,label:string,Icon:NavIcon)=><SidebarRow key={key} viewKey={key} label={label} icon={Icon}
+  active={railModule===key} pressed={railModule===key} disabled={busy} onClick={()=>navigate(key)}/>;
+ const planRow=(k:PlanningMode)=>routeRow('planning:'+k,planningNames[k],planningIcons[k]);
+ const shortcut=shortcuts.command||shortcuts.search;
+ const sync=<button type="button" className="icon-button" aria-label="同步" title="同步" disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={17}/></button>;
+ const tools=<>{onRailTool&&<button type="button" className="icon-button" aria-label="提醒" title="提醒" onClick={()=>onRailTool('notifications')}><Bell size={18}/></button>}
+  {settingsAction&&<button type="button" className="v3-settings-entry" aria-label="设置" onClick={settingsAction}><Settings size={18}/><span>设置</span></button>}</>;
+ const template=routeRow('module:template','任务模板',Bookmark);
  const sourceSidebar={
+  desktop:!compact,
+  header:<>
+   <button type="button" className="brand" aria-label="任务" title="返回任务列表" aria-pressed={activeTasks} onClick={()=>navigate('tasks')}>
+    <span className="sidebar-mark"><ListTodo size={20}/></span><strong>TODO V3</strong>
+   </button>
+   <button type="button" className="global-search-trigger" aria-label="全局搜索" title={shortcut?'全局搜索与命令面板 · '+shortcut.replace('Mod','Ctrl / ⌘'):'全局搜索与命令面板'} disabled={busy} onClick={showPalette}>
+    <Search size={17}/><span>全局搜索</span>{shortcut&&<kbd>{shortcut.replace('Mod+','⌘')}</kbd>}
+   </button>
+  </>,
+  coreItems:[
+   {id:'view:today',label:'今天',render:()=>nav('today','今天',Sun)},
+   {id:'planning:month',label:'日历',render:()=>routeRow('planning:month','日历',CalendarDays)},
+   {id:'module:focus',label:'专注',render:()=>routeRow('module:focus','专注',Timer)},
+   {id:'module:habit',label:'习惯',render:()=>routeRow('module:habit','习惯',CheckCircle2)},
+   {id:'view:all',label:'所有任务',render:()=>nav('all','所有任务',ListTodo)}
+  ],
+  views:<>{planRow('board')}{planRow('matrix')}{planRow('day')}</>,
+  template,
   // The initial lists and folders determine the positions of every section.
   // Keep existing navigation mounted during subsequent reads.
   loading:!snapshot&&!readError,
@@ -717,13 +749,18 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
   folderActions:(f:CatalogRow)=>[catalogAction('重命名文件夹','folder','rename',f),catalogAction('文件夹外观','folder','appearance',f)],
   tagActions:(t:CatalogRow)=>[catalogAction('重命名标签','tag','rename',t),catalogAction('标签外观','tag','appearance',t)],
   listFooter,tagFooter:<>{tagAnchors.length>1&&<Button compact onClick={()=>setTagAnchors(a=>a.slice(0,-1))}>上页标签</Button>}{snapshot?.nextTag&&<Button compact onClick={()=>setTagAnchors(a=>[...a,snapshot.nextTag!])}>下页标签</Button>}</>,
-  moreFilters:views.slice(3).map(([key,label])=>[key,label,viewIcons[key]]),
+  moreFilters:views.filter(([k],i)=>i>=3||k==='upcoming').map(([key,label])=>[key,label,viewIcons[key]]),
   extraSections:[
-   {id:'planning',title:'规划视图',content:<>{(Object.keys(planningNames) as PlanningMode[]).map(k=><SidebarRow key={k} viewKey={'planning:'+k} label={planningNames[k]} icon={planningIcons[k]} active={planning===k} pressed={planning===k} disabled={busy} onClick={()=>navigate('planning:'+k)}/>)}</>},
-   {id:'business',title:'业务模块',content:<>{(Object.keys(moduleNames) as ModuleKind[]).filter(k=>k!=='template').map(k=><SidebarRow key={k} viewKey={'module:'+k} label={moduleNames[k]} icon={moduleIcons[k as keyof typeof moduleIcons]??List} active={module===k} pressed={module===k} disabled={busy} onClick={()=>navigate('module:'+k)}/>)}</>},
-   {id:'tools',title:'工作台工具',content:<><SidebarRow viewKey="organization" label="跨清单组织任务" icon={FolderInput} active={!!organizationDialog} disabled={busy||reading||!!readError} onClick={openOrganization}/><SidebarRow viewKey="workflow" label="自动化工作台" icon={Workflow} active={workflow} pressed={workflow} disabled={busy} onClick={()=>navigate('workflow')}/><SidebarRow viewKey="goals" label="目标管理" icon={Target} active={goals} pressed={goals} disabled={busy} onClick={()=>navigate('goals')}/><SidebarRow viewKey="report" label="任务回顾" icon={ChartNoAxesCombined} active={report} pressed={report} disabled={busy} onClick={()=>navigate('report')}/><SidebarRow viewKey="activity" label="活动分析" icon={ChartNoAxesCombined} active={activity} pressed={activity} disabled={busy} onClick={()=>navigate('activity')}/></>}
+   {id:'planning',title:'规划视图',content:<>{(Object.keys(planningNames) as PlanningMode[]).filter(k=>compact||k==='week'||k==='timeline').map(planRow)}</>},
+   {id:'business',title:'业务模块',content:<>{(Object.keys(moduleNames) as ModuleKind[]).filter(k=>k!=='template'&&(compact||k!=='focus'&&k!=='habit')).map(k=>routeRow('module:'+k,moduleNames[k],moduleIcons[k]))}</>},
+   {id:'tools',title:'工作台工具',content:<><SidebarRow viewKey="organization" label="跨清单组织任务" icon={FolderInput} active={!!organizationDialog} disabled={busy||reading||!!readError} onClick={openOrganization}/>{routeRow('workflow','自动化工作台',Workflow)}{routeRow('goals','目标管理',Target)}{routeRow('report','任务回顾',ChartNoAxesCombined)}{routeRow('activity','活动分析',ChartNoAxesCombined)}</>}
   ],
-  footer:<SidebarRow label="任务模板" viewKey="module:template" icon={Bookmark} active={module==='template'} disabled={busy} onClick={()=>navigate('module:template')}/>
+  footer:compact?template:<>
+   <div className="sidebar-account">{headerActions??<span><UserRound size={17}/>本机工作空间</span>}</div>
+   <div className="sidebar-tools">{sync}<span className={snapshot?.rejection?'danger':undefined}>
+    {snapshot?.rejection?'有冲突':snapshot?'待同步 '+snapshot.pendingCount:'正在读取'}
+   </span>{tools}</div>
+  </>
  };
  const openBatchCapture=()=>{if(snapshot?.selectedList&&!cannotEditList())setCaptureDialog({listId:snapshot.selectedList.id,version:snapshot.viewVersion,day:localDay()})};
  const layoutMenu=allLoaded&&!trash&&<SharedViewMenu disabled={layoutBlocked} editsDisabled={listEditBlocked} triggerLabel={studioTools?'视图':undefined} onBatchCapture={snapshot?.selectedList?openBatchCapture:undefined} onAddGroup={snapshot?.selectedList?()=>openSection():undefined} presets={listPresets} savePreset={saveLayoutPreset} applyPreset={(preset:ListPreset)=>updateLayout(preset.layout)} deletePreset={(name:string)=>persistPresets(listPresets.filter(p=>p.name!==name))} sort={listLayout.sort} group={listLayout.group} order={listLayout.order} compact={compact} fields={listLayout.fields} completed={snapshot?.selectedList?listLayout.completed:undefined} inheritCompleted={false} onSort={(sort:ListLayout['sort'])=>updateLayout({sort,order:sort==='priority'||sort==='created'?'desc':'asc'})} onGroup={(group:ListLayout['group'])=>updateLayout({group})} onOrder={(order:ListLayout['order'])=>updateLayout({order})} onFields={(fields:string[])=>updateLayout({fields})} onCompleted={(completed:string)=>updateLayout({completed:completed==='hide'?'hide':'show'})}/>;
@@ -808,10 +845,10 @@ export function V3TaskWorkspace({app,preferences:providedPreferences,headerActio
  const toolbarTitle=activeTasks?(trash?'回收站':heading):route.title;
  const {value:searchViewPayload}=searchView,{value:migrationViewPayload}=migrationView,{value:captureViewPayload}=captureView,{value:rowViewPayload}=rowView,{value:catalogViewPayload}=catalogView,{value:bulkViewPayload}=bulkView;
  return <WorkspaceFrame rootClass={'app v3-shell v3-workspace '+(compact?'compact-mobile ':'')+(currentDetail?'has-detail':'')} style={layout.style as React.CSSProperties} compact={compact} sidebarHidden={sidebarPrefs.hidden} detailVisible={!!currentDetail} mobileNav={mobileNav} closeNav={()=>setMobileNav(false)}
-  navigation={compact?<MobileNav {...navArgs} quickAdd={onRailTool?()=>onRailTool('capture'):undefined}/>:<DesktopNav {...navArgs}/>}
+  navigation={compact?<MobileNav {...navArgs} quickAdd={onRailTool?()=>onRailTool('capture'):undefined}/>:null}
   sidebarContent={<OriginalSidebar favorites={(snapshot?.lists??[]).filter(l=>sidebarPrefs.favorites.includes(l.id)&&!sidebarPrefs.archived.includes(l.id)&&l.id!==sourceSidebar.inboxId)} archivedIds={sidebarPrefs.archived} source={sourceSidebar} sidebarOrder={sidebarPrefs.order} setSidebarOrder={orderSection} hiddenDesktop={!compact&&sidebarPrefs.hidden} collapsed={sidebarPrefs.collapsed} setCollapsed={changeCollapsed} sidebar={mobileNav} setSidebar={setMobileNav} layout={layout} data={{lists:snapshot?.lists??[],folders,tags}} views={views.slice(0,3).map(([key,label])=>[key,label,viewIcons[key]])} history={[["trash","回收站",Trash2],["history","操作历史",History],["conflicts","冲突记录",AlertCircle]]} nav={nav} listRow={listRow} editEntity={(kind:'tag')=>openCatalog(kind,'create')}/>}
   workspace={<>
-   <WorkspaceToolbar surface="v3" compact={compact} sidebarHidden={sidebarPrefs.hidden} toggleSidebar={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))} toggleMobileNav={()=>setMobileNav(v=>!v)} title={toolbarTitle} quiet={route.quiet} module={railModule} quickAdd={onRailTool?()=>onRailTool('capture'):undefined} detailVisible={!!currentDetail} detailClosing={detailClosing} toggleDetail={currentDetail?closeSelectedDetail:undefined} openSearch={showPalette} searchDisabled={busy} extras={<>{headerActions}<button type="button" className="icon-button" aria-label="同步" title="同步" disabled={busy} onClick={()=>void run(()=>app.sync(),()=>setNotice('同步请求已完成，检查待处理状态'))}><RefreshCw size={17}/></button></>}/>
+   <WorkspaceToolbar surface="v3" compact={compact} sidebarHidden={sidebarPrefs.hidden} toggleSidebar={()=>setSidebarPrefs(v=>({...v,hidden:!v.hidden}))} toggleMobileNav={()=>setMobileNav(v=>!v)} title={toolbarTitle} quiet={route.quiet} module={railModule} quickAdd={onRailTool?()=>onRailTool('capture'):undefined} detailVisible={!!currentDetail} detailClosing={detailClosing} toggleDetail={currentDetail?closeSelectedDetail:undefined} openSearch={showPalette} searchDisabled={busy} extras={!sidebarVisible&&<>{headerActions}{sync}{!compact&&tools}</>}/>
    <div className={'task-content '+(railModule!=='tasks'?'module-content':'')} data-workspace-module={visualModule} data-task-canvas={studioTools&&activeTasks?'editorial':undefined} data-view-changing={viewChanging||undefined} ref={contentRef} onKeyDown={e=>{
     if(studioPicking&&!busy&&!e.defaultPrevented&&!e.nativeEvent.isComposing&&e.key==='Escape'&&(e.target as HTMLElement).closest('[data-picking], .v3-bulk-bar, [data-editorial-heading=true]')){
      e.preventDefault();e.stopPropagation();exitPicking();

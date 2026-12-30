@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {shiftCivilClock} from './fixtures/shift-civil-clock.mjs';
 import test from 'node:test';
 import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
@@ -111,7 +112,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      assert.ok(raw<=1800000&&gzip<=570000,JSON.stringify({raw,gzip,initial}));
      assert.ok(!initial.some(f=>/ActivityWorkspace-|note-workbench-|PlanningWorkspace-|TimelineWorkspace-|BusinessWorkspace-|StatisticsWorkspace-|SmartLists-|WorkflowWorkspace-/.test(f)));
      if(isHosted)assert.ok(!initial.some(f=>f.includes('WorkspaceSettings-')));
-     const side=p.locator('.sidebar');const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
+     const side=p.locator('.sidebar');await revealMore(side);const tools=side.getByRole('button',{name:'工作台工具',exact:true});if(await tools.getAttribute('aria-expanded')==='false')await tools.click();
      await side.getByRole('button',{name:'活动分析',exact:true}).click();const activity=p.getByRole('region',{name:'活动分析',exact:true});
      await activity.getByRole('button',{name:'查看合成示例',exact:true}).click();await activity.getByRole('heading',{name:'软件排行',exact:true}).waitFor();
      assert.ok([...requested].some(f=>f.includes('ActivityWorkspace-')));
@@ -121,8 +122,8 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const profile=settings.getByRole('combobox',{name:'经典视觉规范'});
      await profile.click();await p.getByRole('option',{name:'TODO Studio（新版）'}).click();
      await p.waitForFunction(()=>document.documentElement.dataset.visualProfile==='studio');
-     assert.equal(await p.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--control-height').trim()),'32px');
-     assert.equal(await p.locator('.toolbar .global-search-trigger').evaluate(el=>el.getBoundingClientRect().height),32);
+     assert.equal(await p.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--control-height').trim()),'36px');
+     assert.equal(await p.locator('.sidebar .global-search-trigger').evaluate(el=>el.getBoundingClientRect().height),36);
      assert.equal(await settings.locator('.settings-navigation').evaluate(el=>getComputedStyle(el).gap),'4px');
      assert.equal(await settings.locator('.settings-section:not([hidden]) .settings-section-heading').evaluate(el=>getComputedStyle(el).marginBottom),'16px');
 
@@ -132,7 +133,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const task=p.locator('.task-body').filter({hasText:'整理今天的任务'}).first();
      await task.waitFor();
      const nav=await today.evaluate(el=>({height:el.getBoundingClientRect().height,radius:getComputedStyle(el).borderRadius,iconDelta:Math.abs(el.querySelector('.sidebar-row-icon').getBoundingClientRect().y+el.querySelector('.sidebar-row-icon').getBoundingClientRect().height/2-el.getBoundingClientRect().y-el.getBoundingClientRect().height/2)}));
-     assert.equal(nav.height,32);assert.equal(nav.radius,'6px');assert.ok(nav.iconDelta<1,JSON.stringify(nav));
+     assert.equal(nav.height,36);assert.equal(nav.radius,'10px');assert.ok(nav.iconDelta<1,JSON.stringify(nav));
      const headingGeometry=async(locator,expectedTop=20)=>{
       // WebKit can hand back an element from an immediately replaced async module.
       // Re-resolve only detached elements; never retry an actual geometry violation.
@@ -147,20 +148,20 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
        if(!g)await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
       }
       assert.ok(g,'Workspace heading never stayed attached for measurement');
-      assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.editorial||g.viewport<=860?'22px':'25px')&&g.overflow<=1,JSON.stringify(g));
+      assert.ok(Math.abs(g.top-expectedTop)<=1&&g.font===(g.viewport<=860?'22px':'27px')&&g.overflow<=1,JSON.stringify(g));
       return g;
      };
      const taskHeading=p.locator('.heading[data-task-heading=true]');
      await headingGeometry(taskHeading);
      // Group headers retain the sidebar owner's compact rhythm.
      const sectionInsets=await side.locator('.sidebar-section-heading').evaluateAll(els=>els.map(el=>parseFloat(getComputedStyle(el).paddingTop)));
-     assert.ok(sectionInsets.length>0&&sectionInsets.every(n=>n===14||n===0),JSON.stringify(sectionInsets));
+     assert.ok(sectionInsets.length>0&&sectionInsets.every(n=>n===0),JSON.stringify(sectionInsets));
 
      const headingTools=await p.locator('.heading[data-task-heading=true] .view-toolbar>button').evaluateAll(els=>els.map(el=>{
       const r=el.getBoundingClientRect(),svg=el.querySelector('svg')?.getBoundingClientRect();
       return {label:el.getAttribute('aria-label'),text:el.textContent.trim(),w:r.width,h:r.height,icon:svg?.width,dy:svg?Math.abs((r.top+r.bottom-svg.top-svg.bottom)/2):99};
      }));
-     assert.ok(headingTools.length>=3&&headingTools.every(g=>g.label&&g.w>=32&&g.h===32&&g.icon===16&&g.dy<=1),JSON.stringify(headingTools));
+     assert.ok(headingTools.length>=3&&headingTools.every(g=>g.label&&g.w>=36&&g.h===36&&g.icon===16&&g.dy<=1),JSON.stringify(headingTools));
      assert.ok(headingTools.filter(t=>t.text).length>=2,JSON.stringify(headingTools));
      const capture=await p.locator('.task-capture-toolbar').evaluate(el=>{
       const form=el.querySelector('.quick-add'),icon=form.querySelector('svg'),input=form.querySelector('input'),button=form.querySelector('button'),s=getComputedStyle(form);
@@ -205,22 +206,22 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      const planningNav=side.getByRole('button',{name:'规划视图',exact:true});
      if(await planningNav.getAttribute('aria-expanded')==='false')await planningNav.click();
      for(const name of ['月历','周历','看板','四象限','每日规划']){
-      await side.getByRole('button',{name,exact:true}).click();
+      await side.getByRole('button',{name:name==='月历'?'日历':name,exact:true}).click();
       const region=p.getByRole('region',{name,exact:true});
       await region.waitFor();
       await headingGeometry(region.locator('.v3-planning-heading'));
       if(name==='月历'||name==='周历'){
        await verifyCalendarHeaders(region,name,isHosted?'2027-02-01':undefined);
        const surface=region.locator('.v3-calendar-surface');
-       assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'10px');
+       assert.equal(await surface.evaluate(el=>getComputedStyle(el,'::after').borderRadius),'16px');
        const calendar=await surface.evaluate(el=>{const s=getComputedStyle(el,'::after');return {frame:s.pointerEvents,tint:getComputedStyle(el).getPropertyValue('--calendar-event-tint').trim()}});
        assert.equal(calendar.frame,'none');assert.equal(calendar.tint,'15%');
 
       }else if(name==='看板'||name==='四象限'){
        const column=region.locator('.board-column').first();await column.waitFor();
-       assert.equal(await column.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
+       assert.equal(await column.evaluate(el=>getComputedStyle(el).borderRadius),'16px');
        const card=region.locator('.board-task-card').first();await card.waitFor();
-       assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'6px');
+       assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
        assert.equal(await card.evaluate(el=>getComputedStyle(el).paddingTop),'8px');
        const lane=await column.locator('h3>.lane-heading').evaluate(el=>{const s=getComputedStyle(el);return {background:s.backgroundColor,padding:s.paddingLeft,gap:s.gap,grid:getComputedStyle(el.closest('.board-grid')).gap}});
        assert.equal(lane.background,'rgba(0, 0, 0, 0)');assert.equal(lane.padding,'0px');assert.equal(lane.gap,'8px');assert.equal(lane.grid,'12px');
@@ -242,7 +243,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       await headingGeometry(region.locator(':is(.v3-analysis-heading,.v3-life-heading)').first());
       if(name==='统计'){
        const card=region.locator('.stat-card').first();await card.waitFor();
-       assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'10px');
+       assert.equal(await card.evaluate(el=>getComputedStyle(el).borderRadius),'16px');
        const metric=region.locator('.stats-overview-metrics.metric-cards>div>strong').first();
        await metric.waitFor();assert.equal(await metric.evaluate(el=>getComputedStyle(el).fontWeight),'600');
        const numeric=await metric.evaluate(el=>{const s=getComputedStyle(el);return {digits:s.fontVariantNumeric,leading:parseFloat(s.lineHeight)/parseFloat(s.fontSize),label:getComputedStyle(el.previousElementSibling).lineHeight}});
@@ -326,11 +327,11 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await gallery.evaluate(()=>window.scrollTo(0,0));
      const primary=gallery.getByRole('button',{name:'主要操作',exact:true});
      const height=()=>primary.evaluate(el=>el.getBoundingClientRect().height);
-     assert.equal(await height(),32);
-     await gallery.getByRole('group',{name:'展厅密度'}).getByRole('button',{name:'紧凑',exact:true}).click();
-     assert.equal(await height(),28);
-     await gallery.getByRole('group',{name:'展厅密度'}).getByRole('button',{name:'舒展',exact:true}).click();
      assert.equal(await height(),36);
+     await gallery.getByRole('group',{name:'展厅密度'}).getByRole('button',{name:'紧凑',exact:true}).click();
+     assert.equal(await height(),32);
+     await gallery.getByRole('group',{name:'展厅密度'}).getByRole('button',{name:'舒展',exact:true}).click();
+     assert.equal(await height(),40);
      await gallery.getByRole('group',{name:'展厅密度'}).getByRole('button',{name:'跟随应用',exact:true}).click();
      await gallery.getByRole('group',{name:'展厅视觉规范'}).getByRole('button',{name:'原版',exact:true}).click();
      await gallery.waitForFunction(()=>document.documentElement.dataset.visualProfile==='legacy');
@@ -365,8 +366,8 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
       return [['--text','--bg',4.5],['--muted','--detail',4.5],['--accent-text','--active',4.5],['--accent-contrast','--accent',4.5],['--input-border','--bg',3],['--priority-low','--bg',3],['--priority-medium','--bg',3],['--priority-high','--bg',3]].map(([fg,bg,min])=>{const a=lum(s.getPropertyValue(fg)),b=lum(s.getPropertyValue(bg));return {fg,bg,min,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)}});
      });
      const accentSelect=gallery.getByRole('combobox',{name:'展厅强调色',exact:true});
-     for(const accent of ['晴空','松石','鸢尾','蔷薇','石墨']){
-      if(accent==='晴空')await openStableSelect(gallery,accentSelect);
+     for(const accent of ['朱橙','晴空','松石','鸢尾','蔷薇','石墨']){
+      if(accent==='朱橙')await openStableSelect(gallery,accentSelect);
       else await accentSelect.click();
       await gallery.getByRole('option',{name:accent,exact:true}).click();
       const contrast=await themeContrast();assert.ok(contrast.every(c=>c.ratio>=c.min),JSON.stringify({accent,contrast}));
@@ -399,7 +400,7 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await gallery.getByRole('button',{name:'组合操作菜单'}).click();
      await gallery.getByRole('menuitem',{name:'编辑任务'}).waitFor();
      const menuGeometry=await gallery.getByRole('menu').evaluate(el=>{const checked=el.querySelector('[data-checked=true]'),item=el.querySelector('.menu-action'),r=item.getBoundingClientRect(),i=item.querySelector('svg').getBoundingClientRect();return {checked:checked?.getAttribute('data-checked'),background:getComputedStyle(checked).backgroundColor,align:Math.abs((r.top+r.bottom-i.top-i.bottom)/2),radius:getComputedStyle(el).borderRadius}});
-     assert.ok(menuGeometry.checked==='true'&&menuGeometry.background!=='rgba(0, 0, 0, 0)'&&menuGeometry.align<=1&&menuGeometry.radius==='8px',JSON.stringify(menuGeometry));
+     assert.ok(menuGeometry.checked==='true'&&menuGeometry.background!=='rgba(0, 0, 0, 0)'&&menuGeometry.align<=1&&menuGeometry.radius==='16px',JSON.stringify(menuGeometry));
 
      await gallery.keyboard.press('Escape');
      await gallery.getByRole('menu').waitFor({state:'hidden'});

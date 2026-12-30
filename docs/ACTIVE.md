@@ -1,5 +1,12 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · UI 改版 U1「C 方向令牌与外壳」
+
+- Star 选定风格 C「Todoist 活力清单风」。令牌与外壳见 [ui-u1.md](ui-u1.md)：白底、朱橙品牌 `#CE341C`（白字对比度 5.08∶1）、危险深红与品牌色分离、中优先级对比度修复至 5.21∶1、字体阶梯拉开、卡片 16/控件 10 圆角；默认强调色改为朱橙，已存偏好不覆盖，双主题/六强调色/密度/字号/Studio 保留；手机根接同一令牌、布局留 U6。
+- 外壳：取消 52px 模块栏，单侧栏 252px（品牌+搜索、常用、我的清单彩点+计数、视图、更多收纳低频入口、底部账号/同步/设置）；panel-layout 去除 52px 扣减，键盘导航合并为单一焦点顺序；窄屏抽屉与桌面共用核心入口。侧栏计数为同一工作区版本一页有界读取（上限 200），续页时显示下界 ≥N，不作完成率分母。
+- 管理者沙箱外验收：串行 core 全绿（typecheck/contracts/parity 退出 0，unit **895/895**、local **349/349**、r7-local **60/60**、scale 9/9、date 2/2、series-epoch3 6/6、build 通过）；浏览器 browser1–3 + r7-browser 双引擎首轮 176 项通过、5 项失败，其中 phone-commands（搜索触发器移入侧栏头，更新选择器）、inspector-targets（详情行顶对齐）、planning（窄屏核心入口）、organization（计数徽标拦截行操作）修复后隔离复跑全过；r7 backup-restore-browser 1 项失败（records 29≠28）在基线 HEAD `afb42d8` 同样复现，为既有失败、非 U1 回归。80 张截图矩阵通过，与批次 2 基线逐张比对 80/80 变化，均为令牌/外壳预期改版。check:ui-css **0/0/46** 不回退；JS gzip **1,218,682 B**（+810，距上限 1,224,170 余 5,488）。
+- 未验证：PostgreSQL 集成、真实云、原生端、真机；parity 仍 0/15 complete、正式发布 NO-GO。U2 任务行与列表待 Star 看 U1 真实截图校准后开工。
+
 ## 2026-12-30 · 批次 17「逐模块补证据 · templates」
 
 - 基线 `b622359`。对照[模板与快速录入清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)，逐项核对证据 **7 → 28** 个文件。原 2 条混合缺口拆为 **11** 条。仅改 templates 的 remaining 与 evidence，其他 14 个模块、顶层字段及门禁规则未改，templates 保持 **partial**。

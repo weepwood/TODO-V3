@@ -1,3 +1,4 @@
+import {openSidebarGroup,revealMore} from './fixtures/sidebar.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import {shiftDay} from '../../src/core/civil-date.ts';
 import test from 'node:test';
@@ -1111,7 +1112,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      await page.getByRole('button',{name:'同步',exact:true}).click();
      await page.waitForFunction(()=>document.querySelector('footer')?.textContent.includes('待同步 0 项')&&!document.querySelector('footer')?.textContent.includes('正在处理'));
     };
-    const selectModule=async name=>{if(name!=='模板')await revealSidebar(page,['月历','周历','每日规划','项目时间线','四象限','看板'].includes(name)?'规划视图':'业务模块');await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
+    const selectModule=async name=>{if(name==='模板')await revealMore(page.locator('.sidebar'));else await revealSidebar(page,['月历','周历','每日规划','项目时间线','四象限','看板'].includes(name)?'规划视图':'业务模块');await page.locator('.sidebar').getByRole('button',{name:name==='模板'?'任务模板':name==='月历'?'日历':name,exact:true}).click();return page.getByRole('region',{name,exact:true})};
     const seriesPanel=await selectModule('重复规则');
     await seriesPanel.getByRole('button',{name:'新建重复规则',exact:true}).click();const seriesPanelCreate=page.getByRole('dialog',{name:'新建重复规则',exact:true});
     await seriesPanelCreate.getByLabel('业务名称').fill('Completion chain UI');
@@ -1527,6 +1528,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await matrix.getByLabel('规划日期').fill('2026-12-08');
     await selectV3Option(page,matrix,'规划清单',mixedProject.id);
     await matrix.locator('[data-lane-key=urgent-low] [data-board-task="'+planned.id+'"]').waitFor();
+    await revealSidebar(page,'智能清单');
     await page.locator('.sidebar').getByRole('button',{name:'管理智能清单',exact:true}).click();
     const smart=page.getByRole('region',{name:'智能清单',exact:true});
     await smart.getByRole('button',{name:'新建智能清单',exact:true}).click();const smartCreate=page.getByRole('dialog',{name:'新建智能清单',exact:true});
@@ -1656,6 +1658,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
      return {id,day,tomorrow};
     });
     await syncUi();
+    await revealSidebar(page,'工作台工具');
     await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
     const goalPanel=page.getByRole('region',{name:'目标管理',exact:true});
     await goalPanel.getByRole('button',{name:'设置月度目标与年度目标',exact:true}).click();
@@ -1694,6 +1697,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await report.getByText('已保存本机快照',{exact:true}).waitFor();
     const savedReview=await page.evaluate(owner=>JSON.parse(localStorage.getItem('todo-v3-ui:'+owner+':todo-review-snapshots-v1'))[0],user(1));
     assert.equal(savedReview.since,reviewFixture.day);assert.match(savedReview.markdown,/冻结于/);assert.ok(savedReview.visual.insights);
+    await revealSidebar(page,'工作台工具');
     await page.locator('.sidebar').getByRole('button',{name:'目标管理',exact:true}).click();
     await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).waitFor();
     assert.equal(await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).getAttribute('max'),'42');
@@ -1736,7 +1740,7 @@ test('real PostgreSQL, HTTP transport and five persistent SQLite devices converg
     await palette.waitFor({state:'hidden'});
     await page.getByRole('heading',{name:'全局搜索',exact:true}).waitFor();
     await page.locator('.task-body').filter({hasText:'Palette completed Alpha'}).waitFor();
-    await page.getByRole('button',{name:'命令面板',exact:true}).click();
+    await page.getByRole('button',{name:'全局搜索',exact:true}).click();
     await input.fill('打开 目标');await palette.getByRole('option').filter({hasText:'打开 目标'}).first().click();
     await palette.waitFor({state:'hidden'});await goalPanel.getByRole('progressbar',{name:'完成任务目标进度',exact:true}).waitFor();
     console.log('V3_REACT_ORIGINAL_COMMAND_PALETTE_OK '+engine.name());
@@ -3030,8 +3034,7 @@ async function selectV3Option(page,root,label,value){
 }
 
 async function revealSidebar(page,name){
- const button=page.locator('.sidebar').getByRole('button',{name,exact:true});
- if(await button.count()&&await button.getAttribute('aria-expanded')==='false')await button.click();
+ await openSidebarGroup(page.locator('.sidebar'),name);
 }
 async function revealFilter(page){const button=page.getByRole('button',{name:'筛选任务',exact:true});if(await button.getAttribute('aria-expanded')==='false')await button.click()}
 async function openDetailAction(page,name){

@@ -191,7 +191,7 @@
 :root[data-visual-profile=studio] .v3-shell .v3-focus-inspector .detail-title{padding:4px 0 10px}
 /* A date is a value, not a cropped label. Wrap rather than abbreviating. */
 :root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .detail-content[data-inspector=true] .v3-detail-quick.v3-inline-actions{
- display:flex;flex-wrap:wrap;align-items:center;gap:2px;
+ display:flex;flex-wrap:wrap;align-items:stretch;gap:2px;
  padding:0 0 7px;border:0;border-bottom:1px solid var(--inspector-divider);background:none;border-radius:0;margin-bottom:9px;
 }
 .v3-focus-inspector .v3-inline-actions .property-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0}
@@ -199,6 +199,7 @@
  width:auto;min-height:34px;padding-inline:5px;color:var(--text);box-shadow:none;background:transparent;border:0;
 }
 .v3-focus-inspector .v3-inline-actions .v3-time-entry{white-space:nowrap;margin-inline-start:auto}
+@media(min-width:861px){:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions .v3-time-entry{min-height:34px}}
 .v3-focus-inspector .v3-document-notes .inspector-subhead{
  display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;
 }

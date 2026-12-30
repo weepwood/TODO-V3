@@ -78,8 +78,14 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
      await common.focus();await p.keyboard.press('ArrowDown');
      assert.equal(await inbox.evaluate(el=>document.activeElement===el),true);
      await p.keyboard.press('End');
-     assert.equal(await side.getByRole('button',{name:'任务模板',exact:true}).evaluate(el=>document.activeElement===el),true);
-     await p.keyboard.press('Home');await p.keyboard.press('Enter');
+     assert.equal(await side.getByRole('button',{name:'设置',exact:true}).evaluate(el=>document.activeElement===el),true);
+     await p.keyboard.press('Home');
+     assert.equal(await side.getByRole('button',{name:'任务',exact:true}).evaluate(el=>document.activeElement===el),true);
+     await p.keyboard.press('ArrowDown');
+     assert.equal(await side.getByRole('button',{name:'全局搜索',exact:true}).evaluate(el=>document.activeElement===el),true);
+     await p.keyboard.press('ArrowDown');
+     assert.equal(await common.evaluate(el=>document.activeElement===el),true);
+     await p.keyboard.press('Enter');
      await inbox.waitFor({state:'hidden'});
      await workbench.getByRole('heading',{name:'收集箱',exact:true}).waitFor();
      await p.keyboard.press('ArrowDown');

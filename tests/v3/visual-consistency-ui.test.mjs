@@ -22,7 +22,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await p.goto('http://127.0.0.1:'+server.address().port+'/?settings');await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
  const settings=p.getByRole('dialog',{name:'设置与数据管理',exact:true});await settings.waitFor();
  const themeButton=p.getByRole('button',{name:'设置',exact:true});
- const rail=p.locator('.rail'),mobile=viewport.width<860;
+ const mobile=viewport.width<860,rail=p.locator(mobile?'.rail':'.sidebar');
  const openSettings=async()=>{if(!(await settings.isVisible()))await themeButton.click();await settings.waitFor()};
  const closeSettings=async()=>{await settings.getByRole('button',{name:'关闭',exact:true}).click();await settings.waitFor({state:'hidden'})};
  const measure=async(selector)=>p.evaluate(selector=>{const el=document.querySelector(selector),s=getComputedStyle(el),rect=el.getBoundingClientRect(),root=document.querySelector('.task-content');return{font:parseFloat(s.fontSize),editorial:!!el.closest('[data-editorial-heading="true"]'),height:rect.height,radius:parseFloat(s.borderTopLeftRadius),control:parseFloat(s.getPropertyValue('--control-height')),expectedRadius:parseFloat(s.getPropertyValue('--radius-control')),surface:parseFloat(s.getPropertyValue('--radius-surface')),doc:document.documentElement.scrollWidth,width:innerWidth,scroll:root.clientWidth?root.scrollWidth:0,client:root.clientWidth}},selector);
@@ -32,9 +32,9 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await openSettings();await settings.getByRole('button',{name:new RegExp('^'+label)}).click();await settings.getByRole('button',{name:themeLabel,exact:true}).click();
  await p.waitForFunction(({material,theme})=>document.documentElement.dataset.material===material&&document.documentElement.dataset.theme===theme,{material,theme});
  await closeSettings();
- await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assert.equal(task.font,task.editorial||mobile?22:25);assertGeometry(task);
+ await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();const task=await measure('.heading h1');assert.equal(task.font,mobile?22:27);assertGeometry(task);
  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
- const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,mobile?22:25);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
+ const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,mobile?22:27);assertGeometry(h);assert.ok(date.height>=(mobile?44:date.control)-.5,JSON.stringify(date));assert.equal(date.radius,date.expectedRadius);
  const filter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await filter.click();
  const popup=p.locator('.smart-select-content[data-state=open]');await popup.waitFor();
  const nested=await popup.evaluate(el=>{const s=getComputedStyle(el),item=el.querySelector('.smart-select-option'),i=getComputedStyle(item);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth),inner:parseFloat(i.borderTopLeftRadius)}});
@@ -54,7 +54,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  }
  // Verify both extremes of the actual density/font settings.
  await openSettings();await settings.getByRole('button',{name:/^经典/}).click();
- for(const [profile,profileLabel,compactHeight,relaxedHeight] of [['studio','TODO Studio（新版）',28,36],['legacy','原版（兼容）',32,40]]){
+ for(const [profile,profileLabel,compactHeight,relaxedHeight] of [['studio','TODO Studio（新版）',32,40],['legacy','原版（兼容）',32,40]]){
  await openSettings();
  await settings.getByRole('combobox',{name:'经典视觉规范'}).click();
  await p.getByRole('option',{name:profileLabel,exact:true}).click();
@@ -64,14 +64,14 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await settings.getByRole('combobox',{name:'控件密度',exact:true}).click();await p.getByRole('option',{name:densityLabel,exact:true}).click();
  await settings.getByRole('combobox',{name:'文字大小',exact:true}).click();await p.getByRole('option',{name:fontLabel,exact:true}).click();
  await p.waitForFunction(({density,font})=>document.documentElement.dataset.density===density&&document.documentElement.dataset.font===font,{density,font});
- await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,font==='small'?(mobile?20:23):(mobile?24:27));assert.ok(date.height>=(mobile?44:density==='compact'?compactHeight:relaxedHeight)-.5);assertGeometry(h);
+ await closeSettings();const h=await measure('.v3-life-heading h2'),date=await measure('.v3-habit-toolbar .date-control');assert.equal(h.font,font==='small'?(mobile?20:25):(mobile?24:29));assert.ok(date.height>=(mobile?44:density==='compact'?compactHeight:relaxedHeight)-.5);assertGeometry(h);
  const densityFilter=p.getByRole('combobox',{name:'习惯状态筛选',exact:true});await densityFilter.click();
  const densityPopup=p.locator('.smart-select-content[data-state=open]');await densityPopup.waitFor();
  const optionHeight=await densityPopup.locator('.smart-select-option').first().evaluate(el=>{const s=getComputedStyle(el);return {min:parseFloat(s.minHeight),expected:parseFloat(s.getPropertyValue(innerWidth<860?'--control-touch-height':'--control-height'))}});
  assert.equal(optionHeight.min,optionHeight.expected,JSON.stringify(optionHeight));await p.getByRole('option',{name:'进行中',exact:true}).click();await densityPopup.waitFor({state:'hidden'});
  await rail.getByRole('button',{name:'任务',exact:true}).click();await p.locator('.heading h1').waitFor();
  const configuredTask=await measure('.heading h1');
- assert.equal(configuredTask.font,font==='small'?(configuredTask.editorial||mobile?20:23):(configuredTask.editorial||mobile?24:27));
+ assert.equal(configuredTask.font,font==='small'?(mobile?20:25):(mobile?24:29));
  assertGeometry(configuredTask);
  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.locator('.habit-row').first().waitFor();
  console.log('V3_DENSITY_OK',engine.name(),viewport.width,profile,density,font);
@@ -81,7 +81,7 @@ test('V3 actual theme switching, common page rhythm, density and contrast',async
  await p.getByRole('button',{name:'新建习惯',exact:true}).click();const dialog=p.getByRole('dialog',{name:'新建习惯',exact:true});await dialog.waitFor();
  const input=await dialog.getByLabel('业务名称',{exact:true}).boundingBox();assert.ok(input.height>=(mobile?44:40)-.5);
  await dialog.getByRole('button',{name:'关闭',exact:true}).click();await dialog.waitFor({state:'hidden'});
- await rail.getByRole('button',{name:'日历',exact:true}).click();await p.locator('.v3-planning-heading h1').waitFor();const plan=await measure('.v3-planning-heading h1');assert.equal(plan.font,mobile?24:27);assertGeometry(plan);
+ await rail.getByRole('button',{name:'日历',exact:true}).click();await p.locator('.v3-planning-heading h1').waitFor();const plan=await measure('.v3-planning-heading h1');assert.equal(plan.font,mobile?24:29);assertGeometry(plan);
  await p.evaluate(()=>window.fixture.close());
  }finally{await p.close()}
  }}finally{await browser.close()}

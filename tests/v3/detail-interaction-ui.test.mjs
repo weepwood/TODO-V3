@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import {waitForState} from './fixtures/wait-for-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,6 +29,10 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    assert.equal(await page.getByRole('textbox',{name:'搜索任务',exact:true}).count(),0);
    assert.equal(await page.getByRole('button',{name:'清单排序',exact:true}).count(),0);
    assert.equal(await page.locator('.sidebar').getByRole('button',{name:'收集箱',exact:true}).count(),1);
+   const shell=page.locator('.sidebar');
+   assert.equal(await shell.getByRole('button',{name:'更多',exact:true}).getAttribute('aria-expanded'),'false');
+   assert.equal(await shell.getByRole('button',{name:'视图',exact:true}).getAttribute('aria-expanded'),'true');
+   await revealMore(shell);
    for(const name of ['更多筛选','智能清单','标签','历史记录','规划视图','业务模块','工作台工具'])assert.equal(await page.locator('.sidebar').getByRole('button',{name,exact:true}).getAttribute('aria-expanded'),'false',name);
    await page.getByRole('button',{name:'筛选任务',exact:true}).click();
    await page.getByRole('textbox',{name:'搜索任务',exact:true}).waitFor();
@@ -58,7 +63,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    assert.equal(await page.locator('.details').count(),0);
    assert.equal(await page.getByRole('textbox',{name:'新任务名称',exact:true}).isDisabled(),true);
    assert.equal(await page.evaluate(()=>{const p=window.fixture.navigationProbe;return p.sidebar===document.querySelector('.sidebar')&&p.inbox.isConnected&&p.row.isConnected}),true);
-   await nav('最近七天').click();
+   await nav('更多筛选').click();await nav('最近七天').click();
    await page.waitForFunction(()=>window.fixture.navigationProbe.holds.length===2);
    await page.evaluate(()=>window.fixture.navigationProbe.holds[1].resolve());
    await page.locator('.task-content > .heading h1').filter({hasText:'最近七天'}).waitFor();
@@ -282,7 +287,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    const plan=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});plan.setDefaultTimeout(10000);
    try{
     await plan.goto('http://127.0.0.1:'+server.address().port+'/');await plan.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await plan.evaluate(()=>window.fixtureError),undefined);
-    await plan.locator('.rail').getByRole('button',{name:'日历',exact:true}).click();
+    await plan.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
     const month=plan.getByRole('region',{name:'月历',exact:true});
     await month.getByLabel('规划日期').fill('2026-12-06');
     await month.locator('.calendar-main [data-date="2026-12-06"]').first().waitFor();
@@ -359,7 +364,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
     assert.equal(await month.getByRole('button',{name:'新建事件',exact:true}).isDisabled(),true);
     await plan.evaluate(()=>window.fixture.app.boardWindow=window.fixture.planProbe.original);
     await month.getByRole('button',{name:'重新读取',exact:true}).click();await month.locator('.v3-planning-heading small').filter({hasText:'2027 年 01 月'}).waitFor();
-    await plan.locator('.sidebar').getByRole('button',{name:'规划视图',exact:true}).click();
+    assert.equal(await plan.locator('.sidebar').getByRole('button',{name:'视图',exact:true}).getAttribute('aria-expanded'),'true');
     await plan.locator('.sidebar').getByRole('button',{name:'看板',exact:true}).click();
     const board=plan.getByRole('region',{name:'看板',exact:true});await board.locator('.board-grid').waitFor();
     assert.equal(await board.getByLabel('规划日期').count(),0);
@@ -381,7 +386,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
    const life=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'Asia/Tokyo'});life.setDefaultTimeout(10000);
    try{
     await life.goto('http://127.0.0.1:'+server.address().port+'/');await life.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await life.evaluate(()=>window.fixtureError),undefined);
-    await life.locator('.rail').getByRole('button',{name:'习惯',exact:true}).click();
+    await life.locator('.sidebar').getByRole('button',{name:'习惯',exact:true}).click();
     const panel=life.getByRole('region',{name:'习惯',exact:true});await panel.getByRole('button',{name:'新建习惯',exact:true}).waitFor();
     assert.equal(await panel.getByLabel('业务名称',{exact:true}).count(),0);
     const existing=panel.locator('.habit-row').filter({hasText:'每日阅读'});await existing.waitFor();
@@ -397,7 +402,7 @@ test('V3 default automatic detail save and continuous capture in real IndexedDB'
     await added.getByRole('button',{name:'打卡 Daily walk',exact:true}).click();
     await added.getByRole('button',{name:'取消打卡 Daily walk',exact:true}).waitFor();
     assert.equal(await life.evaluate(async()=>{const a=window.fixture.app,r=(await a.listCatalog('habit')).find(r=>r.name==='Daily walk');return !!r&&r.mode==='binary'}),true);
-    await life.locator('.rail').getByRole('button',{name:'专注',exact:true}).click();
+    await life.locator('.sidebar').getByRole('button',{name:'专注',exact:true}).click();
     const focus=life.getByRole('region',{name:'专注',exact:true});await focus.getByRole('button',{name:'开始专注',exact:true}).waitFor();
     assert.equal(await focus.locator('.v3-focus-help').evaluate(e=>e.open),false);
     assert.equal(await focus.locator('.v3-focus-metrics').evaluate(e=>getComputedStyle(e).display),'grid');

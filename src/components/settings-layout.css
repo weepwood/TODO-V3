@@ -35,7 +35,7 @@
 .settings-section-body .theme-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0}
 .settings-section-body .theme-options button{min-width:0;min-height:var(--settings-option-height);background:var(--bg);border:var(--control-border);border-radius:var(--radius-control);font-size:var(--font-body)}
 .settings-section-body .theme-options button.chosen{background:var(--active);border-color:var(--accent);color:var(--accent-text)}
-.settings-section-body .accent-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--space-2)}
+.settings-section-body .accent-options{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--space-2)}
 .settings-section-body .accent-options button{background:var(--bg);min-width:0;border-radius:var(--radius-control)}
 .settings-section-body .accent-options button.chosen{border-color:var(--accent);background:var(--active)}
 .settings-section-body .account-panel .auth-form{max-width:none;width:100%;display:grid;gap:var(--space-3)}

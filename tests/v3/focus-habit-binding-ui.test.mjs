@@ -1,3 +1,4 @@
+import {openSidebarGroup} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -19,8 +20,8 @@ test('R5 habit binding refresh, frozen finish and capacity fallback',async()=>{
      await p.goto('http://127.0.0.1:'+server.address().port+'/?r5-habit='+mode);
      await p.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await p.evaluate(()=>window.fixtureError),undefined);
      if(viewport.width<860)await p.getByRole('button',{name:'打开导航',exact:true}).click();
-     const side=p.locator('.sidebar'),section=side.getByRole('button',{name:'业务模块',exact:true});
-     if(await section.getAttribute('aria-expanded')==='false')await section.click();
+     const side=p.locator('.sidebar');
+     if(viewport.width<860)await openSidebarGroup(side,'业务模块');
      await side.getByRole('button',{name:'专注',exact:true}).click();
      const panel=p.getByRole('region',{name:'专注',exact:true});
      const start=mode==='start',full=mode==='full';

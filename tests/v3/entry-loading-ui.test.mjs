@@ -1,3 +1,4 @@
+import {revealMore} from './fixtures/sidebar.mjs';
 import test from 'node:test';
 import {verifyNoteWorkbench} from './fixtures/markdown-journey.mjs';
 import assert from 'node:assert/strict';
@@ -96,8 +97,8 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   assert.ok(requests.has(m[host].file));assert.ok(calls.includes('epoch2-connect-account')&&calls.includes('epoch2-bootstrap-page'));
   assert.equal(await p.locator('.app.v2').count(),0);
   for(const file of Object.values(optional))assert.equal(requests.has(file),false,file);
-  const rail=p.locator('.rail'),side=p.locator('.sidebar');
-  const navNode=await rail.elementHandle();
+  const side=p.locator('.sidebar');
+  const navNode=await side.elementHandle();
   // Delayed and failed production chunk: keep the shell and list usable.
   const row=p.locator('.task-body').filter({hasText:fixtureTask.title});
   await row.waitFor();
@@ -120,19 +121,20 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   let release,requested;
   const held=new Promise(r=>release=r),started=new Promise(r=>requested=r);
   await p.route('**/'+optional.PlanningWorkspace,async route=>{requested();await held;await route.continue()});
-  await rail.getByRole('button',{name:'日历',exact:true}).click();await started;
+  await side.getByRole('button',{name:'日历',exact:true}).click();await started;
   await p.getByText('正在加载月历',{exact:true}).waitFor();
   await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
-  assert.equal(await rail.getByRole('button',{name:'任务',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await side.getByRole('button',{name:'任务',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await navNode.evaluate(el=>el.isConnected),true);
-  await rail.getByRole('button',{name:'任务',exact:true}).click();release();
+  await side.getByRole('button',{name:'任务',exact:true}).click();release();
   await p.getByRole('button',{name:'Entry fixture inbox',exact:true}).click();
   await p.getByRole('heading',{name:'Entry fixture inbox',exact:true}).waitFor();
-  await rail.getByRole('button',{name:'日历',exact:true}).click();await p.getByRole('region',{name:'月历',exact:true}).waitFor();
+  await side.getByRole('button',{name:'日历',exact:true}).click();await p.getByRole('region',{name:'月历',exact:true}).waitFor();
   assert.ok(requests.has(optional.PlanningWorkspace));assert.equal(await navNode.evaluate(el=>el.isConnected),true);
   assert.ok(!requests.has(optional.BusinessWorkspace),'opening the calendar loaded the business workspace');
   // Abort an actual module request; the error boundary must not replace the shell.
   await p.route('**/'+optional.TimelineWorkspace,r=>r.abort());
+  await revealMore(side);
   const section=side.getByRole('button',{name:'规划视图',exact:true});if(await section.getAttribute('aria-expanded')==='false')await section.click();
   await side.getByRole('button',{name:'项目时间线',exact:true}).click();
   await p.getByText('项目时间线暂不可用',{exact:true}).waitFor();
@@ -156,7 +158,7 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   assert.equal(await navNode.evaluate(el=>el.isConnected),true);
   console.log('V3_ENTRY_TIMINGS '+JSON.stringify({engine:engine.name(),...timings}));
   console.log('V3_ANALYSIS_CHUNK_BOUNDARY_OK',engine.name());
-  await rail.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('region',{name:'习惯',exact:true}).waitFor();assert.ok(requests.has(optional.BusinessWorkspace));
+  await side.getByRole('button',{name:'习惯',exact:true}).click();await p.getByRole('region',{name:'习惯',exact:true}).waitFor();assert.ok(requests.has(optional.BusinessWorkspace));
   let releaseSettings,settingsRequested;
   const settingsHeld=new Promise(r=>releaseSettings=r),settingsStarted=new Promise(r=>settingsRequested=r);
   await p.route('**/'+optional.WorkspaceSettings,async route=>{settingsRequested();await settingsHeld;await route.continue()});
@@ -220,9 +222,9 @@ test('standalone V3 keeps the authenticated workspace outside the login critical
   await offlineDetail.getByRole('button',{name:'关闭详情',exact:true}).click();
   await offlineDetail.waitFor({state:'detached'});
   console.log('V3_OFFLINE_DETAIL_CHUNK_OK',engine.name());
-  await offlinePage.locator('.rail').getByRole('button',{name:'日历',exact:true}).click();
+  await offlinePage.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
   await offlinePage.getByRole('region',{name:'月历',exact:true}).waitFor();
-  await offlinePage.locator('.rail').getByRole('button',{name:'习惯',exact:true}).click();await offlinePage.getByRole('region',{name:'习惯',exact:true}).waitFor();
+  await offlinePage.locator('.sidebar').getByRole('button',{name:'习惯',exact:true}).click();await offlinePage.getByRole('region',{name:'习惯',exact:true}).waitFor();
   await offlinePage.getByRole('button',{name:'账号与同步',exact:true}).click();await offlinePage.getByRole('menuitem',{name:'外观',exact:true}).click();await offlinePage.getByRole('dialog',{name:'设置与数据管理',exact:true}).waitFor();
   await installed.close();console.log('V3_OFFLINE_OPTIONAL_MODULE_OK',engine.name());
  }finally{await browser.close()}
