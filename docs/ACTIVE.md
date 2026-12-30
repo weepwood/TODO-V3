@@ -1,5 +1,20 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · 批次 17「逐模块补证据 · templates」
+
+- 基线 `b622359`。对照[模板与快速录入清单](v3-ui-parity.json)和[支持矩阵](v3-web-support-matrix.md)，逐项核对证据 **7 → 28** 个文件。原 2 条混合缺口拆为 **11** 条。仅改 templates 的 remaining 与 evidence，其他 14 个模块、顶层字段及门禁规则未改，templates 保持 **partial**。
+- **a 类**补齐[组合模板单份 JSON 交换](../src/features/tasks/v3/BundleTemplates.tsx)。已有[定义校验、依赖排序及容量限制](../src/core/v3/bundle-template.ts)可直接复用。导出一份明文定义，导入分配新模板 ID，保留组内节点键、父子、依赖、相对日期、变量和检查项。先在原编辑器核对，明确保存才写入副本。无标签可跨空间，带标签仅限原空间。沿用 `bundle-templates`、视图版本和[保存事务](../src/services/v3/repository.ts)，未新增键或变更存储格式、同步协议。
+- 另有 6 项本地缺口。三处录入尚不能跨重启恢复请求。单条可识别「明天下午三点核对」，批量仍保留在标题，完整语法未齐。单任务模板可编辑名称、归档和恢复，仍缺原版管理树、跨页搜索和删除确认。组合实例只选一个清单，缺实例来源和定义历史。本批未扩展跨重启状态、持久化关联或恢复策略。
+- **b 类**补登[单条解析](../tests/v3-capture-clock.test.js)、[应用提交时固定内容](../tests/v3-application-submission.test.js)、[日期覆盖](../tests/phone-calendar.test.js)、[主栏到详情](../tests/v3/workspace-journey-ui.test.mjs)、[默认分组修正](../tests/v3/organization-ui.test.mjs)、[另存模板与批量录入](../tests/v3/planning-ui.test.mjs)、备份及原版语义对照。三处界面共享[会话内重试](../src/features/tasks/v3/capture-result.ts)，调用方保留请求时可跨 SQLite 重开复核身份和命令。V3 复用 TemplateCreate 实例表单和 BatchCapture 弹窗，未整体复用 TemplateManager。
+- **c 类**修正组合面板说明，区分本机定义、整组入队和服务端确认，注明明文文件及副本语义。**d 类**保留 5 项外部缺口，分别为原生热键和独立窗口交接、外部请求管理界面与服务、定义跨设备同步与冲突处理、批量创建及组合实例化的独立服务端事务。[原生权限](../tests/capture-acl.test.js)只检查静态声明，[组合 SQL](../tests/v3/bundle-template.sql)和[集成场景](../tests/v3/pg-integration.test.mjs)仅作已有用例登记。
+- 沙箱内 Node v22.14.0 先测后改。[文件单测](../tests/v3-bundle-file.test.js) 5 条和[本机事务](../tests/v3/local.test.mjs) 2 条合计 **0/7 → 6/7 → 7/7**。SQLite 在写入非法 JSON 夹具时即报 `CHECK constraint failed: json_valid(body)`，按此断言存储层拒绝。另核对缺键兼容、已存 `null` 和损坏定义拒绝读写、失效标签、写失败回滚、并发版本与重开。相关单测首跑 **69/70**，时区子进程未继承 TS 加载器，按仓库方式设置 `NODE_OPTIONS=--import=tsx` 后 **70/70**。完整 local **349/349**。
+- 另用合成 SQLite 工作区经应用层验证 40 份与总计恰好 1 MiB 两个边界。超额导入和保存均拒绝，目录原文、视图版本和通知次数不变，待同步数为零。
+- 完整 r7-local 12 个文件 **60/60**（新增 1 条），含备份与合并专项 **3/3**。[完整备份](../tests/v3/backup-restore.test.mjs)从 `bundles` 分区恢复导入副本和标签，内容归档不含组合定义。[隔离合并](../tests/v3/isolated-merge-r705.test.mjs)保留基底同 ID 定义和来件原文，二次备份无重放，缺失标签拒绝恢复。复跑命令见[支持矩阵](v3-web-support-matrix.md)。
+- `TODO_WEB_FREEZE_SERIAL=1 npm test` 退出 1，按文件 **173/175**。逐文件复跑按用例汇总 **885/888**，无跳过或取消。`activitywatch-summary` **7/8**、`release-gate` **4/6**，夏令时、空签名配置拒绝和原生隔离拒绝均遇到 `spawnSync … EPERM`，未放宽断言，待管理者沙箱外复跑。
+- `typecheck`、`check:contracts`、`check:ui-css`（0/0/46）、普通 parity 和 `git diff --check` 通过。Web 构建使用隔离输出目录，3528 模块，dist **4,434,467 B**。按[批次 1 口径](v3-web-baseline-7814a24.md#构建与包体)对 71 个 JS（含 `sw.js`）逐文件使用 `node:zlib` 默认参数 gzip，**1,216,907 → 1,217,872 B**，增加 **965 B**，距 1,224,170 B 还余 **6,298 B**。
+- 沙箱内未运行浏览器。8 个相关浏览器文件、截图矩阵、视觉一致性和 PostgreSQL 集成文件仅通过 `node --check`。待管理者沙箱外复跑 Chromium / WebKit 的[组合文件下载、损坏版本拒绝、取消、重选和保存副本](../tests/v3/bundle-template-ui.test.mjs)、单模板与录入交互、双主题 80 张截图矩阵、视觉一致性及串行 core。未运行 PostgreSQL、真实云、原生端或真机。parity **0/15 complete、15 partial、0 blocked**，11 个页面根 6 个复用、5 个仅共享布局，`--release` 与 `--original-ui` 均退出 1，正式发布仍为 **NO-GO**。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：templates 相关浏览器四文件（bundle-template、template-presence、capture-r702、mobile-capture）**11/11**，含组合文件下载、损坏版本拒绝、取消重选与保存副本；80 张截图矩阵与视觉一致性 **2/2**。串行 core 中 typecheck/contracts/parity 退出 0，unit **888/888**（883+5，沙箱内 3 项 spawnSync EPERM 在沙箱外均通过）、local **349/349**、series-epoch3 6/6、scale 9/9、date 2/2；r7-local 首跑被服务重启打断于 11 项通过、0 失败，整组复跑 **60/60**；build 通过，包体同口径复核 JS gzip **1,217,872 B** 与上文一致，check:ui-css 0/0/46，普通 parity 退出 0、`--release`/`--original-ui` 退出 1。浏览器全套件未整套复跑，parity 与 NO-GO 结论不变。
+
 ## 2026-12-30 · 批次 16「逐模块补证据 · organization」
 
 - 基线 `1ed6140`。对照[组织清单](v3-ui-parity.json)与[支持矩阵](v3-web-support-matrix.md)，证据 **5 → 24** 个测试文件，逐一核对路径和对应行为。原 3 条混合缺口细化为 **8** 条。其余 14 个模块、顶层字段和门禁规则未改，organization 保持 **partial**。

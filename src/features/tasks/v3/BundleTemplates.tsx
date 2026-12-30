@@ -2,7 +2,7 @@ import {TASK_NOTES_LIMIT} from '../../../core/v3/contracts.ts';
 import {textFeedback,checklistFeedback} from '../../../core/v3/form-validation.ts';
 import {useState,useEffect,useLayoutEffect,useRef} from 'react';
 import type {Cursor,EntityId,ListRow,TemplateRow,Priority} from '../../../core/v3/contracts.ts';
-import {validateBundle,BUNDLE_TASK_LIMIT,BUNDLE_LIMIT} from '../../../core/v3/bundle-template.ts';
+import {validateBundle,BUNDLE_TASK_LIMIT,BUNDLE_LIMIT,serializeBundleTemplate,readBundleTemplateFile} from '../../../core/v3/bundle-template.ts';
 import type {BundleTemplate,BundleNode,BundleInput,BundlePreview} from '../../../core/v3/bundle-template.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {civilDay} from '../../../core/v3/recurrence.ts';
@@ -21,10 +21,12 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
  const [open,setOpen]=useState(false),[model,setModel]=useState<{app:V3Application;value:Model}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0);
  const [edit,setEdit]=useState<Edit|null>(null),[instance,setInstance]=useState<Instance|null>(null),[source,setSource]=useState(''),[reading,setReading]=useState(false),[saving,setSaving]=useState(false);
  const [catalog,setCatalog]=useState<{app:V3Application;version:Cursor;rows:ListRow[];more:boolean}|null>(null),[catalogBusy,setCatalogBusy]=useState(false),[catalogError,setCatalogError]=useState('');
+ const fileInput=useRef<HTMLInputElement>(null),[fileError,setFileError]=useState('');
  const current=useRef({app,version,instance,edit});current.current={app,version,instance,edit};
  const dirty=!!edit||!!instance||saving;
  useLayoutEffect(()=>{onDirty('bundle-templates',dirty);return()=>onDirty('bundle-templates',false)},[dirty,onDirty]);
  useEffect(()=>{setEdit(null);setInstance(null);setModel(null);setCatalog(null);setError('')},[app]);
+ useEffect(()=>{setFileError('')},[app,version,open]);
  useEffect(()=>{if(!open)return;let active=true;setReading(true);setError('');
   app.bundleTemplateModel(version).then(value=>{if(active)setModel({app,value})}).catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setReading(false)});
   return()=>{active=false}
@@ -36,7 +38,30 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
  const node=draft?.value.nodes.find(n=>n.key===draft.selected);
  const patch=(changes:Partial<BundleNode>)=>setEdit(e=>e?{...e,value:{...e.value,nodes:e.value.nodes.map(n=>n.key===e.selected?{...n,...changes}:n)}}:e);
  const add=(n:BundleNode)=>setEdit(e=>e&&e.value.nodes.length<BUNDLE_TASK_LIMIT?{...e,selected:n.key,value:{...e.value,nodes:[...e.value.nodes,n]}}:e);
- const begin=(b?:BundleTemplate)=>{const nodes=b?.nodes??[emptyNode(),emptyNode()];setEdit({app,version,value:b?structuredClone(b):{id:newEntityId(),name:'',nodes},selected:nodes[0].key});setSource('');setError('')};
+ const begin=(b?:BundleTemplate)=>{const nodes=b?.nodes??[emptyNode(),emptyNode()];setEdit({app,version,value:b?structuredClone(b):{id:newEntityId(),name:'',nodes},selected:nodes[0].key});setSource('');setError('');setFileError('')};
+ const canAdd=ready&&!dirty&&data.rows.length<BUNDLE_LIMIT;
+ const importFile=async(file:File)=>{
+  if(!canAdd)return;
+  setSaving(true);setFileError('');
+  try{
+   const copy=await readBundleTemplateFile(file,data,newEntityId());
+   if(current.current.app!==app)return;
+   if(current.current.version!==version)throw Error('数据版本已变化，请重新导入');
+   begin(copy);
+  }catch(e){if(current.current.app===app)setFileError(String(e))}
+  finally{setSaving(false)}
+ };
+ const exportFile=(b:BundleTemplate)=>{
+  if(!ready||dirty)return;
+  setFileError('');
+  try{
+   const text=serializeBundleTemplate(b,data.workspaceId);
+   const link=document.createElement('a');
+   link.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+   link.download='todo-v3-bundle-template.json';
+   try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(link.href),1000)}
+  }catch(e){setFileError(String(e))}
+ };
  const beginInstance=(b:BundleTemplate)=>{setInstance({app,version,input:{templateId:b.id,listId:lists[0]?.id??'' as EntityId,anchor:today,project:''},preview:null});setCatalog(null);setCatalogError('');setError('')};
  useEffect(()=>{if(!active)return;let valid=true;setCatalogBusy(true);
   app.listCatalog('list',101).then(async rows=>{if(await app.catalogVersion()!==version)throw Error('清单版本已变化');if(valid)setCatalog({app,version,rows:rows.slice(0,100).filter((r):r is ListRow=>r.kind==='list'),more:rows.length>100})}).catch(e=>{if(valid)setCatalogError(String(e))}).finally(()=>{if(valid)setCatalogBusy(false)});
@@ -68,12 +93,23 @@ export function BundleTemplates({app,version,today,lists,templates,disabled,run,
  const create=async()=>{if(!active?.preview||locked)return;setSaving(true);setError('');try{await run(()=>app.executeBundle(active.input,active.preview!,active.version),()=>setInstance(null))}finally{setSaving(false)}};
  const refName=(id:EntityId)=>draft?.value.nodes.find(n=>n.key===id)?.title||'未命名任务';
  return <details className="review-section" onToggle={e=>{if(!e.currentTarget.open&&dirty){e.currentTarget.open=true;return}setOpen(e.currentTarget.open)}}>
-  <summary>多任务组合模板</summary><p className="muted small">本机组合定义；生成的任务与检查项通过一笔事务同步。每组2–20项任务、总计最多50个实体（含检查项）。按基准日偏移自然日，支持父子和前置依赖。</p>
-  <button type="button" className="secondary compact" disabled={!ready||dirty||(data?.rows.length??0)>=BUNDLE_LIMIT} onClick={()=>begin()}>新建组合模板</button>
+  <summary>多任务组合模板</summary><p className="muted small">组合模板仅存本机。每组 2–20 项任务，含检查项最多 50 个实体。按基准日偏移自然日，支持父子和前置依赖。创建后整组进入待同步队列，仍需服务端确认。</p>
+  <div className="workspace-actions">
+   <button type="button" className="secondary compact" disabled={!canAdd} onClick={()=>begin()}>新建组合模板</button>
+   <button type="button" className="secondary compact" disabled={!canAdd} onClick={()=>fileInput.current?.click()}>导入组合模板</button>
+   <input hidden type="file" accept=".json,application/json" aria-label="组合模板文件" ref={fileInput} disabled={!canAdd} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importFile(file)}}/>
+  </div>
+  <p className="muted small">每次导出一份明文 JSON，请妥善保管。导入后先核对草稿，保存为新副本。含标签的模板仅限原工作空间。</p>
+  {fileError&&<p role="alert">{fileError}</p>}
   {open&&!ready&&!error&&<small role="status">正在读取组合模板…</small>}
   {error&&<p role="alert">{error} <button type="button" className="text-link" onClick={()=>setRetry(n=>n+1)}>重试</button></p>}
   {ready&&!data.rows.length&&!dirty&&<p className="muted small">暂无组合模板。</p>}
-  {data?.rows.map(b=><div className="record-row" key={b.id}><div><strong>{b.name}</strong><small> · {b.nodes.length} 项任务 · {entityCount(b)} 个实体</small></div><div className="workspace-actions"><button type="button" className="primary compact" disabled={!ready||dirty} onClick={()=>beginInstance(b)}>配置组合实例</button><button type="button" className="secondary compact" disabled={!ready||dirty} onClick={()=>begin(b)}>编辑组合</button><button type="button" className="text-link" disabled={!ready||dirty} onClick={()=>{if(confirm('删除该组合定义？已经生成的任务不受影响。'))void save(null,b.id)}}>删除组合</button></div></div>)}
+  {data?.rows.map(b=><div className="record-row" key={b.id}><div><strong>{b.name}</strong><small> · {b.nodes.length} 项任务 · {entityCount(b)} 个实体</small></div><div className="workspace-actions">
+   <button type="button" className="primary compact" disabled={!ready||dirty} onClick={()=>beginInstance(b)}>配置组合实例</button>
+   <button type="button" className="secondary compact" disabled={!ready||dirty} onClick={()=>begin(b)}>编辑组合</button>
+   <button type="button" className="secondary compact" disabled={!ready||dirty} onClick={()=>exportFile(b)}>导出组合模板</button>
+   <button type="button" className="text-link" disabled={!ready||dirty} onClick={()=>{if(confirm('删除该组合定义？已经生成的任务不受影响。'))void save(null,b.id)}}>删除组合</button>
+  </div></div>)}
   {draft&&node&&<div className="v3-form">
    <label>组合名称<input aria-label="组合模板名称" disabled={locked} value={draft.value.name} onChange={e=>setEdit({...draft,value:{...draft.value,name:e.target.value}})}/></label>
    <div className="workspace-actions"><V3Select aria-label="编辑组合任务" value={draft.selected} disabled={locked} onValueChange={id=>setEdit({...draft,selected:id as EntityId})}>{draft.value.nodes.map((n,i)=><V3Option key={n.key} value={n.key}>{i+1}. {n.title||'未命名任务'}</V3Option>)}</V3Select><button type="button" className="secondary compact" disabled={locked||draft.value.nodes.length>=BUNDLE_TASK_LIMIT} onClick={()=>add(emptyNode())}>添加任务</button><button type="button" className="secondary compact" disabled={locked||draft.value.nodes.length<=2} onClick={()=>{if(draft.value.nodes.some(n=>n.parent===node.key||n.dependencies.includes(node.key))&&!confirm('移除该任务及指向它的组合关系？'))return;const nodes=draft.value.nodes.filter(n=>n.key!==node.key).map(n=>({...n,parent:n.parent===node.key?null:n.parent,dependencies:n.dependencies.filter(id=>id!==node.key)}));setEdit({...draft,value:{...draft.value,nodes},selected:nodes[0].key})}}>移除当前任务</button></div>

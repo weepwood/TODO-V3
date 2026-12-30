@@ -1,5 +1,5 @@
 import {exact,uuid,validText,validPriority,validateCommand,transactionCommand,counter,TRANSACTION_LIMIT,canonical,TASK_NOTES_LIMIT} from './contracts.ts';
-import type {Command,EntityId,Priority,TransactionMember} from './contracts.ts';
+import type {Command,EntityId,Priority,TransactionMember,WorkspaceId} from './contracts.ts';
 import {civilDay} from './recurrence.ts';
 import {shiftDay} from '../civil-date.ts';
 import {jsonBytes} from './sync-budget.ts';
@@ -39,6 +39,32 @@ export function validateBundles(v:unknown):asserts v is BundleTemplate[]{
  // Local native storage limits a single record to 2 MB.
  if(jsonBytes(v)>1024*1024)throw Error('组合模板总容量超出1 MiB');
 }
+
+// Allow for the file envelope even at the single-definition byte limit.
+export const BUNDLE_FILE_BYTES=BUNDLE_BYTES+1024;
+const bundleFormat='todo-v3-bundle-template';
+const tagWorkspace=(template:BundleTemplate,space:WorkspaceId)=>template.nodes.some(n=>n.tagIds.length)?uuid(space,'workspace'):null;
+export function serializeBundleTemplate(template:BundleTemplate,workspaceId:WorkspaceId){
+ validateBundle(template);
+ return JSON.stringify({format:bundleFormat,version:1,tagWorkspaceId:tagWorkspace(template,workspaceId),template});
+}
+export async function readBundleTemplateFile(file:{size:number;arrayBuffer():Promise<ArrayBuffer>},model:{workspaceId:WorkspaceId;rows:BundleTemplate[]},id:EntityId):Promise<BundleTemplate>{
+ if(file.size>BUNDLE_FILE_BYTES)throw Error('组合模板文件过大');
+ const bytes=await file.arrayBuffer();
+ const invalid='组合模板文件格式或版本无效';
+ let data:unknown;
+ try{data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}catch{throw Error(invalid)}
+ if(!exact(data,['format','version','tagWorkspaceId','template'])||data.format!==bundleFormat||data.version!==1)throw Error(invalid);
+ const template=data.template;
+ validateBundle(template);
+ if(data.tagWorkspaceId!==tagWorkspace(template,model.workspaceId))throw Error('标签与当前工作空间不匹配');
+ // Node keys are local to this graph. Only the definition needs a new ID.
+ if(id===template.id)throw Error('导入需要新的组合模板标识');
+ const copy={...template,id};
+ validateBundles([...model.rows,copy]);
+ return copy;
+}
+
 export function validateBundleInput(v:unknown):asserts v is BundleInput{
  if(!exact(v,['templateId','listId','anchor','project'])||!civilDay(v.anchor)||!validText(v.project,200))throw Error('组合实例参数无效');
  uuid(v.templateId,'entity');uuid(v.listId,'entity');

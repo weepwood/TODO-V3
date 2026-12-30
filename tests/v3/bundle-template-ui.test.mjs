@@ -1,10 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {chromium,webkit} from 'playwright';
 const root=fileURLToPath(new URL('../../',import.meta.url));
+async function verifyExchange(p,panel){
+ const button=name=>panel.getByRole('button',{name,exact:true});
+ const snapshot=()=>p.evaluate(async()=>{
+  const {app}=window.fixture,version=await app.catalogVersion();
+  return {version,rows:(await app.bundleTemplateModel(version)).rows,pending:(await app.syncState()).pendingCount};
+ });
+ const before=await snapshot();
+ assert.equal(before.rows.length,1);assert.equal(before.pending,0);
+ const [download]=await Promise.all([p.waitForEvent('download'),button('导出组合模板').click()]);
+ assert.equal(download.suggestedFilename(),'todo-v3-bundle-template.json');
+ const buffer=await readFile(await download.path()),data=JSON.parse(buffer.toString('utf8'));
+ assert.deepEqual(data,{format:'todo-v3-bundle-template',version:1,tagWorkspaceId:null,template:before.rows[0]});
+ const choose=async content=>{
+  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),button('导入组合模板').click()]);
+  await chooser.setFiles({name:download.suggestedFilename(),mimeType:'application/json',buffer:content});
+ };
+ const name=panel.getByRole('textbox',{name:'组合模板名称',exact:true});
+ await choose(Buffer.from(JSON.stringify({...data,version:2})));
+ await panel.getByRole('alert').filter({hasText:'文件格式或版本无效'}).waitFor();
+ assert.equal(await name.count(),0);assert.deepEqual(await snapshot(),before);
+ await choose(buffer);await name.waitFor();
+ assert.equal(await name.inputValue(),data.template.name);
+ assert.equal(await button('导入组合模板').isDisabled(),true);
+ assert.equal(await button('导出组合模板').isDisabled(),true);
+ await button('取消编辑组合').click();await name.waitFor({state:'hidden'});
+ assert.deepEqual(await snapshot(),before);
+ await choose(buffer);await name.fill('导入副本');
+ await button('保存组合模板').click();
+ const copy=panel.locator('.record-row').filter({hasText:'导入副本'});
+ await copy.waitFor();
+ const saved=await snapshot();
+ assert.equal(saved.rows.length,2);assert.equal(saved.pending,0);
+ assert.notEqual(saved.rows[1].id,data.template.id);
+ assert.deepEqual(saved.rows,[data.template,{...data.template,id:saved.rows[1].id,name:'导入副本'}]);
+ p.once('dialog',d=>d.accept());
+ await copy.getByRole('button',{name:'删除组合',exact:true}).click();
+ await copy.waitFor({state:'hidden'});
+ assert.deepEqual((await snapshot()).rows,before.rows);
+}
+
 test('R4 bundle template editor, preview, atomic instantiation and stale protection in IndexedDB',async()=>{
  const bundle=await build({absWorkingDir:root,entryPoints:{fixture:'tests/v3/fixtures/ui-demo.tsx'},bundle:true,write:false,outdir:'bundle-template-fixture',format:'iife',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},loader:{'.svg':'dataurl'},logLevel:'error'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).contents;
@@ -39,6 +80,7 @@ test('R4 bundle template editor, preview, atomic instantiation and stale protect
     await panel.getByRole('textbox',{name:'组合任务检查项',exact:true}).fill('检查 {{日期}}');
     await panel.getByRole('button',{name:'保存组合模板',exact:true}).click();
     await panel.getByText('版本发布组合',{exact:true}).waitFor();
+    await verifyExchange(p,panel);
     await panel.getByRole('button',{name:'配置组合实例',exact:true}).click();
     await panel.getByRole('combobox',{name:'组合目标清单',exact:true}).click();await p.getByRole('option',{name:'工作项目',exact:true}).click();
     await panel.getByRole('textbox',{name:'组合项目变量',exact:true}).fill('V3');

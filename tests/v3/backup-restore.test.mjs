@@ -5,6 +5,7 @@ import {mkdtempSync,openSync,closeSync,writeSync,createReadStream,rmSync,statSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {canonical} from '../../src/core/v3/contracts.ts';
+import {serializeBundleTemplate,readBundleTemplateFile} from '../../src/core/v3/bundle-template.ts';
 import {backupEntityKinds,fullBackupSections} from '../../src/core/v3/backup-registry.ts';
 import {createContentArchive,inspectContentArchive,archiveImportCandidates,archiveRestoreCandidates} from '../../src/core/v3/content-archive.ts';
 import {backupHeader,exportBackup} from '../../src/services/v3/backup-codec.ts';
@@ -36,6 +37,8 @@ const rows=[list,{...base('folder',11),name:'Folder'},tag,{...base('section',13)
  {...base('smart-list',28),name:'Smart',filter:{view:'all',text:'',priority:null,listId:list.id,tagId:tag.id},archived:false},
  ...['task-tombstone','checklist-tombstone','reminder-tombstone','field-value-tombstone','attachment-tombstone','section-tombstone'].map((k,i)=>base(k,30+i))];
 const goal={id:id(40),period:'2026-12',title:'Goal',listIds:[list.id],taskIds:[task.id],completed:2,focusMinutes:90};
+const parent={key:id(42),title:'准备',notes:'',priority:1,durationMinutes:30,points:0,dayOffset:-1,deadlineOffset:null,parent:null,dependencies:[],checklist:[],tagIds:[tag.id]};
+const bundle={id:id(43),name:'合成组合',nodes:[parent,{...parent,key:id(44),title:'复核 {{项目}}',dayOffset:1,parent:parent.key,dependencies:[parent.key],checklist:['检查 {{日期}}']}]};
 const legacyRule={id:id(41),name:'Legacy rule',list:list.id,tag:tag.id,condition:'unscheduled',action:'today',enabled:true};
 const lease={run:work=>work(async()=>{})}; // isolated fixture: no other writers
 const external={preferences:()=>backupPreferences(k=>k==='theme'?'dark':k==='todo-v3-focus-cycle-v1'?'{"focusMinutes":25}':null),attachmentMetadata:async function*(){yield {key:attachment.id,kind:'attachment',payload:attachment}}};
@@ -47,6 +50,10 @@ async function sourceFile(store){
  await repo.bootstrap({workspaceId:w,cursor:'7',rows});
  await repo.saveProjectGoal(goal.id,goal,await repo.catalogVersion(),at);
  await repo.saveWorkflow([legacyRule],await repo.catalogVersion());
+ const model=await repo.bundleTemplateModel(await repo.catalogVersion());
+ const file=new Blob([serializeBundleTemplate({...bundle,id:id(45)},w)]);
+ const copy=await readBundleTemplateFile(file,model,bundle.id);
+ await repo.saveBundleTemplate(copy.id,copy,model.viewVersion);
  const op=await repo.execute(id(50),{type:'task.edit',id:task.id,baseRevision:'3',patch:{title:'Rejected intent'}},at);
  await repo.receiveReceipt({workspaceId:w,deviceId:source.deviceId,generation:'1',operationId:op.operationId,status:'conflict',cursor:'7',reason:'revision-conflict',entityRevision:null});
  await repo.discardRejected();
@@ -73,6 +80,9 @@ test('V3 settings content archive contains all visible kinds but only offers eli
    assert.ok(full.some(r=>r.section===section),section);
   }
   assert.deepEqual(full.filter(r=>r.section==='goals').map(r=>r.key),['project-goals','project-goals:history']);
+  assert.deepEqual(full.filter(r=>r.section==='bundles').map(r=>r.payload),[[bundle]]);
+  assert.equal(JSON.stringify(image).includes(bundle.id),false);
+  assert.deepEqual(image.rows.find(r=>r.kind==='template'),rows.find(r=>r.kind==='template'));
   assert.equal(JSON.stringify(image).includes(goal.id),false);
   assert.equal(JSON.stringify(image).includes(legacyRule.id),false);
   assert.deepEqual(Object.keys(image).sort(),['cursor','pendingCount','rows','viewVersion','workspaceId']);
@@ -121,6 +131,10 @@ test('R7-04 restore isolated generation: all 25 kinds, source evidence, settings
   // a fake transport; it may pull/ack, but cannot replay a source operation.
   const runtime={transact(_s,mode,fn){assert.equal(mode,'readonly');return store.transact(generation(key),mode,t=>fn({get:k=>t.get('runtime:'+k),scan:async(p,n,a)=>(await t.scan('runtime:'+p,n,a===undefined?undefined:'runtime:'+a)).map(([k,v])=>[k.slice(8),v]),put:()=>{throw Error('readonly')},remove:()=>{throw Error('readonly')}}))}};
   const repo=createV3Repository(runtime,root.identity);let pushes=0,pulls=0,acks=0;
+  assert.deepEqual(await all(opened.records('bundles')),[{key:'bundle-templates',kind:'bundles',payload:[bundle]}]);
+  const restored=await repo.bundleTemplateModel(await repo.catalogVersion());
+  assert.deepEqual(restored.rows,[bundle]);assert.equal(restored.tags[tag.id],tag.name);
+  assert.equal(restored.workspaceId,root.identity.workspaceId);
   const workflow=await repo.workflowWorkspace();
   assert.deepEqual(workflow.state,{rules:[legacyRule],auto:false,lastRun:'',snapshot:'none',snapshotAt:'21:00'});
   assert.deepEqual(workflow.logs,[]);

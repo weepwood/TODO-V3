@@ -5117,6 +5117,63 @@ test('R4 bundle template preview expands relative dates and variables, creates o
  }finally{store.destroy()}
 });
 
+test('组合模板文件只生成草稿，保存新副本核对版本和标签，写失败可重试且重开后不入队',async()=>{
+ const {serializeBundleTemplate,readBundleTemplateFile}=await import('../../src/core/v3/bundle-template.ts');
+ const store=sqliteFixture(),repo=createV3Repository(store,scope);
+ try{
+  const tag={kind:'tag',id:id(30940),workspaceId:w,revision:'1',name:'模板标签'};
+  const node={key:id(30941),title:'准备',notes:'',priority:2,durationMinutes:30,points:0,dayOffset:0,deadlineOffset:null,parent:null,dependencies:[],checklist:[],tagIds:[tag.id]};
+  const source={id:id(30943),name:'复核',nodes:[node,{...node,key:id(30942),title:'发布',parent:node.key,dependencies:[node.key],checklist:['核对 {{日期}}']}]};
+  await repo.bootstrap({...initial,rows:[...initial.rows,tag]});
+  await repo.saveBundleTemplate(source.id,source,await repo.catalogVersion());
+  const model=await repo.bundleTemplateModel(await repo.catalogVersion());
+  assert.equal(model.workspaceId,w);
+  const file=new Blob([serializeBundleTemplate(model.rows[0],model.workspaceId)]);
+  const draft=await readBundleTemplateFile(file,model,id(30944));
+  assert.deepEqual(draft,{...source,id:id(30944)});
+  assert.deepEqual(await repo.bundleTemplateModel(model.viewVersion),model);
+  for(const wrong of [id(30999),list.id]){
+   const invalid=structuredClone(draft);invalid.nodes[1].tagIds=[wrong];
+   await assert.rejects(repo.saveBundleTemplate(draft.id,invalid,model.viewVersion),/标签不可用/);
+  }
+  store.failNext();await assert.rejects(repo.saveBundleTemplate(draft.id,draft,model.viewVersion),/injected/);
+  assert.deepEqual(await repo.bundleTemplateModel(model.viewVersion),model);
+  const edited={...source,name:'另一窗口的修改'};
+  await repo.saveBundleTemplate(source.id,edited,model.viewVersion);
+  await assert.rejects(repo.saveBundleTemplate(draft.id,draft,model.viewVersion),/view-changed/);
+  const current=await repo.bundleTemplateModel(await repo.catalogVersion());
+  assert.deepEqual(current.rows,[edited]);
+  const copy=await readBundleTemplateFile(file,current,id(30945));
+  await repo.saveBundleTemplate(copy.id,copy,current.viewVersion);
+  store.close();store.reopen();const reopened=createV3Repository(store,scope),v=await reopened.catalogVersion();
+  assert.deepEqual((await reopened.bundleTemplateModel(v)).rows,[edited,copy]);
+  const preview=await reopened.previewBundle({templateId:copy.id,listId:list.id,anchor:'2028-02-29',project:''},v);
+  assert.deepEqual(preview.rows[1].checklist,['核对 2028-02-29']);
+  assert.deepEqual(preview.rows[0].tagIds,[tag.id]);
+  assert.deepEqual(await reopened.listTasks(list.id),[task]);
+  assert.equal((await reopened.syncState()).pendingCount,0);assert.equal(await reopened.nextPush(),null);
+ }finally{store.destroy()}
+});
+
+test('组合模板文件保存前区分旧库缺键和已损坏目录，拒绝覆盖 null、非法 JSON 及错误定义',()=>use(async(repo,store)=>{
+ const key='bundle-templates',v=await repo.catalogVersion();
+ const node={key:id(30950),title:'准备',notes:'',priority:0,durationMinutes:30,points:0,dayOffset:0,deadlineOffset:null,parent:null,dependencies:[],checklist:[],tagIds:[]};
+ const copy={id:id(30952),name:'副本',nodes:[node,{...node,key:id(30951)}]};
+ const local=(mode,fn)=>store.transact(canonical([w,d,'1']),mode,fn);
+ assert.deepEqual((await repo.bundleTemplateModel(v)).rows,[]);
+ // SQLite rejects malformed JSON at the storage boundary, before a repository read.
+ await assert.rejects(local('readwrite',t=>t.put(key,'{')),/json_valid/);
+ assert.equal(await local('readonly',t=>t.get(key)),undefined);
+ for(const raw of ['null','{}','[{}]',canonical([copy,copy])]){
+  await local('readwrite',t=>t.put(key,raw));
+  await assert.rejects(repo.bundleTemplateModel(v));
+  await assert.rejects(repo.saveBundleTemplate(copy.id,copy,v));
+  assert.equal(await local('readonly',t=>t.get(key)),raw);
+  assert.equal(await repo.catalogVersion(),v);
+ }
+ assert.equal(await repo.nextPush(),null);
+}));
+
 test('R4 initial dependencies reject self, missing and deleted tasks and roll back entire transaction',async()=>{
  const store=sqliteFixture(),repo=createV3Repository(store,scope);
  try{
