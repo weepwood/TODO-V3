@@ -1,5 +1,11 @@
 # TODO V3 当前开发状态 · 2026-12-30
 
+## 2026-12-30 · UI 改版 U3「详情栏卡片化」
+
+- 基于 `cc87d7c`，结构、断言审计和复跑命令见 [U3 验收记录](ui-u3.md)。Studio 详情按属性、备注、检查项、独立子任务、专注和附件分组。固定栏分别显示本机保存状态与同版工作区待同步数。检查项只使用详情全量汇总。专注复用原工作台和绑定，计时须显式开始。原版保留八区顺序、折叠与拖柄。
+- 沙箱 Node v22.14.0 合成验收通过。typecheck、contracts、普通 parity、check:ui-css、独立目录 Web build 退出 0。相关单测 **176/176**（含 U3 **8/8**），local **349/349**。CSS **0/0/46**。71 个 JS 含 `sw.js` 逐文件 gzip **1,220,379 B**，较 U2 增加 1,032 B，距上限余 3,791 B。
+- 管理者沙箱外复验（Node v22.14.0、Chromium/WebKit 双引擎）：core 全绿（unit **911/911**、local 349/349、r7-local 60/60、scale 9/9、date 2/2、series-epoch3 6/6、build 通过）；浏览器 browser1–3 全套通过（中途服务重启丢失 WebKit 系统库，补齐后整组重跑剩余文件；template-presence、organization、backup-gates 首轮超时/下载断言隔离复跑均通过，按时序不稳定登记）；r7-browser 仅既有 backup-restore records 29≠28 一项失败，非本批回归。80 张截图矩阵通过，与 U2 Chromium 40 张逐张哈希比对：30 张一致，详情三场景 6 张为预期卡片化差异，另 4 张（daily-plan/settings-overlay/mobile-add/mobile-today）为时段相关非确定性差异。未验 PostgreSQL、真实云、原生端或真机。parity 仍为 **0/15 complete、15 partial、0 blocked**，正式发布保持 NO-GO。
+
 ## 2026-12-30 · UI 改版 U2「任务行与列表」
 
 - 基于 `c3665a1`，实现与复跑清单见 [U2 验收记录](ui-u2.md)。V3 共用任务行改用优先级圆勾、分组卡片、标题下副行、右侧徽标和选中竖条，快速录入用虚线卡片。检查项与独立子任务分开表述。独立手机仅调整已完成勾选色。

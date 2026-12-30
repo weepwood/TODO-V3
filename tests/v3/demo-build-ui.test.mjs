@@ -194,11 +194,14 @@ test('optimized isolated demo retains lazy modules and hosted boundary',async()=
      await p.locator('.detail-content[data-inspector=true]').waitFor();
      await p.locator('.v3-document-home').waitFor();
      const properties=await p.locator('.v3-detail-quick').evaluate(el=>{
-      const children=[...el.children],s=getComputedStyle(el);
-      return {mode:s.display,overflow:el.scrollWidth-el.clientWidth,widths:children.map(f=>f.getBoundingClientRect().width)};
+      const children=[...el.querySelectorAll(':scope > .editable-property')],s=getComputedStyle(el);
+      return {mode:s.display,overflow:el.scrollWidth-el.clientWidth,widths:children.map(f=>f.getBoundingClientRect().width),
+       labels:children.map(f=>f.querySelector('.property-label').textContent),radius:s.borderRadius,edge:s.borderTopWidth,shadow:s.boxShadow};
      });
-     assert.ok(properties.mode==='flex'&&properties.overflow<=1&&properties.widths.length===3&&properties.widths.every(n=>n>0),JSON.stringify(properties));
+     assert.ok(properties.mode==='grid'&&properties.overflow<=1&&properties.widths.length===6&&properties.widths.every(n=>n>0),JSON.stringify(properties));
 
+     assert.deepEqual(properties.labels,['计划日期','优先级','安排','截止期限','提醒','标签']);
+     assert.deepEqual([properties.radius,properties.edge,properties.shadow],['16px','1px','none']);
      assert.notEqual(await row.evaluate(el=>getComputedStyle(el,'::before').opacity),'0');
      assert.ok(Math.abs(await row.evaluate(el=>el.getBoundingClientRect().height)-rowHeight)<1);
      await verifyNoteWorkbench(p);

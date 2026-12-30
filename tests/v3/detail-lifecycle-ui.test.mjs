@@ -91,6 +91,12 @@ test('detail failures stay local, late replies cannot reopen an editor or displa
  await page.evaluate(async()=>{window.fixture.detailProbe.delayed.shift().publish();await new Promise(requestAnimationFrame)});
  assert.equal(await detail.count(),0);
  await page.waitForFunction(id=>document.activeElement?.dataset.taskId===id,secondId);
+ assert.ok(await b.evaluate(node=>node===document.activeElement&&node.closest('[data-row-id]').dataset.rowId===node.dataset.taskId));
+ const date=b.locator('..').getByRole('button',{name:'改期 制定本周计划',exact:true});
+ await page.keyboard.press('Tab');
+ assert.ok(await date.evaluate(node=>node===document.activeElement));
+ await page.keyboard.press('Shift+Tab');
+ assert.ok(await b.evaluate(node=>node===document.activeElement));
  console.log('V3_DETAIL_READ_LIFECYCLE_OK',engine);
 }));
 

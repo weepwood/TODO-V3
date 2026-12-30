@@ -151,7 +151,7 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
     await detail.getByRole('textbox',{name:'任务标题',exact:true}).waitFor();
     assert.equal(await detail.getByText('检查项尚有待确认修改，或超过排序预算。',{exact:true}).count(),0,'an empty checklist must not show a reorder warning');
     const visibleSections=()=>detail.locator('[data-detail-section]').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length).map(n=>n.dataset.detailSection));
-    assert.deepEqual(await visibleSections(),['notes','checklist']);
+    assert.deepEqual(await visibleSections(),['properties','notes','checklist','children','focus']);
     assert.equal(await detail.getByRole('button',{name:'更多详情',exact:true}).count(),0);
     assert.equal(await detail.getByRole('button',{name:'分区导航',exact:true}).count(),0);
     const manage=detail.getByRole('button',{name:/^任务设置：/});
@@ -176,7 +176,7 @@ test('V3 capture, navigation, inspector and completion remain one continuous wor
     await detail.getByRole('button',{name:'附件',exact:true}).click();
     await detail.getByRole('region',{name:'高级任务属性',exact:true}).waitFor();
     await back.click();
-    assert.deepEqual(await visibleSections(),['notes','checklist']);
+    assert.deepEqual(await visibleSections(),['properties','notes','checklist','children','focus']);
     if(width===1440){
      const editor=detail.getByRole('textbox',{name:'任务标题',exact:true});
      await manage.click();await detail.getByRole('button',{name:'自动保存：开',exact:true}).click();await back.click();

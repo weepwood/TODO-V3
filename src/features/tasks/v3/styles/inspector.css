@@ -1,10 +1,148 @@
-/* Task inspector, schedule properties and portal reminder rows. */
-/* One save status, not a separate form submission for every property. */
+/* V3 task inspector. Keep the header outside the scrolling document.
+   Save/retry stays in the original tab sequence for each profile. */
+.v3-shell .v3-inspector .detail-header:has(>.v3-edit-status){
+ height:auto;min-height:var(--shell-header);padding:var(--space-1) var(--space-3);
+}
+.v3-shell .v3-inspector .detail-header:has(>.v3-edit-status)>span{display:none}
 .v3-shell .v3-inspector .detail-mode-bar{flex-wrap:wrap;gap:var(--space-1)}
-.v3-shell .v3-edit-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2);flex:1;min-width:0;font-size:var(--font-caption);color:var(--muted)}
-.v3-shell .v3-edit-status-actions{display:flex;align-items:center;gap:var(--space-2);margin-inline-start:auto}
-.v3-shell .v3-edit-status .text-link{font-size:inherit;white-space:nowrap}
+.v3-inspector .v3-edit-status{
+ display:flex;align-items:center;gap:var(--space-1);flex:1;min-width:0;
+ font-size:var(--font-caption);font-weight:500;line-height:1.4;color:var(--text);
+}
+.v3-inspector .v3-save-message{min-width:0;overflow-wrap:anywhere}
+.v3-inspector .v3-save-message [role=status]{display:flex;align-items:center;gap:var(--space-1)}
+.v3-inspector .v3-save-message svg{flex:none;color:var(--accent-text)}
+.v3-inspector .v3-save-message small{display:block;color:var(--muted);font-size:var(--font-badge);font-variant-numeric:tabular-nums}
+.v3-inspector .v3-edit-status[data-warning] :is([role=status],svg){color:var(--danger);font-weight:600}
+.v3-inspector .v3-edit-status-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);margin-inline-start:auto;flex-shrink:0;max-width:100%}
+.v3-inspector .v3-edit-status-actions:empty{display:none}
+.v3-inspector .v3-save-preference button[aria-pressed=true]{background:var(--accent-soft)}
+.v3-inspector .v3-save-preference{display:flex;justify-content:flex-end;border-top:1px solid var(--line)}
+.v3-inspector :is(.v3-save-preference,.v3-edit-status-actions) .text-link{
+ min-height:var(--control-height);padding-inline:var(--space-1);border-radius:var(--radius-control);
+ font-size:var(--font-caption);font-weight:600;color:var(--accent-text);white-space:nowrap;
+}
+.v3-inspector .v3-edit-status-actions .text-link:not([aria-pressed]){background:var(--accent-soft)}
 
+/* Both profiles share the title, card edges, row geometry and reading size.
+   The original sortable sections retain their outside drag gutter. */
+:root:not([data-material=glisse]) .v3-shell .details.v3-inspector{background:var(--detail)}
+.v3-shell .v3-inspector .detail-content[data-inspector=true]{
+ --inspector-inset:var(--card-compact-padding);
+ padding:var(--space-3) var(--space-3) var(--space-6);
+ font-size:var(--font-body);
+}
+@media(min-width:861px){
+ .v3-shell .v3-inspector:not(.v3-focus-inspector) .detail-content[data-inspector=true]{padding-inline-start:var(--space-6)}
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] .detail-title{
+ gap:var(--space-2);align-items:flex-start;margin:0 0 var(--space-3);
+}
+.v3-shell .v3-inspector .detail-title .task-title-editor{
+ min-width:0;padding:2px 0;background:transparent;line-height:1.35;letter-spacing:-.02em;
+ font-size:calc(var(--font-page-title) - 6px);font-weight:var(--font-page-weight);color:var(--text);
+}
+.v3-shell .v3-inspector .detail-title .task-check{
+ --title-hit:32px;--title-disc:20px;--title-ring:var(--muted);
+ position:relative;isolation:isolate;width:var(--title-hit);height:var(--title-hit);margin:0;
+ border:0;background:transparent;font-size:var(--font-task-title);font-weight:var(--font-page-weight);
+}
+.v3-shell .v3-inspector .detail-title .task-check::before{
+ content:"";position:absolute;inset:calc((var(--title-hit) - var(--title-disc)) / 2);z-index:-1;
+ border:2px solid var(--title-ring);border-radius:50%;pointer-events:none;
+}
+.v3-inspector .detail-title .task-check.p1{--title-ring:var(--priority-low)}
+.v3-inspector .detail-title .task-check.p2{--title-ring:var(--priority-medium)}
+.v3-inspector .detail-title .task-check.p3{--title-ring:var(--priority-high)}
+.v3-shell .v3-inspector .detail-title .task-check[aria-pressed=true]{--title-ring:var(--accent);color:var(--accent-contrast)}
+.v3-shell .v3-inspector .detail-title .task-check[aria-pressed=true]::before{background:var(--accent)}
+
+.v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-task-document,.inspector-steps,.detail-section-stack){
+ display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:var(--inspector-gap);
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-inspector-card,.detail-section-card:not([data-dragging=true])){
+ min-width:0;padding:var(--inspector-inset);background:var(--card);border:1px solid var(--line);
+ border-radius:var(--radius-surface);box-shadow:none;overflow-wrap:anywhere;
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-detail-quick,.v3-child-tasks,.v3-document-footer,.detail-section-card[data-density=title]){
+ padding-block:var(--space-1);
+}
+.v3-shell .v3-inspector .detail-content .v3-detail-quick{margin-bottom:var(--inspector-gap)}
+.v3-shell .v3-inspector .detail-section-heading{flex-wrap:wrap}
+.v3-shell .v3-inspector .detail-section-header-actions{margin-inline-start:auto;max-width:100%}
+.v3-shell .v3-inspector .detail-section-meta{font-size:var(--font-caption);flex-shrink:1}
+.v3-shell .v3-inspector .detail-content :is(.v3-card-heading,.inspector-subhead h3,.detail-section-heading h3){
+ display:flex;align-items:center;gap:var(--space-2);margin:0;
+ color:var(--text);font-size:var(--font-section);font-weight:var(--font-section-weight);line-height:1.5;
+}
+.v3-inspector :is(.v3-card-heading,.detail-section-heading h3) svg{flex:none;color:var(--accent-text)}
+.v3-inspector .v3-document-action.v3-blocker-link{justify-self:start;color:var(--danger)}
+
+/* One value column per card. Keep the full date, reminder and tag text
+   readable even with a resizable narrow inspector and large type. */
+.v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-detail-quick,.property-grid){
+ display:grid;grid-template-columns:minmax(0,1fr);gap:0;
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-detail-quick,.property-grid)>.editable-property{
+ display:grid;grid-template-columns:4.5em minmax(0,1fr);align-items:center;gap:var(--space-2);
+ min-width:0;padding-block:2px;
+}
+.v3-inspector :is(.v3-detail-quick,.property-grid)>.editable-property+.editable-property,
+.v3-inspector .property-grid>.v3-plan-rules{border-top:1px solid var(--line)}
+.v3-inspector .property-label{font-size:var(--font-caption);line-height:1.5;color:var(--muted)}
+.v3-inspector .property-value{overflow-wrap:anywhere}
+.v3-inspector .property-value :is(.property-trigger,.date-trigger)>span{
+ white-space:normal;overflow:visible;overflow-wrap:anywhere;
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] .property-value .date-trigger{height:auto}
+.v3-inspector .v3-time-entry>span{display:flex;align-items:center;gap:var(--space-2)}
+.v3-inspector .v3-time-entry>span svg{flex:none;color:var(--muted)}
+.v3-inspector .v3-detail-quick .inspector-tag-row{width:100%;min-width:0}
+.v3-inspector .inspector-tag-row .detail-tags{margin:0;min-width:0}
+.v3-inspector .inspector-tag-row .detail-tags .tag-chip{
+ max-width:100%;border-radius:var(--radius-badge);color:var(--accent-text);background:var(--accent-soft);
+ font-size:var(--font-caption);white-space:normal;overflow-wrap:anywhere;
+}
+.v3-inspector .v3-detail-quick .property-value :is(.date-trigger,.smart-select-trigger,.property-trigger):is(:focus-visible,[aria-expanded=true]){
+ box-shadow:inset 0 0 0 1px var(--accent);
+}
+.v3-shell .v3-inspector .detail-content .v3-document-notes>.v3-form{min-width:0;grid-template-columns:minmax(0,1fr);padding:0}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-notes .notes{
+ min-height:var(--control-touch-height);margin:0;padding:var(--space-2);background:transparent;
+ font:inherit;line-height:1.55;border:1px solid transparent;border-radius:var(--radius-control);
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-notes .notes:is(:hover,:focus){
+ background:var(--bg);border-color:var(--line);
+}
+.v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-notes .notes:focus{border-color:var(--accent);box-shadow:var(--v3-ring)}
+.v3-shell .v3-inspector .detail-content .inspector-notes{margin:0;min-width:0}
+.v3-inspector .inspector-subhead{flex-wrap:wrap}
+.v3-inspector .inspector-note-tools{max-width:100%;flex-wrap:wrap;margin-inline-start:auto}
+.v3-inspector .inspector-note-tools .note-format{flex-wrap:wrap}
+.v3-inspector .v3-checklist-progress{
+ display:block;width:100%;height:6px;margin:var(--space-2) 0;border:0;border-radius:var(--radius-badge);
+ appearance:none;accent-color:var(--accent);background:var(--line);overflow:hidden;
+}
+.v3-inspector .v3-checklist-progress::-webkit-progress-bar{background:var(--line)}
+.v3-inspector .v3-checklist-progress::-webkit-progress-value{background:var(--accent);border-radius:var(--radius-badge)}
+.v3-inspector .v3-checklist-progress::-moz-progress-bar{background:var(--accent);border-radius:var(--radius-badge)}
+.v3-inspector .v3-card-heading{font-variant-numeric:tabular-nums}
+.v3-shell .v3-inspector .check-item .v3-step-check{
+ flex:none;display:grid;place-items:center;min-height:var(--control-height);min-width:var(--space-6);cursor:pointer;
+}
+.v3-shell .v3-inspector .v3-step-check .shared-check{margin:0;padding:0;accent-color:var(--accent)}
+.v3-inspector .v3-child-tasks>div:not([hidden]){padding-block:var(--space-2)}
+.v3-inspector .v3-document-footer .v3-document-action{width:100%;color:var(--text);font-weight:var(--font-section-weight)}
+.v3-inspector .v3-document-footer small{margin-inline-start:auto;color:var(--muted);font-size:var(--font-caption);font-weight:400}
+.v3-inspector .v3-focus-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-1)}
+.v3-inspector .v3-focus-heading button{display:flex;align-items:center;min-height:var(--control-height);font-size:var(--font-caption);color:var(--accent-text)}
+.v3-inspector .v3-task-focus-details summary{cursor:pointer;min-height:var(--control-height);align-content:center;color:var(--muted);font-size:var(--font-caption)}
+.v3-inspector .v3-task-focus-details :is(.v3-form,.record-row){min-width:0;overflow-wrap:anywhere}
+.v3-inspector .v3-task-focus-details .record-row{flex-wrap:wrap}
+.v3-inspector .v3-task-focus-details progress{width:100%;accent-color:var(--accent)}
+.v3-inspector .detail-section-body>.v3-focus-card{margin-block:var(--space-2)}
+.v3-inspector .v3-inspector-view-body :is(.v3-form,.v3-actions,.v3-form>*,.record-row>*){min-width:0;max-width:100%}
+.v3-inspector .v3-inspector-view-body .v3-actions{flex-wrap:wrap}
 
 /* Inspector schedule and group fields keep the shared property geometry. */
 .v3-shell .v3-detail-group-field{display:grid;gap:var(--space-1);min-width:0;margin-top:var(--space-2)}
@@ -14,139 +152,7 @@
 .v3-reminder-row>.datetime-trigger{min-width:0;width:100%}
 .v3-reminder-row>.datetime-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .v3-reminder-row>span{min-width:0;overflow-wrap:anywhere;font-size:var(--font-caption)}
-/* Content-first inspector. The quick controls are the original editors,
-   rendered once; no duplicate popovers or independent draft state. */
-.v3-shell .detail-content[data-inspector=true] .v3-detail-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;padding:6px 0 10px;margin-bottom:8px;border-bottom:1px solid var(--line);min-width:0}
-.v3-shell .v3-detail-quick .editable-property{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0;padding:0}
-.v3-shell .v3-detail-quick .property-label{font-size:var(--font-caption);color:var(--muted)}
-.v3-shell .v3-detail-quick .property-value{min-width:0;display:flex;align-items:center}
-.v3-shell .v3-detail-quick :is(.smart-select-trigger,.date-trigger){width:100%;min-width:0;max-width:100%;border:0;background:transparent;padding-inline:4px}
-.v3-shell .v3-detail-quick .property-readonly{overflow-wrap:anywhere;min-width:0}
-.v3-shell .v3-detail-quick .v3-quick-list{grid-column:1/-1;grid-template-columns:64px minmax(0,1fr);align-items:center}
-.v3-shell .detail-content[data-inspector=true] .detail-section-stack{gap:var(--inspector-section-gap)}
-.v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){border:0;border-radius:0;background:transparent;box-shadow:none;padding:var(--inspector-section-padding) 0}
-.v3-shell .detail-content[data-inspector=true] .detail-section-card+.detail-section-card:not([data-dragging=true]){border-top:1px solid var(--inspector-divider)}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-notes{margin-top:0}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .inspector-subhead{justify-content:flex-end;margin-bottom:0}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes{border-color:transparent;background:transparent;min-height:64px}
-.v3-shell .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{border-color:var(--accent);background:var(--detail-input-bg)}
-.v3-shell .detail-content[data-inspector=true] .detail-folded-summary{padding-inline:0}
-/* Quick properties retain the shared editors and their focus/portal behavior.
-   Align label and value insets across date, priority and list rows. */
-:root[data-visual-profile=studio] .v3-shell .detail-content[data-inspector=true] .v3-detail-quick{gap:var(--space-2) var(--inspector-property-gap);padding-block:var(--space-2) var(--space-3);border-bottom-color:var(--inspector-divider)}
-:root[data-visual-profile=studio] .v3-shell .v3-detail-quick .editable-property{gap:var(--inspector-property-label-gap)}
-:root[data-visual-profile=studio] .v3-shell .v3-detail-quick .property-label{padding-inline:var(--inspector-property-label-inset);line-height:1.5}
-:root[data-visual-profile=studio] .v3-shell .v3-detail-quick .property-readonly{padding-inline:var(--inspector-property-label-inset)}
-:root[data-visual-profile=studio] .v3-shell .v3-detail-quick .v3-quick-list{grid-template-columns:minmax(48px,auto) minmax(0,1fr);gap:var(--inspector-property-gap)}
-
-@media(max-width:860px),(pointer:coarse){
- .v3-shell .detail-content[data-inspector=true] .v3-detail-quick :is(.smart-select-trigger,.date-trigger){min-height:44px}
- .v3-shell .detail-content[data-inspector=true] .detail-section-card:not([data-dragging=true]){padding-block:8px}
-}
-
 .v3-reminder-row>.v3-relative-rule-editor,.v3-reminder-row>.task-warning{grid-column:1/-1}
-
-/* A writable property is visibly distinct from a read-only value; keep the
-   editor's original box (including the quick-list 64px label column). */
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .v3-detail-quick :is(.smart-select-trigger,.date-trigger):not(:disabled,[aria-disabled=true]){
- background:var(--bg);
- box-shadow:var(--v3-paper-edge);
- border-radius:var(--radius-control);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .v3-detail-quick :is(.smart-select-trigger,.date-trigger):is(:focus-visible,[aria-expanded=true]):not(:disabled,[aria-disabled=true]){
- box-shadow:inset 0 0 0 1px var(--accent),var(--v3-ring);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .detail-content[data-inspector=true] [data-detail-section=notes] .notes:not(:focus,:read-only){
- background:var(--bg);
- border-color:var(--v3-paper-line);
-}
-:root[data-material=classic]:where(:not([data-visual-profile=legacy])) .v3-shell:where(.v3-workspace) .v3-inspector .detail-content[data-inspector=true] [data-detail-section=notes] .notes:focus{
- box-shadow:var(--v3-ring);
-}
-
-/* Keep save/retry and close in the same stationary strip. Use the aside's
-   accessible name; retain the visible heading for read-only tasks. */
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header:has(>.v3-edit-status)>span,
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-mode-bar:not(:has(.v3-edit-status)){display:none}
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header>.v3-edit-status{flex-wrap:nowrap;font-weight:400;line-height:1.35}
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header .v3-edit-status-actions:empty{display:none}
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-header .v3-edit-status-actions button{min-height:var(--control-height);padding-inline:var(--space-2);font-weight:600;color:var(--accent)}
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .v3-save-preference{display:flex;justify-content:flex-end;font-size:var(--font-caption)}
-:root[data-visual-profile=studio] .v3-shell .v3-inspector .v3-save-preference button{font-size:inherit;min-height:var(--control-height);color:var(--muted)}
-@media(max-width:860px),(pointer:coarse){
- :root[data-visual-profile=studio] .v3-shell .v3-inspector :is(.v3-save-preference,.v3-edit-status-actions) button{min-height:44px}
-}
-
-.v3-shell .v3-touch-properties :is(.date-trigger,.smart-select-trigger),
-.v3-shell .v3-inspector .detail-navigation button{min-height:44px;min-width:44px}
-.v3-shell .v3-touch-secondary[hidden]{display:none}
-.v3-shell .v3-touch-secondary{min-width:0}
-.v3-shell .v3-property-disclosure{
- display:flex;
- align-items:center;
- gap:var(--space-2);
- min-height:44px;
- min-width:0;
- padding-inline:var(--space-1);
- background:transparent;
- border:0;
- border-top:1px solid var(--inspector-divider);
- color:var(--muted);
- font-size:var(--font-caption);
- text-align:start;
-}
-.v3-shell .v3-property-disclosure span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.v3-shell .v3-property-disclosure[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
-.v3-shell .v3-property-disclosure small{font-size:inherit}
-.v3-shell .v3-property-disclosure:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-
-/* Studio: one document and one destination rail, not a stack of forms. */
-:root[data-visual-profile=studio] .v3-shell .v3-inspector {
- .detail-header .v3-edit-status [role=status]{display:flex;align-items:center;gap:5px;min-width:0}
- .v3-edit-status [role=status] svg{flex:none;color:var(--accent)}
- .v3-edit-status[data-warning] [role=status]{color:var(--text);font-weight:600}
- .detail-title{align-items:flex-start;padding-block:var(--space-3);margin:0}
- .detail-title .task-title-editor{font-size:21px;line-height:1.4;letter-spacing:-.02em;font-weight:650;padding:0;background:transparent}
- .detail-title .task-check{margin-top:5px}
- .detail-content[data-inspector=true] .v3-detail-quick{
-  padding:var(--space-2);
-  border:1px solid var(--inspector-divider);
-  border-radius:var(--radius-control);
-  background:color-mix(in srgb,var(--accent) 4%,var(--bg));
- }
- .v3-detail-destination{
-  grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 8px;
-  padding-top:var(--space-2);align-items:center;border-top:1px solid var(--inspector-divider);
- }
- .v3-detail-destination .v3-quick-list{flex:1 1 165px;min-width:0}
- .v3-save-preference{margin-inline-start:auto}
- .v3-save-preference button[aria-pressed=true]{color:var(--accent)}
- .detail-section-title h3{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
- .detail-section-title h3 svg{color:var(--muted)}
- [data-density=full] .detail-section-title h3 svg{color:var(--accent)}
- .detail-content[data-inspector=true] [data-detail-section=notes] .notes:not(:focus,:read-only){
-  min-height:88px;line-height:1.7;border-color:transparent;background:transparent;box-shadow:none;
- }
- .detail-content[data-inspector=true] .detail-folded-summary{padding-inline-start:var(--space-3);margin-inline-start:var(--space-3);border-inline-start:1px solid var(--inspector-divider)}
- .v3-touch-properties :is(.v3-property-disclosure,.v3-touch-secondary){grid-column:1/-1}
- .v3-touch-properties .v3-touch-secondary:not([hidden]){display:grid;gap:4px}
- .v3-touch-properties .v3-property-disclosure{margin-bottom:calc(-1 * var(--space-2))}
- .v3-touch-properties :is(.date-trigger,.smart-select-trigger){min-height:44px;font-size:13px}
- .v3-section-index{min-width:44px;min-height:44px}
- .v3-section-index[aria-expanded=true]{color:var(--accent);background:var(--bg)}
- &:has(.v3-section-index[aria-expanded=false]) .detail-navigation{display:none}
- .mobile-detail-actions{gap:8px;border-top:1px solid var(--inspector-divider)}
- .mobile-detail-actions button{min-height:44px}
- .mobile-detail-actions .mobile-detail-primary{background:var(--accent);color:var(--accent-contrast);border-radius:var(--radius-control)}
-}
-@media(max-width:359px){
- :root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-content[data-inspector=true] .v3-touch-properties{grid-template-columns:minmax(0,1fr)}
- :root[data-visual-profile=studio] .v3-shell .v3-touch-properties .editable-property{grid-template-columns:5em minmax(0,1fr);align-items:center}
-}
-
-@media(max-width:860px){
- :root[data-visual-profile=studio] .v3-shell .v3-inspector .detail-title .task-check{margin-top:0}
-}
 
 /* Related actions live next to the content they affect. */
 .v3-inspector .v3-context-row{min-width:0;border-top:1px solid var(--inspector-divider)}
@@ -162,7 +168,6 @@
 .v3-inspector :is(.v3-context-trigger,.inspector-step-switch button):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .v3-inspector .v3-context-body:not([hidden]){display:grid;gap:8px;padding:8px 0 4px}
 .v3-inspector .v3-context-body[hidden]{display:none}
-.v3-inspector .inspector-steps{display:grid;gap:8px;min-width:0}
 .v3-inspector .inspector-step-switch{display:flex;gap:3px;padding:3px;border-radius:var(--radius-control);width:fit-content;background:color-mix(in srgb,var(--muted) 8%,var(--surface,var(--bg)))}
 .v3-inspector .inspector-step-switch button{border:0;background:transparent;color:var(--muted);font:inherit;border-radius:calc(var(--radius-control) - 3px);padding:4px 10px;min-height:32px}
 .v3-inspector .inspector-step-switch button[aria-pressed=true]{background:var(--bg);color:var(--text);box-shadow:var(--v3-paper-edge)}
@@ -180,50 +185,19 @@
 .v3-focus-inspector .v3-task-path .v3-document-action{max-width:100%;padding-inline:0}
 .v3-focus-inspector .v3-task-path span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .v3-focus-inspector .v3-document-action{
- display:inline-flex;align-items:center;gap:6px;min-width:0;min-height:34px;padding:3px 7px;border:0;border-radius:var(--radius-control);font:inherit;
+ display:inline-flex;align-items:center;gap:6px;min-width:0;min-height:var(--control-height);padding:3px 7px;border:0;border-radius:var(--radius-control);font:inherit;
  background:transparent;color:var(--muted);text-align:start;
 }
 .v3-focus-inspector .v3-document-action svg{flex:none}
-.v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle):hover{color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle):hover{color:var(--accent-text);background:var(--accent-soft)}
 .v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.v3-focus-inspector .v3-task-document{min-width:0;display:grid;gap:12px}
-.v3-focus-inspector .v3-blocker-link{justify-self:start;color:var(--accent)}
-:root[data-visual-profile=studio] .v3-shell .v3-focus-inspector .detail-title{padding:4px 0 10px}
-/* A date is a value, not a cropped label. Wrap rather than abbreviating. */
-:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .detail-content[data-inspector=true] .v3-detail-quick.v3-inline-actions{
- display:flex;flex-wrap:wrap;align-items:stretch;gap:2px;
- padding:0 0 7px;border:0;border-bottom:1px solid var(--inspector-divider);background:none;border-radius:0;margin-bottom:9px;
-}
-.v3-focus-inspector .v3-inline-actions .property-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0}
-:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){
- width:auto;min-height:34px;padding-inline:5px;color:var(--text);box-shadow:none;background:transparent;border:0;
-}
-.v3-focus-inspector .v3-inline-actions .v3-time-entry{white-space:nowrap;margin-inline-start:auto}
-@media(min-width:861px){:root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions .v3-time-entry{min-height:34px}}
 .v3-focus-inspector .v3-document-notes .inspector-subhead{
  display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;
 }
-.v3-focus-inspector .v3-document-notes .inspector-subhead h3{
- margin:0;padding-inline-start:5px;color:var(--muted);font-size:var(--font-caption);font-weight:550;
-}
-.v3-focus-inspector .v3-document-notes .inspector-note-tools{margin-inline-start:auto}
-.v3-focus-inspector .v3-document-notes .inspector-note-tools .note-format{opacity:1}
-.v3-focus-inspector .v3-inline-actions{container-type:inline-size;container-name:task-actions}
-@container task-actions (max-width:288px){
- .v3-focus-inspector .v3-inline-actions .v3-time-entry span{display:none}
- .v3-focus-inspector .v3-inline-actions .v3-time-entry{width:32px;justify-content:center;padding-inline:0}
- :root[data-visual-profile=studio] .v3-shell.v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){padding-inline:1px}
-}
-:root[data-visual-profile=studio] .v3-shell .v3-focus-inspector .detail-content[data-inspector=true] .v3-document-notes[data-detail-section=notes] .inspector-notes .notes{
- min-height:44px;height:auto;width:100%;padding:6px 5px;line-height:1.55;border-radius:var(--radius-control);margin:0;
-}
+.v3-shell .v3-focus-inspector .detail-content .v3-document-notes .inspector-note-tools .note-format{opacity:1}
 @supports(field-sizing:content){
  .v3-focus-inspector .v3-document-notes .notes{field-sizing:content;max-height:208px;resize:none}
 }
-.v3-focus-inspector .v3-document-notes .inspector-tag-row{margin-top:3px;justify-content:flex-start;gap:8px}
-.v3-focus-inspector .v3-document-notes .inspector-tag-row .muted small{margin:0}
-.v3-focus-inspector .v3-document-footer{border-top:1px solid var(--inspector-divider);padding-top:4px}
-.v3-focus-inspector .inspector-steps{grid-template-columns:minmax(0,1fr)}
 /* The plus is the leading edge of the input, not a separate action. */
 .v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add{
  position:relative;padding-block:0;
@@ -232,22 +206,13 @@
  position:absolute;inset-inline-start:8px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted);
 }
 .v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add input{
- min-width:0;flex:1;min-height:34px;padding-inline-start:26px;font-size:var(--font-body);
+ min-width:0;flex:1;min-height:var(--control-height);padding-inline-start:26px;font-size:var(--font-body);
 }
-.v3-focus-inspector .inspector-child-toggle{justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:34px;padding-inline:6px;color:var(--muted);border-radius:var(--radius-control)}
+.v3-focus-inspector .inspector-child-toggle{justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:var(--control-height);padding-inline:6px;color:var(--text);font-size:var(--font-section);font-weight:var(--font-section-weight);border-radius:var(--radius-control)}
 .v3-focus-inspector .v3-inspector-view{min-width:0;padding-top:2px}
-.v3-focus-inspector .v3-inspector-view h2{font-size:21px;margin:7px 0 2px;line-height:1.35;}
-.v3-focus-inspector .v3-inspector-view h2:focus{outline:0}
+.v3-focus-inspector .v3-inspector-view h2{font-size:calc(var(--font-page-title) - 6px);margin:7px 0 2px;line-height:1.35;}
 .v3-focus-inspector .v3-view-task-name{color:var(--muted);font-size:var(--font-caption);margin:0 0 14px;overflow-wrap:anywhere}
-.v3-focus-inspector .v3-inspector-view-body{min-width:0;display:grid;gap:12px}
-@media(max-width:860px),(pointer:coarse){
- .v3-focus-inspector :is(.v3-document-action,.inspector-child-toggle),
- :root[data-visual-profile=studio] .v3-workspace .v3-focus-inspector .v3-inline-actions :is(.smart-select-trigger,.date-trigger){min-height:44px}
- .v3-focus-inspector .detail-content[data-inspector=true] .inspector-steps .check-add input,
- .v3-focus-inspector .v3-document-notes button.tag-chip,
- .v3-focus-inspector .v3-inline-actions .v3-time-entry{min-height:44px;min-width:44px}
-}
-
+.v3-focus-inspector .v3-inspector-view-body{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2)}
 .v3-focus-inspector .v3-direct-step>.icon-button{
  display:grid;place-items:center;flex:none;min-width:30px;min-height:32px;color:var(--muted)
 }
@@ -258,4 +223,52 @@
 .v3-step-actions>button:is(:hover,:focus-visible){background:var(--hover)}
 @media(max-width:860px),(pointer:coarse){
  .v3-focus-inspector .v3-direct-step>.icon-button,.v3-step-actions>button{min-width:44px;min-height:44px}
+}
+
+/* Keep a usable number field and both step buttons beside the drag gutter. */
+@container (max-width:280px){
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] :is(.v3-detail-quick,.property-grid)>.editable-property{
+  grid-template-columns:4em minmax(0,1fr);gap:var(--space-1);
+ }
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .property-grid>.editable-property:has(.number-control,.property-inline-actions){
+  grid-template-columns:minmax(0,1fr);
+ }
+ .v3-inspector .v3-context-trigger small{max-width:7em;white-space:normal;overflow-wrap:anywhere}
+ .v3-inspector .v3-focus-card .record-row{align-items:start}
+ .v3-inspector .v3-task-focus-details .record-row>span{min-width:0}
+}
+@media(max-width:860px),(any-pointer:coarse){
+ .v3-shell .v3-inspector .detail-title .task-check{--title-hit:var(--control-touch-height);--title-disc:22px}
+ .v3-shell .v3-inspector .detail-title .task-title-editor{padding-block:6px;min-height:var(--control-touch-height)}
+ .v3-focus-inspector .mobile-detail-actions{gap:var(--space-2);border-top:1px solid var(--line)}
+ .v3-shell .v3-focus-inspector .mobile-detail-actions button{min-height:var(--control-touch-height)}
+ .v3-shell .v3-focus-inspector .mobile-detail-actions .mobile-detail-primary{background:var(--accent);color:var(--accent-contrast);border-radius:var(--radius-control)}
+ .v3-shell .v3-inspector .detail-header:has(>.v3-edit-status){min-height:58px;padding-inline:var(--space-2)}
+ .v3-shell .v3-inspector :is(.detail-header,.detail-content[data-inspector=true]) :is(button,.v3-step-check,summary,.property-text-input,.check-add input){
+  min-width:var(--control-touch-height);min-height:var(--control-touch-height);
+ }
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .property-value :is(.number-step,.time-picker-trigger){
+  width:var(--control-touch-height);min-width:var(--control-touch-height);min-height:var(--control-touch-height);opacity:1;
+ }
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-note-tools :is(.icon-button,.note-format button),
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-steps .check-add input{
+  min-width:var(--control-touch-height);min-height:var(--control-touch-height);
+ }
+ .v3-shell .v3-inspector .detail-content .inspector-note-tools .note-format{opacity:1}
+ .v3-shell .v3-inspector .detail-content .inspector-checklist .check-item{flex-wrap:wrap}
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .inspector-checklist .property-text-input{flex-basis:5em}
+ .v3-shell .v3-inspector .detail-content[data-inspector=true] .detail-section-stack{padding-inline-start:34px}
+ .v3-shell .v3-inspector .detail-content .detail-section-drag{opacity:1}
+ .v3-shell .v3-inspector .detail-content .inspector-checklist .inspector-check-remove{opacity:1}
+ .v3-inspector .detail-navigation button{min-height:var(--control-touch-height);min-width:var(--control-touch-height)}
+}
+@media(prefers-reduced-motion:reduce){
+ .v3-shell .v3-inspector .detail-title .task-check{transition:none}
+}
+@media(forced-colors:active){
+ .v3-shell .v3-inspector .detail-title .task-check::before{forced-color-adjust:none;border-color:ButtonText}
+ .v3-shell .v3-inspector .detail-title .task-check[aria-pressed=true]{forced-color-adjust:none;color:HighlightText}
+ .v3-shell .v3-inspector .detail-title .task-check[aria-pressed=true]::before{background:Highlight;border-color:Highlight}
+ .v3-inspector .v3-checklist-progress{appearance:auto;accent-color:auto}
+ .v3-shell .v3-inspector :is(button,summary,input,textarea):focus-visible{outline:2px solid Highlight;outline-offset:-2px}
 }

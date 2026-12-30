@@ -61,6 +61,40 @@ async function openDetail(page){
  const detail=page.locator('.details');
  assert.equal(await by(detail,'textbox','任务标题').inputValue(),task);
  await by(detail,'textbox','备注').waitFor();
+ await page.waitForFunction(()=>document.querySelector('.v3-detail-quick [aria-label="提醒"]:enabled'));
+ assert.equal(await detail.locator('.detail-header [role=status]').textContent(),'已保存到本机');
+ const checklist=by(detail,'region','检查项');
+ await heading(checklist,'1/3 检查项').waitFor();
+ const progress=by(checklist,'progressbar','检查项进度');
+ assert.deepEqual(await progress.evaluate(el=>[el.value,el.max,el.getAttribute('aria-valuetext')]),[1,3,'1/3 检查项']);
+ await by(detail,'region','独立子任务').waitFor();
+ await by(detail,'region','任务专注').waitFor();
+ const cards=await detail.evaluate(el=>{
+  const probe=document.createElement('span');
+  probe.style.cssText='color:var(--line);background-color:var(--card)';
+  el.append(probe);
+  const {color:edge,backgroundColor:fill}=getComputedStyle(probe);
+  probe.remove();
+  const items=[...el.querySelectorAll('.v3-document-home .v3-inspector-card')].map(card=>{
+   const s=getComputedStyle(card);
+   return {id:card.dataset.detailSection||'footer',edge:s.borderTopColor,fill:s.backgroundColor,radius:s.borderRadius,
+    width:s.borderTopWidth,style:s.borderTopStyle,shadow:s.boxShadow,overflow:card.scrollWidth-card.clientWidth};
+  });
+  const luminance=color=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+   .map(v=>v/255<=.04045?v/255/12.92:((v/255+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const contrast=(selector,background)=>{
+   const a=luminance(getComputedStyle(el.querySelector(selector)).color),b=luminance(background);
+   return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  };
+  return {items,edge,fill,contrast:[contrast('.property-label',fill),contrast('.v3-card-heading',fill),
+   contrast('.v3-focus-heading button',fill),contrast('.v3-save-message [role=status]',getComputedStyle(el).backgroundColor)]};
+ });
+ assert.ok(cards.contrast.every(value=>value>=4.5),JSON.stringify(cards.contrast));
+ assert.deepEqual(cards.items.map(i=>i.id),['properties','notes','checklist','children','focus','footer']);
+ for(const card of cards.items){
+  assert.deepEqual([card.radius,card.width,card.style,card.shadow,card.edge,card.fill],['16px','1px','solid','none',cards.edge,cards.fill],card.id);
+  assert.ok(card.overflow<=1,JSON.stringify(card));
+ }
  return detail;
 }
 

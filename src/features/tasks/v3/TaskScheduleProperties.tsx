@@ -19,7 +19,7 @@ import {localDay} from './workspace-metadata.ts';
 
 type Schedule=Awaited<ReturnType<V3Application['taskSchedule']>>;
 type Execute=(command:()=>Command,done?:()=>void)=>void;
-type Props={contextual?:boolean;app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run};
+type Props={contextual?:boolean;quick?:boolean;app:V3Application;task:TaskRow;version:Cursor;visible:boolean;disabled:boolean;run:Run};
 const Property=EditableProperty as unknown as ComponentType<{label:string;value:ReactNode;readOnly:boolean;children:ReactNode}>;
 const Popover=PropertyPopover as unknown as ComponentType<{label:string;value:ReactNode;className:string;disabled:boolean;children:(close:()=>void)=>ReactNode}>;
 
@@ -109,17 +109,21 @@ function ReminderShortcut({task,locked,execute}:{task:TaskRow;locked:boolean;exe
    execute(()=>({type:'reminder.create',id:newEntityId(),taskId:task.id,when:rule}));
   }}>{ruleDescription(rule)}我</button>;
 }
-export function TaskScheduleProperties({contextual=false,app,task,version,visible,disabled,run}:Props){
+export function TaskScheduleProperties({contextual=false,quick=false,app,task,version,visible,disabled,run}:Props){
  const [pages,setPages]=useState<(EntityId|undefined)[]>([undefined]),[retry,setRetry]=useState(0);
  const [result,setResult]=useState<{anchor:EntityId|undefined;retry:number;data:Schedule}|null>(null),[error,setError]=useState('');
  const anchor=pages.at(-1);
  useEffect(()=>{
   if(!visible)return;let active=true;setError('');
-  app.taskSchedule(task.id,anchor).then(data=>{if(active)setResult({anchor,retry,data})}).catch(e=>{if(active)setError(String(e))});
+  app.taskSchedule(task.id,anchor).then(data=>{
+   if(!active)return;
+   if(data.task.id!==task.id||data.viewVersion!==version||data.task.revision!==task.revision)throw Error('提醒版本已变化，请重新读取');
+   setResult({anchor,retry,data});
+  }).catch(e=>{if(active)setError(String(e))});
   return()=>{active=false};
- },[app,task.id,version,anchor,retry,visible]);
+ },[app,task.id,task.revision,version,anchor,retry,visible]);
  const data=result?.data??null;
- const current=result&&result.anchor===anchor&&result.retry===retry&&data?.viewVersion===version?data:null;
+ const current=result&&result.anchor===anchor&&result.retry===retry&&data?.viewVersion===version&&data.task.id===task.id&&data.task.revision===task.revision?data:null;
  const locked=disabled||!current||!!error;
  const execute:Execute=(fn,done)=>{if(!locked&&current)void run(()=>app.executeFromView(fn(),current.viewVersion),done)};
  const reminderCount=data?(result?.anchor===undefined&&!data.nextReminder?(data.reminders.length?data.reminders.length+' 项':'未设置'):'本页 '+data.reminders.length+' 项'):'正在读取…';
@@ -131,17 +135,17 @@ export function TaskScheduleProperties({contextual=false,app,task,version,visibl
  const summary=onlyReminder?(onlyReminder.enabled?'':'已停用 · ')+ruleDescription(onlyReminder.when)
   :emptyPage?(pending?'添加提醒':'未设置提醒'):data?'提醒 · '+reminderCount:reminderCount;
  const recurrence=data?.series||task.occurrence?repeatLabel:'不重复';
- const reminder=<Popover label="提醒" value={contextual?<span title={summary}>{summary}</span>:reminderCount} className="schedule-property-popover" disabled={locked}>{close=><Reminders contextual={contextual} data={data} locked={locked} execute={execute} page={pages.length} previous={()=>setPages(p=>p.slice(0,-1))} next={()=>{if(data?.nextReminder)setPages(p=>[...p,data.nextReminder!])}} close={close}/>}</Popover>;
+ const reminderValue=error&&!data?'读取失败':contextual?summary:reminderCount;
+ const reminder=<Property label="提醒" value={reminderValue} readOnly={!pending}>
+  <Popover label="提醒" value={reminderValue} className="schedule-property-popover" disabled={locked}>{close=><Reminders contextual={contextual} data={data} locked={locked} execute={execute} page={pages.length} previous={()=>setPages(p=>p.slice(0,-1))} next={()=>{if(data?.nextReminder)setPages(p=>[...p,data.nextReminder!])}} close={close}/>}</Popover>
+ </Property>;
  const repeat=<Popover label="重复" value={contextual?recurrence:repeatLabel} className="schedule-property-popover" disabled={locked}>{close=><RepeatInstance data={data} locked={locked} execute={execute} close={close}/>}</Popover>;
+ const repetition=<Property label="重复" value={contextual?recurrence:repeatLabel} readOnly={!pending}>{repeat}</Property>;
  return <>
-  {contextual?<div className="property-grid v3-plan-rules" role="group" aria-label="提醒与重复" style={{gridColumn:'1 / -1'}}>
-   {pending?<>{reminder}{repeat}
-    {emptyPage&&<ReminderShortcut key={data.task.id} task={data.task} locked={locked} execute={execute}/>}
-   </>:<><span className="property-readonly">{summary}</span><span className="property-readonly">{recurrence}</span></>}
-  </div>:<>
-   <Property label="提醒" value={reminderCount} readOnly={task.status!=='pending'}>{reminder}</Property>
-   <Property label="重复" value={repeatLabel} readOnly={task.status!=='pending'}>{repeat}</Property>
-  </>}
+  {quick?reminder:contextual?<div className="property-grid v3-plan-rules" role="group" aria-label="提醒与重复">
+   {reminder}{repetition}
+   {pending&&emptyPage&&<ReminderShortcut key={data.task.id} task={data.task} locked={locked} execute={execute}/>}
+  </div>:<>{reminder}{repetition}</>}
   {!current&&!error&&data&&<small role="status" className="v3-schedule-read-error muted">正在更新提醒与重复…</small>}{error&&<p role="alert" className="v3-schedule-read-error">{error} <button type="button" className="text-link" onClick={()=>{setPages([undefined]);setRetry(v=>v+1)}}>重新读取提醒与重复</button></p>}
  </>;
 }
