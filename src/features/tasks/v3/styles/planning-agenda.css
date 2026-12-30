@@ -6,23 +6,101 @@
 .v3-shell .v3-agenda-content .agenda-title,.v3-shell .calendar-agenda .agenda-title{min-width:0;overflow-wrap:anywhere}
 .v3-shell .v3-agenda-content .agenda-title>span:last-child,.v3-shell .calendar-agenda .agenda-title>span:last-child{min-width:0;overflow-wrap:anywhere}
 .v3-shell .v3-agenda-pages,.v3-shell .v3-timeline-tools{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
-.v3-shell .v3-timeline-list{display:grid;gap:4px;margin-block:var(--space-2)}
-.v3-shell .v3-timeline-list .text-link{min-width:0;overflow-wrap:anywhere;text-align:left}
-.v3-shell .planner .planner-overview{grid-template-columns:repeat(3,minmax(0,1fr))}
-.v3-shell .planner .planner-grid>.timeline{min-width:0}
-.v3-shell .planner .v3-calendar-grid.single{margin-top:var(--space-3)}
+
+/* Day only. The shared Today strip owns the numbers and their responsive layout. */
+.v3-shell .planner .v3-today-overview{border-inline-start:var(--marker-width) solid var(--accent)}
+.v3-shell .planner .planner-grid>:is(.timeline,.unscheduled){
+ min-width:0;border:var(--surface-border);border-radius:var(--radius-surface);
+ padding:var(--card-compact-padding);background:var(--card)
+}
+.v3-shell .planner .v3-timeline-tools{justify-content:flex-start;padding-block:0 var(--space-2)}
+.v3-shell .planner .v3-timeline-list{display:grid;gap:var(--planning-card-gap);margin-block:var(--space-2)}
+.v3-shell .planner .v3-timeline-list .record-row{
+ min-width:0;margin:0;padding:var(--space-1) var(--space-2);border:var(--planning-card-border);
+ border-radius:var(--planning-block-radius);font-variant-numeric:tabular-nums
+}
+.v3-shell .planner .v3-timeline-list .text-link{
+ min-width:0;overflow-wrap:anywhere;text-align:left;white-space:normal;
+ font-size:var(--font-task-title);font-weight:var(--task-title-weight);color:var(--text)
+}
+.v3-shell .planner .v3-calendar-grid.single{
+ grid-template-columns:minmax(0,1fr);margin-top:var(--space-3);
+ border:0;border-top:1px solid var(--line);border-radius:0;background:transparent
+}
+.v3-shell .planner .v3-day{padding:var(--space-3) 0 0;background:transparent;min-height:0}
+.v3-shell .planner .v3-day>strong{font-size:var(--font-caption);font-variant-numeric:tabular-nums}
+.v3-shell .planner .v3-day .v3-plan-row{align-items:center}
+.v3-shell .planner .v3-day :is(.v3-plan-task,.v3-plan-event,.v3-plan-row){
+ border-radius:var(--radius-control);font-size:var(--font-task-title);font-weight:var(--task-title-weight)
+}
+.v3-shell .planner .v3-day :is(.v3-plan-task,.v3-plan-event){
+ flex-wrap:wrap;gap:var(--space-1);padding-block:var(--task-row-padding);min-height:var(--space-8)
+}
+.v3-shell .planner .v3-plan-task>span{flex:1 1 10em;min-width:0}
+.v3-shell .planner .v3-plan-task>small{
+ border-radius:var(--radius-badge);font-size:var(--font-badge);font-weight:500;
+ padding:2px var(--space-2);line-height:1.5;color:var(--muted);background:var(--panel);max-width:100%
+}
+.v3-shell .planner .v3-day .v3-plan-event{border:1px dashed var(--line);background:var(--panel);padding-inline:var(--space-2)}
+.v3-shell .planner .v3-day :is(.v3-plan-row,.v3-plan-event):hover,
+.v3-shell .planner .v3-timeline-list .record-row:hover{background:var(--hover)}
+.v3-shell .planner .v3-agenda-content .agenda-task{
+ min-width:0;border:var(--planning-card-border);background:var(--card);margin:0;
+ padding:var(--task-row-padding) var(--space-1);border-radius:var(--radius-control)
+}
+.v3-shell .planner .v3-agenda-content .agenda-task:is(:hover,:focus-within){border-color:var(--accent)}
+.v3-shell .planner .agenda-title{
+ font-size:var(--font-task-title);font-weight:var(--task-title-weight);line-height:1.4;min-height:var(--space-8)
+}
+.v3-shell .planner .agenda-title small{font-size:var(--font-caption);font-weight:400;color:var(--muted)}
+.v3-shell .planner .calendar-agenda-head>span{
+ border-radius:var(--radius-badge);background:var(--panel);padding:2px var(--space-2);font-size:var(--font-badge)
+}
+@media(max-width:860px),(any-pointer:coarse){
+ .v3-shell .planner .v3-day :is(.v3-plan-task,.v3-plan-event),
+ .v3-shell .planner .v3-timeline-list .text-link,.v3-shell .planner .agenda-title,
+ .v3-shell .planner .v3-agenda-content .agenda-task>:is(.text-link,.v3-agenda-drag){
+  min-height:var(--control-touch-height);min-width:var(--control-touch-height)
+ }
+}
 
 /* Agenda placement uses the original compact drag handle and manual fallback. */
 .v3-shell .v3-agenda-drag{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:24px;min-height:var(--control-height);padding:0;color:var(--muted);cursor:grab;touch-action:none}
+/* FullCalendar appends only its floating copy to body. */
+body>.v3-agenda-drag{
+ border-radius:var(--radius-control);
+ background:var(--accent-soft);
+ color:var(--accent-text);
+ box-shadow:var(--calendar-popover-shadow);
+ outline:2px solid var(--accent);
+ outline-offset:-2px;
+}
 .v3-shell .v3-agenda-drag:active{cursor:grabbing}
 .v3-shell .v3-agenda-drag:disabled{cursor:default;opacity:.45}
 @media(pointer:coarse){.v3-shell .calendar-agenda .v3-agenda-drag{width:44px;min-height:44px}}
 
 /* Time blocks and their in-flight previews use the same corner geometry.
    Keep positioning, pointer targets and conflict outlines unchanged. */
-:root[data-visual-profile=studio] .v3-shell .planner .time-move-preview{border-radius:var(--timeline-preview-radius)}
-:root[data-visual-profile=studio] .v3-shell .planner .time-labels span{font-variant-numeric:tabular-nums;line-height:1.4}
-:root[data-visual-profile=studio] .v3-shell .planner .unscheduled{border:var(--planning-column-border);border-radius:var(--radius-surface);padding:var(--card-compact-padding)}
+.v3-shell .planner .time-labels span{font-variant-numeric:tabular-nums;line-height:1.4}
+.v3-shell .planner :is(.time-block,.time-move-preview){border-radius:var(--planning-block-radius)}
+.v3-shell .planner .time-block{
+ border-color:var(--line);border-inline-start:var(--marker-width) solid var(--block-color);
+ background:var(--card);color:var(--text)
+}
+.v3-shell .planner .time-block:not(.external):hover{
+ background:color-mix(in srgb,var(--block-color) var(--timeline-block-tint),var(--card))
+}
+.v3-shell .planner .time-block:hover small{color:var(--text)}
+.v3-shell .planner .time-block:is(.conflict,[data-preview-conflict=true]){border-inline-end-color:var(--warning)}
+.v3-shell .planner .time-block.external{border-style:dashed}
+.v3-shell .planner .time-block strong{font-size:var(--font-body);font-weight:var(--font-section-weight)}
+.v3-shell .planner .time-block small{font-size:var(--font-badge);line-height:1.25}
+.v3-shell .planner :is(.time-block.short,.time-move-preview[data-short=true]){border-radius:var(--radius-small)}
+.v3-shell .planner .time-block.short strong{font-size:var(--font-caption)}
+@media(forced-colors:active){
+ .v3-shell .planner .time-block{border-color:ButtonText}
+ .v3-shell .planner .time-block.conflict{outline-color:Highlight}
+}
 :root[data-visual-profile=studio] .v3-shell .v3-timeline-tools{gap:var(--toolbar-gap)}
 
 .v3-shell .v3-agenda-empty {

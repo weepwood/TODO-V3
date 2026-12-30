@@ -35,7 +35,6 @@
 .v3-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(110px,1fr));overflow:auto;border:1px solid var(--line);border-radius:var(--radius-control);gap:1px;background:var(--line)}
 .v3-calendar-grid.single{grid-template-columns:1fr}.v3-day{min-height:108px;background:var(--panel);padding:8px;display:flex;flex-direction:column;gap:4px;min-width:0}.v3-day>strong{font-size:12px;color:var(--muted)}.v3-day.outside>strong{opacity:.55}
 .v3-plan-task,.v3-plan-event{display:flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:12px;min-width:0;overflow-wrap:anywhere;cursor:pointer;padding:4px;border-radius:4px}.v3-plan-event{background:var(--hover);border-left:2px solid var(--accent)}.v3-plan-task:hover,.v3-plan-event:hover{background:var(--hover)}
-.v3-plan-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
 
 /* Shared presentation components, with V3's bounded view adapter. */
 .v3-workspace .v3-actions>.shared-search{flex:1;min-width:100px}.v3-workspace .v3-form .detail-title{margin:0}.v3-workspace .v3-form .task-title-editor{font-size:var(--font-page-title);border:0;padding:0;line-height:1.35;resize:none;background:transparent}.v3-workspace .task-content .empty{margin-block:30px}.v3-workspace .task-row .task-title-text{overflow-wrap:anywhere}

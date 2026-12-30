@@ -34,10 +34,10 @@ test('V3 secondary workspace creation, state feedback and archive recovery',asyn
  const picker=p.locator('.date-popover[aria-label="规划日历选择器选择器"]');await picker.waitFor();
  const prior=new Date(initialDay+'T00:00:00Z');prior.setUTCDate(prior.getUTCDate()-1);const priorDay=prior.toISOString().slice(0,10);
  const direct=picker.getByRole('textbox',{name:'规划日历选择器直接输入',exact:true});await direct.fill(priorDay);await picker.getByRole('button',{name:'应用',exact:true}).click();
- await p.waitForFunction(day=>document.querySelector('.v3-planning-heading small')?.textContent===day+' 至 '+day,priorDay);
+ await p.waitForFunction(day=>document.querySelector('.v3-planning-heading small')?.textContent===day,priorDay);
  assert.equal(await date.inputValue(),priorDay);await daily.getByRole('button',{name:'下一时间范围',exact:true}).click();assert.equal(await date.inputValue(),initialDay);
- await date.fill('1900-01-01');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='1900-01-01 至 1900-01-01');assert.equal(await daily.getByRole('button',{name:'上一时间范围',exact:true}).isDisabled(),true);
- await date.fill('9998-12-31');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='9998-12-31 至 9998-12-31');assert.equal(await daily.getByRole('button',{name:'下一时间范围',exact:true}).isDisabled(),true);
+ await date.fill('1900-01-01');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='1900-01-01');assert.equal(await daily.getByRole('button',{name:'上一时间范围',exact:true}).isDisabled(),true);
+ await date.fill('9998-12-31');await p.waitForFunction(()=>document.querySelector('.v3-planning-heading small')?.textContent==='9998-12-31');assert.equal(await daily.getByRole('button',{name:'下一时间范围',exact:true}).isDisabled(),true);
  await daily.getByRole('button',{name:'回到今天',exact:true}).click();assert.equal(await date.inputValue(),initialDay);
  const bounds=await daily.locator('.v3-planning-date-nav .date-control').evaluate(el=>({radius:parseFloat(getComputedStyle(el).borderRadius),token:parseFloat(getComputedStyle(el).getPropertyValue('--radius-control')),height:el.getBoundingClientRect().height,trigger:el.querySelector('button').getBoundingClientRect().height}));
  assert.equal(bounds.radius,bounds.token);assert.ok(bounds.height>=(viewport.width<860?46:32));if(viewport.width<860)assert.ok(bounds.trigger>=44);

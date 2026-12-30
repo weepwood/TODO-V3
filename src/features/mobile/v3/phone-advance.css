@@ -1,17 +1,17 @@
-.phone-advance h3{font-size:20px;line-height:1.4;overflow-wrap:anywhere;margin:3px 0 8px}
-.phone-advance .phone-meta{display:flex;align-items:center;gap:8px;margin-block:0 10px;font-size:14px;overflow-wrap:anywhere}
+.phone-advance h3{font-size:var(--metric-font);line-height:1.4;overflow-wrap:anywhere;margin:var(--space-1) 0 var(--space-2)}
+.phone-advance .phone-meta{display:flex;align-items:center;gap:var(--space-2);margin-block:0 var(--space-2);font-size:var(--font-body);overflow-wrap:anywhere}
 .phone-advance label,.phone-next-day{
- display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:56px;
- border-top:1px solid var(--phone-rule);font-size:15px;flex:none;
+ display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);min-height:56px;
+ border-top:1px solid var(--phone-rule);font-size:var(--phone-label);flex:none;
 }
 .phone-advance input{
- min-width:0;min-height:44px;max-width:100%;margin-left:auto;padding-inline:8px;
- background:var(--panel);color:var(--accent-text);border-radius:9px;
+ min-width:0;min-height:var(--phone-touch);max-width:100%;margin-left:auto;padding-inline:var(--space-2);
+ background:var(--panel);color:var(--accent-text);border-radius:var(--radius-control);
 }
 .phone-next-day{justify-content:space-between}
-.phone-next-day time{font-weight:600;font-size:17px}
+.phone-next-day time{font-weight:600;font-size:var(--phone-title)}
 .phone-advance .phone-advance-save{
  background:var(--accent);color:var(--accent-contrast);min-height:48px;
- font-weight:600;border-radius:12px;margin-top:8px;
+ font-weight:600;border-radius:var(--radius-control);margin-top:var(--space-2);
 }
 .phone-app .phone-advance button.phone-advance-save:active:not(:disabled){background-color:var(--accent);opacity:.83}

@@ -26,6 +26,25 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U6 独立手机 Web
+
+- `features/mobile/v3/phone.css` 在 `.phone-app` 内派生手机字号、留白、触控和渐变端点。色彩、字号阶梯、密度、圆角和动效仍由 `design-system/tokens.css` 提供。手机文件负责独立标题栏、今天概览、分组、圆勾、清单副行、日期和时长、完成通知、底栏、安全区、详情与录入卡片、横屏和可访问性降级。清单目录卡面限于 `.phone-scroll>main>.phone-menu`，避免影响手机设置与选择器。
+- 同目录 `phone-checklist.css` 负责检查项编辑，`phone-capture.css` 管自选日期与标签，`phone-advance.css`、`phone-move.css`、`phone-tags.css`、`phone-reminders.css` 管详情子页。日历、搜索、习惯、专注的局部布局归 `phone-calendar.css`、`phone-search.css`、`phone-habit.css`、`phone-focus.css`。日历七列保留至少 44px 的日期按钮。手机 `phone-settings.css` 只接令牌。
+- 桌面与兼容窄屏、共享设置弹窗、菜单、日历图层与公共样式导入顺序不变。无新增 CSS 文件、依赖、字体或 `!important`。审计 53 个文件，完整重复 / 同值 / 冲突 **0 / 0 / 46**，阈值不变。实机与浏览器复核见 [U6 清单](ui-u6.md)。
+
+## U5 每日规划、看板与四象限
+
+- `design-system/tokens.css` 复用 U1 的卡面、边线、字号、密度、间距和优先级色，补齐两种视觉偏好的列头与栅格令牌。四个 `--planning-quadrant-*` 仅为象限小圆点配色。`--planning-block-radius` 负责每日时间块与移动预览，短块使用小圆角。
+- `features/tasks/v3/styles/task-shell.css` 为 U2 行和 `.v3-planning .v3-plan-row` 共用的按钮提供真实命中区、圆环、优先级、按压、完成与强制颜色。保留原列表的选择、拖柄和详情选择器。`editorial-task-canvas.css` 继续独占 `.v3-today-overview` 的布局、数值与窄容器换行。
+- 同目录 `planning.css` 负责规划行双按钮栅格、焦点与完成标题，以及看板和四象限的列、计数、卡片、清单彩点、元数据和落点反馈。`planning-agenda.css` 仅在 `.planner` 内提供进度带的强调边、时间轴和待安排卡面、时间块与预览、列表和日期标记。移除 `foundation.css` 失去使用者的优先级点和旧三卡列数适配。原时间块的定位、手柄命中与冲突轮廓保持原所有者。
+- U4 的 `.v3-calendar-surface`、`rounded`、图层与浮动镜像边界保留。本批无新增 CSS 文件、导入、字体、依赖或 `!important`，未调整审计阈值。详见 [U5 记录](ui-u5.md)。
+
+## U4 · 日历（2026-12-30）
+
+- `features/tasks/v3/styles/planning.css` 管理月历、周历的选项行、图层复选框、显示预览、事件与图例、今日和选中态、周时间刻度、全天分隔、更多日程、年历及当日日程。沿用原网格的吸顶、无裁切外框和列表高度更新时序。未改同文件的规划、看板或四象限规则。
+- `PropertyActionPopover` 的定位、视口碰撞和回焦由共享组件负责。`.property-popover.v3-calendar-options` 在 Portal 中按两列排布，沿用共享可用高度与滚动，层级 49 低于显示配置遮罩 50 和对话框 51。FullCalendar 7 的 `popoverClass` 和 `eventClass` 给挂在 body 的浮层和事件镜像保留作用域。使用公开 hook、`aria-current=date` 和 `--fc-event-color`，不引用库生成的压缩类名。保留共享 `calendar-productivity.css` 的标题行数、事件密度和未知月份底纹。
+- `features/tasks/v3/styles/planning-agenda.css` 单独拥有 `body>.v3-agenda-drag` 的浮动拖柄外观。原位置、尺寸和触摸监听不变。未新增样式导入、依赖或 `!important`，未改审计阈值。53 个文件的完整重复 / 同值 / 冲突为 **0 / 0 / 46**。应用与演示夹具加载次序不同，两种入口的计算样式按 [U4 复跑清单](ui-u4.md) 核对。
+
 ## U3 · 详情栏卡片化（2026-12-30）
 
 - `features/tasks/v3/styles/inspector.css` 负责 `.v3-inspector` 的固定状态栏、标题勾选、属性键值行、备注、检查项进度条、子任务、专注、附件及子页卡面。原版 `.detail-section-card` 和 Studio `.v3-inspector-card` 共用 U1 的 `--card`、`--line`、`--radius-surface` 和 `--inspector-gap`。移除原先压平卡片和裁掉属性标签的 V3 规则。玻璃面板底色继续归 Glisse，拖动中的卡片使用共享拖动反馈。

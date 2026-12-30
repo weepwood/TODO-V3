@@ -12,15 +12,15 @@ export function planningDay(rows:readonly TaskRow[],events:readonly CalendarRow[
  for(const row of rows){
   byId.set(row.id,row);
   const {start,deadline,span}=taskSpan(row,day);
-  if(start===date)markers.push({row,label:deadline===date?' · 开始/截止':' · 开始'});
-  else if(deadline===date)markers.push({row,label:' · 截止'});
-  else if(span&&date>span.from&&date<span.to)markers.push({row,label:' · 计划区间'});
+  if(start===date)markers.push({row,label:deadline===date?'开始和截止':'开始'});
+  else if(deadline===date)markers.push({row,label:'截止'});
+  else if(span&&date>span.from&&date<span.to)markers.push({row,label:'计划中'});
   if(row.status!=='pending')continue;
   if(start&&start<date&&row.start&&row.start.kind!=='date'&&date<=blockSpan(row.start,row.plan?.minutes??row.durationMinutes,start).to){
-   continuations.push({row,label:' · 主时间块延续'});
+   continuations.push({row,label:'跨日延续'});
   }
   for(const s of planSegments(row))if(date>=s.from&&date<=s.to){
-   segments.push({row,label:' · 补充段 '+s.dateTime+' ('+s.minutes+' 分钟)',key:s.id});
+   segments.push({row,label:'补充时间 '+s.dateTime.replace('T',' ')+' · '+s.minutes+' 分钟',key:s.id});
   }
  }
  const entries=events.filter(row=>{

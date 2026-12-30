@@ -5,6 +5,7 @@ import {PhoneSearchFilters} from './PhoneSearchFilters.tsx';
 import {PhoneSearch,usePhoneSearch} from './PhoneSearch.tsx';
 import {preferredList,isInbox} from '../../../core/v3/list-selection.ts';
 import {readSidebar} from '../../tasks/v3/sidebar-preferences.ts';
+import {useSidebarCounts} from '../../tasks/v3/sidebar-counts.ts';
 import {civilWeekday} from '../../../core/civil-date.ts';
 import type {V3Application} from '../../../services/v3/web-session.ts';
 import {browseQuery} from '../../tasks/v3/browse-query.ts';
@@ -13,7 +14,7 @@ import {useFocusCycle} from '../../tasks/v3/useFocusCycle.ts';
 import {useCivilClock,useMobileTasks,type WorkspaceContext} from './useMobileTasks.ts';
 import {usePhoneCompletion} from './usePhoneCompletion.ts';
 import {usePhoneNavigation,type Screen} from './usePhoneNavigation.ts';
-import {PhoneRows} from './PhoneRows.tsx';
+import {PhoneRows,PhoneSummary} from './PhoneRows.tsx';
 import {readFocusCycle} from '../../tasks/v3/focus-preferences.ts';
 import {usePhoneFocus} from './usePhoneFocus.ts';
 import PhoneHabits from './PhoneHabits.tsx';
@@ -46,6 +47,11 @@ function catalogItems(data:WorkspaceContext,visit:(screen:Screen)=>void){
   onClick={()=>visit({name:'collection',view:'all',list,title:list.name})}>
   {isInbox(list)?<Inbox/>:<List/>}<span>{list.name}</span><ChevronRight/>
  </button>);
+}
+
+function Today({app,data,today,zone}:{app:V3Application;data:WorkspaceContext;today:string;zone:string}){
+ const count=useSidebarCounts(app,data.viewVersion,zone,today);
+ return count?<PhoneSummary count={count}/>:null;
 }
 
 export default function MobileWorkspace({app,preferences:storage,headerActions,hostTools,appearance}:Props){
@@ -115,6 +121,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    <div ref={scroller} className="phone-scroll" onScroll={tasks.remember}>
     {data?.rejection&&<p role="alert">有同步操作需要处理，请在桌面工作区核对。</p>}
     <main aria-label={title} aria-busy={loading}>
+     {name==='today'&&data&&!failure&&<Today app={app} data={data} today={today} zone={zone}/>}
      {name==='today'&&focus.status?.timer&&focus.ready&&<PhoneActiveFocus timer={focus.status.timer}
       title={focus.status.task?.title} visit={()=>visit({name:'focus'})}/>}
      {name==='settings'&&<PhoneSettings editing={layer?.kind==='focus-duration'} preferences={preferences}
@@ -164,6 +171,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    {failure&&!layer&&<div role="alert" className="phone-write-error">{failure}<button onClick={tasks.retry}>重试</button></div>}
    {issue&&!layer&&!failure&&<div role="alert" className="phone-write-error">{issue}<button onClick={()=>setIssue('')}>知道了</button></div>}
    {notice&&!layer&&!issue&&!failure&&<div className="phone-toast" onFocus={()=>pause(true)} onBlur={()=>pause(false)}>
+    {notice.receipt&&<CircleCheckBig size={20} aria-hidden="true"/>}
     <span role="status">{notice.message}</span>
     {notice.receipt&&<button type="button" aria-label="撤销完成" disabled={busy||loading} onClick={()=>void undo()}>撤销</button>}
    </div>}
@@ -208,7 +216,7 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
    saved={()=>{back(true);say('标签已更新')}}/>}
   {layer?.kind==='move'&&<PhoneMove key={layer.id} id={layer.id} app={app} guard={guard} back={()=>back()}
    saved={()=>{back(true);say('已移动任务')}}/>}
-  {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app}
+  {layer?.kind==='detail'&&<PhoneDetail key={layer.id} id={layer.id} app={app} context={loading||failure?undefined:data} refresh={tasks.refresh}
    openReminders={()=>open({kind:'reminders',id:layer.id})}
    openTags={()=>open({kind:'tags',id:layer.id})}
    openMove={()=>open({kind:'move',id:layer.id})} openFocus={()=>visit({name:'focus',taskId:layer.id})} guard={guard} back={()=>back()}

@@ -14,8 +14,15 @@ test('独立手机工作区在横竖屏和宽窗口保持同一个入口，触�
  await opened(p,'整理今天的任务').waitFor();
  assert.equal(await p.locator('.v3-workspace,.task-body,.details,.sidebar').count(),0);
  assert.equal(await p.locator('.phone-task').count(),6);
- await p.getByText('6 项待办',{exact:true}).waitFor();
- await p.getByText('预计 3 小时 50 分钟',{exact:true}).waitFor();
+ const summary=p.locator('.phone-summary[aria-label="今天概览"]');
+ await summary.waitFor();
+ assert.deepEqual(await summary.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+ assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
+ await opened(p,'检查 V3 索引性能').getByText('1/3 检查项',{exact:true}).waitFor();
+ assert.equal(await p.locator('.phone-edge .phone-late').count(),1);
+ const dock=p.getByRole('navigation',{name:'手机导航'});
+ assert.deepEqual(await dock.locator('button:has(svg)').allTextContents(),['今天','清单','日历','更多','']);
+ assert.equal(await dock.locator('[aria-current=page]').textContent(),'今天');
  for(const [width,height] of [[320,568],[390,844],[844,390],[768,960],[1024,768],[1440,1000]]){
   await p.setViewportSize({width,height});
   const metrics=await root.evaluate(async node=>{
@@ -25,6 +32,8 @@ test('独立手机工作区在横竖屏和宽窗口保持同一个入口，触�
     return box.width<44||box.height<44||box.left<0||box.right>innerWidth+1;
    }).map(el=>el.ariaLabel||el.textContent);
    const dock=node.querySelector('nav').getBoundingClientRect(),main=node.querySelector('.phone-scroll');
+   const add=node.querySelector('.phone-add'),fab=add.getBoundingClientRect();
+   if(Math.abs(fab.left+fab.width/2-dock.left-dock.width/2)>1||!add.contains(document.elementFromPoint(fab.x+fab.width/2,fab.y+fab.height/2)))bad.push('添加任务');
    return {bad,connected:node.isConnected,overflow:Math.max(document.documentElement.scrollWidth-innerWidth,main.scrollWidth-main.clientWidth),
     bottom:Math.round(innerHeight-dock.bottom),covered:main.getBoundingClientRect().bottom>dock.top+.5};
   });
@@ -42,6 +51,47 @@ test('独立手机工作区在横竖屏和宽窗口保持同一个入口，触�
  await button(p,'更多').tap();
  assert.equal(new URL(await p.getByRole('link',{name:'切换到桌面工作区'}).getAttribute('href')).searchParams.get('ui'),'desktop');
 },phone));
+
+test('独立手机三档字号密度、六强调色与双主题保留卡面、优先级和危险色',()=>localWorkspace(async p=>{
+ await p.emulateMedia({reducedMotion:'reduce'});
+ await p.locator('.phone-summary').waitFor();
+ for(const theme of ['light','dark']){
+  const fills=new Set(),sizes=[],heights=[];
+  for(const [i,accent] of ['coral','blue','teal','violet','rose','slate'].entries()){
+   const style=await p.evaluate(async({i,theme,accent})=>{
+    Object.assign(document.documentElement.dataset,{theme,accent,font:['small','normal','large'][i%3],
+     density:['compact','regular','relaxed'][i%3],visualProfile:i<3?'studio':'legacy'});
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const root=document.querySelector('.phone-app'),get=s=>getComputedStyle(root.querySelector(s));
+    const probe=document.createElement('i');root.append(probe);
+    const color=name=>{probe.style.color='var(--'+name+')';return getComputedStyle(probe).color};
+    const cards=[...root.querySelectorAll('.phone-group')].every(node=>{
+     const s=getComputedStyle(node);
+     return s.backgroundColor===color('card')&&s.borderTopColor===color('line')&&s.borderTopWidth==='1px'&&
+      s.borderTopLeftRadius==='16px'&&node.scrollWidth<=node.clientWidth;
+    });
+    const ring=get('.phone-task[data-priority="3"] .phone-check span');
+    const metrics={cards,size:parseFloat(get('.phone-title').fontSize),height:parseFloat(get('.phone-task').minHeight),
+     ring:[ring.width,ring.height,ring.borderRadius,ring.borderTopColor,ring.transitionDuration],
+     actual:[get('.phone-add').backgroundColor,get('.phone-add').color,get('.phone-dock [aria-current]').color,
+      get('.phone-edge .phone-late').color,get('.phone-summary [data-late]').color],
+     expected:['accent','accent-contrast','accent-text','danger','danger'].map(color),priority:color('priority-high'),
+     overflow:root.querySelector('.phone-scroll').scrollWidth-root.querySelector('.phone-scroll').clientWidth};
+    probe.remove();return metrics;
+   },{i,theme,accent});
+   assert.ok(style.cards);
+   assert.equal(style.overflow,0);
+   assert.deepEqual(style.ring,['22px','22px','50%',style.priority,'0s']);
+   assert.deepEqual(style.actual,style.expected);
+   assert.notEqual(style.actual[0],style.actual[3]);
+   fills.add(style.actual[0]);sizes.push(style.size);heights.push(style.height);
+  }
+  assert.equal(fills.size,6);
+  for(const start of [0,3])for(const series of [sizes,heights]){
+   assert.ok(series[start]<series[start+1]&&series[start+1]<series[start+2],JSON.stringify(series));
+  }
+ }
+},{...phone,viewport:{width:320,height:568}}));
 
 test('手机添加、编辑、完成、重开与桌面工作区共用同一份 IndexedDB 记录',()=>localWorkspace(async(p,engine)=>{
  const title='手机和桌面核对任务';
@@ -68,6 +118,10 @@ test('手机添加、编辑、完成、重开与桌面工作区共用同一份 I
  await opened(p,title).waitFor();
  await button(p,'完成「'+title+'」').tap();await opened(p,title).waitFor({state:'hidden'});
  await button(p,'查看已完成').tap();
+ const finished=opened(p,title);
+ await finished.waitFor();
+ assert.equal(await button(p,'重新打开「'+title+'」').getAttribute('aria-pressed'),'true');
+ assert.equal(await finished.locator('.phone-title').evaluate(el=>getComputedStyle(el).textDecorationLine),'line-through');
  await button(p,'重新打开「'+title+'」').tap();await opened(p,title).waitFor({state:'hidden'});
  await button(p,'返回').tap();await opened(p,title).waitFor();
  await p.evaluate(()=>window.fixture.close());
@@ -81,6 +135,34 @@ test('手机添加、编辑、完成、重开与桌面工作区共用同一份 I
   return page.page.rows.filter(t=>t.title===title).map(t=>[t.notes,t.priority,t.status,t.start?.kind]);
  },title);
  assert.deepEqual(value,[['编辑内容在两端一致',3,'pending','date']]);
+},phone));
+
+test('详情子任务按需读取，展开和收起不丢备注也不影响检查清单',()=>localWorkspace(async p=>{
+ const title='检查 V3 索引性能';
+ await p.evaluate(async()=>{
+  const {app}=window.fixture,read=app.taskChildrenPage;
+  const {task,viewVersion}=await app.taskDetail('40000000-0000-4000-8000-000000000101');
+  await app.executeFromView({type:'task.create',id:crypto.randomUUID(),title:'手机核对用子任务',notes:'',priority:0,
+   listId:task.listId,parent:{id:task.id,revision:task.revision}},viewVersion);
+  window.childReads=0;
+  app.taskChildrenPage=(...args)=>{window.childReads++;return read(...args)};
+ });
+ await settled(p);
+ await opened(p,title).tap();
+ const notes=field(p,'任务备注'),children=p.getByRole('region',{name:'独立子任务'});
+ await notes.fill('保留这份备注');
+ await p.locator('.phone-save-state').getByText('有未保存的修改').waitFor();
+ assert.equal(await p.evaluate(()=>window.childReads),0);
+ await button(children,'子任务').tap();
+ await children.getByText('手机核对用子任务',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>window.childReads),1);
+ assert.equal(await children.getByRole('checkbox').count(),0);
+ await button(children,'子任务').tap();
+ assert.equal(await notes.inputValue(),'保留这份备注');
+ await p.getByRole('region',{name:'检查清单'}).getByText('1 / 3',{exact:true}).waitFor();
+ assert.equal(await button(p,'保存').isEnabled(),true);
+ await button(p,'保存').tap();await hideDialog(p);
+ await p.getByText('已保存到本机',{exact:true}).waitFor();
 },phone));
 
 test('手机浏览器默认走独立界面，返回可取消，详情冲突核对后才能重基保存',()=>localWorkspace(async p=>{
@@ -297,12 +379,14 @@ test('独立手机详情与录入面板触控高度、字号、深色和键盘�
   const opener=opened(p,'检查 V3 索引性能');
   await opener.focus();await opener.press('Enter');
   await field(p,'任务备注').waitFor();
+  assert.equal(await p.locator('.phone-task-editor>.phone-card').count(),4);
   await check();
   await p.keyboard.press('Escape');await hideDialog(p);
   await p.waitForFunction(()=>document.activeElement?.ariaLabel==='查看「检查 V3 索引性能」');
   await button(p,'添加任务').tap();
   await p.waitForFunction(()=>document.activeElement?.ariaLabel==='任务名称');
   const input=field(p,'任务名称');
+  assert.equal(await p.locator('.phone-compose>.phone-card').count(),2);
   await input.fill('明天下午三点核对项目排期 !3 积分2');
   assert.equal(await input.evaluate(el=>el.clientHeight>52&&el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),true);
   await check();await input.fill('');await button(p,'取消').tap();await hideDialog(p);
@@ -329,7 +413,7 @@ test('手机检查清单独立保存、中文输入、备注保留和列表进�
  assert.equal(await input.inputValue(),'');
  await panel.getByText('2 / 4',{exact:true}).waitFor();
  await button(p,'保存').tap();await hideDialog(p);
- await opened(p,title).getByText('2/4',{exact:true}).waitFor();
+ await opened(p,title).getByText('2/4 检查项',{exact:true}).waitFor();
  await opened(p,title).tap();await notes.waitFor();
  assert.equal(await notes.inputValue(),note);
  assert.equal(await panel.getByRole('checkbox').count(),4);

@@ -101,7 +101,42 @@ async function openDetail(page){
 async function calendar(page){
  await navigate(page,'月历',page.viewportSize().width===390?'规划视图':undefined);
  const month=by(page,'region','月历');
- await month.locator('.calendar-main [data-date="2026-12-16"]').waitFor();
+ const today=month.locator('.v3-calendar-day[data-date="2026-12-16"][aria-current=date]');
+ await today.waitFor();
+ const options=button(month,'日历选项');
+ assert.equal(await options.getAttribute('aria-expanded'),'false');
+ assert.equal(await options.getAttribute('aria-haspopup'),'dialog');
+ assert.equal(await month.locator('.v3-calendar-actions button').count(),2);
+ // Use a named task outside today's overflow stack, even at the smallest width.
+ const event=month.locator('.workspace-event-task').filter({hasText:'整理统计模块测试结果'});
+ await event.waitFor();
+ const paint=await event.evaluate(el=>{
+  // Resolve color-mix() through a canvas so rgb() and color(srgb ...) use
+  // identical sRGB units in both engines.
+  const ctx=document.createElement('canvas').getContext('2d');
+  const luminance=color=>{
+   ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+   const pixel=ctx.getImageData(0,0,1,1).data;
+   if(pixel[3]!==255)throw Error('Expected an opaque event color');
+   return [...pixel].slice(0,3).map(n=>n/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+    .reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+  };
+  const s=getComputedStyle(el),day=getComputedStyle(el.closest('.v3-calendar-surface').querySelector('.v3-calendar-day[aria-current=date]'));
+  const probe=document.createElement('span');probe.style.cssText='color:var(--accent);background:var(--fc-event-color)';
+  el.append(probe);
+  const {color:accent,backgroundColor:stripe}=getComputedStyle(probe);
+  probe.remove();
+  const a=luminance(getComputedStyle(el.querySelector('.calendar-all-day-title')).color),b=luminance(s.backgroundColor);
+  return {accent,stripe,outline:[day.outlineWidth,day.outlineStyle,day.outlineColor],
+   edge:[s.borderInlineStartWidth,s.borderInlineStartStyle,s.borderInlineStartColor],opacity:s.opacity,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+ });
+ assert.deepEqual(paint.outline,['2px','solid',paint.accent]);
+ assert.deepEqual(paint.edge,['3px','solid',paint.stripe]);
+ assert.ok(paint.contrast>=4.5&&paint.opacity==='1',JSON.stringify(paint));
+ if(page.viewportSize().width>860){
+  const dot=button(page.locator('.sidebar'),'工作项目').locator('.sidebar-color-dot');
+  assert.equal(paint.stripe,await dot.evaluate(el=>getComputedStyle(el).backgroundColor));
+ }
  return {content:heading(month,'月历'),control:button(month,'新建事件')};
 }
 
@@ -153,6 +188,14 @@ const desktop={
   await navigate(page,'每日规划','视图');
   const daily=by(page,'region','每日规划');
   await daily.locator('.v3-day[aria-label="2026-12-16"]').waitFor();
+  const strip=daily.locator('dl[aria-label="每日规划概览"]');
+  await strip.waitFor();
+  assert.deepEqual(await strip.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await strip.locator('dd').allTextContents(),['6','230 分钟','1']);
+  assert.equal(await strip.evaluate(el=>getComputedStyle(el).borderRadius),'16px');
+  assert.equal(await daily.locator('.metric-cards,.v3-calendar-surface,.workspace-event').count(),0);
+  await daily.locator('.v3-agenda-content .agenda-task').first().waitFor();
+  await button(daily,'完成 检查 V3 索引性能').waitFor();
   return {content:heading(daily,'每日规划'),control:button(daily,'智能时间安排')};
  },
  async habits(page){
@@ -192,7 +235,11 @@ const narrow={
 const mobile={
  async today(page){
   await heading(page,'今天').waitFor();
-  await page.getByText('6 项待办',{exact:true}).waitFor();
+  const summary=page.locator('.phone-summary[aria-label="今天概览"]');
+  await summary.waitFor();
+  assert.deepEqual(await summary.locator('dt').allTextContents(),['待办','预计时长','逾期']);
+  assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
+  await phoneTask(page).getByText('1/3 检查项',{exact:true}).waitFor();
   return {content:phoneTask(page).locator('.phone-title'),control:button(page,'添加任务')};
  },
  async add(page){
@@ -216,6 +263,8 @@ const mobile={
   assert.equal(await field(page,'任务标题').inputValue(),task);
   const panel=by(page,'region','检查清单');
   await panel.getByText('1 / 3',{exact:true}).waitFor();
+  assert.equal(await button(page,'子任务').getAttribute('aria-expanded'),'false');
+  await page.locator('.phone-save-state').getByText('已存于本机',{exact:true}).waitFor();
   const step=by(panel,'checkbox','验证索引一致性');
   await step.scrollIntoViewIfNeeded();
   return {content:step.getByText('验证索引一致性',{exact:true}),control:step};
@@ -263,6 +312,7 @@ const mobile={
   },{task,timezoneId});
   await button(page,'保存').tap();
   const error=page.getByRole('alert').filter({hasText:'这项任务已在其他地方修改'});
+  await page.locator('.phone-save-state').getByText('请核对修改',{exact:true}).waitFor();
   await error.scrollIntoViewIfNeeded();
   assert.equal(await notes.inputValue(),draft);
   return {content:error,control:button(error,'读取新版')};

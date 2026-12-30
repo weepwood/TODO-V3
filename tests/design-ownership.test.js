@@ -52,16 +52,23 @@ test('V3 stylesheet manifest preserves a single ordered entry point and named fe
  const exclusive=[
   ['inspector.css','.v3-reminder-row{'],
   ['planning.css','.v3-calendar-surface{'],
+  ['planning.css','.property-popover.v3-calendar-options{'],
+  ['planning.css','.v3-calendar-options .v3-calendar-layer-options{'],
   ['planning-agenda.css','.v3-agenda-drag{'],
+  ['planning-agenda.css','.v3-shell .planner .v3-today-overview{'],
+  ['planning.css','.v3-shell .v3-planning .board-card-meta>span{'],
+  ['task-shell.css','.v3-plan-row>.task-check::before,'],
   ['navigation-motion.css','.navigation-indicator{'],
   ['secondary-workspaces.css','.v3-workspace-state{'],
   ['life-workspaces.css','.v3-habit-toolbar{'],
   ['editorial-task-canvas.css','.v3-task-view-identity{']
  ];
  for(const [owner,selector] of exclusive)for(const [name,css] of Object.entries(sheets))assert.equal(css.includes(selector),name===owner,name+' / '+selector);
- assert.equal(all.split('.v3-shell .planner .planner-overview{').length-1,1);
- assert.equal(all.split('.v3-shell .v3-planning .calendar-productivity-controls>.v3-calendar-layer-options{').length-1,1);
- assert.match(sheets['planning.css'],/calendar-productivity-controls>\.v3-calendar-layer-options\{grid-column:1\/-1;grid-row:auto\}/);
+ assert.equal(all.split('.v3-shell .planner .v3-today-overview{').length-1,1);
+ assert.doesNotMatch(all,/\.planner-overview\b/);
+ assert.equal(all.split('.v3-calendar-options .v3-calendar-layer-options{').length-1,1);
+ assert.match(sheets['planning.css'],/\.v3-calendar-options>:is\(\.ghost,div,p,\.calendar-display-trigger\)\{grid-column:1\/-1\}/);
+ assert.match(sheets['planning.css'],/\.v3-calendar-options \.v3-calendar-layer-options\{\s*display:grid;\s*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
 });
 
 test('raw form rules explicitly exclude shared compound control interiors',()=>{

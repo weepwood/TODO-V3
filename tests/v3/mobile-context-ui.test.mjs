@@ -7,6 +7,50 @@ const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const opened=(p,title)=>button(p,'查看「'+title+'」');
 const settled=p=>p.locator('.phone-app main[aria-busy="false"]').waitFor();
 
+test('今天概览只读一页，续页只报下界，空页、错版、失败与离开后的旧请求不发布数字',()=>localWorkspace(async p=>{
+ const summary=p.locator('.phone-summary');
+ await summary.waitFor();
+ await button(p,'清单').tap();await settled(p);
+ await p.evaluate(()=>{
+  const {app}=window.fixture,read=app.taskPage;
+  window.overviews=[];
+  app.taskPage=async(query,limit,cursor,signal)=>{
+   const page=await read(query,limit,cursor,signal);
+   const i=window.overviews.push([query.view,limit,cursor]);
+   if(i===1)return {...page,rows:page.rows.filter(t=>t.title==='制定本周计划'),next:{}};
+   if(i===2)return {...page,rows:[],next:{}};
+   if(i===3)return {...page,viewVersion:'999999'};
+   if(i===4)throw Error('unavailable');
+   if(i===5){
+    window.overviewSignal=signal;
+    await new Promise(resolve=>{window.finishOverview=resolve});
+    return {...page,rows:[],next:null};
+   }
+   return page;
+  };
+ });
+ for(let i=1;i<=5;i++){
+  await button(p,'今天').tap();
+  await opened(p,'检查 V3 索引性能').waitFor();await settled(p);
+  await p.waitForFunction(n=>window.overviews.length===n,i);
+  await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  if(i===1){
+   await summary.waitFor();
+   assert.deepEqual(await summary.locator('dd').allTextContents(),['≥1','≥20 分钟','≥1']);
+  }else assert.equal(await summary.count(),0);
+  assert.equal(await p.locator('.phone-task').count(),6);
+  assert.equal(await p.getByRole('alert').count(),0);
+  await button(p,'清单').tap();await settled(p);
+  assert.equal(await summary.count(),0);
+ }
+ await p.waitForFunction(()=>window.overviewSignal.aborted);
+ await button(p,'今天').tap();await summary.waitFor();
+ await p.evaluate(()=>window.finishOverview());
+ await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ assert.deepEqual(await summary.locator('dd').allTextContents(),['6','230 分钟','1']);
+ assert.deepEqual(await p.evaluate(()=>window.overviews),Array(6).fill(['all',200,null]));
+},phone));
+
 test('手机非任务页面刷新跳过今日任务、标签与检查清单，录入和切回今日仍可用',()=>localWorkspace(async p=>{
  await p.evaluate(()=>{
   const {app}=window.fixture,workspace=app.taskWorkspace,feed=app.taskFeed,context=app.workspaceContext;

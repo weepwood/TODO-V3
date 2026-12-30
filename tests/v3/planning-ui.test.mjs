@@ -9,6 +9,27 @@ import {fileURLToPath} from 'node:url';
 import {localWorkspace} from './fixtures/local-workspace.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
+const calendarButton=(root,name)=>root.getByRole('button',{name,exact:true});
+async function openCalendarOptions(page,calendar,key=false){
+ const trigger=calendarButton(calendar,'日历选项');
+ assert.equal(await trigger.getAttribute('aria-haspopup'),'dialog');
+ assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ if(key)await trigger.press('Enter');else await trigger.click();
+ const panel=page.getByRole('dialog',{name:'日历选项',exact:true});
+ await panel.waitFor();
+ assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+ assert.equal(await trigger.getAttribute('aria-controls'),await panel.getAttribute('id'));
+ return panel;
+}
+async function dismissCalendarOptions(page,calendar){
+ await page.keyboard.press('Escape');
+ await page.getByRole('dialog',{name:'日历选项',exact:true}).waitFor({state:'hidden'});
+ const trigger=calendarButton(calendar,'日历选项');
+ await calendar.locator('.v3-calendar-actions [aria-haspopup=dialog]:focus').waitFor();
+ assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+}
+
 const fixture=`
 import {createRoot} from 'react-dom/client';
 import {openV3WebSession} from './src/services/v3/web-session.ts';
@@ -124,7 +145,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    await month.getByLabel('规划日期').fill('2026-12-06');
    // Agenda shares the original calendar frame; placement persists via the fenced port.
    const agendaId=await page.evaluate(async()=>{const app=window.fixture.app,listId=crypto.randomUUID(),id=crypto.randomUUID();await app.execute({type:'list.create',id:listId,name:'Agenda test list'});await app.execute({type:'task.create',id,listId,title:'Agenda placement fixture',notes:'',priority:0});return id});
-   await month.getByRole('button',{name:'显示任务栏',exact:true}).click();
+   await calendarButton(await openCalendarOptions(page,month),'显示任务栏').click();
    const agenda=month.getByRole('complementary',{name:'日历任务栏',exact:true});
    await agenda.locator('.shared-segment').getByText('待安排',{exact:true}).click();
    const agendaSearch=agenda.getByRole('textbox',{name:'日历任务搜索',exact:true});
@@ -139,7 +160,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    // A rejected initial read must surface a retry, not spin through requests.
    await page.evaluate(()=>{const app=window.fixture.app,original=app.planningAgenda;window.fixture.agendaReadProbe={original,calls:0};app.planningAgenda=(query,...args)=>{if(query.text==='Agenda placement fixture'){window.fixture.agendaReadProbe.calls++;return Promise.resolve({status:'restart',viewVersion:'999'})}return original(query,...args)}});
    await agenda.getByRole('textbox',{name:'日历任务搜索',exact:true}).fill('Agenda placement fixture');
-   await agenda.getByRole('alert').filter({hasText:'任务列表版本已变化'}).waitFor();
+   await agenda.getByRole('alert').filter({hasText:'任务已更新，请重新读取'}).waitFor();
    assert.equal(await page.evaluate(()=>window.fixture.agendaReadProbe.calls),1);
    assert.equal(await agenda.locator('.agenda-task button:not(:disabled)').count(),0);
    await page.evaluate(()=>window.fixture.app.planningAgenda=window.fixture.agendaReadProbe.original);
@@ -154,7 +175,7 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    const sourceBox=await sourceHandle.boundingBox(),targetBox=await targetDay.boundingBox();assert.ok(sourceBox&&targetBox);
    await page.mouse.move(sourceBox.x+sourceBox.width/2,sourceBox.y+sourceBox.height/2);await page.mouse.down();await page.mouse.move(sourceBox.x+sourceBox.width/2-8,sourceBox.y+sourceBox.height/2,{steps:4});await page.mouse.move(targetBox.x+targetBox.width/2,targetBox.y+Math.min(36,targetBox.height/2),{steps:20});await page.mouse.up();
    await waitForState(page,async id=>(await window.fixture.app.find(id)).start?.date==='2026-12-08',dragId);
-   await month.getByRole('button',{name:'隐藏任务栏',exact:true}).click();await agenda.waitFor({state:'detached'});
+   await calendarButton(await openCalendarOptions(page,month),'隐藏任务栏').click();await agenda.waitFor({state:'detached'});
    const pendingBeforeMoves=(await page.evaluate(()=>window.fixture.app.syncState())).pendingCount;
    const event=month.locator('[data-planning-event="task:'+taskId+'"]').first();await event.waitFor();
    const target=month.locator('[data-date="2026-12-07"]').first();await target.waitFor();
@@ -253,16 +274,19 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
    await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
    const monthAgain=page.getByRole('region',{name:'月历',exact:true});await monthAgain.getByLabel('规划日期').fill('2026-12-06');
    const periodEvent=monthAgain.locator('[data-planning-event="period:'+taskId+'"]').first();await periodEvent.waitFor();
-   await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor({state:'detached'});
+   const options=await openCalendarOptions(page,monthAgain);
+   const periodLayer=options.getByRole('checkbox',{name:'任务周期',exact:true});
+   await periodLayer.click();await periodEvent.waitFor({state:'detached'});
+   await dismissCalendarOptions(page,monthAgain);
    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('todo-v3-ui:30000000-0000-4000-8000-000000000001:todo-calendar-layers-v1')).period),false);
    await page.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
    await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
    await monthAgain.getByLabel('规划日期').fill('2026-12-06');
-   await monthAgain.getByRole('button',{name:'日历图层',exact:true}).click();
-   assert.equal(await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).isChecked(),false);
-   await monthAgain.getByRole('checkbox',{name:'任务周期',exact:true}).click();await periodEvent.waitFor();
+   await openCalendarOptions(page,monthAgain);
+   assert.equal(await periodLayer.isChecked(),false);
+   await periodLayer.click();await periodEvent.waitFor();
    const beforeYear=(await page.evaluate(()=>window.fixture.app.syncState())).pendingCount;
-   await monthAgain.getByRole('button',{name:'年度日历',exact:true}).click();
+   await calendarButton(options,'年度日历').click();
    const yearView=monthAgain.getByRole('region',{name:'年度日历',exact:true});await yearView.getByRole('heading',{name:'2026 年',exact:true}).waitFor();
    await yearView.locator('button[aria-label^="2026-12-08 · "]:not([data-density=unknown])').waitFor();
    assert.equal(await yearView.locator('.calendar-year-month').count(),12);
@@ -866,6 +890,7 @@ test('a daily page switch cancels the obsolete read and ignores late failures',(
  await page.waitForFunction(()=>window.fixture.dailyReads.length===1);
  await next.click();
  await page.waitForFunction(()=>window.fixture.dailyReads.length===2);
+ assert.equal(await page.locator('dl[aria-label="每日规划概览"]').count(),0);
  const state=await page.evaluate(()=>{
   const [old,current]=window.fixture.dailyReads;
   current.finish();
@@ -880,8 +905,158 @@ test('a daily page switch cancels the obsolete read and ignores late failures',(
  });
  assert.equal(await page.locator('.v3-planning-read-error').count(),0);
  assert.equal(await page.locator('.v3-day').getAttribute('aria-label'),state.date);
+ const strip=page.locator('dl[aria-label="每日规划概览"]');
+ await strip.waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['9','340 分钟','1']);
  console.log('V3_DAY_READ_CANCEL_OK',engine);
 }));
+
+test('U5 daily list scope, board and matrix drag, keyboard check and reopen',()=>localWorkspace(async(page,engine)=>{
+ const open=async name=>{
+  await expandSidebarSection(page,'视图');
+  await page.locator('.sidebar').getByRole('button',{name,exact:true}).click();
+  return page.getByRole('region',{name,exact:true});
+ };
+ const daily=await open('每日规划');
+ const strip=daily.locator('dl[aria-label="每日规划概览"]');
+ await strip.waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['6','230 分钟','1']);
+ await daily.getByRole('combobox',{name:'规划清单',exact:true}).click();
+ await page.getByRole('option',{name:'工作项目',exact:true}).click();
+ await strip.locator('dd').filter({hasText:'105 分钟'}).waitFor();
+ assert.deepEqual(await strip.locator('dd').allTextContents(),['2','105 分钟','0']);
+ const board=await open('看板'),title='整理今天的任务';
+ const card=board.locator('[data-lane-key=todo] [data-board-task]').filter({hasText:title});
+ await card.waitFor();
+ const id=await card.getAttribute('data-board-task'),selector='[data-board-task="'+id+'"]';
+ const move=async(region,source,target)=>{
+  const lane=region.locator('[data-lane-key="'+target+'"]');
+  await source.dragTo(lane.locator('h3'),{sourcePosition:{x:5,y:5}});
+  const moved=lane.locator(selector+'[draggable=true]');
+  await moved.waitFor();
+  return moved;
+ };
+ const doing=await move(board,card,'doing');
+ assert.equal((await page.evaluate(id=>window.fixture.app.find(id),id)).stage,'doing');
+ const check=doing.getByRole('button',{name:'完成 '+title,exact:true});
+ await check.focus();await page.keyboard.press('Tab');
+ assert.equal(await doing.locator('.board-card-content:focus').count(),1);
+ await page.keyboard.press('Shift+Tab');await page.keyboard.press('Space');
+ const done=board.locator('[data-lane-key=done] '+selector);
+ const reopen=done.getByRole('button',{name:'取消完成 '+title,exact:true});
+ await done.locator('.task-check:enabled:focus').waitFor();
+ assert.equal(await reopen.getAttribute('aria-pressed'),'true');
+ assert.equal(await reopen.evaluate(el=>{
+  const probe=document.createElement('span');probe.style.background='var(--accent)';el.append(probe);
+  const fill=getComputedStyle(probe).backgroundColor;probe.remove();
+  return getComputedStyle(el,'::before').backgroundColor===fill;
+ }),true);
+ await reopen.press('Enter');
+ await board.locator(selector+' .task-check[aria-pressed=false]:enabled').waitFor();
+ assert.equal((await page.evaluate(id=>window.fixture.app.find(id),id)).status,'pending');
+ assert.equal(await page.locator('.details:visible').count(),0);
+ const matrix=await open('四象限');
+ const moved=await move(matrix,matrix.locator('[data-lane-key=urgent] '+selector),'later');
+ const row=await page.evaluate(id=>window.fixture.app.find(id),id);
+ assert.equal(row.priority,1);assert.deepEqual(row.start,{kind:'date',date:'2026-12-17'});
+ assert.equal(await moved.locator('.task-check.p1').count(),1);
+ await moved.locator('.board-card-content').press('Enter');
+ await page.locator('.details').waitFor();
+ await page.getByRole('button',{name:'关闭详情',exact:true}).click();
+ await page.locator('.details').waitFor({state:'hidden'});
+ console.log('V3_U5_PLANNING_OK',engine);
+},{fixedTime:'2026-12-16T10:00:00+09:00'}));
+
+test('日历选项键盘访问、保存失败与重开时的图层颜色及显示偏好',()=>localWorkspace(async(page,engine)=>{
+ const side=page.locator('.sidebar'),calendar=page.getByRole('region',{name:'月历',exact:true});
+ const go=()=>calendarButton(side,'日历').click();
+ await go();
+ // Radix hides the background from accessibility queries while settings is modal.
+ const grid=page.locator('.v3-planning .calendar-main');
+ const event=grid.locator('.workspace-event-task').first();
+ await event.waitFor();
+ await calendar.locator('.v3-planning-heading button:enabled').waitFor();
+ const original=await event.evaluate(el=>getComputedStyle(el).getPropertyValue('--fc-event-color').trim());
+ const panel=await openCalendarOptions(page,calendar,true);
+ const year=calendarButton(panel,'年度日历'),agenda=calendarButton(panel,'显示任务栏'),layers=calendarButton(panel,'日历图层');
+ await panel.locator('button:focus').waitFor();
+ assert.ok(await year.evaluate(el=>document.activeElement===el));
+ await page.keyboard.press('Tab');
+ assert.ok(await agenda.evaluate(el=>document.activeElement===el));
+ await page.keyboard.press('Tab');
+ assert.ok(await layers.evaluate(el=>document.activeElement===el));
+ assert.equal(await panel.getByRole('checkbox').count(),8);
+ await page.keyboard.press('Space');
+ assert.equal(await layers.getAttribute('aria-expanded'),'false');
+ assert.equal(await panel.getByRole('checkbox').count(),0);
+ await page.keyboard.press('Enter');
+ await page.keyboard.press('Tab');
+ const task=panel.getByRole('checkbox',{name:'任务安排',exact:true});
+ assert.ok(await task.evaluate(el=>document.activeElement===el));
+ await page.evaluate(()=>{
+  const save=Storage.prototype.setItem;
+  window.fixture.rejectCalendarSave=true;
+  Storage.prototype.setItem=function(key,value){
+   if(window.fixture.rejectCalendarSave&&/todo-calendar-(layers|display)-v1$/.test(key))throw new Error('synthetic write failure');
+   return save.call(this,key,value);
+  };
+ });
+ await page.keyboard.press('Space');
+ await panel.getByRole('alert').filter({hasText:'图层设置保存失败，原配置未改变'}).waitFor();
+ assert.ok(await task.isChecked());await event.waitFor();
+ await dismissCalendarOptions(page,calendar);
+ await calendar.getByRole('alert').filter({hasText:'图层设置保存失败，原配置未改变'}).waitFor();
+ await openCalendarOptions(page,calendar);
+ await page.evaluate(()=>window.fixture.rejectCalendarSave=false);
+ await task.uncheck();await event.waitFor({state:'detached'});
+ await panel.getByRole('alert').waitFor({state:'detached'});
+ await task.check();await event.waitFor();
+
+ const settings=calendarButton(panel,'显示配置'),dialog=page.getByRole('dialog',{name:'日历显示配置',exact:true});
+ await settings.press('Enter');
+ await dialog.waitFor();
+ for(const label of ['任务安排','任务周期','截止日期','日历事件']){
+  const row=dialog.locator('.calendar-color-row').filter({has:page.getByLabel(label+'颜色',{exact:true})});
+  await row.getByText(label==='任务安排'?'跟随清单':'默认颜色',{exact:true}).waitFor();
+ }
+ await calendarButton(dialog,'宽松').click();
+ await calendarButton(dialog,'最多两行').click();
+ await dialog.getByRole('combobox',{name:'每日日程显示上限',exact:true}).click();
+ await page.getByRole('option',{name:'6 项',exact:true}).click();
+ await dialog.getByRole('checkbox',{name:'显示图层图例',exact:true}).check();
+ await dialog.getByLabel('任务安排颜色',{exact:true}).fill('#be3490');
+ await page.evaluate(()=>window.fixture.rejectCalendarSave=true);
+ const save=calendarButton(dialog,'保存显示配置');
+ await save.click();
+ await dialog.getByRole('alert').filter({hasText:'保存失败，原配置未改变。'}).waitFor();
+ assert.equal(await grid.getAttribute('data-calendar-density'),'standard');
+ assert.equal(await event.evaluate(el=>getComputedStyle(el).getPropertyValue('--fc-event-color').trim()),original);
+ await page.evaluate(()=>window.fixture.rejectCalendarSave=false);
+ await save.click();await dialog.waitFor({state:'hidden'});
+ await panel.locator('.calendar-display-trigger:focus').waitFor();
+ await dismissCalendarOptions(page,calendar);
+ const verify=async()=>{
+  const legend=grid.locator('[data-legend-layer=task] i');
+  await legend.waitFor();
+  assert.equal(await legend.getAttribute('data-follows-list'),null);
+  assert.equal(await legend.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(190, 52, 144)');
+  assert.equal(await event.evaluate(el=>getComputedStyle(el).borderInlineStartColor),'rgb(190, 52, 144)');
+  assert.deepEqual(await grid.evaluate(el=>[el.dataset.calendarDensity,el.dataset.calendarTitle,el.dataset.calendarMaxEvents]),['comfortable','wrap','6']);
+ };
+ await verify();
+ await calendarButton(side,'工作项目').click();await calendar.waitFor({state:'detached'});
+ await go();await verify();
+ await openCalendarOptions(page,calendar);
+ await settings.click();
+ await calendarButton(dialog,'恢复任务安排默认颜色').click();
+ await save.click();await dialog.waitFor({state:'hidden'});
+ await panel.locator('.calendar-display-trigger:focus').waitFor();
+ await dismissCalendarOptions(page,calendar);
+ await grid.locator('[data-legend-layer=task] i[data-follows-list=true]').waitFor();
+ assert.equal(await event.evaluate(el=>getComputedStyle(el).getPropertyValue('--fc-event-color').trim()),original);
+ assert.equal((await page.evaluate(()=>window.fixture.app.syncState())).pendingCount,0);
+ console.log('V3_CALENDAR_OPTIONS_OK',engine);
+},{fixedTime:'2026-12-16T10:00:00+09:00'}));
 
 test('日历拒绝错版图层，复用同一版本的完整统计并取消旧年度读取',()=>localWorkspace(async(page,engine)=>{
  await page.evaluate(()=>{
@@ -905,8 +1080,9 @@ test('日历拒绝错版图层，复用同一版本的完整统计并取消旧�
  });
  await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
  const calendar=page.getByRole('region',{name:'月历',exact:true});
- await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
- await calendar.getByRole('checkbox',{name:'完成记录',exact:true}).check();
+ const options=await openCalendarOptions(page,calendar);
+ await options.getByRole('checkbox',{name:'完成记录',exact:true}).check();
+ await dismissCalendarOptions(page,calendar);
  const retry=calendar.getByRole('button',{name:'重新读取',exact:true});
  const stale=calendar.getByRole('alert').filter({hasText:'日历数据版本已变化'});
  await stale.waitFor();
@@ -914,17 +1090,16 @@ test('日历拒绝错版图层，复用同一版本的完整统计并取消旧�
  await page.waitForFunction(()=>window.fixture.calendarRead.months===2);
  await calendar.getByText('正在读取补充图层…',{exact:true}).waitFor({state:'hidden'});
  await stale.waitFor({state:'hidden'});
- const showYear=calendar.getByRole('button',{name:'年度日历',exact:true});
- await showYear.click();
+ const showYear=()=>openCalendarOptions(page,calendar).then(panel=>calendarButton(panel,'年度日历').click());
+ await showYear();
  const annual=calendar.getByRole('region',{name:'年度日历',exact:true});
  const dates=annual.locator('button[data-density]:not([data-density=unknown])');
  await stale.waitFor();
  assert.equal(await dates.count(),0);
  await retry.click();
  await dates.first().waitFor();
- const monthButton=calendar.getByRole('button',{name:'返回月历',exact:true});
- await monthButton.click();
- await showYear.click();
+ await calendarButton(await openCalendarOptions(page,calendar),'返回月历').click();
+ await showYear();
  await dates.first().waitFor();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
  assert.deepEqual(await page.evaluate(()=>{const {months,years}=window.fixture.calendarRead;return {months,years}}),{months:2,years:2});
@@ -960,10 +1135,15 @@ test('窄屏月历更新密集历史图层时保持网格、焦点和更多日�
  await page.getByRole('button',{name:'打开导航',exact:true}).click();
  await page.locator('.sidebar').getByRole('button',{name:'日历',exact:true}).click();
  const calendar=page.getByRole('region',{name:'月历',exact:true});
- await calendar.getByRole('button',{name:'日历图层',exact:true}).click();
+ const options=await openCalendarOptions(page,calendar);
+ assert.ok(await options.evaluate(el=>{
+  const r=el.getBoundingClientRect();
+  return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1&&
+   [...el.querySelectorAll('button,label')].every(n=>n.getBoundingClientRect().height>=44);
+ }));
  const surface=calendar.locator('.v3-calendar-surface');
  await surface.locator('.workspace-event').first().waitFor();
- const done=calendar.getByRole('checkbox',{name:'完成记录',exact:true});
+ const done=options.getByRole('checkbox',{name:'完成记录',exact:true});
  await done.check();
  await page.waitForFunction(()=>!!window.fixture.dense.release);
  await done.focus();
@@ -988,11 +1168,17 @@ test('窄屏月历更新密集历史图层时保持网格、焦点和更多日�
   const state=window.fixture.dense;
   return el.querySelector('[role=table]')===state.table&&Math.abs(document.querySelector('.task-content').scrollTop-state.scroll)<1&&document.documentElement.scrollWidth<=innerWidth+1;
  }));
+ await dismissCalendarOptions(page,calendar);
  await more.click();
  const popup=page.locator('.v3-calendar-popover');
  await popup.getByText(/长标题计划/).first().waitFor();
+ assert.ok(await popup.evaluate(el=>{
+  const r=el.getBoundingClientRect(),style=getComputedStyle(el);
+  return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&style.borderRadius==='16px'&&style.boxShadow!=='none';
+ }));
  await page.keyboard.press('Escape');
  await popup.waitFor({state:'hidden'});
+ await openCalendarOptions(page,calendar);
  await done.uncheck();
  await more.waitFor({state:'detached'});
  await page.waitForFunction(({date,height})=>Math.abs(document.querySelector('.v3-calendar-day[data-date="'+date+'"]').closest('[role=row]').getBoundingClientRect().height-height)<1,selected);

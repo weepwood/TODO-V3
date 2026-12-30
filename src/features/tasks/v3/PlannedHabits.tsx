@@ -17,5 +17,5 @@ export function PlannedHabits({app,day,version,busy,run,onDirty}:{app:V3Applicat
  const visible=[...rows,...retained.filter(r=>dirty.includes(r.habit.id)&&!rows.some(n=>n.habit.id===r.habit.id))];
  if(!visible.length&&ready)return null;
  const execute=(fn:()=>Command,done?:()=>void)=>{if(ready&&!busy)void run(()=>app.executeFromView(fn(),version),done)};
- return <section className="review-section" aria-label="规划习惯"><h3>当日习惯</h3><p className="muted small">只引用习惯记录，不占时间块或创建任务。清单筛选不影响习惯。</p>{error&&<p role="alert">{error}</p>}{!ready&&!error&&<p role="status">正在读取规划习惯…</p>}{visible.map(({habit,checkin})=><section key={habit.id}><strong>{habit.name}</strong><HabitActions row={habit} checkin={checkin??undefined} day={day} disabled={busy||!ready||day>localDay()||!rows.some(r=>r.habit.id===habit.id)} execute={execute} onDirty={report}/></section>)}</section>;
+ return <section className="review-section" aria-label="规划习惯"><h3>当日习惯</h3><p className="muted small">习惯不占用时间，也不受清单筛选影响。</p>{error&&<p role="alert">{error}</p>}{!ready&&!error&&<p role="status">正在读取规划习惯…</p>}{visible.map(({habit,checkin})=><section key={habit.id}><strong>{habit.name}</strong><HabitActions row={habit} checkin={checkin??undefined} day={day} disabled={busy||!ready||day>localDay()||!rows.some(r=>r.habit.id===habit.id)} execute={execute} onDirty={report}/></section>)}</section>;
 }

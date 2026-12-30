@@ -25,7 +25,7 @@ export function PlanningAgenda({app,day,zone,listId,lists,version,busy,run,onOpe
  const queryKey=canonical([query,scope]);
  const key=JSON.stringify([queryKey,anchor,version,retry]);
  useEffect(()=>{let active=true;setFailure(null);
-  const timer=setTimeout(()=>{app.planningAgenda(query,scope,anchor).then(data=>{if(!active)return;if(data.status==='restart'||data.viewVersion!==version){if(anchor){setPages([null]);setRetry(n=>n+1)}else setFailure({app,key,text:'任务列表版本已变化，请重新读取'})}else setResult({app,key,queryKey,data})}).catch(e=>{if(active)setFailure({app,key,text:String(e)})})},text?180:0);
+  const timer=setTimeout(()=>{app.planningAgenda(query,scope,anchor).then(data=>{if(!active)return;if(data.status==='restart'||data.viewVersion!==version){if(anchor){setPages([null]);setRetry(n=>n+1)}else setFailure({app,key,text:'任务已更新，请重新读取'})}else setResult({app,key,queryKey,data})}).catch(e=>{if(active)setFailure({app,key,text:String(e)})})},text?180:0);
   return()=>{active=false;clearTimeout(timer)};
  },[app,key]);
  const data=result?.app===app&&result.queryKey===queryKey?result.data:null,current=result?.app===app&&result.key===key&&data?.viewVersion===version?data:null;
@@ -65,28 +65,28 @@ export function PlanningAgenda({app,day,zone,listId,lists,version,busy,run,onOpe
   root.current?.querySelector<HTMLInputElement>('input[aria-label="日历任务搜索"],input[aria-label="待安排任务搜索"]')?.focus();
  };
  const body=<>
-  <CalendarAgendaHeader title={calendar?'任务安排':'待安排任务'} date={day} count={data?(current?'本批 ':'上次本批 ')+rows.length+' 项':'待读取'}/>
+  <CalendarAgendaHeader title={calendar?'任务安排':'待安排任务'} date={day} count={data?(current?'':'上次显示 ')+rows.length+' 项':'待读取'}/>
   <Segment continuous className="workspace-segment segmented" label={calendar?'日历任务范围':'待安排任务范围'} options={options} value={scope} onValueChange={changeScope}/>
   <Search aria-label={calendar?'日历任务搜索':'待安排任务搜索'} placeholder="搜索任务…" value={text} maxLength={200} onValueChange={changeText}/>
   {canArrange&&<div className="agenda-time"><label>安排时间<Time label="待安排任务时间" value={time} disabled={locked} onChange={setTime}/></label><small>{time?'安排到 '+day+' '+time+'，保留截止时间。':'仅安排日期，保留截止时间。'}</small></div>}
   {error?<p role="alert">{error} <button type="button" className="text-link" onClick={()=>{setPages([null]);setRetry(n=>n+1)}}>重新读取</button></p>:!current?<small role="status">正在读取任务…</small>:null}
   {rows.map(t=>{
    const schedulable=canArrange&&(!t.start||t.start.kind==='date');
-   const restriction=t.occurrence?'重复实例':t.plan?.locked?'已锁定':'';
+   const restriction=t.occurrence?'重复任务':t.plan?.locked?'已锁定':'';
    const scheduled=!time&&t.start?.kind==='date'&&t.start.date===day;
    const actionText=restriction||(scheduled?'已安排':'安排');
    return <CalendarAgendaRow key={t.id} title={t.title} priority={t.priority} detail={(t.start?temporalLabel(t.start):'未安排')+' · '+(lists.find(l=>l.id===t.listId)?.name??'所属清单')} disabled={locked} onOpen={()=>onOpen(t.id)} drag={placement&&schedulable&&!restriction&&<button type="button" className="agenda-drag v3-agenda-drag" data-agenda-id={t.id} aria-label={'拖动安排 '+t.title} title={calendar?'拖入日历安排':'拖入时间轴安排'} disabled={locked} draggable={!calendar&&!locked} onDragStart={e=>{if(calendar||locked||!current){e.preventDefault();return}placement.begin(t,current.viewVersion,zone);writeAgendaDragData(e.dataTransfer,AGENDA_DRAG_TYPE,t.id)}} onDragEnd={()=>placement.clear()}><GripVertical size={16}/></button>} action={schedulable&&<button type="button" className="text-link" aria-label={actionText+' '+t.title} disabled={locked||!!restriction||scheduled} onClick={()=>{if(!current||locked)return;void run(async()=>{const command=agendaScheduleCommand(t,day,time,zone);if(command)await app.executeFromView(command,current.viewVersion)})}}>{actionText}</button>}/>;
   })}
   {current&&!error&&!rows.length&&(
    current.next||anchor
-    ?<p className="muted small" role="status">{current.next?'本批暂无匹配任务，可继续下一批。':'本批暂无匹配任务。'}</p>
+    ?<p className="muted small" role="status">{current.next?'本页没有匹配任务，请继续翻页。':'本页没有匹配任务。'}</p>
     :<div className="v3-agenda-empty">
       <span role="status">{text?'没有找到匹配的任务':scope==='day'?(calendar?'这一天没有任务':'这一天没有待安排的任务'):scope==='undated'?'没有未定日期的任务':'暂无待安排任务'}</span>
       {(text||scope!=='all')&&<button type="button" className="text-link" onClick={emptyAction}>{text?'清空搜索':scope==='day'?'查看未定日期任务':'查看选定日期'}</button>}
      </div>
   )}
-  {(anchor||current?.next)&&<div className="v3-agenda-pages"><button type="button" className="secondary compact" disabled={locked||!anchor} onClick={()=>setPages(p=>p.slice(0,-1))}>上一批</button><button type="button" className="secondary compact" disabled={locked||!current?.next} onClick={()=>{if(current?.next)setPages(p=>[...p,current.next!])}}>下一批</button></div>}
-  {current?.next&&<small className="muted">尚有未检查任务。</small>}
+  {(anchor||current?.next)&&<div className="v3-agenda-pages"><button type="button" className="secondary compact" disabled={locked||!anchor} onClick={()=>setPages(p=>p.slice(0,-1))}>上一页</button><button type="button" className="secondary compact" disabled={locked||!current?.next} onClick={()=>{if(current?.next)setPages(p=>[...p,current.next!])}}>下一页</button></div>}
+  {current?.next&&<small className="muted">还有更多任务，可翻页查看。</small>}
  </>;
  return calendar?<aside ref={el=>{root.current=el}} className="calendar-agenda" aria-label="日历任务栏">{body}</aside>:<div ref={el=>{root.current=el}} className="v3-agenda-content" aria-label="待安排任务栏">{body}</div>;
 }
