@@ -131,7 +131,8 @@ export default function MobileWorkspace({app,preferences:storage,headerActions,h
       guard={guard} show={say} refresh={tasks.refresh} edit={entry=>open({kind:'habit-entry',entry})}/>}
      {name==='focus'&&data&&<PhoneFocus app={app} version={data.viewVersion} focus={focus} selected={focusTask}
       pick={()=>open({kind:'focus-picker'})} initialMinutes={readFocusCycle(preferences).focusMinutes} guard={guard} blocked={blocked} refresh={tasks.refresh}/>}
-     {showTasks&&data&&!search.waiting&&<PhoneRows filtering={name==='search'} pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
+     {showTasks&&data&&!search.waiting&&<PhoneRows add={add} clear={name==='search'&&(text||completed||priority!==null||listId||tagId)?()=>search.edit({text:'',term:'',completed:false,priority:null,list:undefined,tag:undefined}):undefined}
+      filtering={name==='search'} pages={tasks.pages} view={view} today={today} zone={zone} disabled={blocked}
       open={id=>open({kind:'detail',id})} complete={task=>{if(!blocked)void toggle(task,data.viewVersion)}}/>}
      {name==='calendar'&&data&&<PhoneCalendar app={app} weekly={weekly} version={data.viewVersion} today={today}
       zone={zone} selected={calendarDay??today} choose={setCalendarDay} busy={blocked}

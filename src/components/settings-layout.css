@@ -16,7 +16,7 @@
 .settings-section:last-child{min-height:100%;margin:0;padding-bottom:0;border-bottom:0}
 .settings-section-heading{margin-bottom:var(--settings-heading-gap)}
 .settings-section-heading h2{font-size:calc(var(--font-page-title) - 6px);line-height:1.35;font-weight:var(--font-page-weight);margin:0 0 var(--space-1);letter-spacing:-.015em}
-.settings-section-heading p{font-size:var(--font-body);color:var(--muted);line-height:1.5;margin:0}
+.settings-section-heading p{font-size:var(--font-body);color:var(--muted);line-height:1.6;margin:0;max-inline-size:62ch;overflow-wrap:anywhere}
 .settings-section-body{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--settings-group-gap);min-width:0;align-content:start}
 .settings-section-body>:is(.settings-group,.account-panel,.settings-preference-sync,.appearance-settings,.list-defaults,.pomodoro-preferences,.shortcut-settings,.update-panel){
  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);align-content:start;min-width:0;margin:0;
@@ -25,7 +25,9 @@
 .settings-section-body>:is(.settings-group,.account-panel,.settings-preference-sync,.appearance-settings,.list-defaults,.pomodoro-preferences,.shortcut-settings,.update-panel)>:is(h3,h4,p){margin:0}
 .settings-section-body h3{font-size:var(--font-task-title);font-weight:var(--font-section-weight);line-height:1.4}
 .settings-section-body h4{font-size:var(--font-section);font-weight:var(--font-section-weight);line-height:1.4}
-.settings-section-body :is(p,.muted){line-height:1.55;overflow-wrap:anywhere}
+.settings-section-body :is(p,.muted){line-height:1.6;overflow-wrap:anywhere}
+.settings-section-body :is(.settings-group,.account-panel,.appearance-settings)>p{max-inline-size:62ch}
+.settings-section-body :is(.appearance-label,.module-preference-label,.task-preference-row) small{display:block;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 .settings-section-body :is(.muted.small,small){font-size:var(--font-caption)}
 .settings-section-body :is(.list-defaults,.pomodoro-preferences,.archive-panel){min-width:0;grid-template-columns:minmax(0,1fr)}
 .settings-group>:is(.list-defaults,.pomodoro-preferences){margin:0;gap:var(--space-2)}
@@ -51,7 +53,7 @@
 .settings-section-body .theme-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2);margin:0}
 .settings-section-body .material-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2)}
 .settings-section-body .material-options button{display:grid;align-content:start;gap:var(--space-1);text-align:start;padding:var(--space-2)}
-.settings-section-body .material-options small{line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.settings-section-body .material-options small{line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
 .settings-section-body .theme-options button{display:flex;align-items:center;justify-content:center;gap:var(--space-2);flex-wrap:wrap;min-height:var(--settings-option-height);padding:var(--space-2) var(--space-1)}
 .settings-section-body :is(.theme-options,.material-options,.accent-options) button{
  min-width:0;background:var(--bg);border:var(--control-border);border-radius:var(--radius-control);font-size:var(--font-body);
@@ -61,7 +63,8 @@
  border-color:var(--accent);background:var(--accent-soft);color:var(--accent-text);font-weight:600;
 }
 @media(hover:hover){
- .settings-section-body :is(.theme-options,.material-options,.accent-options) button:hover:where(:not([aria-pressed=true],.chosen)){background:var(--hover)}
+ .settings-navigation button:hover:where(:not(.active)){color:var(--text)}
+ .settings-section-body :is(.theme-options,.material-options,.accent-options) button:hover:where(:not([aria-pressed=true],.chosen)){background:var(--hover);border-color:var(--muted)}
 }
 .settings-section-body .accent-options{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--space-2)}
 .settings-section-body .accent-options button span{width:20px;height:20px;border-radius:50%}

@@ -88,7 +88,7 @@ button:is(.primary,.secondary).danger:hover:not(:disabled){background:var(--dang
 @media(max-width:860px){.shared-search{min-height:var(--control-touch-height)}.shared-search>input{font-size:16px}.shared-search .search-clear{width:44px;height:44px}}
 @media(forced-colors:active){.shared-switch::before{background:ButtonFace;border:1px solid ButtonText;box-sizing:border-box}.shared-switch>span{background:ButtonText}.shared-switch[aria-checked=true]::before{background:Highlight}.shared-switch[aria-checked=true]>span{background:HighlightText}}
 .component-gallery{display:grid;gap:var(--space-3);min-width:0}
-.component-gallery>section{display:grid;gap:var(--space-2);padding:var(--space-3) 0;background:transparent;border:0;border-bottom:1px solid var(--quiet-separator);border-radius:0}
+.component-gallery>section{display:grid;background:transparent;border:0;border-bottom:1px solid var(--quiet-separator);border-radius:0}
 .component-gallery h3{font-size:var(--font-heading)}
 .gallery-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
 .gallery-row label{display:flex;gap:5px;align-items:center}

@@ -14,6 +14,9 @@ import {createBackupValidationStage} from '../../src/services/v3/backup-validati
 import {createIsolatedRecovery,restoredIndexFamilies} from '../../src/services/v3/backup-restore.ts';
 import {createV3Repository} from '../../src/services/v3/repository.ts';
 import {createSyncEngine} from '../../src/services/v3/sync-engine.ts';
+import * as fixture from './fixtures/backup-source.ts';
+import {noteDraftKey,saveNoteDraft} from '../../src/core/note-draft.ts';
+import {TASK_NOTES_LIMIT} from '../../src/core/v3/contracts.ts';
 import {sqliteFixture} from './sqlite-fixture.mjs';
 const id=n=>'44000000-0000-4000-8000-'+String(n).padStart(12,'0'),at='2026-12-05T00:00:00.000Z';
 const source={workspaceId:id(1),deviceId:id(2),generation:'1'},w=source.workspaceId,scope=canonical([w,source.deviceId,'1']);
@@ -176,6 +179,32 @@ test('organization full backup rejects a retired default section and restores th
   for(const row of catalog)assert.deepEqual(await copy.find(row.id),{...row,workspaceId:root.identity.workspaceId});
   assert.equal(await copy.nextPush(),null);assert.deepEqual(await image(store),initial);
  }finally{store.destroy()}
+});
+
+test('R7-04 browser seed round trips every record with and without project goal history',async()=>{
+ for(const legacy of [true,false]){
+  const store=sqliteFixture();
+  try{
+   const blobs=new Map(),output=[],stage=createBackupValidationStage(store,id(99));
+   await fixture.seedBackupSource(store,async(row,blob)=>blobs.set(row.id,blob),legacy);
+   const draft=noteDraftKey(fixture.task.id),prefs=new Map([['theme','dark'],['todo-v3-task-pins-v1',JSON.stringify([fixture.task.id])]]);
+   saveNoteDraft({setItem:(k,v)=>prefs.set(k,v)},fixture.task.id,'文'.repeat(100000),'🧠'.repeat(100000),at,TASK_NOTES_LIMIT);
+   const info=await exportLocalBackup(store,fixture.source,lease,{preferences:()=>backupPreferences(k=>prefs.get(k)??null,[draft]),attachmentMetadata:async function*(){}},id(91),at,
+    async b=>output.push(Buffer.from(b)),undefined,{stage,readAttachment:async row=>blobs.get(row.id)});
+   await stage.clear();
+   const counts=Object.fromEntries(info.sections.filter(s=>s.count).map(s=>[s.section,s.count]));
+   assert.deepEqual(counts,{confirmed:8,visible:8,metadata:1,goals:legacy?1:2,preferences:3,'attachment-metadata':2,'attachment-binary':5});
+   const file=Buffer.concat(output),recovery=createIsolatedRecovery(store),key=await recovery.reserve();
+   await recovery.restore(key,chunks(file,65536));
+   const opened=await recovery.open(key),original=await inspectOriginal(file);
+   assert.equal(opened.root.records,info.count);
+   assert.equal(await opened.preference(draft),prefs.get(draft));
+   for(const section of fullBackupSections){
+    assert.deepEqual(await all(opened.records(section)),original.filter(r=>r.section===section).map(({key,kind,payload})=>({key,kind,payload})),section);
+   }
+   console.log('R704_BROWSER_SEED',JSON.stringify({legacy,records:info.count,counts}));
+  }finally{store.destroy()}
+ }
 });
 
 test('project goal history survives full restore with retired links and remains optional in legacy backups',async()=>{

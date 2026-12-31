@@ -11,6 +11,25 @@ const hideDialog=p=>p.locator('dialog[open]').waitFor({state:'hidden'});
 const priority=p=>field(p,'按优先级筛选');
 const enter=async p=>{await button(p,'搜索待办').tap();await field(p,'搜索待办').waitFor();await settled(p)};
 
+test('手机空搜索结果可以一次清除条件，减少动态效果时按钮即时响应',()=>localWorkspace(async p=>{
+ await p.emulateMedia({reducedMotion:'reduce'});
+ await enter(p);await button(p,'已完成').tap();
+ await priority(p).selectOption('3');
+ await field(p,'搜索已完成任务').fill('合成检索无命中');
+ await button(p,'搜索').tap();await settled(p);
+ const clear=button(p,'清除筛选');
+ await clear.waitFor();
+ assert.deepEqual(await clear.evaluate(el=>{
+  const style=getComputedStyle(el),icon=getComputedStyle(el.parentElement.querySelector('svg'));
+  return [style.transitionDuration,style.animationName,el.getBoundingClientRect().height>=44,icon.width,icon.paddingTop];
+ }),['0s','none',true,'36px','16px']);
+ await clear.tap();await opened(p,'整理今天的任务').waitFor();
+ assert.equal(await field(p,'搜索待办').inputValue(),'');
+ assert.equal(await priority(p).inputValue(),'');
+ assert.equal(await button(p,'待办').getAttribute('aria-pressed'),'true');
+ assert.equal(await clear.count(),0);
+},phone));
+
 test('手机搜索切换待办与已完成，支持无优先级，关键词和过滤状态只留在本次导航',()=>localWorkspace(async p=>{
  await enter(p);
  const keyword='工程设计',done='阅读工程设计文档';

@@ -324,9 +324,9 @@
 /* Progressive disclosure: retain task context without rendering an empty advanced form. */
 :is(.v2,.v3-shell) .detail-content .detail-folded-summary{font-size:var(--font-caption);color:var(--muted);line-height:1.5;padding:4px 2px 0;overflow-wrap:anywhere}
 .detail-advanced-plan{margin-top:12px;border:0;padding-top:0;min-width:0}
-.detail-advanced-plan>summary{list-style:none;cursor:pointer;font-size:var(--font-caption);color:var(--muted);padding:6px 2px;line-height:1.5}
+.detail-advanced-plan>summary{list-style:none;cursor:pointer;font-size:var(--font-caption);padding:6px 2px;line-height:1.5}
 .detail-advanced-plan>summary::-webkit-details-marker{display:none}
-.detail-advanced-plan>summary>small{display:block;margin-left:0;color:var(--text);font-size:inherit;overflow-wrap:anywhere}
+.detail-advanced-plan>summary>small{display:block;margin-left:0;font-size:inherit;overflow-wrap:anywhere}
 .detail-advanced-plan[open]>.property-grid{margin-top:5px}
 @media(max-width:860px),(pointer:coarse){.detail-advanced-plan>summary{min-height:44px;box-sizing:border-box;align-content:center}}
 /* Single-column organization properties remain editable in a compact label/value row. */

@@ -26,6 +26,12 @@
 - `node scripts/audit-ui-css.mjs --details` 使用 Vite 已锁定的 PostCSS 列出位置。[脚本](../scripts/audit-ui-css.mjs)当前读取共享入口直接导入的 28 个文件、V3 清单的 13 个文件和独立手机目录的 12 个 CSS 文件，共 53 个。历史 40 个文件的统计留在下文。未列入这三处的组件导入、第三方 CSS、其他独立入口和动态样式不在统计内。
 - 同值与冲突仅比较根层完全相同的选择器和属性，排除 `:root` 和自定义属性。完整重复规则另按相同条件上下文统计。结果无法判断不同选择器特异性、简写与长写、动态类名、媒体查询的等价性或死代码。
 
+## U8 空状态、动效与覆盖收敛（2026-12-30）
+
+- 空态的层次和动作归 WorkspaceState 与 PhoneRows，样式分别归 `features/tasks/v3/styles/secondary-workspaces.css` 和 `features/mobile/v3/phone.css`。看板继续复用 BoardView，完整空态与列内提示分开。退出层由 `workbench-interactions.css` 绘制，手机通知的安全区与按钮归 phone.css。
+- 深色悬停底、开关滑块、遮罩归 tokens.css，暖色说明与手机渐变材质特例归 native-appearance.css，预览样片归 glisse-theme.css。设置长说明和换行归 settings-layout.css 与 phone-settings.css。手机文件继续只用 `.phone-` 选择器。
+- 减少动态效果的统一规则在 tokens.css 中以媒体条件和重要声明兜底，涵盖行内排序过渡及后载样式。业务样式不增加重要声明。planning.css 只给月历事件列表定义 `--layout-deferral:1ms`，其 min-height 过渡时长保持 0 秒。
+- 53 个文件的完整重复 / 同值 / 冲突 **0 / 0 / 45 → 0 / 0 / 1**。按 app-styles.js 顺序删除 48 条早期覆盖，原门槛不变。workbench.css 的轨道、导航、标题、日期与日程等保留后置值。看板和习惯的原声明让位于 visual-system.css、business-design.css 或同文件后置规则。详情、历史、数量习惯与组件展厅同样只移除被覆盖的属性。唯一保留组为 `[data-disclosure-moving]` 的 overflow 兼容回退。详见 [U8 文件职责和复跑清单](ui-u8.md)。
 ## U7 设置、菜单与反馈（2026-12-30）
 
 - `components/settings-layout.css` 统一设置标题、导航、分组卡、键值网格、选中态、外观预览和兼容模块。移除 `features/tasks/v3/styles/settings-workflows.css` 中清零卡片和重画导航的规则，仅保留分类模式的章节几何与原业务区域。共享设置不依赖 Vite 与 esbuild 两种入口的先后次序。`clean-rows.css` 管快捷键行，`workbench.css` 管归档摘要和差异值，`business-views.css` 管清单状态与预设编辑，`selection-detail.css` 管属性编辑及任务菜单专用几何。

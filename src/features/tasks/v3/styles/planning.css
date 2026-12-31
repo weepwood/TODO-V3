@@ -148,7 +148,8 @@
    growing week from resizing its observed parent in the same delivery. */
 .v3-shell .v3-calendar-surface[data-calendar-view=month] .v3-calendar-day [role=list]{
  min-height:0;
- transition:min-height 0s 1ms;
+ --layout-deferral:1ms;
+ transition:min-height 0s var(--layout-deferral);
 }
 /* FullCalendar paints its scroll surfaces above the table border. Draw the
    frame once above those surfaces without clipping interaction overlays. */

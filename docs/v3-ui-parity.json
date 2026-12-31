@@ -54,7 +54,7 @@
   "modules": [
     {
       "id": "shell", "name": "主导航、布局、主题与工作空间", "status": "partial",
-      "sources": ["src/main.jsx","src/layouts/WorkspaceFrame.tsx","src/layouts/WorkspaceSidebar.jsx","src/layouts/DesktopNav.jsx","src/layouts/mobile/MobileNav.jsx","src/panel-layout.jsx","src/components/WorkspaceModes.jsx","src/components/AppearanceSettings.jsx"],
+      "sources": ["src/main.jsx","src/layouts/WorkspaceFrame.tsx","src/layouts/WorkspaceSidebar.jsx","src/layouts/DesktopNav.jsx","src/layouts/mobile/MobileNav.jsx","src/panel-layout.jsx","src/components/WorkspaceModes.jsx","src/components/AppearanceSettings.jsx","src/design-system/tokens.css","src/design-system/native-appearance.css","src/features/mobile/v3/phone.css"],
       "remaining": [
         "补齐原版侧栏业务入口、命名工作模式和导航配置",
         "从已确认且未变更的任务编辑撤销扩展到全局撤销与重做",
@@ -68,7 +68,8 @@
         "tests/v3/visual-baseline-matrix-ui.test.mjs",
         "tests/v3/visual-consistency-ui.test.mjs",
         "tests/v3/palette-selection-ui.test.mjs",
-        "tests/v3/mobile-workspace-ui.test.mjs"
+        "tests/v3/mobile-workspace-ui.test.mjs",
+        "tests/u8-empty-contrast-motion.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -127,7 +128,7 @@
     },
     {
       "id": "tasks", "name": "任务列表与批量操作", "status": "partial",
-      "sources": ["src/task-list.jsx","src/features/tasks/TaskRow.jsx","src/components/AdvancedTaskView.jsx","src/components/ProfessionalCapture.jsx","src/components/TaskMergeDialog.jsx"],
+      "sources": ["src/task-list.jsx","src/features/tasks/TaskRow.jsx","src/components/AdvancedTaskView.jsx","src/components/ProfessionalCapture.jsx","src/components/TaskMergeDialog.jsx","src/features/tasks/v3/TaskWorkspace.tsx","src/features/tasks/v3/WorkspaceState.tsx","src/features/tasks/v3/styles/secondary-workspaces.css","src/features/mobile/v3/PhoneRows.tsx","src/features/mobile/v3/MobileWorkspace.tsx","src/workbench-interactions.css"],
       "remaining": [
         "补齐跨页全量排序、筛选和虚拟化，覆盖跨页跨组拖动、任意距离重排和稠密区",
         "补齐任务菜单的提醒与重复弹层、其余批量属性和任务合并，复验任务复制的服务端事务",
@@ -143,7 +144,9 @@
         "tests/v3/visual-consistency-ui.test.mjs",
         "tests/v3/visual-baseline-matrix-ui.test.mjs",
         "tests/v3/capture-r702-ui.test.mjs",
-        "tests/v3/navigation-continuity-ui.test.mjs"
+        "tests/v3/navigation-continuity-ui.test.mjs",
+        "tests/u8-empty-contrast-motion.test.js",
+        "tests/v3/mobile-workspace-ui.test.mjs"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -191,7 +194,10 @@
       "id": "search", "name": "命令、搜索和智能清单", "status": "partial",
       "sources": ["src/command-palette.jsx","src/smart-ui.jsx","src/components/AdvancedTaskView.jsx",
         "src/command-points.css",
-        "src/components/TaskViewMenu.jsx"
+        "src/components/TaskViewMenu.jsx",
+        "src/features/tasks/v3/WorkspaceState.tsx",
+        "src/features/mobile/v3/PhoneRows.tsx",
+        "src/features/mobile/v3/MobileWorkspace.tsx"
       ],
       "remaining": [
         "跨页定位最多检查 10000 项。剩余预算不足一页或翻完未找到时，回到目标视图首页打开详情，仍缺超出预算的任意距离定位。",
@@ -210,7 +216,8 @@
         "tests/v3/detail-lifecycle-ui.test.mjs",
         "tests/v3/mobile-search-ui.test.mjs",
         "tests/v3/mobile-workspace-ui.test.mjs",
-        "tests/u7-settings-overlays.test.js"
+        "tests/u7-settings-overlays.test.js",
+        "tests/u8-empty-contrast-motion.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -238,7 +245,11 @@
       "sources": ["src/calendar.jsx","src/views.jsx","src/components/BoardView.jsx","src/time-blocks.jsx","src/components/WeeklyPlanner.jsx","src/components/ProjectTimeline.jsx",
         "src/components/BoardPresetControls.jsx",
         "src/components/TimelineViewPresets.jsx",
-        "src/calendar-productivity.css"
+        "src/calendar-productivity.css",
+        "src/features/tasks/v3/PlanningWorkspace.tsx",
+        "src/features/tasks/v3/BoardWorkspace.tsx",
+        "src/components/CalendarGrid.jsx",
+        "src/features/tasks/v3/styles/planning.css"
       ],
       "remaining": [
         "每日规划和日历仍只共享布局。补齐月周跨模块状态恢复，复验外部 ICS、周历定时与缩放、密集网格和真机触摸",
@@ -253,7 +264,9 @@
         "tests/v3/project-archive-ui.test.mjs",
         "tests/v3/mobile-calendar-ui.test.mjs",
         "tests/v3/visual-baseline-matrix-ui.test.mjs",
-        "tests/u7-settings-overlays.test.js"
+        "tests/u7-settings-overlays.test.js",
+        "tests/u8-empty-contrast-motion.test.js",
+        "tests/u4-calendar.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -300,7 +313,9 @@
         "tests/v3/backup-gates.test.mjs",
         "tests/v3/backup-restore.test.mjs",
         "tests/v3/isolated-overwrite-r705.test.mjs",
-        "tests/v3/isolated-merge-r705.test.mjs"
+        "tests/v3/isolated-merge-r705.test.mjs",
+        "tests/v3/backup-restore-browser.test.mjs",
+        "tests/v3/fixtures/backup-source.ts"
       ],
       "review": "docs/parity-review-20261211.md"
     },
@@ -418,7 +433,10 @@
         "src/platform/v3/ArchiveRestoreFields.tsx",
         "src/features/mobile/v3/phone-settings.css",
         "src/components/BackupSelection.jsx",
-        "src/components/KnowledgeTools.jsx"
+        "src/components/KnowledgeTools.jsx",
+        "src/design-system/native-appearance.css",
+        "src/design-system/glisse-theme.css",
+        "src/features/mobile/v3/phone.css"
       ],
       "remaining": [
         "补齐模块显隐、功能组合、桌面与手机导航固定项配置，以及软件更新检查入口、渠道和安装状态。",
@@ -464,7 +482,8 @@
         "tests/v3/backup-encryption.test.mjs",
         "tests/v3/disaster-recovery.test.mjs",
         "tests/u7-settings-overlays.test.js",
-        "tests/v3/mobile-workspace-ui.test.mjs"
+        "tests/v3/mobile-workspace-ui.test.mjs",
+        "tests/u8-empty-contrast-motion.test.js"
       ],
       "review": "docs/parity-review-20261211.md"
     },

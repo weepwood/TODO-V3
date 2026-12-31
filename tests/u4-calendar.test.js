@@ -136,7 +136,7 @@ test('FullCalendar 7 实际输出区分今日、选中日和周列头，保留�
  assert.match(source,/calendarGestureCommand\(row,expected,version,zone,operation,target\)[^]*app.executeFromView\(c,version\)/);
 });
 
-test('事件条、手柄和减少动态效果只作用于 V3 网格，兼容入口沿用原样',t=>{
+test('事件条和手柄只作用于 V3 网格，两个入口均遵循减少动态效果',t=>{
  const previous=globalThis.matchMedia;
  t.after(()=>{if(previous===undefined)delete globalThis.matchMedia;else globalThis.matchMedia=previous});
  globalThis.matchMedia=query=>({matches:query==='(prefers-reduced-motion: reduce)'});
@@ -145,8 +145,10 @@ test('事件条、手柄和减少动态效果只作用于 V3 网格，兼容入�
  const info={event:{extendedProps:{task:true}},isMirror:true};
  assert.equal(shared.eventClass(info),'workspace-event workspace-event-task');
  assert.equal(shared.highlightClass,undefined);
- assert.equal(shared.dragRevertDuration,undefined);
+ assert.equal(shared.dragRevertDuration,0);
  assert.equal(v3.dragRevertDuration,0);
+ globalThis.matchMedia=()=>({matches:false});
+ for(const rounded of [true,false])assert.equal(CalendarGrid({...props,rounded}).props.dragRevertDuration,undefined);
  assert.equal(v3.columnEventAfterClass({isEndResizable:false}),'');
  assert.equal(v3.columnEventAfterClass({isEndResizable:true}),'v3-calendar-resize');
  assert.ok(v3.columnEventAfterClass({isEndResizable:true,isSelected:true}).includes('v3-calendar-resize-touch'));

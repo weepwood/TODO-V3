@@ -16,24 +16,24 @@
 :root[data-theme=dark]{
  color-scheme:dark;
  --bg:#1c1b1e;--panel:#232124;--card:#29272b;--detail:#252327;
- --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#343034;
+ --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#2f2b2f;--switch-thumb-color:var(--bg);
  --accent:#d83b21;--accent-text:#ff997d;--active:#3f2623;
  --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
  --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
  --shadow:0 12px 32px rgb(0 0 0 / .36);
  --dialog-shadow:0 24px 64px rgb(0 0 0 / .42),var(--shadow);
- --overlay-scrim:rgb(0 0 0 / .56);
+ --overlay-scrim:rgb(0 0 0 / .64);
 }
 @media(prefers-color-scheme:dark){:root[data-theme=system]{
  color-scheme:dark;
  --bg:#1c1b1e;--panel:#232124;--card:#29272b;--detail:#252327;
- --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#343034;
+ --text:#f5f1ee;--muted:#b7afad;--line:#403c40;--hover:#2f2b2f;--switch-thumb-color:var(--bg);
  --accent:#d83b21;--accent-text:#ff997d;--active:#3f2623;
  --danger:#ff839e;--success:#79d9ae;--warning:#f5c376;--chart-comparison:#8793a3;
  --priority-high:#f68bcd;--priority-medium:#f6b94b;--priority-low:#83baff;
  --shadow:0 12px 32px rgb(0 0 0 / .36);
  --dialog-shadow:0 24px 64px rgb(0 0 0 / .42),var(--shadow);
- --overlay-scrim:rgb(0 0 0 / .56);
+ --overlay-scrim:rgb(0 0 0 / .64);
 }}
 /* Shared semantic tokens. Theme palette is owned by this file. */
 :root{
@@ -116,6 +116,14 @@
 }
 @media(prefers-reduced-motion:reduce){
  :root{--motion-fast:0ms;--motion-popup:0ms;--motion-layout:0ms;--motion-selection:0ms;--motion-exit:0ms;--motion-return:0ms}
+ /* Include portals, lazy styles, pseudo-elements and inline sortable transitions.
+    Month-grid measurement uses a zero-duration min-height with a 1ms deferral. */
+ *,*::before,*::after,*::backdrop{
+  animation:none!important;
+  transition-duration:0s!important;
+  transition-delay:var(--layout-deferral,0s)!important;
+  scroll-behavior:auto!important;
+ }
 }
 
 /* Density and type scale apply to real controls. Gallery may scope the same
@@ -220,7 +228,7 @@
  --habit-day-gap:4px;
  --habit-divider:var(--line);
  --workspace-state-surface:var(--surface-subtle);
- --workspace-empty-height:170px;
+ --workspace-empty-height:190px;
  --workspace-empty-padding:24px 12px;
  --planning-toolbar-gap:8px 12px;
  --planning-toolbar-bottom:8px;
@@ -352,7 +360,7 @@
  --habit-day-gap:6px;
  --habit-divider:var(--quiet-separator);
  --workspace-state-surface:var(--panel);
- --workspace-empty-height:170px;
+ --workspace-empty-height:190px;
  --workspace-empty-padding:24px 16px;
  --planning-toolbar-gap:6px 10px;
  --planning-toolbar-bottom:12px;

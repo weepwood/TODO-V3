@@ -1,4 +1,4 @@
-import {Check,ChevronRight,CircleCheck,ListChecks,LockKeyhole,Repeat2} from 'lucide-react';
+import {Check,ChevronRight,CircleCheck,Search,ListTodo,Sun,ListChecks,LockKeyhole,Repeat2} from 'lucide-react';
 import type {EntityId,ListRow,TaskRow} from '../../../core/v3/contracts.ts';
 import type {TaskView} from '../../../core/v3/task-query.ts';
 import {taskDateLabel} from '../../tasks/v3/date-label.ts';
@@ -8,7 +8,7 @@ import type {TaskSlice} from './useMobileTasks.ts';
 export const priorityNames=['无优先级','低优先级','中优先级','高优先级'];
 type Row={task:TaskRow;list?:ListRow;blocked:boolean;checklist:TaskSlice['rowChecklist'][string]};
 type Props={
- filtering?:boolean;pages:TaskSlice[];view:TaskView;today:string;zone:string;disabled:boolean;
+ filtering?:boolean;add:()=>void;clear?:()=>void;pages:TaskSlice[];view:TaskView;today:string;zone:string;disabled:boolean;
  open:(id:EntityId)=>void;complete:(task:TaskRow)=>void;
 };
 
@@ -27,7 +27,7 @@ export function PhoneSummary({count}:{count:(key:string)=>string|undefined}){
  </dl>;
 }
 
-function TaskLine({row,today,zone,view,disabled,open,complete}:Omit<Props,'pages'>&{row:Row}){
+function TaskLine({row,today,zone,view,disabled,open,complete}:Omit<Props,'pages'|'add'|'clear'>&{row:Row}){
  const {task,list,blocked,checklist}=row;
  const {source}=rowPresentation(task,today,Date.now(),zone);
  const done=task.status==='completed',finishedSeries=done&&task.occurrence?.mode==='completion';
@@ -58,7 +58,7 @@ function TaskLine({row,today,zone,view,disabled,open,complete}:Omit<Props,'pages
  </li>;
 }
 
-export function PhoneRows({pages,...props}:Props){
+export function PhoneRows({pages,add,clear,...props}:Props){
  const {view,today,zone}=props;
  const rows=pages.flatMap(page=>{
   const names=new Map(page.rowLists.map(list=>[list.id,list]));
@@ -72,11 +72,16 @@ export function PhoneRows({pages,...props}:Props){
   groups.get(key)!.push(row);
  }
  const partial=!!pages.at(-1)?.page.next;
- if(!rows.length)return partial?<p role="status" className="phone-wait">当前页没有匹配项，可继续加载。</p>:<div className="phone-empty" role="status"><CircleCheck size={36} strokeWidth={1.5}/>
-  <strong>{props.filtering?'没有匹配的任务':view==='today'?'今天没有待办':view==='completed'?'还没有已完成的任务':'没有匹配的任务'}</strong>
-  {props.filtering&&<span>可以修改关键词或筛选条件。</span>}
-  {view==='today'&&<span>轻点下方加号，记下新安排。</span>}
- </div>;
+ if(!rows.length){
+  if(partial)return <p role="status" className="phone-wait">当前页没有匹配项，可继续加载。</p>;
+  const Icon=clear?Search:view==='today'?Sun:view==='completed'?CircleCheck:ListTodo;
+  return <div className="phone-empty">
+   <Icon size={36} strokeWidth={1.5} aria-hidden="true"/>
+   <strong role="status">{clear?'没有匹配的任务':view==='today'?'今天没有待办':view==='completed'?'还没有已完成的任务':'暂无待办任务'}</strong>
+   <span>{clear?'可以修改关键词或筛选条件。':view==='today'?'给今天安排一件小事吧。':view==='completed'?'完成的任务会出现在这里。':'记下下一件要做的事。'}</span>
+   <button className="primary" type="button" disabled={props.disabled} onClick={clear??add}>{clear?'清除筛选':'新建待办'}</button>
+  </div>;
+ }
  return <>
   {[...groups].sort(([a],[b])=>a<b?-1:1).map(([title,items])=>
    <section key={title} className="phone-group">

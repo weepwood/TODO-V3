@@ -2,7 +2,7 @@
 .quantity-habit-summary{display:grid;gap:5px;font-variant-numeric:tabular-nums}
 .quantity-habit-summary progress{width:100%;height:6px;accent-color:var(--accent)}
 .quantity-habit-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.quantity-habit-actions .field{min-width:0;max-width:200px}
+.quantity-habit-actions .field{min-width:0}
 .quantity-month-nav{display:flex;align-items:center;justify-content:space-between;margin-block:8px}
 .quantity-month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;align-items:center}
 .quantity-month-grid button{min-height:34px;min-width:0;border:1px solid var(--line);border-radius:var(--radius-control);color:var(--text)}

@@ -1,6 +1,7 @@
 /* Material is orthogonal to color mode; classic tokens and layout remain intact. */
 .material-swatch{height:46px;display:flex;align-items:stretch;gap:4px;padding:5px;border-radius:var(--radius-control);background:var(--hover)}
-.material-swatch i{display:block;border-radius:4px;background:var(--card);flex:1}
+.material-swatch i{display:block;border-radius:4px;background:var(--card);flex:1;outline:1px solid color-mix(in srgb,var(--text) 24%,transparent);outline-offset:-1px}
+.material-swatch[data-material-preview=classic] i:last-child{background:var(--accent)}
 .material-swatch i:first-child{flex:.35;background:var(--line)}
 .material-swatch i:last-child{flex:.6}
 .material-swatch[data-material-preview=glisse]{background:linear-gradient(125deg,color-mix(in srgb,#afc9e6 44%,var(--panel)),color-mix(in srgb,#e2d7ef 44%,var(--card)))}

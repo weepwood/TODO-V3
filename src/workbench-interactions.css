@@ -8,7 +8,6 @@
 :is(.v2,.v3-shell) .list-caption{font-weight:600;letter-spacing:.01em}
 :is(.v2,.v3-shell) .nav-row.active{font-weight:600}
 :is(.v2,.v3-shell) .detail-header{border-bottom:1px solid var(--line);min-height:48px}
-:is(.v2,.v3-shell) .detail-title textarea{line-height:1.45}
 :is(.v2,.v3-shell) .detail-extra{border-top:1px solid var(--line)}
 :is(.v2,.v3-shell) .calendar-wrap{container-type:inline-size}
 @container (min-width:800px){.calendar-workspace.with-agenda{grid-template-columns:minmax(0,1fr) minmax(185px,240px)}}
@@ -109,6 +108,11 @@
 .task-list-exit-layer{position:fixed;z-index:1;overflow:hidden;pointer-events:none;user-select:none}
 .task-list-exit-visual{position:absolute;display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:0 8px;border-bottom:1px solid;border-radius:6px;overflow:hidden;pointer-events:none}
 .task-list-exit-visual::before{content:attr(data-exit-check);display:grid;place-items:center;width:15px;height:15px;flex:none;border:1px solid currentColor;border-radius:4px;opacity:.65}
+.task-list-exit-visual[data-exit-check="✓"]::before{
+ width:20px;height:20px;border-color:var(--accent);border-radius:50%;opacity:1;
+ color:var(--accent-contrast);background:var(--accent);font-weight:700;
+}
+.task-list-exit-visual[data-exit-check="✓"]::after{text-decoration:line-through}
 .task-list-exit-visual::after{content:attr(data-exit-title);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 @media(prefers-reduced-motion:reduce){.task-list-exit-layer{display:none}}
 

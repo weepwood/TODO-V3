@@ -42,7 +42,7 @@ export function CalendarGrid({calendarRef,initialView,initialDate,planningDate,e
   eventContent={info=>info.event.allDay?<span className="calendar-all-day-title" title={info.event.title}>{info.event.title}</span>:true}
   droppable={droppable} drop={drop} datesSet={datesSet} editable={editable} eventDurationEditable={true} height="auto"
   dayMaxEvents={display.dayMaxEvents} {...(rounded&&calendarHooks)}
-  {...(rounded&&globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&{dragRevertDuration:0})}
+  {...(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&{dragRevertDuration:0})}
   popoverClass={'calendar-event-popover calendar-popover-'+display.density+' calendar-popover-title-'+display.titleMode+(rounded?' v3-calendar-popover':'')}
   dayCellClass={info=>[rounded?"v3-calendar-day":"",dayKey(info.date)===planningDate?"todo-selected-day":""].filter(Boolean).join(" ")}
   dayHeaderClass={dayHeaderClass} nowIndicator dateClick={dateClick} eventClick={eventClick}
