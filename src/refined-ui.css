@@ -15,7 +15,7 @@
 :is(.v2,.v3-shell) .bulk-bar{gap:12px}
 :is(.v2,.v3-shell) .task-row[data-dragging=true]{box-shadow:var(--shadow);z-index:5;position:relative;background:var(--bg)}
 .mobile-sidebar-scrim,.mobile-toolbar-title,.mobile-nav-indicator{display:none}
-.date-popover{padding:12px;max-width:calc(100vw - 24px);max-height:var(--radix-popover-content-available-height);overflow:auto}
+.date-popover{max-width:calc(100vw - 24px);max-height:var(--radix-popover-content-available-height);overflow:auto}
 
 
 .number-field{font-variant-numeric:tabular-nums;text-align:start;appearance:textfield;-moz-appearance:textfield}
@@ -31,7 +31,7 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
 .calendar-main .fc .fc-col-header-cell-cushion{padding:9px 3px}
 
 .calendar-main .fc .fc-event-mirror{opacity:.88;box-shadow:var(--shadow)}
-.calendar-agenda{position:sticky;top:0;padding:14px;gap:10px}
+.calendar-agenda{position:sticky;top:0;padding:14px}
 .calendar-agenda-head h3{margin:0}
 .calendar-agenda-head small{font-size:11px;color:var(--muted)}
 .planner .planner-overview{padding:14px 6px;margin-bottom:12px}
@@ -39,7 +39,7 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
 .planner .timeline{min-width:0}
 
 .time-drop-guide{z-index:9}
-.stats-section-title{font-size:16px;margin:10px 0 14px;font-weight:650}
+.stats-section-title{margin:10px 0 14px}
 
 .stats .stat-grid>div{padding:16px 14px;min-width:0}
 .stats .stat-grid>div strong{font-variant-numeric:tabular-nums;font-size:25px}
@@ -79,7 +79,7 @@ input[type=checkbox]:disabled{opacity:.5;cursor:default}
  .mobile-sidebar-scrim{display:block;position:fixed;inset:0;z-index:29;background:#10152266;border-radius:0}
  :is(.v2,.v3-shell).compact-mobile .detail-group{padding-block:12px 8px}
  :is(.v2,.v3-shell).compact-mobile .detail-content .field>span{font-size:13px}
- .dialog.mobile-capture-sheet{top:auto;left:0;right:0;bottom:0;width:100%;max-width:none;transform:none;border-radius:18px 18px 0 0;max-height:calc(100dvh - 16px);padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}
+ .dialog.mobile-capture-sheet{top:auto;left:0;right:0;bottom:0;width:100%;max-width:none;transform:none;border-radius:var(--radius-surface) var(--radius-surface) 0 0;max-height:calc(100dvh - 16px);padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}
  .dialog.mobile-capture-sheet .dialog-actions{gap:8px;flex-wrap:wrap}
  .calendar-info .secondary,.planner-toolbar .secondary,.planner-toolbar .primary{min-height:44px}
  .calendar-info .date-control,.planner-toolbar .date-control{flex:none}

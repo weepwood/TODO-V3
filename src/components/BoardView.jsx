@@ -60,6 +60,7 @@ export function BoardView({scopeListId=/** @type {string|null} */(null),scopeRow
  useEffect(()=>{setLane('all');setDragOver(null);dragIntent.current=null},[mode,boardList,grouping,prefs.fieldList,prefs.fieldId,showCustomStatuses,scopedList?.statusConfig,matrix,scopeShowCompleted,scopeListId]);
  const active=fieldReady?pending(groupingData).filter(t=>!scopedList||t.listId===scopedList.id):[];const completedRows=groupingData.tasks.filter(t=>!t.deletedAt&&t.status==='completed'&&(!scopedList||t.listId===scopedList.id));const doneCount=completedRows.length;
  const laneTasks=(key,filter)=>supplied?suppliedById.get(key)?.rows||[]:key==='done'?(scopeListId?[...completedRows].sort((a,b)=>(b.completedAt||'').localeCompare(a.completedAt||'')).slice(0,30):completedRows.slice(-30).reverse()):mode==='board'&&showProgress?sortRiskTasks(active.filter(filter),prefs.sort,prefs.sort==='remainingEffort'?'desc':'asc'):active.filter(filter);
+ const empty=source?.empty&&!active.length&&!doneCount&&source.empty(scopeListId??scopedList?.id??null);
  const order=data.tasks.length<=200?JSON.stringify(groups.map(([key,,filter])=>[key,laneTasks(key,filter).map(t=>t.id)])):'large';
  useBoardMotion(boardRef,{scope:mode+'|'+grouping+'|'+(scopeListId||scopedList?.id||'all')+'|'+lane+(mode==='matrix'?'|'+today:''),order,enabled:!readOnly&&lane==='all'&&data.tasks.length<=200});
 
@@ -101,6 +102,7 @@ export function BoardView({scopeListId=/** @type {string|null} */(null),scopeRow
   <WorkspaceMetrics variant="summary" label={mode==='matrix'?'四象限任务概览':'看板任务概览'} items={[{label:'未完成任务',value:active.length},...(mode==='board'?[{label:'进行中',value:active.filter(t=>t.stage==='doing').length},...(scopeListId&&!scopeShowCompleted?[]:[{label:source||scopeListId?'已完成任务':'累计完成',value:doneCount}])]:[]) ]}>
    <small>{source?(source.partial?'仅统计本页任务':'本机任务'):mode==='matrix'?'按重要性和紧迫性组织任务':alternate?'按分组展示待办任务':scopeListId&&!scopeShowCompleted?'已完成任务已隐藏':'已完成列展示最近30项'}</small>
   </WorkspaceMetrics>
+  {empty}
   <Segmented as="nav" className="board-lane-nav workspace-segment" label={mode==='matrix'?'四象限筛选':'看板筛选'} options={ [['all','全部'],...groups.map(([key,title])=>[key,title])].map(([value,label])=>({value,label})) } value={groups.some(([k])=>k===lane)?lane:'all'} onValueChange={setLane}/>
   <div ref={boardRef} className={'board-grid '+(mode==='matrix'?'matrix':'')} data-lane={groups.some(([k])=>k===lane)?lane:'all'} data-custom-columns={!!(customColumns||alternate)||undefined}>
    {groups.map(([key,title,filter,color])=>{
@@ -113,7 +115,7 @@ export function BoardView({scopeListId=/** @type {string|null} */(null),scopeRow
      count={<span className={wip?.over?'board-wip-over':undefined}>{list.length}{wip?' / '+wip.limit:''}</span>}>
      {wip&&(wip.over||wip.full)&&<p className={wip.over?'board-wip-over board-wip-note':'muted small board-wip-note'} role="status">{wip.over?(source?'超出上限 ':'超出 WIP 上限 ')+(wip.count-wip.limit)+' 项':source?'已达到上限':'已达到 WIP 上限'}</p>}
      {list.length>BOARD_PAGE_SIZE?<BoardLanePage list={list} title={title} render={t=>renderCard(t,key)}/>:list.map(t=>renderCard(t,key))}
-     {!list.length&&<div className="column-empty"><span>{key==='done'?(scopeListId&&!scopeShowCompleted?'已完成任务已隐藏':'暂无完成记录'):'暂无任务'}</span><small>{key==='done'?(scopeListId&&!scopeShowCompleted?'开启显示已完成后查看':'完成任务后显示在这里') :readOnly?'通过任务详情调整属性':'拖动任务或选择卡片上的分组'}</small></div>}
+     {!empty&&!list.length&&<div className="column-empty"><span>{key==='done'?(scopeListId&&!scopeShowCompleted?'已完成任务已隐藏':'暂无完成记录'):'暂无任务'}</span><small>{key==='done'?(scopeListId&&!scopeShowCompleted?'开启显示已完成后查看':'完成任务后显示在这里') :readOnly?'通过任务详情调整属性':'拖动任务或选择卡片上的分组'}</small></div>}
     </BoardColumn>;
    })}
   </div>

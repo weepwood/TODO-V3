@@ -144,6 +144,30 @@ async function openSettings(page){
  await button(page,'设置').click();
  const dialog=settings(page);
  await by(dialog,'combobox','控件密度').waitFor();
+ const geometry=await dialog.evaluate(el=>{
+  const pane=el.querySelector('.settings-sections'),section=el.querySelector('#settings-appearance');
+  const cards=[...section.querySelectorAll('.settings-section-body > :is(.appearance-settings,.settings-group)')];
+  const style=getComputedStyle(el),color=name=>{
+   const probe=document.createElement('span');
+   probe.style.color=style.getPropertyValue(name).trim();
+   return probe.style.color;
+  };
+  const current=getComputedStyle(el.querySelector('.settings-navigation button[aria-current=location]'));
+  return {
+   radius:style.borderRadius,desktop:innerWidth>860,overflow:pane.scrollWidth-pane.clientWidth,
+   nav:[current.borderRadius,current.borderTopColor,current.backgroundColor],
+   card:color('--card'),edge:color('--line'),accent:color('--accent'),active:color('--accent-soft'),
+   cards:cards.map(card=>{
+    const s=getComputedStyle(card);
+    return [s.borderRadius,s.borderTopStyle,s.borderTopWidth,s.borderTopColor,s.backgroundColor,s.boxShadow];
+   })
+  };
+ });
+ assert.equal(geometry.radius,geometry.desktop?'16px':'0px');
+ assert.ok(geometry.overflow<=1,JSON.stringify(geometry));
+ assert.deepEqual(geometry.nav,['10px',geometry.accent,geometry.active]);
+ assert.equal(geometry.cards.length,2);
+ for(const card of geometry.cards)assert.deepEqual(card,['16px','solid','1px',geometry.edge,geometry.card,'none']);
  return dialog;
 }
 
@@ -212,6 +236,11 @@ const desktop={
   await popup.waitFor();
   const highlighted=popup.locator('.smart-select-option[data-highlighted]');
   await highlighted.waitFor();
+  const select=await highlighted.evaluate(el=>{
+   const item=getComputedStyle(el),menu=getComputedStyle(el.closest('.smart-select-content'));
+   return [menu.borderRadius,menu.paddingTop,item.borderRadius,item.outlineWidth,menu.boxShadow!=='none'];
+  });
+  assert.deepEqual(select,['16px','5px','10px','2px',true]);
   return {content:highlighted,control:highlighted,autoFocus:true};
  }
 };

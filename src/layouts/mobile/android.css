@@ -21,7 +21,7 @@
  .compact-mobile .detail-content textarea,.compact-mobile .detail-content input,.compact-mobile .quick-add input{font-size:16px}
  .compact-mobile .task-check{min-width:28px;min-height:28px}
  .compact-mobile .toolbar .icon-button{min-width:36px;min-height:36px}
- .mobile-more-sheet.dialog{position:fixed;top:auto;bottom:env(safe-area-inset-bottom,0px);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);width:auto;max-width:none;transform:none;border-radius:18px 18px 0 0;padding:18px;animation:none}
+ .mobile-more-sheet.dialog{position:fixed;top:auto;bottom:env(safe-area-inset-bottom,0px);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);width:auto;max-width:none;transform:none;border-radius:var(--radius-surface) var(--radius-surface) 0 0;padding:18px;animation:none}
  .mobile-more-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
  .mobile-more-grid button{display:flex;flex-direction:column;gap:8px;justify-content:center;min-height:76px}
  :root[data-mobile-keyboard] .compact-mobile .mobile-nav{display:none}

@@ -30,7 +30,6 @@
 :is(.v2,.v3-shell) .detail-header{font-weight:var(--surface-heading-weight)}
 :is(.v2,.v3-shell) .detail-header>span{color:var(--text)}
 :is(.v2,.v3-shell) .detail-content .detail-group{padding-top:16px}
-:is(.v2,.v3-shell) .detail-content .detail-group:first-child{padding-top:0}
 .note-editor-dialog .note-mode{gap:5px}
 .note-editor-dialog .note-mode .note-immersive-toggle{color:var(--accent-text)}
 .note-editor-dialog.note-immersive{width:calc(100vw - 48px);max-width:1440px;max-height:calc(100dvh - 32px);padding:22px 28px}

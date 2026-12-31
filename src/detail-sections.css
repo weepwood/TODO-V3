@@ -82,7 +82,7 @@
 .inspector-tag-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .inspector-tag-row .property-trigger{width:auto;flex:none}
 .inspector-tag-row .property-trigger svg{opacity:1}
-.property-popover{width:min(320px,calc(100vw - 24px));max-height:min(var(--radix-popover-content-available-height,80dvh),calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--bg);color:var(--text);border:var(--surface-border);border-radius:var(--popup-radius);padding:var(--property-popover-padding);box-shadow:var(--property-popover-shadow);z-index:var(--popup-z-side);display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.property-popover{width:min(320px,calc(100vw - 24px));max-height:min(var(--radix-popover-content-available-height,80dvh),calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--card);color:var(--text);border:var(--control-border);border-radius:var(--popup-radius);padding:var(--property-popover-padding);box-shadow:var(--property-popover-shadow);z-index:var(--popup-z-side);display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .property-popover>*{min-width:0;max-width:100%}
 .property-popover p{overflow-wrap:anywhere}
 .property-popover h4,.property-popover p{margin:0}
@@ -324,9 +324,9 @@
 /* Progressive disclosure: retain task context without rendering an empty advanced form. */
 :is(.v2,.v3-shell) .detail-content .detail-folded-summary{font-size:var(--font-caption);color:var(--muted);line-height:1.5;padding:4px 2px 0;overflow-wrap:anywhere}
 .detail-advanced-plan{margin-top:12px;border:0;padding-top:0;min-width:0}
-.detail-advanced-plan>summary{list-style:none;cursor:pointer;font-size:var(--font-caption);color:var(--muted);padding:6px 2px;line-height:1.5}
+.detail-advanced-plan>summary{list-style:none;cursor:pointer;font-size:var(--font-caption);padding:6px 2px;line-height:1.5}
 .detail-advanced-plan>summary::-webkit-details-marker{display:none}
-.detail-advanced-plan>summary>small{display:block;margin-left:0;color:var(--text);font-size:inherit;overflow-wrap:anywhere}
+.detail-advanced-plan>summary>small{display:block;margin-left:0;font-size:inherit;overflow-wrap:anywhere}
 .detail-advanced-plan[open]>.property-grid{margin-top:5px}
 @media(max-width:860px),(pointer:coarse){.detail-advanced-plan>summary{min-height:44px;box-sizing:border-box;align-content:center}}
 /* Single-column organization properties remain editable in a compact label/value row. */

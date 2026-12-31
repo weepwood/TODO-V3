@@ -1,8 +1,17 @@
-.phone-settings .phone-menu{margin-top:var(--space-6)}
+.phone-settings .phone-menu{
+ margin-top:var(--phone-gap);padding:var(--phone-inset);border:var(--control-border);
+ border-radius:var(--radius-surface);background:var(--card);
+}
+.phone-settings .phone-menu>button[aria-pressed]{
+ padding-inline:var(--space-2);border:1px solid transparent;border-radius:var(--radius-control);
+}
+.phone-settings .phone-menu>button[aria-pressed=true]{
+ background:var(--phone-soft);color:var(--accent-text);border-color:var(--accent);font-weight:600;
+}
 .phone-settings .phone-menu h2{margin-bottom:var(--space-2);color:var(--phone-sub);font-size:var(--font-body);font-weight:550}
 .phone-settings .phone-menu>button[aria-pressed=true]>svg:last-child{color:var(--accent-text);width:21px}
-.phone-settings .phone-menu small{font-size:var(--phone-label);color:var(--phone-sub)}
+.phone-settings .phone-menu small{font-size:var(--phone-label);color:var(--phone-sub);line-height:1.6;overflow-wrap:anywhere;min-width:0}
 .phone-settings .phone-menu .phone-meta{padding-top:var(--space-2)}
 .phone-duration-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2);padding:var(--space-1) 0 var(--space-2)}
-.phone-duration-presets button{background:var(--panel);font-size:var(--phone-label);border-radius:var(--radius-control)}
-.phone-duration-presets [aria-pressed=true]{background:var(--phone-soft);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent-text)}
+.phone-duration-presets button{background:var(--card);border:var(--control-border);font-size:var(--phone-label);border-radius:var(--radius-control)}
+.phone-duration-presets [aria-pressed=true]{background:var(--phone-soft);border-color:var(--accent);color:var(--accent-text)}

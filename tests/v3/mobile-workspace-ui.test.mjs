@@ -339,7 +339,13 @@ test('手机查询取消过期读取，翻页失败保留已加载内容并按�
 test('手机完成可撤销，其他页面已修改该任务时拒绝旧撤销请求',()=>localWorkspace(async p=>{
  const title='阅读网络编程笔记';
  await button(p,'完成「'+title+'」').tap();
- await button(p,'撤销完成').tap();await opened(p,title).waitFor();
+ const undo=button(p,'撤销完成');
+ await undo.waitFor();
+ assert.deepEqual(await undo.evaluate(el=>{
+  const toast=el.closest('.phone-toast'),s=getComputedStyle(toast),button=el.getBoundingClientRect();
+  return [s.borderRadius,s.borderTopWidth,s.boxShadow!=='none',toast.querySelector('[role=status]')!==null,button.width>=44,button.height>=44];
+ }),['16px','1px',true,true,true,true]);
+ await undo.tap();await opened(p,title).waitFor();
  await p.getByText('已撤销完成',{exact:true}).waitFor();
  await button(p,'完成「'+title+'」').tap();
  await opened(p,title).waitFor({state:'hidden'});await button(p,'撤销完成').waitFor();
@@ -718,13 +724,19 @@ test('手机切换到桌面优先收集箱，不会打开排序更早的空清�
   localStorage.setItem(key,JSON.stringify({...value,archived:[inbox]}));
  },{key,inbox});
  await p.reload();
- await p.getByText('暂无任务',{exact:true}).first().waitFor();
+ const empty=p.locator('.v3-workspace-state[data-kind=empty]').filter({hasText:'清单里还没有待办'});
+ await empty.getByRole('heading',{name:'清单里还没有待办',exact:true}).waitFor();
+ await button(empty,'添加任务').tap();
+ await p.waitForFunction(()=>document.activeElement?.matches('.task-capture-toolbar input'));
  assert.ok((await p.locator('body').innerText()).includes('新建空清单'));
  await p.goto(new URL('?ui=mobile',p.url()).href);
  await button(p,'添加任务').tap();
  assert.equal(await field(p,'所在清单').inputValue(),another);
  await button(p,'取消').tap();await hideDialog(p);
- await button(p,'清单').tap();await button(p,'个人学习').tap();await button(p,'添加任务').tap();
+ await button(p,'清单').tap();await button(p,'新建空清单').tap();
+ await button(p,'新建待办').tap();assert.equal(await field(p,'所在清单').inputValue(),another);
+ await button(p,'取消').tap();await hideDialog(p);await button(p,'返回').tap();
+ await button(p,'个人学习').tap();await button(p,'添加任务').tap();
  const current=field(p,'所在清单');
  assert.equal(await current.locator('option:checked').textContent(),'个人学习');
 },phone));

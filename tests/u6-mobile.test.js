@@ -97,7 +97,7 @@ test('phone row distinguishes incomplete checklists, blockers and completed seri
  const series=rows([{...done,occurrence:{mode:'completion'}}],{view:'completed'});
  assert.match(series,/disabled="".*已完成重复任务「已核对」/);
  assert.match(rows([],{}, {page:{rows:[],next:{}}}),/当前页没有匹配项，可继续加载/);
- assert.match(rows([]),/今天没有待办.*轻点下方加号/);
+ assert.match(rows([]),/今天没有待办.*给今天安排一件小事吧。.*新建待办/);
 });
 
 test('phone properties keep independent controls and the collapsed child panel does not read or edit tasks',()=>{

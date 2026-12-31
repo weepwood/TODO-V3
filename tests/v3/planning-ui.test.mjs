@@ -556,10 +556,21 @@ test(studioSmoke?'Studio calendar drag and matrix persisted placement':'V3 origi
     await migrationPage.waitForFunction(()=>window.fixture||window.fixtureError);assert.equal(await migrationPage.evaluate(()=>window.fixtureError),undefined);
     await migrationPage.locator('.sidebar').getByRole('button',{name:'Planning fixture',exact:true}).click();
     await migrationPage.getByRole('button',{name:'分组操作 Group A',exact:true}).click();
-    await migrationPage.getByRole('menuitem',{name:'迁移任务并删除分组',exact:true}).click();
+    const remove=migrationPage.getByRole('menuitem',{name:'迁移任务并删除分组',exact:true});
+    const danger=await remove.evaluate(el=>{
+     const menu=getComputedStyle(el.closest('.dropdown')),item=getComputedStyle(el);
+     return [menu.borderRadius,item.borderRadius,item.color,menu.boxShadow!=='none'];
+    });
+    assert.deepEqual(danger,['16px','10px','rgb(150, 20, 50)',true]);
+    await remove.click();
     const dialog=migrationPage.getByRole('dialog',{name:'迁移任务并删除分组'});
     await dialog.getByText('待办 1 项 · 已完成 0 项 · 回收站 0 项',{exact:true}).waitFor();
-    await dialog.getByRole('button',{name:'确认迁移并删除',exact:true}).click();
+    const confirmRemove=dialog.getByRole('button',{name:'确认迁移并删除',exact:true});
+    assert.deepEqual(await confirmRemove.evaluate(el=>{
+     const s=getComputedStyle(el);
+     return [s.backgroundColor,s.color,s.borderRadius];
+    }),[danger[2],'rgb(255, 255, 255)','10px']);
+    await confirmRemove.click();
     await waitForState(migrationPage,async()=>{const app=window.fixture.app,r=await app.find(window.fixture.lockedId);return r.sectionId===null&&r.revision==='2'&&(await app.syncState()).pendingCount===1});
     await migrationPage.getByRole('button',{name:'折叠分组 Group A',exact:true}).waitFor({state:'detached'});
     const r=await migrationPage.evaluate(()=>window.fixture.app.find(window.fixture.lockedId));assert.deepEqual(r.plan,{minutes:30,segments:[],locked:true});assert.equal(r.status,'pending');

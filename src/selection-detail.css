@@ -172,7 +172,7 @@
 }
 
 /* Task action menu: compact icon shortcuts, shared Radix focus and collision behavior. */
-.task-action-menu{width:260px;max-width:calc(100vw - 24px);max-height:var(--radix-context-menu-content-available-height,var(--radix-dropdown-menu-content-available-height,80vh));overflow-y:auto;padding:6px}
+.task-action-menu{width:260px;max-width:calc(100vw - 24px);max-height:var(--radix-context-menu-content-available-height,var(--radix-dropdown-menu-content-available-height,80vh));overflow-y:auto}
 .task-action-menu .menu-action-heading{padding:6px 8px;color:var(--muted);font-size:var(--font-caption)}
 .task-action-menu .menu-quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0 4px 6px}
 .task-action-menu .menu-quick-grid[data-columns="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -260,7 +260,7 @@
 .task-period-dialog .task-period-editor{gap:12px}
 .task-period-dialog .task-period-editor .dialog-actions{flex-wrap:wrap}
 @media(max-width:860px){
- .task-period-dialog.dialog[data-sheet=true]{position:fixed;top:auto;bottom:env(safe-area-inset-bottom,0px);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);width:auto;max-width:none;transform:none;border-radius:18px 18px 0 0;padding:16px;max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 16px)}
+ .task-period-dialog.dialog[data-sheet=true]{position:fixed;top:auto;bottom:env(safe-area-inset-bottom,0px);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);width:auto;max-width:none;transform:none;border-radius:var(--radius-surface) var(--radius-surface) 0 0;padding:16px;max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 16px)}
  .task-period-dialog .task-period-editor .field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
  .task-period-dialog .task-period-editor .date-control{width:100%}
  .task-period-dialog .task-period-editor .date-control input{font-size:16px}
@@ -279,8 +279,8 @@ button.custom-field-value{padding:6px 8px;border:var(--control-border);border-ra
 .custom-field-value>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .custom-field-value>svg{flex:none;color:var(--muted)}
 .custom-field-history{border-top:1px solid var(--line);padding-top:8px}
-.custom-field-form{display:grid;gap:12px;min-width:0}
-.custom-field-form .field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.custom-field-form{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);min-width:0}
+.custom-field-form .field{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2);margin:0;font-size:var(--font-body)}
 .custom-field-form :is(input:not([type=checkbox]),textarea,.smart-select-trigger,.date-control){min-width:0;width:100%}
 .custom-field-form .dialog-actions{flex-wrap:wrap}
 .custom-field-choices{display:grid;gap:4px;max-height:40vh;overflow:auto}

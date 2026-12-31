@@ -30,16 +30,21 @@
 :is(.calendar-main,.calendar-event-popover) :is(.workspace-event-completed,.workspace-event-habit,.workspace-event-focus) :is(.fc-event-title,.fc-event-main,.fc-event-title-container){color:var(--text)!important}
 @media(max-width:860px),(pointer:coarse){.calendar-layers summary,.calendar-layers label{min-height:44px}.calendar-layers>div{gap:4px 12px}}
 .calendar-display-trigger{display:inline-flex;align-items:center;gap:5px}
-.calendar-display-form{display:grid;gap:14px;min-width:0}
-.calendar-display-field{display:grid;gap:6px;min-width:0}
+.calendar-display-form{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);min-width:0}
+.calendar-display-field,.calendar-display-preview{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2);min-width:0;
+ padding:var(--space-3);border:var(--control-border);border-radius:var(--radius-surface);background:var(--panel);
+}
+.calendar-display-field .shared-segment:not(.todo-glass-segment){display:flex;flex-wrap:wrap}
+.calendar-display-field .shared-segment>button{flex:1;padding:var(--space-1);white-space:nowrap}
 .calendar-display-field>strong{font-size:var(--font-body)}
 .calendar-display-field>small,.calendar-color-row small,.calendar-display-preview>small{font-size:var(--font-caption);color:var(--muted)}
 .calendar-color-list{display:grid;gap:4px}
-.calendar-color-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.calendar-color-row{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-1) 0;border-bottom:var(--settings-group-divider)}
 .calendar-color-row label{display:flex;align-items:center;gap:8px;min-width:0}
 .calendar-color-row label span{display:grid;gap:2px}
-.calendar-color-row input[type=color]{width:36px;height:32px;min-width:36px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--bg);cursor:pointer}
-.calendar-display-preview{display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:var(--radius-control)}
+.calendar-color-row input[type=color]{width:36px;height:32px;min-width:36px;padding:2px;border:var(--control-border);border-radius:var(--radius-control);background:var(--bg);cursor:pointer}
+.calendar-color-row:last-child{border-bottom:0}
 .calendar-preview-event{border:1px solid color-mix(in srgb,var(--preview-color) 45%,transparent);border-radius:var(--radius-small);background:color-mix(in srgb,var(--preview-color) 18%,var(--bg));color:var(--text);padding:2px 4px;min-width:0;font-size:12px}
 .calendar-layer-legend{display:flex;flex-wrap:wrap;gap:5px 12px;margin-bottom:8px;font-size:var(--font-caption);color:var(--muted)}
 .calendar-layer-legend>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
@@ -51,11 +56,11 @@
 .calendar-display-preview[data-calendar-title=single] .calendar-preview-event{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calendar-main[data-calendar-density=compact] .calendar-all-day-title,.calendar-popover-compact .calendar-all-day-title,.calendar-display-preview[data-calendar-density=compact] .calendar-preview-event{padding-block:0;line-height:1.2}
 .calendar-main[data-calendar-density=comfortable] .calendar-all-day-title,.calendar-popover-comfortable .calendar-all-day-title,.calendar-display-preview[data-calendar-density=comfortable] .calendar-preview-event{padding-block:4px;line-height:1.5}
-@media(max-width:860px),(pointer:coarse){.calendar-color-row input[type=color]{width:44px;height:44px}.calendar-color-row button{min-height:44px}.calendar-display-form .dialog-actions{flex-wrap:wrap}}
+@media(max-width:860px),(pointer:coarse){.calendar-color-row input[type=color]{width:var(--control-touch-height);height:var(--control-touch-height)}.calendar-color-row button{min-height:var(--control-touch-height)}.calendar-display-form .dialog-actions{flex-wrap:wrap}}
 
-.calendar-event-popover{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:var(--radius-surface);box-shadow:var(--surface-shadow);overflow:hidden}
+.calendar-event-popover{background:var(--card);color:var(--text);border:var(--control-border);border-radius:var(--radius-surface);box-shadow:var(--calendar-popover-shadow);overflow:hidden}
 .calendar-event-popover>div:nth-child(2){background:var(--surface-subtle);color:var(--text);padding:4px 8px}
-.calendar-event-popover>div:nth-child(3){background:var(--bg);color:var(--text);padding:6px}
+.calendar-event-popover>div:nth-child(3){background:var(--card);color:var(--text);padding:6px}
 
 /* FullCalendar v7 exposes semantic tabs and labelled navigation buttons,
    not the v6 .fc-button classes. Avoid depending on generated theme names. */

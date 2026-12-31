@@ -29,7 +29,7 @@ type Card=ReturnType<typeof display>;
 type Gesture=BoardGesture|MatrixGesture;
 
 type Source={
- partial:boolean;riskSupported:false;
+ partial:boolean;riskSupported:false;empty?:(id:EntityId|null)=>React.ReactNode;
  lanes:(group:BoardGroup,listId:EntityId|null,showCompleted:boolean)=>Array<{id:string;name:string;color?:string;stage?:'todo'|'doing';rows:Card[]}>|undefined;
  capture:(id:EntityId,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,rule:MatrixRule)=>Gesture|null;
  move:(id:EntityId,target:string,group:BoardGroup,listId:EntityId|null,showCompleted:boolean,expected:Gesture|undefined,rule:MatrixRule)=>void;
@@ -38,7 +38,7 @@ type Source={
  canComplete:(id:EntityId)=>boolean;hasProgress:(id:EntityId)=>boolean;
 };
 const OriginalBoard=BoardView as ComponentType<{data:{tasks:Card[];lists:ListRow[];tags:CatalogRow[]};source:Source;quiet?:boolean;scopeListId:EntityId|null;scopeRows:Card[];scopeShowCompleted:boolean;onScopeShowCompleted:(v:boolean)=>void;blocked:boolean;compactLayout:boolean;preferencesStorage:UiPreferences;showCustomStatuses:boolean;showTaskPeriods:boolean;showCustomFields:boolean;showProgress:boolean;select:(id:EntityId)=>void;mode:'board'|'matrix';today:string}>;
-export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,partial,run,onOpen,preferences,mode='board',today='',zone='UTC'}:{app:V3Application;rows:TaskRow[];owners:ListRow[];tags:CatalogRow[];lists:ListRow[];listId:EntityId|null;version:Cursor;busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;preferences:UiPreferences;mode?:'board'|'matrix';today?:string;zone?:string}){
+export function BoardWorkspace({app,renderEmpty,rows,owners,tags,lists,listId,version,busy,partial,run,onOpen,preferences,mode='board',today='',zone='UTC'}:{app:V3Application;renderEmpty:Source['empty'];rows:TaskRow[];owners:ListRow[];tags:CatalogRow[];lists:ListRow[];listId:EntityId|null;version:Cursor;busy:boolean;partial:boolean;run:Run;onOpen:(id:EntityId)=>void;preferences:UiPreferences;mode?:'board'|'matrix';today?:string;zone?:string}){
  const [showCompleted,setShowCompleted]=useState(true),compact=useCompactLayout();
  const allLists=useMemo(()=>Array.from(new Map([...lists,...owners].map(l=>[l.id,l])).values()),[lists,owners]);
  const ownerMap=useMemo(()=>new Map(owners.map(l=>[l.id,l])),[owners]),rowMap=useMemo(()=>new Map(rows.map(r=>[r.id,r])),[rows]);
@@ -51,6 +51,7 @@ export function BoardWorkspace({app,rows,owners,tags,lists,listId,version,busy,p
   return row&&list?boardGesture(row,list,scope(group,listId,showCompleted),version):null;
  }
  const source:Source={partial,riskSupported:false,
+  empty:mode==='board'&&!partial?renderEmpty:undefined,
   lanes:(group,listId,showCompleted)=>mode==='matrix'?undefined:boardLanes(rows,allLists,tags,scope(group,listId,showCompleted)).map(l=>({...l,rows:l.rows.map(r=>cardMap.get(r.id)!)})),
   capture,
   move:(id,target,group,listId,showCompleted,expected,rule)=>{
